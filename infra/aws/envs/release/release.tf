@@ -161,6 +161,7 @@ data "aws_iam_policy_document" "node_manifest_key" {
   }
 }
 
+# nosemgrep: terraform.aws.security.aws-kms-no-rotation.aws-kms-no-rotation -- mesmo motivo do checkov abaixo.
 resource "aws_kms_key" "node_manifest" {
   #checkov:skip=CKV_AWS_7:Chave assimétrica de assinatura (ECC_NIST_P256): o KMS não faz rotação automática de chave assimétrica; a troca é uma chave nova com a pública fixada no pacote do nó (docs/runbooks/versao-no.md).
   description              = "Verax Control - assina o manifesto das versoes do no (ECDSA P-256)"
