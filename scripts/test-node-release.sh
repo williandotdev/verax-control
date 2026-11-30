@@ -2,14 +2,14 @@
 # Testes de scripts/node-release.sh (pacote, manifesto e assinatura da versão do nó) e, de ponta a ponta, do
 # verificador do host (infra/node/bin/verify-release.sh). Sem rede e sem nuvem: um repositório git descartável recebe
 # uma cópia de infra/node e de infra/wazuh, com uma chave de release de teste (ECDSA P-256, gerada aqui e apagada no
-# fim; nenhuma chave privada fica no repositório). O Cloud KMS é um curl simulado que assina o digest recebido com
-# essa chave, como o asymmetricSign, e anota os argumentos de cada chamada.
+# fim; nenhuma chave privada fica no repositório). O KMS da AWS é um `aws` simulado que assina o digest recebido com
+# essa chave, como o `aws kms sign`, e anota os argumentos de cada chamada.
 #
 # Cenários: o pacote é o mesmo byte a byte em duas máquinas (outra máscara de permissões e outra hora), vem do commit
 # e não da pasta, tem o que o deploy.sh copia (menos os testes), com dono root e a data do commit; o manifesto traz as
 # imagens do Verax no GHCR e as de terceiros exatamente como os compose do pacote fixam, e para com uma imagem de
 # terceiro sem digest ou uma imagem por variável desconhecida; a assinatura só é gravada quando a resposta vem da
-# versão pedida da chave e fecha com as chaves do pacote, e o token nunca aparece nos argumentos do curl.
+# chave pedida, no algoritmo pedido, e fecha com as chaves do pacote, e nenhuma credencial aparece nos argumentos.
 #
 #   bash scripts/test-node-release.sh
 set -euo pipefail
@@ -243,43 +243,51 @@ args=("${manifest_args[@]}")
 args[11]='dono/repo;rm'
 expect_fail 'repositório inválido' release manifest "${args[@]}"
 
-# O Cloud KMS simulado. Lê os cabeçalhos (também os de um arquivo, -H @arquivo), confere o token, assina o digest
-# recebido com a chave do modo e devolve a resposta do asymmetricSign. Modos: ok, outra-versao (a resposta cita a
-# versão 2), intrusa (assina com a chave que não está no pacote), lixo (assinatura que não é base64) e falha (403).
-cat >"$work/bin/curl" <<'EOF'
+# O KMS da AWS simulado. Confere que as credenciais chegaram pelo ambiente (nunca em argumento), o pedido de digest em
+# ECDSA_SHA_256 e o digest num arquivo; assina o digest com a chave do modo e devolve a resposta do Sign. Modos: ok,
+# outra-chave (a resposta cita outra chave), outro-algoritmo, intrusa (assina com a chave que não está no pacote), lixo
+# (assinatura que não é base64) e falha (acesso negado).
+cat >"$work/bin/aws" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 state=$VERAX_TEST_STATE
-printf '%s\n' "$*" >>"$state/curl.args"
-headers='' data='' url=''
+printf '%s\n' "$*" >>"$state/aws.args"
+[[ ${AWS_SESSION_TOKEN:-} == "$(cat "$state/token")" ]] || { echo 'aws simulado: sem as credenciais do ambiente' >&2; exit 253; }
+[[ $1 == kms && $2 == sign ]] || { echo "aws simulado: comando $1 $2" >&2; exit 252; }
+shift 2
+key='' region='' message_type='' algorithm='' message=''
 while (($#)); do
   case $1 in
-    -H)
-      if [[ $2 == @* ]]; then headers+=$(cat "${2#@}")$'\n'; else headers+=$2$'\n'; fi
-      shift 2
-      ;;
-    --data) data=$2; shift 2 ;;
-    --proto | --max-time | --retry | -X) shift 2 ;;
-    -*) shift ;;
-    *) url=$1; shift ;;
+    --key-id) key=$2; shift 2 ;;
+    --region) region=$2; shift 2 ;;
+    --message-type) message_type=$2; shift 2 ;;
+    --signing-algorithm) algorithm=$2; shift 2 ;;
+    --message) message=$2; shift 2 ;;
+    --output) shift 2 ;;
+    *) echo "aws simulado: argumento $1" >&2; exit 252 ;;
   esac
 done
 mode=$(cat "$state/kms-mode")
-if [[ $mode == falha ]]; then echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; fi
-grep -qxF "Authorization: Bearer $(cat "$state/token")" <<<"$headers" || { echo 'curl simulado: sem o token' >&2; exit 22; }
-[[ $url =~ ^https://cloudkms\.googleapis\.com/v1/(projects/.+):asymmetricSign$ ]] || { echo "URL: $url" >&2; exit 22; }
-name=${BASH_REMATCH[1]}
-jq -er '.digest.sha256' <<<"$data" | base64 -d >"$state/digest.bin"
-key=$state/release.key
-[[ $mode == intrusa ]] && key=$state/intrusa.key
-signature=$(openssl pkeyutl -sign -inkey "$key" -in "$state/digest.bin" | base64 | tr -d '\n')
-[[ $mode == outra-versao ]] && name=${name%/*}/2
+if [[ $mode == falha ]]; then
+  echo 'An error occurred (AccessDeniedException) when calling the Sign operation: explicit deny' >&2
+  exit 254
+fi
+[[ $message_type == DIGEST && $algorithm == ECDSA_SHA_256 && $region == us-east-1 ]] ||
+  { echo "aws simulado: $message_type $algorithm $region" >&2; exit 252; }
+[[ $message == fileb://* ]] || { echo 'aws simulado: o digest não veio de um arquivo' >&2; exit 252; }
+cp "${message#fileb://}" "$state/digest.bin"
+signer=$state/release.key
+[[ $mode == intrusa ]] && signer=$state/intrusa.key
+signature=$(openssl pkeyutl -sign -inkey "$signer" -in "$state/digest.bin" | base64 | tr -d '\n')
+[[ $mode == outra-chave ]] && key=${key%/*}/11111111-2222-4333-8444-555555555555
+[[ $mode == outro-algoritmo ]] && algorithm=ECDSA_SHA_384
 [[ $mode == lixo ]] && signature='não é base64'
-jq -n --arg signature "$signature" --arg name "$name" '{signature: $signature, name: $name, protectionLevel: "SOFTWARE"}'
+jq -n --arg signature "$signature" --arg key "$key" --arg algorithm "$algorithm" \
+  '{KeyId: $key, Signature: $signature, SigningAlgorithm: $algorithm}'
 EOF
-chmod +x "$work/bin/curl"
+chmod +x "$work/bin/aws"
 
-key_version=projects/projeto-exemplo/locations/us-east1/keyRings/verax-release/cryptoKeys/node-manifest/cryptoKeyVersions/1
+key_arn=arn:aws:kms:us-east-1:111111111111:key/00000000-0000-4000-8000-000000000000
 token=token-de-teste-$RANDOM$RANDOM
 printf '%s' "$token" >"$state/token"
 mkdir -p "$work/pacote"
@@ -288,15 +296,17 @@ sign() { # <modo> [argumentos a mais]
   printf '%s' "$1" >"$state/kms-mode"
   shift
   rm -f "$work/manifest.json.sig"
-  (cd "$repo" && PATH="$work/bin:$PATH" GOOGLE_ACCESS_TOKEN=$token bash "$script" sign --key-version "$key_version" \
-    --manifest "$work/manifest.json" --out "$work/manifest.json.sig" --node-package-dir "$work/pacote/verax-node" "$@")
+  (cd "$repo" && PATH="$work/bin:$PATH" AWS_ACCESS_KEY_ID=ASIAEXEMPLO AWS_SECRET_ACCESS_KEY=segredo-de-teste \
+    AWS_SESSION_TOKEN=$token bash "$script" sign --key "$key_arn" --manifest "$work/manifest.json" \
+    --out "$work/manifest.json.sig" --node-package-dir "$work/pacote/verax-node" "$@")
 }
 
 scenario='assinatura no KMS'
 sign ok
 [[ -s $work/manifest.json.sig ]] || fail 'sem a assinatura'
-grep -qF "$key_version:asymmetricSign" "$state/curl.args" || fail 'não chamou o asymmetricSign da versão pedida'
-grep -qF -- "$token" "$state/curl.args" && fail 'o token apareceu nos argumentos do curl'
+grep -qF -- "--key-id $key_arn" "$state/aws.args" || fail 'não pediu a assinatura à chave informada'
+grep -qF -- "$token" "$state/aws.args" && fail 'a credencial apareceu nos argumentos do aws'
+grep -qF -- 'segredo-de-teste' "$state/aws.args" && fail 'a credencial apareceu nos argumentos do aws'
 cmp -s "$state/digest.bin" <(openssl dgst -sha256 -binary "$work/manifest.json") ||
   fail 'o KMS não recebeu o SHA-256 do manifesto'
 
@@ -308,8 +318,12 @@ code=0
 bash "$work/pacote/verax-node/bin/verify-release.sh" "$work/adulterado.json" "$work/manifest.json.sig" 2>/dev/null || code=$?
 [[ $code == 1 ]] || fail "manifesto adulterado não foi recusado (saída $code)"
 
-scenario='KMS responde com outra versão da chave'
-expect_fail 'assinou com outra versão da chave' sign outra-versao
+scenario='KMS responde com outra chave'
+expect_fail 'assinou com outra chave' sign outra-chave
+[[ ! -e $work/manifest.json.sig ]] || fail 'gravou a assinatura'
+
+scenario='KMS responde com outro algoritmo'
+expect_fail 'assinou com outro algoritmo' sign outro-algoritmo
 [[ ! -e $work/manifest.json.sig ]] || fail 'gravou a assinatura'
 
 scenario='KMS assina com uma chave que não está no pacote'
@@ -321,14 +335,12 @@ expect_fail 'fora do formato' sign lixo
 [[ ! -e $work/manifest.json.sig ]] || fail 'gravou a assinatura'
 
 scenario='KMS recusa'
-expect_fail 'o Cloud KMS recusou' sign falha
+expect_fail 'o KMS da AWS recusou' sign falha
 [[ ! -e $work/manifest.json.sig ]] || fail 'gravou a assinatura'
 
 scenario='assinatura: entrada inválida'
-printf 'ok' >"$state/kms-mode"
-expect_fail 'falta GOOGLE_ACCESS_TOKEN' env -u GOOGLE_ACCESS_TOKEN bash -c "cd '$repo' && bash '$script' sign \
-  --key-version '$key_version' --manifest '$work/manifest.json' --out '$work/x.sig' --node-package-dir '$work/pacote/verax-node'"
-expect_fail 'versão da chave do KMS inválida' sign ok --key-version 'projects/x/../cryptoKeyVersions/1'
+expect_fail 'chave do KMS inválida' sign ok --key 'alias/verax-release-node-manifest'
+expect_fail 'chave do KMS inválida' sign ok --key 'arn:aws:kms:us-east-1:111111111111:key/../x'
 mkdir -p "$work/sem-verificador"
 expect_fail 'não traz o verificador' sign ok --node-package-dir "$work/sem-verificador"
 
