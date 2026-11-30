@@ -1,6 +1,6 @@
 #!/bin/bash
 # Peças do workflow `Versão do nó` (.github/workflows/versao-no.yml): o pacote do nó, o manifesto da versão e a
-# assinatura no Cloud KMS. Roda na raiz de um clone do repositório (o `package` lê o commit pelo git, não pela pasta).
+# assinatura no KMS da AWS. Roda na raiz de um clone do repositório (o `package` lê o commit pelo git, não pela pasta).
 #
 #   node-release.sh package <commit> <saída.tar.gz>
 #     O pacote do nó daquele commit, igual byte a byte em qualquer máquina: o que o deploy.sh copia para a VM
@@ -30,11 +30,12 @@
 #     campo `panel` (o endereço do bundle no release e o SHA-256 dele), sem o qual a versão não vai para a frota. Com
 #     --installer, o campo `installer` (o nome do asset e o SHA-256 dele), que o console mostra no comando de instalação.
 #
-#   node-release.sh sign --key-version <projects/…/cryptoKeyVersions/N> --manifest <arquivo> --out <arquivo.sig>
+#   node-release.sh sign --key <arn:aws:kms:<região>:<conta>:key/<id>> --manifest <arquivo> --out <arquivo.sig>
 #                        --node-package-dir <pasta verax-node extraída do pacote>
-#     Assina o SHA-256 do manifesto com a chave de release no Cloud KMS (asymmetricSign; o token de acesso vem em
-#     GOOGLE_ACCESS_TOKEN, nunca em argumento) e só grava a assinatura depois de conferir que a resposta veio dessa
-#     versão da chave e que o verificador e as chaves do próprio pacote (bin/verify-release.sh e keys/) a aceitam.
+#     Assina o SHA-256 do manifesto com a chave de release no KMS da AWS (`aws kms sign`, MessageType DIGEST,
+#     ECDSA_SHA_256; as credenciais vêm do ambiente, nunca em argumento: no workflow, o papel assumido pela federação do
+#     GitHub) e só grava a assinatura depois de conferir que a resposta veio dessa chave, nesse algoritmo, e que o
+#     verificador e as chaves do próprio pacote (bin/verify-release.sh e keys/) a aceitam.
 set -euo pipefail
 export LC_ALL=C
 
@@ -53,7 +54,8 @@ release_re='^node-v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})
 repository_re='^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$'
 # Uma referência de imagem de terceiro: nome (com registro opcional), tag opcional e o digest obrigatório.
 third_party_re='^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$'
-kms_key_version_re='^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/[a-z0-9-]+/keyRings/[A-Za-z0-9_-]{1,63}/cryptoKeys/[A-Za-z0-9_-]{1,63}/cryptoKeyVersions/[1-9][0-9]{0,5}$'
+# O ARN de uma chave do KMS da AWS (nunca um apelido: a resposta do Sign traz o ARN, que é comparado com este).
+kms_key_arn_re='^arn:aws:kms:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -233,11 +235,11 @@ manifest() {
 }
 
 sign() {
-  local key_version='' manifest_file='' out='' package_dir=''
+  local key='' manifest_file='' out='' package_dir=''
   while (($#)); do
     (($# >= 2)) || usage
     case $1 in
-      --key-version) key_version=$2 ;;
+      --key) key=$2 ;;
       --manifest) manifest_file=$2 ;;
       --out) out=$2 ;;
       --node-package-dir) package_dir=$2 ;;
@@ -245,30 +247,30 @@ sign() {
     esac
     shift 2
   done
-  [[ $key_version =~ $kms_key_version_re ]] || die 'versão da chave do KMS inválida (projects/…/cryptoKeyVersions/N).'
+  [[ $key =~ $kms_key_arn_re ]] || die 'chave do KMS inválida (arn:aws:kms:<região>:<conta>:key/<id>).'
   [[ -f $manifest_file ]] || die "manifesto não encontrado: $manifest_file"
   [[ -n $out ]] || usage
   [[ -f $package_dir/bin/verify-release.sh ]] || die 'o pacote não traz o verificador (bin/verify-release.sh).'
-  [[ -n ${GOOGLE_ACCESS_TOKEN:-} ]] || die 'falta GOOGLE_ACCESS_TOKEN.'
+  command -v aws >/dev/null || die 'falta o AWS CLI (aws).'
 
-  local digest response name signature tmp=$work/manifest.sig
-  digest=$(openssl dgst -sha256 -binary "$manifest_file" | base64 | tr -d '\n')
-  # O token vai num cabeçalho lido de um descritor (printf é interno do bash): não aparece na linha de comando de
-  # nenhum processo. Só HTTPS, com prazo.
-  response=$(curl -fsS --proto '=https' --max-time 60 --retry 3 --retry-all-errors -X POST \
-    -H @<(printf 'Authorization: Bearer %s\n' "$GOOGLE_ACCESS_TOKEN") \
-    -H 'Content-Type: application/json' \
-    --data "{\"digest\":{\"sha256\":\"$digest\"}}" \
-    "https://cloudkms.googleapis.com/v1/$key_version:asymmetricSign") || die 'o Cloud KMS recusou a assinatura.'
-  # A resposta diz qual versão da chave assinou ("Check this field to verify that the intended resource was used").
-  name=$(jq -er '.name | strings' <<<"$response" 2>/dev/null) || die 'resposta do Cloud KMS sem a versão da chave.'
-  [[ $name == "$key_version" ]] || die "o Cloud KMS assinou com outra versão da chave: $name"
-  signature=$(jq -er '.signature | strings' <<<"$response" 2>/dev/null) || die 'resposta do Cloud KMS sem assinatura.'
-  [[ $signature =~ ^[A-Za-z0-9+/]{8,200}={0,2}$ ]] || die 'assinatura do Cloud KMS fora do formato (base64).'
+  local region digest_file=$work/manifest.sha256 response signed_by algorithm signature tmp=$work/manifest.sig
+  region=$(cut -d: -f4 <<<"$key")
+  # Só o SHA-256 do manifesto vai ao KMS (MessageType DIGEST), num arquivo: nem o manifesto nem credencial alguma
+  # aparecem na linha de comando de nenhum processo. As credenciais o AWS CLI lê do ambiente.
+  openssl dgst -sha256 -binary "$manifest_file" >"$digest_file"
+  response=$(aws kms sign --region "$region" --key-id "$key" --message-type DIGEST --signing-algorithm ECDSA_SHA_256 \
+    --message "fileb://$digest_file" --output json) || die 'o KMS da AWS recusou a assinatura.'
+  # A resposta diz qual chave assinou e em que algoritmo: os dois têm de ser os pedidos.
+  signed_by=$(jq -er '.KeyId | strings' <<<"$response" 2>/dev/null) || die 'resposta do KMS sem a chave.'
+  [[ $signed_by == "$key" ]] || die "o KMS assinou com outra chave: $signed_by"
+  algorithm=$(jq -er '.SigningAlgorithm | strings' <<<"$response" 2>/dev/null) || die 'resposta do KMS sem o algoritmo.'
+  [[ $algorithm == ECDSA_SHA_256 ]] || die "o KMS assinou com outro algoritmo: $algorithm"
+  signature=$(jq -er '.Signature | strings' <<<"$response" 2>/dev/null) || die 'resposta do KMS sem assinatura.'
+  [[ $signature =~ ^[A-Za-z0-9+/]{8,200}={0,2}$ ]] || die 'assinatura do KMS fora do formato (base64).'
 
-  base64 -d <<<"$signature" >"$tmp" || die 'assinatura do Cloud KMS que não decodifica.'
+  base64 -d <<<"$signature" >"$tmp" || die 'assinatura do KMS que não decodifica.'
   bash "$package_dir/bin/verify-release.sh" "$manifest_file" "$tmp" >&2 ||
-    die 'a assinatura não fecha com as chaves do pacote (keys/release-*.pem): a pública desta versão da chave está no commit?'
+    die 'a assinatura não fecha com as chaves do pacote (keys/release-*.pem): a pública desta chave está no commit?'
   mv "$tmp" "$out"
 }
 
