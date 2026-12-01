@@ -53,5 +53,6 @@ overrides:
   # @google-cloud/firestore → @google-cloud/firestore-api@0.2 → google-gax@5 → rimraf@5 → glob@10. Ninguém carrega
   # o rimraf em execução (o Firestore usa o google-gax@6, que não o traz); a troca de major é segura porque o
   # código nunca roda e só serve para o OSV-Scanner e o Dependency Review. Remover quando o
-  # @google-cloud/firestore deixar de trazer o google-gax@5 (decisão do responsável, docs/STATUS.md).
-  'glob@10.5.0': 14.0.3
+  # @google-cloud/firestore deixar de trazer o google-gax@5 (decisão do responsável, docs/STATUS.md). Na 14.0.6 desde
+  # 30/11/2026: a 14.0.3 tem o GHSA-qxr8-q827-836c (corrigido na 14.0.6, da mesma linha).
+  'glob@10.5.0': 14.0.6

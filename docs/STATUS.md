@@ -8211,3 +8211,17 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   workflows.
 - **Riscos:** o primeiro disparo do `Versão do nó` é o teste real da federação; se o token não fechar com as condições do
   papel, o job para em `o KMS da AWS recusou a assinatura`, antes de qualquer tag.
+
+## glob 14.0.6 e cross-spawn 7.1.2 (GHSA-qxr8-q827-836c e GHSA-ghv9-86vm-4v8m, 30/11 e 1/12/2026)
+
+- **Por quê:** o OSV-Scanner passou a reprovar todos os PRs pelo GHSA-qxr8-q827-836c no `glob` 14.0.3, que entra pelo
+  override `glob@10.5.0` (o caminho do `@google-cloud/firestore` do plano de controle, que nunca roda).
+- **O que mudou:** o override vai para a 14.0.6 (a correção, da mesma linha). Ela pede o `minimatch` ^11.0.5, que traz
+  um pacote novo, `@isaacs/nonrecursive-glob-match` 1.1.0 (do mesmo autor do `glob` e do `minimatch`): **aprovado pelo
+  responsável em 30/11/2026**. O `minimatch` desse caminho sobe de 11.0.4 para 11.0.9; os outros continuam no override
+  `minimatch@<11.0.1`.
+- **`cross-spawn` 7.0.6 → 7.1.2 (1/12/2026):** o GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (injeção de comando no Windows,
+  crítico) reprovava o OSV-Scanner, o Trivy do repositório e o Trivy da imagem da API. Só o lockfile muda (todos os
+  pais aceitam a linha 7); as dependências da 7.1.2 são as mesmas da 7.0.6, sem pacote novo, e a versão passou da
+  quarentena de 24 h.
+- **Testes:** `pnpm install --frozen-lockfile` com a quarentena de 24 h.
