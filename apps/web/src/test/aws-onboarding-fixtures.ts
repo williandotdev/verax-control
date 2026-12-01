@@ -175,7 +175,7 @@ const OUTSIDE: readonly AwsOnboardingState[] = [
 
 /**
  * A resposta do `GET …/aws/onboarding` para um estado. Fora da conta (antes de conectar, esperando, recusada), nada
- * foi lido; dentro, o modelo é o atual com as três autorizações e a descoberta terminou. O teste passa por cima o que
+ * foi lido; dentro, o modelo é o atual com todas as autorizações e a descoberta terminou. O teste passa por cima o que
  * quiser (as conferências, as fontes, o modelo).
  */
 export function onboardingFixture(

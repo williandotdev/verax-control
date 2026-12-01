@@ -1,19 +1,18 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Verax Control - papel IAM de leitura (verax-control-reader), sem chave: só o nó do Verax Control entra nele, com
-  um token do Google para a conta de serviço do nó, e só do IP de saída do nó. Lê só o que você autorizar: os logs da
-  AWS em AWSLogs/<esta conta>/, os achados de segurança e os grupos do CloudWatch Logs com a etiqueta
-  verax-control=leitura. A política de leitura é também o limite do papel; a de negação barra chamadas de fora do IP
-  do nó, alteração de logs e ampliação do próprio acesso. Trilha, export do GuardDuty e o log de acesso dos ALB (que o
-  painel liga a seu pedido, num bucket novo) só se pedidos (o padrão é não); fora isso, nada que existe é alterado.
+  Verax Control - papel IAM de leitura (verax-control-reader), sem chave: só o nó do Verax Control entra (na AWS, pelo
+  papel do nó com o ExternalId desta conta; no Google, com o token da conta de serviço do nó), e só do IP de saída dele.
+  Lê só o que você autorizar. A política de leitura é também o limite do papel; a de negação barra chamadas de fora do
+  IP do nó, alteração de logs e ampliação do próprio acesso. Trilha, export do GuardDuty e log dos ALB só se pedidos;
+  fora isso, nada que existe é alterado.
 
 Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label: { default: Quem entra no papel (o nó do Verax Control; os valores vêm do painel) }
-        Parameters: [NodeServiceAccountId, NodeEgressIps, Audience]
+        Parameters: [NodeRoleArn, ExternalId, NodeEgressIps, NodeServiceAccountId, Audience]
       - Label: { default: 'O que o Verax Control pode ler (true autoriza; false não dá a permissão)' }
-        Parameters: [ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups]
+        Parameters: [ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups, ReadRuntimeHealth]
       - Label: { default: 'Opcional: buckets adicionais, fora do padrão AWSLogs' }
         Parameters: [LogBucketArns, LogKmsKeyArns, LogObjectPrefix]
       - Label: { default: 'Opcional: criar a trilha e o export do GuardDuty (o padrão é não)' }
@@ -21,12 +20,16 @@ Metadata:
       - Label: { default: 'Opcional: o Verax Control liga o log de acesso dos ALB (o padrão é não)' }
         Parameters: [EnableAlbAccessLogs]
     ParameterLabels:
-      NodeServiceAccountId: { default: ID da conta de serviço do nó (informado pelo painel) }
+      NodeRoleArn: { default: Papel do nó na AWS (informado pelo painel) }
+      ExternalId: { default: ExternalId desta conta (informado pelo painel) }
       NodeEgressIps: { default: IP de saída do nó (informado pelo painel) }
-      Audience: { default: Audience do token do nó (já preenchido; confira com o painel) }
+      NodeServiceAccountId: { default: 'Só nó no Google: ID da conta de serviço do nó' }
+      Audience: { default: 'Só nó no Google: audience do token do nó (já preenchido)' }
       ReadAwsServiceLogs: { default: Ler os logs que a AWS grava no S3 para esta conta }
       ReadSecurityFindings: { default: Ler os achados de segurança }
       ReadTaggedLogGroups: { default: Ler os grupos do CloudWatch Logs que você etiquetar }
+      ReadRuntimeHealth:
+        { default: 'Ler a saúde da operação (métricas, ECS, ElastiCache e destinos dos ALB)' }
       LogBucketArns: { default: 'Buckets adicionais, fora do padrão AWSLogs' }
       LogKmsKeyArns: { default: Chaves KMS dos buckets adicionais }
       LogObjectPrefix: { default: Prefixo dos objetos nos buckets adicionais (logs de várias contas) }
@@ -40,40 +43,55 @@ Parameters:
   NodeServiceAccountId:
     Type: String
     Description: >-
-      ID único (21 dígitos) da conta de serviço do nó do Verax Control no Google, informado pelo painel. Não é segredo:
-      o papel só aceita um token que o Google assina para esta conta, e ninguém o forja. Obrigatório.
-    AllowedPattern: '^[0-9]{21}$'
-    ConstraintDescription: 21 dígitos, como 123456789012345678901.
+      Só para o nó no Google: o ID único (21 dígitos) da conta de serviço dele, informado pelo painel. Não é segredo: o
+      papel só aceita um token que o Google assina para ela. Vazio para o nó na AWS.
+    Default: ''
+    AllowedPattern: '^([0-9]{21})?$'
+    ConstraintDescription: vazio ou 21 dígitos, como 123456789012345678901.
+  NodeRoleArn:
+    Type: String
+    Description: >-
+      O papel do nó do Verax Control na AWS, informado pelo painel: só ele entra, com o ExternalId abaixo. Vazio para o
+      nó no Google.
+    Default: ''
+    AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+    ConstraintDescription: vazio ou arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>, como o painel mostra.
+  ExternalId:
+    Type: String
+    Description: >-
+      Com o papel do nó na AWS: o ExternalId desta conta, informado pelo painel. Não é segredo: amarra a entrada do nó a
+      esta conta, e outro cliente da Verax não aponta o nó para ela (o confused deputy).
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$'
+    ConstraintDescription: vazio ou de 16 a 64 letras, números e hífen, começando por letra ou número.
   NodeEgressIps:
     Type: String
     Description: >-
       IP de saída do nó do Verax Control, com /32 (até 4, separados por vírgula), informado pelo painel. O papel só é
-      assumido a partir dele, e toda chamada à AWS feita com o papel de qualquer outro IP é negada. Obrigatório.
+      assumido dele, e toda chamada feita com o papel de outro IP é negada. Obrigatório.
     AllowedPattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/32(,(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/32){0,3}$'
     ConstraintDescription: de 1 a 4 IPv4 com /32, separados por vírgula e sem espaço, como 203.0.113.10/32.
   Audience:
     Type: String
     Description: >-
-      O destinatário (audience) que o nó pede ao Google ao emitir o token. É o mesmo para todo cliente do Verax
-      Control: deixe o valor que já vem preenchido. Um token emitido para outro destino não entra no papel.
+      Só para o nó no Google: o audience do token, o mesmo para todo cliente. Deixe o valor que já vem preenchido.
     Default: https://control.veraxsistemas.com.br/aws-reader
     AllowedPattern: '^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*$'
     ConstraintDescription: um endereço https sem curinga, como o que já vem preenchido.
   ReadAwsServiceLogs:
     Type: String
     Description: >-
-      true deixa o papel ler, em qualquer bucket S3, só os objetos que ficam em AWSLogs/<ID desta conta>/ (ou em
+      true deixa o papel ler, em qualquer bucket S3, só os objetos em AWSLogs/<ID desta conta>/ (ou em
       AWSLogs/o-<organização>/<ID desta conta>/, na trilha de organização): CloudTrail, VPC Flow Logs, WAF, export do
-      GuardDuty, balanceadores e Config. Você não informa nenhum bucket. Para achar essa pasta, o papel também vê os
-      nomes do primeiro nível de cada bucket, sem ler o conteúdo. false não dá nenhuma dessas permissões.
+      GuardDuty, balanceadores e Config, sem você informar bucket. Para achar a pasta, o papel vê os nomes do primeiro
+      nível de cada bucket, sem ler o conteúdo. false não dá nenhuma dessas permissões.
     AllowedValues: ['true', 'false']
     Default: 'true'
   ReadSecurityFindings:
     Type: String
     Description: >-
       true deixa o papel ler os achados de segurança do GuardDuty, do Security Hub, do Inspector e do IAM Access
-      Analyzer, pela API de cada um. O papel não ativa nenhum desses serviços e não altera nem arquiva achados. false
-      não dá essa permissão.
+      Analyzer. O papel não ativa nenhum desses serviços e não altera nem arquiva achados. false não dá essa permissão.
     AllowedValues: ['true', 'false']
     Default: 'true'
   ReadTaggedLogGroups:
@@ -81,6 +99,14 @@ Parameters:
     Description: >-
       true deixa o papel ler o conteúdo dos grupos do CloudWatch Logs que tiverem a etiqueta verax-control com o valor
       leitura, e de nenhum outro. Quem põe e tira a etiqueta é você, grupo a grupo. false não dá essa permissão.
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+  ReadRuntimeHealth:
+    Type: String
+    Description: >-
+      true deixa o papel ler a saúde da operação: métricas do CloudWatch, clusters, serviços e tarefas do ECS, o
+      ElastiCache, a saúde dos destinos dos balanceadores e os eventos do ElastiCache e do RDS. Só metadados: nenhum
+      conteúdo de log nem dado. O GetMetricData é cobrado pela AWS por métrica pedida (pouco). false não dá a permissão.
     AllowedValues: ['true', 'false']
     Default: 'true'
   LogBucketArns:
@@ -96,15 +122,15 @@ Parameters:
     Type: CommaDelimitedList
     Description: >-
       ARNs das chaves KMS que cifram os buckets adicionais acima (SSE-KMS), separados por vírgula; chave comum ou
-      multirregião (key/mrk-...). O papel só decifra pelo S3. Vazio se eles usam a cifragem padrão do S3, ou se a
-      leitura dos logs da AWS está autorizada (ela já decifra, só pelo S3, o que o papel pode ler).
+      multirregião (key/mrk-...). O papel só decifra pelo S3. Vazio com a cifragem padrão do S3 ou com a leitura dos
+      logs da AWS autorizada (ela já decifra, só pelo S3, o que o papel lê).
     Default: ''
     AllowedPattern: '^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|mrk-[a-f0-9]{32})$'
     ConstraintDescription: 'arn:aws:kms:<região>:<conta>:key/<id>, com o id comum (UUID) ou multirregião (mrk-...)'
   LogObjectPrefix:
     Type: CommaDelimitedList
     Description: >-
-      Opcional. Só para um bucket adicional que recebe logs de várias contas: o papel só lê, nos buckets adicionais
+      Só para um bucket adicional que recebe logs de várias contas: o papel só lê, nos buckets adicionais
       acima, os objetos com um destes prefixos, terminados em / e separados por vírgula, como
       logs-centrais/AWSLogs/111111111111/. Vazio libera os buckets adicionais inteiros.
     Default: ''
@@ -145,16 +171,23 @@ Parameters:
     Default: 'false'
 
 Rules:
-  # Quem entra é obrigatório: sem a conta de serviço, o papel não teria a quem confiar, e sem o IP, um token vazado
-  # entraria de qualquer lugar. Os padrões dos parâmetros já recusam o vazio; a regra é a segunda trava.
+  # Uma identidade do nó e o IP, obrigatórios (os padrões do IP e do audience já recusam o vazio: é a segunda trava).
   NoDaVeraxObrigatorio:
     Assertions:
-      - Assert: !Not [!Equals [!Ref NodeServiceAccountId, '']]
-        AssertDescription: Informe o ID da conta de serviço do nó (NodeServiceAccountId), que o painel mostra.
+      - Assert: !Or [!Not [!Equals [!Ref NodeRoleArn, '']], !Not [!Equals [!Ref NodeServiceAccountId, '']]]
+        AssertDescription: >-
+          Informe quem entra no papel, como o painel mostra: o papel do nó na AWS (NodeRoleArn, com o ExternalId) ou o
+          ID da conta de serviço do nó no Google (NodeServiceAccountId).
       - Assert: !Not [!Equals [!Ref NodeEgressIps, '']]
         AssertDescription: Informe o IP de saída do nó (NodeEgressIps), com /32.
       - Assert: !Not [!Equals [!Ref Audience, '']]
         AssertDescription: Deixe o audience (Audience) com o valor que já vem preenchido.
+  # Sem o ExternalId, o papel aceitaria o nó também a pedido de outro cliente da Verax (confused deputy).
+  PapelDoNoComExternalId:
+    RuleCondition: !Not [!Equals [!Ref NodeRoleArn, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ExternalId, '']]
+        AssertDescription: Com o papel do nó na AWS (NodeRoleArn), informe também o ExternalId desta conta, que o painel mostra.
   # Uma vírgula sobrando vira um item vazio: num prefixo, ele liberaria o bucket inteiro.
   ListasSemItemVazio:
     Assertions:
@@ -174,12 +207,14 @@ Rules:
           GuardDuty.
 
 Conditions:
+  HasGoogleNode: !Not [!Equals [!Ref NodeServiceAccountId, '']]
+  HasAwsNode: !Not [!Equals [!Ref NodeRoleArn, '']]
   ReadsServiceLogs: !Equals [!Ref ReadAwsServiceLogs, 'true']
   ReadsFindings: !Equals [!Ref ReadSecurityFindings, 'true']
   ReadsLogGroups: !Equals [!Ref ReadTaggedLogGroups, 'true']
+  ReadsRuntimeHealth: !Equals [!Ref ReadRuntimeHealth, 'true']
   HasLogBuckets: !Not [!Equals [!Join ['', !Ref LogBucketArns], '']]
-  # A lista de chaves só entra na política sem a leitura dos logs da AWS: com ela, o Decrypt pelo S3 já vale para a
-  # chave de qualquer objeto que o papel lê, e repetir a lista só aproximaria a política do limite de tamanho do IAM.
+  # As chaves só sem os logs da AWS: com eles, o Decrypt pelo S3 já cobre a chave de todo objeto que o papel lê.
   DecryptsLogBuckets: !And
     - !Condition HasLogBuckets
     - !Not [!Equals [!Join ['', !Ref LogKmsKeyArns], '']]
@@ -196,10 +231,7 @@ Conditions:
     - !Condition ManagesAlbLogs
 
 Resources:
-  # --- Papel de leitura ---
-
-  # Leitura mínima. Também é o limite de permissões (PermissionsBoundary) do papel: uma política que alguém anexe
-  # depois não passa do que está aqui.
+  # Leitura mínima, e também o limite de permissões do papel: uma política anexada depois não passa daqui.
   ReaderPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -209,28 +241,14 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          # --- Descoberta e postura (sempre) ---
-          # Nenhuma declaração deste grupo lê conteúdo: nem evento de log, nem achado, nem objeto, nem dado de banco.
+          # --- Descoberta e postura (sempre): só configuração ---
 
-          # O papel lê as próprias etiquetas e simula as próprias permissões (para avisar se tiver permissão demais).
-          # Só este papel.
+          # As próprias etiquetas e a simulação das próprias permissões (o aviso de permissão demais).
           - Sid: AutoInspecao
             Effect: Allow
             Action: [iam:GetRole, iam:SimulatePrincipalPolicy]
             Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/verax/verax-control-reader'
-          # Confere se a trilha e o export do GuardDuty estão ligados e para onde gravam. Não lê evento nem achado.
-          - Sid: ValidarFontes
-            Effect: Allow
-            Resource: '*'
-            Action:
-              - cloudtrail:DescribeTrails
-              - cloudtrail:GetTrailStatus
-              - guardduty:ListDetectors
-              - guardduty:GetDetector
-              - guardduty:ListPublishingDestinations
-              - guardduty:DescribePublishingDestination
-          # Ativos e Postura: IAM, EC2 e a exposição dos buckets. Sem SecurityAudit nem GenerateCredentialReport (que
-          # cria o relatório na conta). Das chaves de acesso, só idade e último uso, nunca o segredo.
+          # Ativos e Postura, sem SecurityAudit nem GenerateCredentialReport; das chaves de acesso, só idade e último uso.
           - Sid: PosturaEAtivos
             Effect: Allow
             Resource: '*'
@@ -251,15 +269,15 @@ Resources:
               - s3:GetBucketPolicyStatus
               - s3:GetBucketPublicAccessBlock
               - s3:GetAccountPublicAccessBlock
-          # Descobre o que a conta já registra, para o painel mostrar as fontes sem ninguém digitar bucket, ARN ou
-          # região: flow logs, WAF, trilhas, Security Hub, Inspector, Access Analyzer, Config, balanceadores (e o log de
-          # acesso), RDS, grupos do CloudWatch Logs e a região e a cifragem dos buckets. Só Describe, Get e List.
+          # As fontes que a conta registra (ninguém digita bucket, ARN ou região) e a região de todo bucket.
           - Sid: DescobrirFontes
             Effect: Allow
             Resource: '*'
             Action:
               - access-analyzer:ListAnalyzers
+              - cloudtrail:DescribeTrails
               - cloudtrail:GetEventSelectors
+              - cloudtrail:GetTrailStatus
               - config:DescribeConfigurationRecorders
               - config:DescribeConfigurationRecorderStatus
               - config:DescribeDeliveryChannels
@@ -267,6 +285,10 @@ Resources:
               - ec2:DescribeVpcs
               - elasticloadbalancing:DescribeLoadBalancers
               - elasticloadbalancing:DescribeLoadBalancerAttributes
+              - guardduty:DescribePublishingDestination
+              - guardduty:GetDetector
+              - guardduty:ListDetectors
+              - guardduty:ListPublishingDestinations
               - inspector2:BatchGetAccountStatus
               - logs:DescribeLogGroups
               - logs:ListTagsForResource
@@ -281,9 +303,8 @@ Resources:
 
           # --- Logs que a AWS grava no S3 para esta conta (ReadAwsServiceLogs) ---
 
-          # Lê, em qualquer bucket, só os objetos em AWSLogs/<esta conta>/ (e AWSLogs/o-<organização>/<esta conta>/, na
-          # trilha de organização), onde a AWS grava os logs dos serviços; nem os de outra conta no mesmo bucket. O * do
-          # IAM casa também a /, e os logs da AWS nunca têm o caminho de outra conta mais adiante no nome.
+          # Em qualquer bucket, só AWSLogs/<esta conta>/ (e a da trilha de organização). O * do IAM casa também a /, e os
+          # logs da AWS nunca têm o caminho de outra conta mais adiante no nome.
           - !If
             - ReadsServiceLogs
             - Sid: LerLogsDaAwsDestaConta
@@ -293,7 +314,7 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:s3:::*/AWSLogs/${AWS::AccountId}/*'
                 - !Sub 'arn:${AWS::Partition}:s3:::*/AWSLogs/o-*/${AWS::AccountId}/*'
             - !Ref AWS::NoValue
-          # Lista só os nomes dessas mesmas pastas, também atrás de um prefixo (o log do ALB com prefixo).
+          # Os nomes dessas pastas, também atrás de um prefixo (o log do ALB com prefixo).
           - !If
             - ReadsServiceLogs
             - Sid: ListarLogsDaAwsDestaConta
@@ -307,8 +328,7 @@ Resources:
                     - !Sub 'AWSLogs/o-*/${AWS::AccountId}/*'
                     - !Sub '*/AWSLogs/${AWS::AccountId}/*'
             - !Ref AWS::NoValue
-          # Para achar a pasta AWSLogs, o coletor (Wazuh) lista, com o separador "/", o primeiro nível do bucket e o de
-          # AWSLogs/: só nomes, sem abrir outra pasta nem ler conteúdo.
+          # Para achar a pasta, o Wazuh lista o primeiro nível do bucket e o de AWSLogs/, com o separador "/": só nomes.
           - !If
             - ReadsServiceLogs
             - Sid: VerPrimeiroNivelDosBuckets
@@ -320,8 +340,7 @@ Resources:
                   s3:delimiter: /
                   s3:prefix: ['', AWSLogs, AWSLogs/]
             - !Ref AWS::NoValue
-          # Decifra só pelo S3 (kms:ViaService): na prática, só os objetos que o papel já lê. A política da chave ainda
-          # precisa permitir.
+          # Só pelo S3: na prática, a chave dos objetos que o papel já lê.
           - !If
             - ReadsServiceLogs
             - Sid: DecifrarLogsDaAwsSoPeloS3
@@ -333,10 +352,8 @@ Resources:
                   kms:ViaService: 's3.*.amazonaws.com'
             - !Ref AWS::NoValue
 
-          # --- Achados de segurança (ReadSecurityFindings) ---
+          # --- Achados de segurança (ReadSecurityFindings): ler, sem ativar serviço nem alterar achado ---
 
-          # Lê os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer. Não ativa serviço nem
-          # arquiva, altera, apaga ou envia achado.
           - !If
             - ReadsFindings
             - Sid: LerAchadosDeSeguranca
@@ -355,8 +372,7 @@ Resources:
 
           # --- Grupos do CloudWatch Logs etiquetados (ReadTaggedLogGroups) ---
 
-          # Lê os eventos só dos grupos de log com a etiqueta verax-control = leitura, que você põe e tira. Sem ela, só
-          # o nome e as etiquetas, pela descoberta; o papel não etiqueta nada. As duas formas do ARN: o grupo e os streams.
+          # Só os grupos com a etiqueta verax-control = leitura, que você põe e tira. O grupo e os streams.
           - !If
             - ReadsLogGroups
             - Sid: LerGruposDeLogEtiquetados
@@ -370,27 +386,49 @@ Resources:
                   aws:ResourceTag/verax-control: leitura
             - !Ref AWS::NoValue
 
-          # --- Buckets adicionais, fora do padrão AWSLogs (LogBucketArns) ---
+          # --- Saúde da operação (ReadRuntimeHealth) ---
 
-          # Os buckets e as chaves que o cliente informou, já existentes: o Wazuh do nó lista e lê os objetos deles
-          # inteiros (GetBucketLocation foi conferido no módulo aws-s3 do Wazuh 4.14.9). Nenhum outro bucket.
+          # Só metadados, sem conteúdo de log nem dado, em toda a conta (parte destas ações só aceita o '*'). Fora o
+          # ecs:DescribeTaskDefinition, que traz as variáveis de ambiente.
+          - !If
+            - ReadsRuntimeHealth
+            - Sid: LerSaudeDaOperacao
+              Effect: Allow
+              Resource: '*'
+              Action:
+                - cloudwatch:GetMetricData
+                - cloudwatch:ListMetrics
+                - ecs:DescribeClusters
+                - ecs:DescribeServices
+                - ecs:DescribeTasks
+                - ecs:ListClusters
+                - ecs:ListServices
+                - ecs:ListTasks
+                - elasticache:DescribeCacheClusters
+                - elasticache:DescribeEvents
+                - elasticache:DescribeReplicationGroups
+                - elasticloadbalancing:DescribeTargetGroups
+                - elasticloadbalancing:DescribeTargetHealth
+                - rds:DescribeEvents
+            - !Ref AWS::NoValue
+
+          # --- Buckets adicionais, fora do padrão AWSLogs (LogBucketArns): inteiros ---
+
           - !If
             - HasLogBuckets
             - Sid: ListarBucketsDeLog
               Effect: Allow
-              Action: [s3:ListBucket, s3:GetBucketLocation]
+              Action: s3:ListBucket
               Resource: !Ref LogBucketArns
             - !Ref AWS::NoValue
           - !If
             - HasLogBuckets
-            # Os objetos de cada bucket: <arn>/* para cada ARN da lista. Os prefixos opcionais ficam na negação.
+            # <arn>/* de cada ARN. Os prefixos ficam na negação.
             - Sid: LerObjetosDeLog
               Effect: Allow
               Action: s3:GetObject
               Resource: !Split [',', !Join ['', [!Join ['/*,', !Ref LogBucketArns], '/*']]]
             - !Ref AWS::NoValue
-          # As chaves dos buckets adicionais, só pelo S3. Fica de fora quando a leitura dos logs da AWS está
-          # autorizada: a declaração DecifrarLogsDaAwsSoPeloS3 já cobre a chave de todo objeto que o papel lê.
           - !If
             - DecryptsLogBuckets
             - Sid: DecifrarSoPeloS3
@@ -402,14 +440,13 @@ Resources:
                   kms:ViaService: 's3.*.amazonaws.com'
             - !Ref AWS::NoValue
 
-          # --- Criados por esta pilha (CreateTrail e EnableGuardDutyExport) ---
+          # --- Criados por esta pilha: a trilha, o export e o log dos ALB ---
 
-          # Os buckets e a chave criados por esta pilha, se o cliente pediu a trilha, o export ou o log dos ALB.
           - !If
             - ReadsCreatedBuckets
             - Sid: ListarBucketsCriados
               Effect: Allow
-              Action: [s3:ListBucket, s3:GetBucketLocation]
+              Action: s3:ListBucket
               Resource:
                 - !If [CreatesTrail, !GetAtt TrailBucket.Arn, !Ref AWS::NoValue]
                 - !If [ExportsGuardDuty, !GetAtt GuardDutyBucket.Arn, !Ref AWS::NoValue]
@@ -435,8 +472,8 @@ Resources:
                 StringEquals:
                   kms:ViaService: !Sub 's3.${AWS::Region}.amazonaws.com'
             - !Ref AWS::NoValue
-          # Só com EnableAlbAccessLogs: os atributos de um ALB desta região (o IAM não filtra a chave do atributo). O nó
-          # só manda as do log de acesso (access_logs.s3.*), com o bucket desta pilha, quando alguém pede no painel.
+          # Só com EnableAlbAccessLogs, num ALB desta região (o IAM não filtra a chave do atributo): o nó só manda as do
+          # log de acesso (access_logs.s3.*), com o bucket desta pilha, a pedido no painel.
           - !If
             - ManagesAlbLogs
             - Sid: LigarLogDosAlb
@@ -455,8 +492,8 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          # Toda chamada direta (aws:ViaAWSService falso) de fora do IP do nó é negada, mesmo com a sessão vazada. Fica de
-          # fora só a de um serviço pelo papel (o S3 pedindo ao KMS o objeto lido), que a negação por IP barraria.
+          # Toda chamada direta de fora do IP do nó, mesmo com a sessão vazada. Só escapa a de um serviço em nome do
+          # papel (aws:ViaAWSService: o S3 pedindo ao KMS o objeto lido).
           - Sid: SoDoNoDaVerax
             Effect: Deny
             Action: '*'
@@ -466,7 +503,7 @@ Resources:
                 aws:SourceIp: !Split [',', !Ref NodeEgressIps]
               Bool:
                 aws:ViaAWSService: 'false'
-          # Ações que poderiam apagar, desligar ou desviar logs e findings (a mesma lista do conector).
+          # O que apagaria, desligaria ou desviaria logs e findings (a lista do conector).
           - Sid: NuncaAlterarLogs
             Effect: Deny
             Resource: '*'
@@ -517,8 +554,7 @@ Resources:
               - wafv2:Delete*
               - wafv2:Put*
               - wafv2:Update*
-          # As outras fontes da descoberta e os serviços de achados: nada de ligar, desligar, criar ou alterar (a lista
-          # acima é a do conector; esta, a que o papel de leitura soma).
+          # As outras fontes e os serviços de achados: nada de ligar, desligar, criar ou alterar.
           - Sid: NuncaAlterarOutrasFontes
             Effect: Deny
             Resource: '*'
@@ -580,14 +616,12 @@ Resources:
               Action: [elasticloadbalancing:ModifyCapacityReservation, elasticloadbalancing:ModifyIpPools]
               Resource: '*'
             - !Ref AWS::NoValue
-          # As etiquetas do papel dizem ao painel a versão deste modelo e o que foi autorizado: o papel não as troca,
-          # nem etiqueta nada no IAM. (Etiquetar um grupo de log para ganhar leitura já é negado acima, em logs:Tag*.)
+          # As etiquetas dizem ao painel o modelo e o que foi autorizado: o papel não etiqueta nada no IAM.
           - Sid: NuncaTrocarAsPropriasEtiquetas
             Effect: Deny
             Resource: '*'
             Action: [iam:Tag*, iam:Untag*]
-          # Nem o próprio papel: sem criar, trocar ou apagar chaves, usuários, políticas ou papéis (nem a confiança e o
-          # limite dele), sem passar papel a um serviço e sem assumir outro papel.
+          # Nem o próprio acesso: nenhuma escrita no IAM (nem a confiança e o limite deste papel), PassRole ou outro papel.
           - Sid: NuncaAmpliarOProprioAcesso
             Effect: Deny
             Resource: '*'
@@ -607,8 +641,8 @@ Resources:
               - sts:AssumeRoleWithSAML
               - sts:AssumeRoleWithWebIdentity
               - sts:GetFederationToken
-          # Com os prefixos, só os objetos que começam com um deles, em qualquer bucket (o IAM não cruza as listas). Os
-          # buckets desta pilha e, com os logs da AWS, AWSLogs/<esta conta>/ ficam fora: só os adicionais estreitam.
+          # Com os prefixos, só os objetos que começam com um deles (o IAM não cruza as listas). Os buckets desta pilha e,
+          # com os logs da AWS, AWSLogs/<esta conta>/ ficam fora: só os adicionais estreitam.
           - !If
             - HasObjectPrefix
             - Sid: SoOsPrefixosInformados
@@ -634,8 +668,7 @@ Resources:
                       - ''
             - !Ref AWS::NoValue
 
-  # O papel que o nó assume, sem chave: troca no STS um token do Google (até 1 hora) por uma sessão de até 1 hora. Nome e
-  # caminho fixos (CAPABILITY_NAMED_IAM): o ARN sai só do ID da conta.
+  # O papel que o nó assume, sem chave. Nome e caminho fixos (CAPABILITY_NAMED_IAM): o ARN sai só do ID da conta.
   ReaderRole:
     Type: AWS::IAM::Role
     Properties:
@@ -647,11 +680,10 @@ Resources:
       ManagedPolicyArns:
         - !Ref ReaderPolicy
         - !Ref GuardrailsPolicy
-      # O que o nó lê do próprio papel (iam:GetRole): a versão deste modelo e o que foi autorizado. Não dão permissão;
-      # sem elas, é o modelo 1. Separadas por espaço: o IAM não aceita vírgula no valor.
+      # O nó as lê (iam:GetRole); sem elas, é o modelo 1. Separadas por espaço: o IAM recusa vírgula no valor.
       Tags:
         - Key: verax-control:template
-          Value: '3'
+          Value: '4'
         - Key: verax-control:capabilities
           Value: !Join
             - ''
@@ -659,36 +691,51 @@ Resources:
               - !If [ReadsServiceLogs, ' service-logs', '']
               - !If [ReadsFindings, ' findings', '']
               - !If [ReadsLogGroups, ' log-groups', '']
-        # Com EnableAlbAccessLogs: <região>/<bucket> do log dos ALB, para onde o painel liga o log.
+              - !If [ReadsRuntimeHealth, ' runtime', '']
+        # Com EnableAlbAccessLogs: <região>/<bucket> do log dos ALB.
         - !If
           - ManagesAlbLogs
           - Key: verax-control:alb-logs-bucket
             Value: !Sub '${AWS::Region}/${AlbLogsBucket}'
           - !Ref AWS::NoValue
-      # Escrita à mão: o assistente "Web identity / Google" do console grava o audience em accounts.google.com:aud, que
-      # num token de conta de serviço é o azp (o ID dela), e nunca aceitaria o nó. Não há provedor OIDC a criar.
+      # Uma declaração por identidade do nó (só a do parâmetro preenchido), sempre só do IP do nó.
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
-          - Sid: SoONoDaVerax
-            Effect: Allow
-            Principal:
-              Federated: accounts.google.com
-            Action: sts:AssumeRoleWithWebIdentity
-            Condition:
-              StringEquals:
-                # O campo azp do token, que numa conta de serviço é o ID único dela.
-                accounts.google.com:aud: !Ref NodeServiceAccountId
-                # O identificador estável da conta de serviço: recriada com o mesmo e-mail, ela ganha outro ID. Cada
-                # cliente tem o nó e a conta de serviço dele, e o sub de um não entra no papel de outro.
-                accounts.google.com:sub: !Ref NodeServiceAccountId
-                # O audience que o nó pede ao Google: um token emitido para outro destino não serve aqui.
-                accounts.google.com:oaud: !Ref Audience
-              # Só a partir do IP de saída do nó: um token vazado não entra de outro lugar.
-              IpAddress:
-                aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+          # O nó no Google, com o token da conta de serviço dele (à mão: o assistente do console erra o :aud).
+          - !If
+            - HasGoogleNode
+            - Sid: SoONoDaVerax
+              Effect: Allow
+              Principal:
+                Federated: accounts.google.com
+              Action: sts:AssumeRoleWithWebIdentity
+              Condition:
+                StringEquals:
+                  accounts.google.com:aud: !Ref NodeServiceAccountId
+                  # O ID estável: recriada com o mesmo e-mail, a conta de serviço ganha outro.
+                  accounts.google.com:sub: !Ref NodeServiceAccountId
+                  # Um token emitido para outro destino não serve aqui.
+                  accounts.google.com:oaud: !Ref Audience
+                IpAddress:
+                  aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+            - !Ref AWS::NoValue
+          # O nó na AWS, com o papel dele e o ExternalId desta conta. O IAM guarda o ID único do papel: recriado, não entra.
+          - !If
+            - HasAwsNode
+            - Sid: SoONoDaVeraxNaAws
+              Effect: Allow
+              Principal:
+                AWS: !Ref NodeRoleArn
+              Action: sts:AssumeRole
+              Condition:
+                StringEquals:
+                  sts:ExternalId: !Ref ExternalId
+                IpAddress:
+                  aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+            - !Ref AWS::NoValue
 
-  # --- Opcional: trilha e export do GuardDuty (do conector T4.3) ---
+  # --- Opcional: trilha e export do GuardDuty ---
 
   LogsKey:
     Type: AWS::KMS::Key
@@ -747,8 +794,7 @@ Resources:
       AliasName: alias/verax-control-logs
       TargetKeyId: !Ref LogsKey
 
-  # Log de acesso dos buckets de log (CIS). Os buckets desta pilha não têm BucketName: ficam na conta (Retain), e um
-  # nome fixo faria a criação seguinte falhar. As saídas da pilha mostram o nome gerado.
+  # Log de acesso dos buckets de log (CIS). Sem BucketName: ficam (Retain), e um nome fixo travaria a pilha seguinte.
   AccessLogsBucket:
     Type: AWS::S3::Bucket
     Condition: CreatesLogBucket
@@ -760,30 +806,23 @@ Resources:
           - id: CKV_AWS_18
             comment: É o próprio destino dos logs de acesso; registrar o acesso a ele criaria um ciclo.
     Properties:
-      # O log de acesso do S3 só é entregue em bucket com SSE-S3 (não aceita SSE-KMS).
+      # O log de acesso do S3 só é entregue com SSE-S3.
       BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      VersioningConfiguration:
-        Status: Enabled
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      VersioningConfiguration: { Status: Enabled }
       LifecycleConfiguration:
         Rules:
           - Id: retencao
             Status: Enabled
             ExpirationInDays: !Ref LogRetentionDays
-            NoncurrentVersionExpiration:
-              NoncurrentDays: 30
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 7
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
 
   AccessLogsBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -810,8 +849,7 @@ Resources:
             Condition:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
-              # Só os buckets desta pilha, pelo ARN exato. A ordem é a do exemplo da AWS para o log de acesso: o bucket
-              # de origem nasce com o log configurado, e esta política vem depois.
+              # Só os buckets desta pilha, pelo ARN exato.
               ArnEquals:
                 aws:SourceArn:
                   - !If [CreatesTrail, !GetAtt TrailBucket.Arn, !Ref AWS::NoValue]
@@ -837,20 +875,15 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      VersioningConfiguration:
-        Status: Enabled
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      VersioningConfiguration: { Status: Enabled }
       LifecycleConfiguration:
         Rules:
           - Id: retencao
             Status: Enabled
             ExpirationInDays: !Ref LogRetentionDays
-            NoncurrentVersionExpiration:
-              NoncurrentDays: 30
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 7
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
 
   TrailBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -888,8 +921,7 @@ Resources:
                 s3:x-amz-acl: bucket-owner-full-control
                 aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/verax-control'
 
-  # Falso positivo do Trivy (AWS-0015): o adaptador dele lê `KmsKeyId`, mas o esquema do CloudFormation exige
-  # `KMSKeyId`, que está definido abaixo com a chave da pilha (conferido em tests/test_reader.py).
+  # Falso positivo do Trivy (AWS-0015): ele lê `KmsKeyId`, e o esquema exige `KMSKeyId`, definido abaixo.
   # trivy:ignore:AWS-0015
   Trail:
     Type: AWS::CloudTrail::Trail
@@ -924,20 +956,15 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      VersioningConfiguration:
-        Status: Enabled
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      VersioningConfiguration: { Status: Enabled }
       LifecycleConfiguration:
         Rules:
           - Id: retencao
             Status: Enabled
             ExpirationInDays: !Ref LogRetentionDays
-            NoncurrentVersionExpiration:
-              NoncurrentDays: 30
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 7
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
 
   GuardDutyBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -995,8 +1022,7 @@ Resources:
     Metadata:
       cfn-lint:
         config:
-          # Falso positivo: o cfn-lint resolve o Ref pelo padrão vazio, mas com o export ligado a regra
-          # ExportPrecisaDoDetector recusa o ID vazio antes de criar qualquer recurso.
+          # Falso positivo: com o export ligado, a regra ExportPrecisaDoDetector recusa o ID vazio.
           ignore_checks: [W1030]
     Properties:
       DetectorId: !Ref GuardDutyDetectorId
@@ -1005,9 +1031,8 @@ Resources:
         DestinationArn: !GetAtt GuardDutyBucket.Arn
         KmsKeyArn: !GetAtt LogsKey.Arn
 
-  # Só com EnableAlbAccessLogs: o destino do log dos ALB desta região (o ALB só grava em bucket da região dele, e com
-  # SSE-S3: não aceita chave do KMS). Bucket e política ficam (Retain) se a opção for desligada: nenhum ALB perde o log.
-  # Trivy AWS-0132 (chave do KMS) não se aplica: o ALB só entrega o log com SSE-S3.
+  # Só com EnableAlbAccessLogs: o log dos ALB desta região, com SSE-S3 (o Trivy AWS-0132 não se aplica). Fica na conta
+  # (Retain) se a opção for desligada: nenhum ALB perde o log.
   # trivy:ignore:AWS-0132
   AlbLogsBucket:
     Type: AWS::S3::Bucket
@@ -1055,7 +1080,7 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: 'false'
-          # A política atual da AWS, que vale em toda região (a antiga, com a conta do ELB, só nas de antes de 08/2022).
+          # A política atual da AWS, que vale em toda região.
           - Sid: EntregaDoLogDosAlb
             Effect: Allow
             Principal:
@@ -1070,7 +1095,7 @@ Outputs:
   RoleArn:
     Description: >-
       ARN do papel de leitura, sempre arn:aws:iam::<conta>:role/verax/verax-control-reader: o painel o deriva do ID da
-      conta e confere a conexão sozinho. Não há chave nem segredo a copiar.
+      conta. Não há chave nem segredo a copiar.
     Value: !GetAtt ReaderRole.Arn
   TrailBucketArn:
     Condition: CreatesTrail

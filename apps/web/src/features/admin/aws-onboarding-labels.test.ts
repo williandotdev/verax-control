@@ -605,7 +605,8 @@ describe('o que o cliente autoriza em linhas com rótulo (E-10)', () => {
       'log-groups':
         'Permite ler só os grupos de logs em que você puser a etiqueta verax-control = leitura, um a um. Sem a etiqueta, o Verax vê o nome e o tamanho do grupo, nunca o conteúdo. Logs de aplicação podem conter dados pessoais: por isso a escolha é sua, grupo a grupo.',
     } as const;
-    for (const authorization of AWS_READER_AUTHORIZATIONS) {
+    // As três de antes do modelo 4; a saúde da operação já nasceu em linhas (abaixo).
+    for (const authorization of ['service-logs', 'findings', 'log-groups'] as const) {
       const lines = AWS_AUTHORIZATION_TEXTS[authorization].lines;
       const [first, ...rest] = lines;
       expect(first?.label).toBe('Lê');
@@ -617,5 +618,17 @@ describe('o que o cliente autoriza em linhas com rótulo (E-10)', () => {
     expect(`${sees?.text ?? ''} Não lê ${unread?.text ?? ''}`).toBe(
       'Para mostrar aqui as fontes de log que existem na conta e alimentar Ativos e Postura, o Verax vê configuração e nomes. Não lê evento de log, achado, arquivo nem dado de banco.',
     );
+  });
+
+  it('a saúde da operação (modelo 4): o que lê, o que não lê (nem as variáveis de ambiente do ECS) e o custo', () => {
+    expect(AWS_READER_AUTHORIZATIONS).toContain('runtime');
+    const { label, lines } = AWS_AUTHORIZATION_TEXTS.runtime;
+    expect(label).toBe('Saúde da operação');
+    expect(lines.map((line) => line.label)).toEqual(['Lê', 'Não lê', 'Custo']);
+    const [reads, unread, cost] = lines;
+    for (const service of ['CloudWatch', 'ECS', 'ElastiCache', 'RDS']) expect(reads?.text).toContain(service);
+    expect(unread?.text).toContain('variáveis de ambiente');
+    expect(unread?.text).toContain('Conteúdo de log');
+    expect(cost?.text).toContain('métrica pedida');
   });
 });

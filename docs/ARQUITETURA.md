@@ -698,11 +698,11 @@ substitui a decisão do mesmo dia de ler com um usuário IAM com chave (PR-V2).
 **O template** (`infra/cloudformation/verax-control-reader.yaml`, feito; o passo a passo do cliente está no README da
 pasta) cria o papel `/verax/verax-control-reader` e duas políticas gerenciadas. Nome e caminho são fixos
 (`CAPABILITY_NAMED_IAM`): a saída `RoleArn` é sempre `arn:aws:iam::<conta>:role/verax/verax-control-reader`, que o
-painel deriva do ID da conta. Nenhuma saída é segredo. O template tem cerca de 46 KB, abaixo dos 51.200 bytes que o
+painel deriva do ID da conta. Nenhuma saída é segredo. O template tem cerca de 48 KB, abaixo dos 51.200 bytes que o
 CloudFormation aceita sem bucket.
 
-- **Confiança:** só `Federated: accounts.google.com` e só `sts:AssumeRoleWithWebIdentity`, com quatro condições
-  exatas (`StringEquals` e `IpAddress`, sem curinga):
+- **Confiança (o nó na GCP):** só `Federated: accounts.google.com` e só `sts:AssumeRoleWithWebIdentity`, com quatro
+  condições exatas (`StringEquals` e `IpAddress`, sem curinga):
   - `accounts.google.com:aud` e `accounts.google.com:sub` iguais ao ID único da conta de serviço do nó
     (`NodeServiceAccountId`, 21 dígitos). No token de uma conta de serviço, a AWS lê o `aud` do campo `azp`, que é
     esse ID; o `sub` é o identificador estável (uma conta recriada ganha outro);
@@ -710,14 +710,17 @@ CloudFormation aceita sem bucket.
   - `aws:SourceIp` igual ao IP do NAT do nó (`NodeEgressIps`, de 1 a 4 `/32`).
 
   A política é escrita à mão: o assistente "Web identity → Google" do console grava o audience em
-  `accounts.google.com:aud` e faz um papel que nunca aceita o nó. A sessão dura até 1 hora.
+  `accounts.google.com:aud` e faz um papel que nunca aceita o nó. A sessão dura até 1 hora. Desde o modelo 4, esta
+  declaração só existe com o `NodeServiceAccountId` preenchido, e o nó numa EC2 da Verax entra por outra (seção
+  "Onboarding AWS self-service", "O modelo 4: o nó na AWS e a saúde da operação").
 
 - `VeraxControlReader` (Allow, que também é o permissions boundary do papel): a descoberta, que vale sempre (a
-  configuração da conta, para achar as fontes de log e para Ativos e Postura, as tags e a simulação das permissões
-  do próprio papel), e as três autorizações que o cliente liga ou desliga na pilha: os logs que a AWS grava no S3 em
-  `AWSLogs/<conta>/` (`kms:Decrypt` só pelo S3), os achados de segurança e os grupos do CloudWatch Logs com a tag de
-  leitura. Os buckets e as chaves KMS informados à mão ficam para o que está fora desse padrão. O detalhe está na
-  seção "Onboarding AWS self-service", "O template v2 e as três autorizações".
+  configuração da conta, para achar as fontes de log e para Ativos e Postura, as tags e a simulação das permissões do
+  próprio papel), e as autorizações que o cliente liga ou desliga na pilha: os logs que a AWS grava no S3 em
+  `AWSLogs/<conta>/` (`kms:Decrypt` só pelo S3), os achados de segurança, os grupos do CloudWatch Logs com a tag de
+  leitura e, no modelo 4, a saúde da operação (só metadados). Os buckets e as chaves KMS informados à mão ficam para o
+  que está fora desse padrão. O detalhe está na seção "Onboarding AWS self-service", "O template v2 e as três
+  autorizações" e "O modelo 4: o nó na AWS e a saúde da operação".
 - `VeraxControlGuardrails` (Deny): tudo o que vier de fora do IP do NAT do nó (também com uma sessão já emitida; só
   não a chamada que um serviço da AWS faz em nome do papel, como o S3 pedindo ao KMS para decifrar), qualquer
   alteração de logs e das outras fontes, e qualquer ampliação do próprio acesso, inclusive mexer na confiança e nas
@@ -756,7 +759,7 @@ caminho manual, que continua valendo (a pilha criada pela CLI, ou com o template
 1. **Conectar à mão (PR-V3', feito):** o admin cadastra a conta (o ID e a região; os buckets, só os de fora do padrão
    `AWSLogs/`). Em "Alternativa manual", o detalhe da conta em Contas cloud mostra o link "Baixar o template" e os
    valores da pilha, com cópia: o ID único da conta de serviço do nó (`NODE_SA_UNIQUE_ID`), o IP de saída
-   (`NODE_EGRESS_IPS`), o audience e as três autorizações. Os dois primeiros vêm do `node.conf`, que o `start.sh`
+   (`NODE_EGRESS_IPS`), o audience e as autorizações. Os dois primeiros vêm do `node.conf`, que o `start.sh`
    passa à API só quando têm a linha; sem eles, a tela os pede à Verax. Mostra também os ARNs dos buckets cadastrados
    (`LogBucketArns`), o link do console do CloudFormation e o comando da CLI. Nenhum valor é segredo, e quem só lê vê
    o mesmo, sem o botão.
@@ -1139,6 +1142,51 @@ divisão por autorização (`packages/shared/src/read-keys.ts`; um teste confere
 `verax-control-reader.policy.json`), e as mesmas duas tags, lidas com `iam:GetUser`. A escolha gravada vale igual
 (as políticas mostradas saem com ela).
 
+### O modelo 4: o nó na AWS e a saúde da operação
+
+_(Migration `20261206140000_aws_reader_runtime`, que só troca dois CHECK. A etiqueta `verax-control:template` passa a
+`4`: a pilha de antes aparece como de um modelo anterior, com "Atualize a pilha", e a coleta continua.)_
+
+O nó do cliente sai da GCP para uma EC2 na conta AWS da Verax. O mesmo arquivo aceita os dois, e o cliente atualiza a
+pilha uma vez só, já com as leituras da saúde da operação (o passo a passo e as declarações, no README da pasta):
+
+- **Duas declarações na confiança, cada uma com o parâmetro dela** (`Fn::If`; sem o parâmetro, `AWS::NoValue`): a
+  `SoONoDaVerax`, a do Google, igual à de antes, com o `NodeServiceAccountId` (agora opcional); e a
+  `SoONoDaVeraxNaAws`, com `Principal: {AWS: NodeRoleArn}` (só `arn:aws:iam::<conta>:role/verax/nodes/verax-node-*`,
+  pelo `AllowedPattern`), `sts:AssumeRole`, `StringEquals` `sts:ExternalId` (`ExternalId`, de 16 a 64 letras, dígitos
+  e hífens) e o mesmo `IpAddress` `aws:SourceIp` do IP de saída do nó.
+- **As regras da pilha** (`Rules`): `NoDaVeraxObrigatorio` recusa a pilha sem nenhuma das duas identidades (além do IP
+  de saída e do audience, como antes), e `PapelDoNoComExternalId` recusa o papel do nó sem o ExternalId.
+- **O papel do nó tem de existir** quando a pilha é criada ou atualizada: o IAM grava o ID único dele na confiança, e
+  um papel recriado com o mesmo nome não entra até a pilha ser atualizada de novo (como a conta de serviço do Google).
+- **O ExternalId não é segredo:** amarra a entrada do nó a esta conta, e outro cliente da Verax não aponta o nó para
+  ela (o confused deputy).
+- **Sem VPC endpoint no caminho do nó:** a confiança e a negação `SoDoNoDaVerax` exigem o `aws:SourceIp` do Elastic IP
+  do nó. Pelo endpoint de interface do STS com DNS privado, ou pelo gateway do S3 na tabela de rotas da subnet do nó,
+  a chamada chega sem `aws:SourceIp`: a entrada no papel é recusada, e toda leitura, negada.
+- **A saúde da operação** (`runtime`, `ReadRuntimeHealth`, ligada por padrão): a declaração `LerSaudeDaOperacao`, com
+  14 leituras de metadados em `Resource: "*"`: `GetMetricData` e `ListMetrics` do CloudWatch; `List` e `Describe` dos
+  clusters, serviços e tarefas do ECS; `DescribeReplicationGroups`, `DescribeCacheClusters` e `DescribeEvents` do
+  ElastiCache; `DescribeTargetGroups` e `DescribeTargetHealth` dos balanceadores; e `rds:DescribeEvents`. Nunca o
+  `ecs:DescribeTaskDefinition` (as variáveis de ambiente): o cfn-guard (`saude_da_operacao_so_metadados`) confere a
+  lista exata e que nenhuma dessas ações, nem um curinga do ECS, aparece em outra declaração. O `ecs:DescribeTasks`
+  mostra os _overrides_ do `RunTask`, quando há. A capacidade entra no fim de `AWS_READER_CAPABILITIES`, e o usuário
+  de leitura da VM própria ganha a mesma declaração (`read-keys.ts`).
+- **Tamanho:** para caber, a antiga `ValidarFontes` entrou na `DescobrirFontes` (as mesmas seis ações, que já valiam
+  sempre), e o `s3:GetBucketLocation` saiu das declarações dos buckets (a descoberta já o tem em `*`). O template tem
+  48.498 bytes; o pior caso preenchido fica 2.208 bytes abaixo dos 51.200, e a política de leitura com tudo ligado tem
+  5.591 dos 6.144 caracteres.
+- **A escolha gravada antes do modelo 4** não tem `runtime`: a tela a mostra desligada (nunca marca mais do que o
+  cliente escolheu) até ele marcá-la e atualizar a pilha. O aviso "Há autorização desligada" só conta as autorizações
+  que liberam fontes de log.
+
+**Diferença de versão.** O painel de antes (a aba aberta) num nó novo: a resposta do onboarding com `runtime` (na
+escolha gravada ou nas etiquetas do papel) não passa no esquema dele, e a seção da AWS mostra o erro até a aba ser
+recarregada. O painel novo num nó de antes: o "Conectar com AWS" e o "Verificar" mandam `runtime`, que o nó de antes
+recusa (400) até ser atualizado. O nó de antes lê um papel do modelo 4 sem erro (ignora `runtime` e não o acha
+desatualizado). Voltar a imagem do nó deixa os CHECK aceitando `runtime`, e o código de antes o ignora
+(`accountCapabilities` e `parseChosenCapabilities`).
+
 ### Modelo de dados
 
 Tudo de acréscimo (seis migrations, `20261124120000_aws_onboarding` a `20261124170000_cloudwatch_ownership_applied_seq`):
@@ -1350,7 +1398,7 @@ fontes coletando): ela nunca adianta um passo. A API manda só códigos, e cada 
 (`aws-onboarding-labels.ts`, tipado contra o contrato: um código novo não compila sem o texto); o que a tela não
 conhece aparece como "Tipo do erro".
 
-- **Antes de conectar:** o que a integração faz, as três autorizações com o que cada uma permite e não permite, o
+- **Antes de conectar:** o que a integração faz, as autorizações com o que cada uma permite e não permite, o
   botão "Conectar com AWS" e a alternativa manual, recolhida. Sem um valor do nó, não sai arquivo quebrado: a tela
   diz o que pedir à Verax.
 - **Depois do clique:** os passos pelo estado da API, o aviso de que o Verax não vê a pilha enquanto ela é criada, o
@@ -1902,7 +1950,7 @@ sem conta AWS vê "em breve" em Postura e em Ativos.
   | CloudTrail e GuardDuty | uma trilha multirregião gravando (alta); GuardDuty ligado em cada região monitorada (alta)                         |
 
 - **Leituras:** a maior parte sai do que o inventário leu. As próprias da postura (`posture-reads.ts`) são poucas e
-  todas já estão nas políticas `PosturaEAtivos` e `ValidarFontes` do template, sem mudança nele:
+  todas já estão nas declarações `PosturaEAtivos` e `DescobrirFontes` do template, sem mudança nele:
   `GetAccountPasswordPolicy`, o `GetPublicAccessBlock` do S3 Control (o bloqueio da conta, o único cliente novo,
   `@aws-sdk/client-s3-control`), por região `GetEbsEncryptionByDefault`, `ListDetectors` e `GetDetector`, e
   `DescribeTrails` com `GetTrailStatus` das trilhas multirregião até achar uma gravando. Com duas regiões, cerca de 10

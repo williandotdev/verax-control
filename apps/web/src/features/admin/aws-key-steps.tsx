@@ -37,7 +37,7 @@ import {
  * limite de permissões do usuário), cria uma chave de acesso dele e cola aqui. A chave vai cifrada para o cofre do nó e
  * nunca volta para a tela; o Wazuh do nó lê os logs com sessões de 1 hora tiradas dela.
  *
- * As três autorizações valem aqui como na pilha: a política de leitura e as etiquetas do usuário saem com as escolhidas.
+ * As autorizações valem aqui como na pilha: a política de leitura e as etiquetas do usuário saem com as escolhidas.
  * Aceita a chave, a conta segue o mesmo caminho das outras: a descoberta, as fontes e a saúde da coleta.
  */
 export function AwsKeySteps({

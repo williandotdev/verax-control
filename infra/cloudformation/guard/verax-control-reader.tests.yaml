@@ -5,21 +5,45 @@
 # curinga no StringLike ou no StringEquals, uma chave ou um operador a mais). Do modelo 2: a exceção do Deny de IP para o
 # serviço que age em nome do papel, tirada, invertida ou trocada; cada autorização do cliente fora do interruptor dela;
 # cada declaração de uma autorização afrouxada (o bucket inteiro, a pasta de outra conta, a listagem sem o separador, o
-# Decrypt sem o S3, um grupo de log sem a etiqueta, uma escrita entre os achados); e as etiquetas do papel trocadas.
+# Decrypt sem o S3, um grupo de log sem a etiqueta, uma escrita entre os achados); e as etiquetas do papel trocadas. Do
+# modelo 4: cada declaração da confiança fora do Fn::If dela, a do nó na AWS sem o ExternalId, sem o IP ou com outro
+# principal, as regras e os parâmetros das identidades afrouxados, e a saúde da operação com a definição das tarefas do
+# ECS, uma escrita, um curinga ou uma ação dela fora da declaração.
 - name: modelo (o mínimo do template, como o cfn-guard o lê)
   input:
     Parameters:
-      NodeServiceAccountId: { Type: String, AllowedPattern: '^[0-9]{21}$' }
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
       NodeEgressIps: { Type: String }
       Audience: { Type: String, Default: 'https://control.veraxsistemas.com.br/aws-reader' }
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       EnableAlbAccessLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'false' }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeEgressIps }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
     Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
       ManagesAlbLogs: { Fn::Equals: [{ Ref: EnableAlbAccessLogs }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -110,6 +134,27 @@
                     Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
                   - { Ref: AWS::NoValue }
               - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
                   - HasLogBuckets
                   - Sid: LerObjetosDeLog
                     Effect: Allow
@@ -154,7 +199,7 @@
           PermissionsBoundary: { Ref: ReaderPolicy }
           ManagedPolicyArns: [{ Ref: ReaderPolicy }, { Ref: GuardrailsPolicy }]
           Tags:
-            - { Key: 'verax-control:template', Value: '3' }
+            - { Key: 'verax-control:template', Value: '4' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -163,6 +208,7 @@
                     - Fn::If: [ReadsServiceLogs, ' service-logs', '']
                     - Fn::If: [ReadsFindings, ' findings', '']
                     - Fn::If: [ReadsLogGroups, ' log-groups', '']
+                    - Fn::If: [ReadsRuntimeHealth, ' runtime', '']
             - Fn::If:
                 - ManagesAlbLogs
                 - Key: 'verax-control:alb-logs-bucket'
@@ -171,17 +217,30 @@
           AssumeRolePolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: SoONoDaVerax
-                Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress:
-                    aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress:
+                        aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] }
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
     Outputs:
       RoleArn: { Value: { Fn::GetAtt: ReaderRole.Arn } }
       LogsKeyArn: { Value: { Fn::GetAtt: [LogsKey, Arn] } }
@@ -190,8 +249,9 @@
       sem_usuario_nem_chave: PASS
       nenhuma_saida_com_segredo: PASS
       papel_preso_ao_limite: PASS
-      confianca_so_do_google: PASS
+      confianca_so_do_no: PASS
       confianca_amarrada_ao_no: PASS
+      identidades_do_no_pelos_parametros: PASS
       nega_fora_do_ip_do_no: PASS
       leitura_so_le: PASS
       conteudo_so_nos_recursos_informados: PASS
@@ -202,6 +262,7 @@
       decrypt_dos_logs_so_pelo_s3: PASS
       achados_so_com_leitura: PASS
       grupos_de_log_so_com_a_etiqueta: PASS
+      saude_da_operacao_so_metadados: PASS
       etiquetas_do_papel: PASS
       escrita_do_alb_exata: PASS
       waf_e_guardduty_intocados: PASS
@@ -387,7 +448,7 @@
     rules:
       papel_preso_ao_limite: FAIL
 
-# --- Quem entra no papel ---
+# --- Quem entra no papel: o nó no Google ---
 
 - name: confiança sem o sub
   input:
@@ -397,17 +458,21 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: PASS
+      confianca_so_do_no: PASS
       confianca_amarrada_ao_no: FAIL
 
 - name: confiança sem o aud
@@ -418,14 +483,18 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -438,14 +507,18 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -458,14 +531,18 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -478,12 +555,16 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: PASS
+      confianca_so_do_no: PASS
       confianca_amarrada_ao_no: FAIL
 
 - name: sub e aud com StringLike e curinga
@@ -494,16 +575,20 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringLike:
-                    accounts.google.com:aud: '*'
-                    accounts.google.com:sub: '*'
-                  StringEquals:
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringLike:
+                        accounts.google.com:aud: '*'
+                        accounts.google.com:sub: '*'
+                      StringEquals:
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -516,15 +601,19 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: '*'
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: '*'
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -537,15 +626,19 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: ['0.0.0.0/0'] }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: ['0.0.0.0/0'] }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -558,16 +651,20 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                    accounts.google.com:email: verax-homolog@projeto-exemplo.iam.gserviceaccount.com
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                        accounts.google.com:email: verax-homolog@projeto-exemplo.iam.gserviceaccount.com
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -580,16 +677,20 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
-                  StringLike: { accounts.google.com:sub: '*' }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                      StringLike: { accounts.google.com:sub: '*' }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -602,15 +703,19 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-                Condition:
-                  StringEquals:
-                    accounts.google.com:aud: { Ref: Audience }
-                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
-                    accounts.google.com:oaud: { Ref: Audience }
-                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: Audience }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
       confianca_amarrada_ao_no: FAIL
@@ -623,12 +728,22 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: [accounts.google.com, cognito-identity.amazonaws.com] }
-                Action: sts:AssumeRoleWithWebIdentity
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: [accounts.google.com, cognito-identity.amazonaws.com] }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
 
 - name: uma conta da AWS ao lado do Google
   input:
@@ -638,30 +753,22 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com, AWS: 'arn:aws:iam::222222222222:root' }
-                Action: sts:AssumeRoleWithWebIdentity
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com, AWS: 'arn:aws:iam::222222222222:root' }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
-
-- name: uma segunda declaração com o AssumeRole comum para outra conta
-  input:
-    Resources:
-      ReaderRole:
-        Type: AWS::IAM::Role
-        Properties:
-          AssumeRolePolicyDocument:
-            Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:AssumeRoleWithWebIdentity
-              - Effect: Allow
-                Principal: { AWS: 'arn:aws:iam::222222222222:root' }
-                Action: sts:AssumeRole
-  expectations:
-    rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
 
 - name: o AssumeRole comum ao lado da troca do token (ação em lista)
   input:
@@ -671,12 +778,22 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: [sts:AssumeRoleWithWebIdentity, sts:AssumeRole]
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: [sts:AssumeRoleWithWebIdentity, sts:AssumeRole]
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
 
 - name: qualquer ação do STS
   input:
@@ -686,12 +803,22 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                Action: sts:*
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:*
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
 
 - name: qualquer principal
   input:
@@ -701,12 +828,22 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: '*'
-                Action: sts:AssumeRoleWithWebIdentity
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: '*'
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
 
 - name: NotPrincipal (todo mundo menos alguém)
   input:
@@ -716,13 +853,375 @@
         Properties:
           AssumeRolePolicyDocument:
             Statement:
-              - Effect: Allow
-                Principal: { Federated: accounts.google.com }
-                NotPrincipal: { AWS: 'arn:aws:iam::222222222222:root' }
-                Action: sts:AssumeRoleWithWebIdentity
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    NotPrincipal: { AWS: 'arn:aws:iam::222222222222:root' }
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
+
+- name: a declaração do Google fora do Fn::If (valeria sem o parâmetro)
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Sid: SoONoDaVerax
+                Effect: Allow
+                Principal: { Federated: accounts.google.com }
+                Action: sts:AssumeRoleWithWebIdentity
+                Condition:
+                  StringEquals:
+                    accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                    accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                    accounts.google.com:oaud: { Ref: Audience }
+                  IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+      confianca_amarrada_ao_no: FAIL
+
+- name: a declaração do Google sob a condição de uma autorização
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - ReadsFindings
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+
+- name: uma segunda declaração com o AssumeRole comum para outra conta
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+              - Effect: Allow
+                Principal: { AWS: 'arn:aws:iam::222222222222:root' }
+                Action: sts:AssumeRole
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+      confianca_amarrada_ao_no: FAIL
+
+# --- Quem entra no papel: o nó na AWS (modelo 4) ---
+
+- name: as duas identidades exatas
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVerax
+                    Effect: Allow
+                    Principal: { Federated: accounts.google.com }
+                    Action: sts:AssumeRoleWithWebIdentity
+                    Condition:
+                      StringEquals:
+                        accounts.google.com:aud: { Ref: NodeServiceAccountId }
+                        accounts.google.com:sub: { Ref: NodeServiceAccountId }
+                        accounts.google.com:oaud: { Ref: Audience }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: PASS
+      confianca_amarrada_ao_no: PASS
+
+- name: papel do nó na AWS sem o ExternalId
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: PASS
+      confianca_amarrada_ao_no: FAIL
+
+- name: papel do nó na AWS com o ExternalId por curinga
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringLike: { sts:ExternalId: '*' }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_amarrada_ao_no: FAIL
+
+- name: papel do nó na AWS com um ExternalId fixo no lugar do parâmetro
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: verax-cliente-a-0000000001 }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_amarrada_ao_no: FAIL
+
+- name: papel do nó na AWS sem o IP do nó
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_amarrada_ao_no: FAIL
+
+- name: papel do nó na AWS com um operador a mais
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                      StringLike: { aws:PrincipalArn: '*' }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_amarrada_ao_no: FAIL
+
+- name: a conta da Verax inteira no lugar do papel do nó
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: 'arn:aws:iam::222222222222:root' }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+
+- name: qualquer principal da AWS
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: '*' }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+
+- name: um papel fixo no lugar do parâmetro
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a' }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+
+- name: o papel do nó também pela troca de um token
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasAwsNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: [sts:AssumeRole, sts:AssumeRoleWithWebIdentity]
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+
+- name: a declaração do nó na AWS sob a condição do Google
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Fn::If:
+                  - HasGoogleNode
+                  - Sid: SoONoDaVeraxNaAws
+                    Effect: Allow
+                    Principal: { AWS: { Ref: NodeRoleArn } }
+                    Action: sts:AssumeRole
+                    Condition:
+                      StringEquals: { sts:ExternalId: { Ref: ExternalId } }
+                      IpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+      confianca_amarrada_ao_no: FAIL
+
+- name: um principal da AWS sem condição nenhuma, fora de um Fn::If
+  input:
+    Resources:
+      ReaderRole:
+        Type: AWS::IAM::Role
+        Properties:
+          AssumeRolePolicyDocument:
+            Statement:
+              - Effect: Allow
+                Principal: { AWS: 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a' }
+                Action: sts:AssumeRole
+  expectations:
+    rules:
+      confianca_so_do_no: FAIL
+      confianca_amarrada_ao_no: FAIL
 
 - name: papel sem confiança declarada
   input:
@@ -732,8 +1231,197 @@
         Properties: { RoleName: verax-control-reader }
   expectations:
     rules:
-      confianca_so_do_google: FAIL
+      confianca_so_do_no: FAIL
       confianca_amarrada_ao_no: FAIL
+
+# --- As identidades do nó pelos parâmetros e as regras da pilha (modelo 4) ---
+
+- name: as identidades pelos parâmetros, com as duas regras (o mínimo que passa)
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: PASS
+
+- name: o papel do nó aceitando qualquer texto
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-.*)?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
+
+- name: um ExternalId fixo por padrão (a mesma para toda pilha)
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId:
+        {
+          Type: String,
+          Default: verax-cliente-a-0000000001,
+          AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$',
+        }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
+
+- name: a condição do nó na AWS invertida (valeria com o parâmetro vazio)
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Equals: [{ Ref: NodeRoleArn }, ''] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
+
+- name: sem a regra do ExternalId (o papel do nó entraria sem ele)
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
+
+- name: a regra do ExternalId só com a conta de serviço do Google
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert:
+              Fn::Or:
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+                - { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
+
+- name: sem a regra de uma identidade (a pilha sem nenhuma seria criada)
+  input:
+    Parameters:
+      NodeServiceAccountId: { Type: String, Default: '', AllowedPattern: '^([0-9]{21})?$' }
+      NodeRoleArn:
+        Type: String
+        Default: ''
+        AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+      ExternalId: { Type: String, Default: '', AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$' }
+    Conditions:
+      HasGoogleNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeServiceAccountId }, ''] }] }
+      HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+    Rules:
+      NoDaVeraxObrigatorio:
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeEgressIps }, ''] }] }
+      PapelDoNoComExternalId:
+        RuleCondition: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
+        Assertions:
+          - Assert: { Fn::Not: [{ Fn::Equals: [{ Ref: ExternalId }, ''] }] }
+  expectations:
+    rules:
+      identidades_do_no_pelos_parametros: FAIL
 
 # --- Negação de fora do IP do nó ---
 
@@ -1148,18 +1836,20 @@
     rules:
       waf_e_guardduty_intocados: FAIL
 
-# --- As três autorizações do cliente (modelo 2) ---
+# --- As autorizações do cliente (modelo 2; a saúde da operação, no modelo 4) ---
 
-- name: as três autorizações como interruptores, sem nenhuma declaração delas (o mínimo que passa)
+- name: as autorizações como interruptores, sem nenhuma declaração delas (o mínimo que passa)
   input:
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1178,10 +1868,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'false' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1200,10 +1892,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false', 'sim'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1222,10 +1916,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'false'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1244,10 +1940,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1271,10 +1969,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1303,10 +2003,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1333,10 +2035,12 @@
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
       ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
         Type: AWS::IAM::ManagedPolicy
@@ -1878,7 +2582,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '3' }
+            - { Key: 'verax-control:template', Value: '4' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -1908,6 +2612,7 @@
                     - Fn::If: [ReadsServiceLogs, ' service-logs', '']
                     - Fn::If: [ReadsFindings, ' findings', '']
                     - Fn::If: [ReadsLogGroups, ' log-groups', '']
+                    - Fn::If: [ReadsRuntimeHealth, ' runtime', '']
   expectations:
     rules:
       etiquetas_do_papel: FAIL
@@ -1920,7 +2625,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '3' }
+            - { Key: 'verax-control:template', Value: '4' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -1929,6 +2634,7 @@
                     - ' service-logs'
                     - Fn::If: [ReadsFindings, ' findings', '']
                     - Fn::If: [ReadsLogGroups, ' log-groups', '']
+                    - Fn::If: [ReadsRuntimeHealth, ' runtime', '']
   expectations:
     rules:
       etiquetas_do_papel: FAIL
@@ -1941,7 +2647,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '3' }
+            - { Key: 'verax-control:template', Value: '4' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -1950,6 +2656,7 @@
                     - Fn::If: [ReadsFindings, ' service-logs', '']
                     - Fn::If: [ReadsFindings, ' findings', '']
                     - Fn::If: [ReadsLogGroups, ' log-groups', '']
+                    - Fn::If: [ReadsRuntimeHealth, ' runtime', '']
   expectations:
     rules:
       etiquetas_do_papel: FAIL
@@ -2053,3 +2760,349 @@
     rules:
       escrita_do_alb_exata: FAIL
       leitura_so_le: FAIL
+
+# --- A saúde da operação (modelo 4) ---
+
+- name: saúde da operação com a descoberta (passa)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: PASS
+      leitura_so_le: PASS
+      conteudo_so_nos_recursos_informados: PASS
+
+- name: saúde da operação com a definição das tarefas do ECS (as variáveis de ambiente)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                      - ecs:DescribeTaskDefinition
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      leitura_so_le: PASS
+
+- name: a definição das tarefas do ECS em minúsculas (o IAM não distingue)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                      - ecs:describetaskdefinition
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+
+- name: saúde da operação com um curinga do ECS
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                      - ecs:Describe*
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      leitura_so_le: PASS
+
+- name: a definição das tarefas do ECS lida pela descoberta
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action:
+                  [
+                    elasticloadbalancing:DescribeLoadBalancers,
+                    rds:DescribeDBInstances,
+                    ecs:DescribeTaskDefinition,
+                  ]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      leitura_so_le: PASS
+
+- name: uma leitura da saúde da operação na descoberta (valeria com a autorização desligada)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action:
+                  [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances, ecs:DescribeServices]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      leitura_so_le: PASS
+
+- name: saúde da operação com uma escrita
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                      - ecs:UpdateService
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      leitura_so_le: FAIL
+
+- name: saúde da operação com uma condição a mais
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Fn::If:
+                  - ReadsRuntimeHealth
+                  - Sid: LerSaudeDaOperacao
+                    Effect: Allow
+                    Resource: '*'
+                    Condition: { StringEquals: { aws:RequestedRegion: sa-east-1 } }
+                    Action:
+                      - cloudwatch:GetMetricData
+                      - cloudwatch:ListMetrics
+                      - ecs:DescribeClusters
+                      - ecs:DescribeServices
+                      - ecs:DescribeTasks
+                      - ecs:ListClusters
+                      - ecs:ListServices
+                      - ecs:ListTasks
+                      - elasticache:DescribeCacheClusters
+                      - elasticache:DescribeEvents
+                      - elasticache:DescribeReplicationGroups
+                      - elasticloadbalancing:DescribeTargetGroups
+                      - elasticloadbalancing:DescribeTargetHealth
+                      - rds:DescribeEvents
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+
+- name: saúde da operação fora do interruptor (sempre na política)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [elasticloadbalancing:DescribeLoadBalancers, rds:DescribeDBInstances]
+              - Sid: LerSaudeDaOperacao
+                Effect: Allow
+                Resource: '*'
+                Action: [ecs:ListClusters, ecs:DescribeServices]
+  expectations:
+    rules:
+      saude_da_operacao_so_metadados: FAIL
+      autorizacoes_sao_interruptores: FAIL

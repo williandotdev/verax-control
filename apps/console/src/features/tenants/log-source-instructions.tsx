@@ -212,10 +212,11 @@ function AwsStackBlock({ accountId, stack }: { accountId: string; stack: AwsStac
       </dl>
       <CodeBlock label="Comando da AWS CLI" text={stack.deployCommand} clip={clip} />
       <p className="text-xs text-muted-foreground">
-        O comando leva as três autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em
+        O comando leva as quatro autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em
         AWSLogs/), ReadSecurityFindings (os achados do GuardDuty, do Security Hub, do Inspector e do Access
-        Analyzer) e ReadTaggedLogGroups (os grupos do CloudWatch Logs que o cliente marcar). Para desligar
-        uma, o cliente troca true por false, ou escolhe no painel.
+        Analyzer), ReadTaggedLogGroups (os grupos do CloudWatch Logs que o cliente marcar) e ReadRuntimeHealth
+        (a saúde da operação: métricas e o estado do ECS, do ElastiCache e dos destinos dos balanceadores, sem
+        conteúdo de log). Para desligar uma, o cliente troca true por false, ou escolhe no painel.
       </p>
       <div className="flex flex-wrap items-center gap-4">
         {template !== undefined && (
