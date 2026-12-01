@@ -946,6 +946,73 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
 | Na célula, o cliente A cadastra o ID da conta de B antes dele (409 para B, negação de serviço)                                             | Mensagem genérica no 409; depois (CE-23), a unicidade só entre contas verificadas: a verificada vence e as duplicadas não verificadas são desativadas                                                                                                                                                                 |
 | Na saída do cliente, o papel segue na conta dele                                                                                           | Roteiro: "Revoke active sessions" e apagar a pilha; sem o papel, o nó não entra                                                                                                                                                                                                                                       |
 
+## Nó na AWS (`NODE_PLATFORM=aws`, decisão de 30/11/2026)
+
+O nó gerenciado de cliente passa a poder rodar numa EC2 da conta "Verax Servidores" (us-east-1), com o mesmo pacote do
+nó. A terceira plataforma é a VM própria do cliente (`vm`) em tudo, menos em duas coisas: a AWS dos clientes é lida sem
+chave, com o papel da instância, e a configuração da instalação vem do SSM Parameter Store, sem o plano de controle.
+Roteiro de operação: `docs/runbooks/no-na-aws.md`.
+
+- **Como a VM própria:** cofre local (`/etc/verax/vault`), entradas do primeiro acesso em `/etc/verax/customer`, a chave
+  do cofre de credenciais gerada na EC2, backup local, imagens do GHCR, atualização pelo `verax-install.sh --atualizar`,
+  o `vm-metadata-guard` trocado pela guarda da EC2 (abaixo). Fora: célula, agentes do Wazuh, estado nos guest
+  attributes, atualizador da frota, Cloudflare por OAuth e a fonte `gcp` com a identidade do Google (a GCP é lida com a
+  chave da conta de serviço colada, como na VM própria: a API aceita `gcp_service_account_key` no `aws` e recusa o
+  `aws_access_key`). O `start.sh` usa `outside_gcp` (vm ou aws) onde as duas se comportam igual e `on_aws` no resto.
+- **AWS sem chave, com `AssumeRole`** (`apps/api/src/aws/assume-role-credentials.ts`): a credencial do nó é o papel da
+  instância (`AWS_NODE_ROLE_ARN`, `/verax/nodes/verax-node-<nome>`), que o SDK busca no IMDSv2 pela cadeia padrão. O
+  worker pede `sts:AssumeRole` no papel de leitura derivado da conta, com o ExternalId do nó (`AWS_READER_EXTERNAL_ID`,
+  de 16 a 64 caracteres, aleatório e único por nó), a sessão `verax-control-worker` e 1 hora (o máximo de uma sessão
+  encadeada). As regras são as do `WebIdentityCredentials`: uma sessão por conta até 5 minutos antes de vencer, o STS da
+  região com a volta para us-east-1 (`region_disabled`), as credenciais em `TemporaryCredentials` e nos segredos vivos
+  do logger, e o mesmo contrato (`AwsReaderCredentials`): a conferência, o inventário, a descoberta, os achados e os logs
+  do ALB não mudam. O `principal` da sessão é o papel, como na GCP. Os erros: `trust_denied` (`AccessDenied`),
+  `metadata_unavailable` (sem a credencial da instância), `token_invalid` (a credencial do nó recusada),
+  `aws_unavailable` e `check_unavailable`. Na partida, um `GetCallerIdentity` confere que a credencial da EC2 é a do
+  `AWS_NODE_ROLE_ARN` (só os dois ARNs no log).
+- **Nada passa na frente do papel da instância:** no nó na AWS, a configuração do worker (e o CLI que roda dentro dele)
+  recusa qualquer variável `AWS_*` além das do Verax Control (`AWS_REGION`, `AWS_WEB_IDENTITY_AUDIENCE`,
+  `AWS_WEB_LOGS_ENABLED`, `AWS_READER_EXTERNAL_ID` e `AWS_NODE_ROLE_ARN`): uma chave, um perfil, outro arquivo de
+  configuração, outro endereço do metadata ou do STS (`AWS_ENDPOINT_URL_STS`) desviariam a cadeia padrão. O `start.sh`
+  não escreve nenhuma delas.
+- **Confused deputy:** o ExternalId é do nó (de um cliente só) e entra na confiança da pilha do cliente junto com o papel
+  do nó; o IP de saída do nó continua no Deny de IP da pilha. O template do papel com essa confiança é outra entrega (o
+  `AWS_READER_TEMPLATE_VERSION` não muda aqui).
+- **Wazuh:** o gerador escreve os profiles sem o papel do Google (`VERAX_AWS_STATIC_KEYS=1`, como na VM própria), e o
+  `aws-token.sh` roda o CLI `aws-sessions --assume-role` **dentro do worker que está no ar** (`docker compose exec`, o
+  único contêiner com o metadata), na sessão `verax-control-wazuh`, com o heap limitado (o CLI divide a memória do
+  contêiner com o worker). O arquivo `credentials`, a conferência linha a linha no host, a troca atômica, o timer de
+  10 minutos e o sinal `aws-token` são os da VM própria.
+- **Guarda do metadata** (`infra/node/bin/aws-metadata-guard.sh`, `verax-aws-metadata-guard.service`, antes do Docker e
+  de novo em todo `start.sh up`): a mesma semântica da guarda dos nós da GCP, na cadeia `VERAX-IMDS` do `DOCKER-USER`:
+  só o IP fixo do worker alcança `169.254.169.254`, e só no TCP 80; o IPv6 do metadata (`fd00:ec2::254`) fica fechado
+  para todos; sem a exceção do DNS (na EC2, ele fica em outro endereço). A instância precisa de IMDSv2 com o limite de
+  saltos 2: o pacote do worker atravessa a ponte do Docker.
+- **Instalação pelo SSM** (`verax-install.sh --aws <prefixo>`): o AWS CLI (o `awscli` do apt do Debian 12 e, sem ele, o
+  snap), a região (`AWS_REGION` ou o IMDSv2), o `get-parameters-by-path` decifrado num arquivo do tmpfs, `config/*` como
+  `String` e `secret/*` como `SecureString`, nomes desconhecidos recusados, cada valor conferido com as regras do
+  registro da VM própria e do schema da API antes de qualquer arquivo; depois, o mesmo download, a mesma assinatura e o
+  mesmo `install.sh`. A versão do instalador tem de ser a do `config/release` (no `--atualizar` também: o SSM é a fonte
+  da versão de cada nó). O node.conf só muda numa reinstalação, e nunca com outro prefixo. As duas senhas do primeiro
+  acesso ficam em arquivos só de root (a EC2 é da Verax, e não há plano de controle para recebê-las); a saída diz onde,
+  nunca o conteúdo.
+- **Sem a sincronização com o plano de controle:** ele não tem a identidade do nó na AWS. O contrato da sincronização
+  continua só com `gcp` e `vm` (`NODE_SYNC_PLATFORMS`), o worker recusa `CONTROL_PLANE_SYNC` no `aws`, e o `start.sh` não
+  a liga, mesmo no modo cliente.
+- **Backups:** os locais, como na VM própria, e, com `BACKUP_BUCKET`, cada dump também em
+  `s3://<bucket>/<nó>/postgres/` (o `<nó>` é o último segmento do prefixo do SSM, a única pasta em que o papel da
+  instância grava), com a cifra padrão do bucket (SSE-KMS; o envio não escolhe outra); o envio que falha deixa o dump
+  local e sai com erro.
+
+| Risco                                                       | Mitigação                                                                                                                                                                          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Um contêiner além do worker chega à credencial da instância | A guarda da EC2 antes do Docker e a cada partida; o `wazuh-up` confere que o manager e o indexer não alcançam o metadata                                                           |
+| Uma variável do ambiente troca a credencial do worker       | A configuração recusa qualquer `AWS_*` estranha no nó na AWS; o `start.sh` escreve listas fixas                                                                                    |
+| O papel da instância é amplo demais                         | Só `sts:AssumeRole` em `role/verax/verax-control-reader` de qualquer conta e só com o ExternalId do nó, a leitura do prefixo do nó no SSM e o `PutObject` na pasta do nó no bucket |
+| O ExternalId de um nó vale em outro                         | Um ExternalId aleatório por nó, junto com o papel do nó na confiança de cada cliente                                                                                               |
+| O CLI das sessões dentro do worker disputa a memória dele   | O heap do CLI limitado a 128 MB; o worker tem 512 MB no standard                                                                                                                   |
+| A EC2 com o limite de saltos 1 (o padrão de algumas AMIs)   | Sem a credencial, as contas ficam com `metadata_unavailable`; o roteiro manda ajustar para 2                                                                                       |
+
 ## Onboarding AWS self-service
 
 _(decisões do responsável de 22/11/2026. Feito no código, na branch de integração `integracao/aws-onboarding`: o
