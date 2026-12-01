@@ -8365,3 +8365,16 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   correção.
 - **Testes:** `actionlint` nos quatro workflows; `docker build --check` nos dois Dockerfiles; o `apk upgrade` conferido
   numa `node:24-alpine` (3.5.9-r0 → 3.5.9-r2).
+
+## Imagens do nó direto no GHCR, sem o Artifact Registry da GCP ⚠️ altera `.github/` (01/12/2026)
+
+- **Por quê:** o `Imagens do nó` publicava primeiro no Artifact Registry da GCP e só depois copiava para o GHCR. Com o
+  faturamento da GCP parado, o primeiro job falhou (`This API method requires billing to be enabled`), a cópia não rodou,
+  e o commit da main ficou sem imagens: sem elas, a `Versão do nó` não sai.
+- **O que mudou:** dois jobs, com a mesma divisão de poderes de antes. O `construir` roda o `docker build` (o código das
+  dependências) só com leitura e sem environment, e entrega as imagens como artefato (com o SHA-256). O `publicar`, no
+  environment `imagens` (só a main), confere o SHA-256, carrega exatamente essas imagens, publica no GHCR, confere que o
+  digest do registro é o publicado e atesta (com a atestação guardada também no GHCR). É o único com `packages: write` e
+  não roda build. Saem o login na GCP e a variável `IMAGES_REPOSITORY`. A `Versão do nó` confere a mesma atestação de
+  antes (este arquivo, a main, o commit e o executor do GitHub).
+- **Testes:** `actionlint`; o primeiro push na main com este arquivo roda o workflow de verdade.
