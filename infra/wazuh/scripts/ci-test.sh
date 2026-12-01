@@ -295,6 +295,12 @@ expect "regras críticas da AWS instaladas como no repositório" \
 expect "correlações dos flow logs da VPC instaladas como no repositório" \
   "$(sha256sum <config/manager/rules/verax_aws_flow_rules.xml | cut -c1-64)" \
   "$(docker exec "$manager" sha256sum /var/ossec/etc/rules/verax_aws_flow_rules.xml | cut -c1-64)"
+expect "regras dos logs das aplicações instaladas como no repositório" \
+  "$(sha256sum <config/manager/rules/verax_app_rules.xml | cut -c1-64)" \
+  "$(docker exec "$manager" sha256sum /var/ossec/etc/rules/verax_app_rules.xml | cut -c1-64)"
+expect "regras da injeção barrada pelo WAF instaladas como no repositório" \
+  "$(sha256sum <config/manager/rules/verax_aws_waf_rules.xml | cut -c1-64)" \
+  "$(docker exec "$manager" sha256sum /var/ossec/etc/rules/verax_aws_waf_rules.xml | cut -c1-64)"
 expect "regras do papel de leitura com o IP do nó (as duas do próprio nó e as duas de fora dele)" 4 \
   "$(manager_file_count '203\\.0\\.113\\.10' /var/ossec/etc/rules/verax_reader_rules.xml)"
 expect "analysisd carregou as regras" 0 "$(manager_file_count 'Error loading the rules' /var/ossec/logs/ossec.log)"

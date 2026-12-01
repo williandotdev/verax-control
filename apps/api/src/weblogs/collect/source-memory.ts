@@ -37,6 +37,11 @@ export interface SourceMemory {
   attempts: Map<string, number>;
   /** A última versão gravada de cada achado: reavaliar as mesmas linhas não repete a gravação. */
   persisted: Map<string, string>;
+  /**
+   * As detecções das regras por cliente já somadas na contagem da regra (`DetectionRule.matchCount`), pela chave e pela
+   * versão do achado: reavaliar a mesma janela não soma de novo. Um reinício esquece, e a contagem é aproximada.
+   */
+  counted: Set<string>;
   /** O último slot fechado na última gravação do estado; null se ainda não foi gravado por este processo. */
   savedThrough: number | null;
   /** A última conferência inteira das pastas de ontem e de hoje, e onde a atual parou. */
@@ -72,4 +77,13 @@ export function isPersisted(memory: SourceMemory, draft: WebFindingDraft): boole
 export function markPersisted(memory: SourceMemory, draft: WebFindingDraft): void {
   if (memory.persisted.size >= MAX_PERSISTED) memory.persisted.clear();
   memory.persisted.set(draft.sourceEventId, versionOf(draft));
+}
+
+/** A detecção de uma regra por cliente ainda não foi somada na contagem dela: soma uma vez por chave e versão. */
+export function countOnce(memory: SourceMemory, draft: WebFindingDraft): boolean {
+  const id = draft.recurrence?.sourceEventId ?? draft.sourceEventId;
+  if (memory.counted.has(id)) return false;
+  if (memory.counted.size >= MAX_PERSISTED) memory.counted.clear();
+  memory.counted.add(id);
+  return true;
 }

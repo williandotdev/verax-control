@@ -12,6 +12,7 @@ import type { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { AlertNotices } from '../notifications/finding-notices.js';
 import type { ScopedExceptionSource } from '../alerts/scoped-exception-match.js';
+import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import { COLLECTING_TENANT_SELECT, isCollectingTenant } from '../tenants/tenant-status.js';
 import { base64Bytes, UsageMeter } from '../usage/usage-meter.js';
 import { parseLogMessage } from './gcp-log-entry.js';
@@ -33,6 +34,8 @@ export interface GcpAuditSyncOptions {
   notices?: AlertNotices;
   /** As exceções amplas (casos, PR-9), só com `CASES_MODE=on`. */
   scopedExceptions?: ScopedExceptionSource;
+  /** As listas de IOCs das regras por cliente (990602), repassadas ao `FindingStore`. */
+  iocs?: IocWatch;
 }
 
 export interface GcpSyncReport {

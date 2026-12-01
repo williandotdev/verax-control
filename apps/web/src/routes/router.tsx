@@ -57,6 +57,10 @@ const ProtectedResourcesPage = lazyPage(
   () => import('@/pages/admin/protected-resources-page'),
   (m) => m.ProtectedResourcesPage,
 );
+const DetectionRulesPage = lazyPage(
+  () => import('@/pages/admin/detection-rules-page'),
+  (m) => m.DetectionRulesPage,
+);
 const ExceptionsPage = lazyPage(
   () => import('@/pages/admin/exceptions-page'),
   (m) => m.ExceptionsPage,
@@ -111,6 +115,7 @@ const pageByPath: Partial<Record<string, ComponentType>> = {
   '/cadastros/agentes': AgentsPage,
   '/cadastros/protecao': ProtectedResourcesPage,
   '/cadastros/excecoes': ExceptionsPage,
+  '/cadastros/regras': DetectionRulesPage,
   '/cadastros/plano': PlanPage,
   '/cadastros/escalonamento': EscalationContactPage,
   '/auditoria': AuditPage,

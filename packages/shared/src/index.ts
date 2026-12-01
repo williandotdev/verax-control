@@ -14,6 +14,7 @@ export * from './cloud-accounts.js';
 export * from './cloud-credentials.js';
 export * from './cloudflare-oauth.js';
 export * from './detection-coverage.js';
+export * from './detection-rules.js';
 export * from './detections.js';
 export * from './escalation-contact.js';
 export * from './finding-change.js';

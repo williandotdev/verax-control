@@ -143,7 +143,10 @@ describe('catálogo da Cobertura de detecção (UC-1)', () => {
   it('fontes, severidade e detecção do provedor batem com as regras', () => {
     for (const scenario of scenarios) {
       const rules = scenario.rules.map((id) => inventory.get(id)).filter((rule) => rule !== undefined);
-      expect(new Set(scenario.logSources), scenario.id).toEqual(new Set(rules.map((rule) => rule.source)));
+      // A regra que leva a fonte do alerta (990602) vale por todas as que pode ter.
+      expect(new Set(scenario.logSources), scenario.id).toEqual(
+        new Set(rules.flatMap((rule) => rule.sources ?? [rule.source])),
+      );
       expect(scenario.providerDetection, scenario.id).toBe(rules.every((rule) => rule.origin === 'provider'));
       if (scenario.providerDetection) {
         expect(scenario.severity, scenario.id).toBe('from_source');

@@ -1,5 +1,7 @@
+import type { EngineDetections } from '../detection-rules/compile.js';
 import { matchesExpectation, parseAlbKey } from './alb/alb-key.js';
 import { ClientClassifier } from './client-class.js';
+import { type DetectionDraft, DetectionTally, type DetectionView, toDetectionDraft } from './detections.js';
 import type { ProviderRanges } from './data/proxy-ranges.js';
 import { DAY_MS, NoiseDigest, type DigestState } from './digest.js';
 import { hitIdentity, toWebFindingDraft, type WebFindingDraft, type WebSource } from './draft.js';
@@ -106,6 +108,8 @@ export interface EngineOptions {
   countries?: CountryLookup | null;
   /** Só os testes: as faixas das CDNs no lugar das vendorizadas. */
   ranges?: readonly ProviderRanges[];
+  /** As regras por cliente deste balanceador (`detections.ts`); a tarefa as troca a cada passagem (`configure`). */
+  detections?: EngineDetections;
 }
 
 export interface EvaluateInput {
@@ -145,6 +149,11 @@ export interface EvaluateResult {
   unkeyed: { requests: number; tool: number; probes: number; errors: number; loginFailures: number };
   /** O último slot fechado: objeto dele em diante, para trás, é atrasado. */
   closedThrough: number | null;
+  /**
+   * As detecções das regras por cliente (990600 e 990601), à parte dos achados do motor: quem grava decide pelo modo da
+   * regra (a observação dela) e do balanceador. Nunca entram na observação do balanceador nem no resumo do dia.
+   */
+  detections: DetectionDraft[];
 }
 
 export type OpenResult =
@@ -169,6 +178,7 @@ export class WebLogEngine {
   private classifier: ClientClassifier;
   private closedThrough: number | null = null;
   private readonly peaks = new Map<string, { level: number; lastMs: number; client: string | null }>();
+  private readonly detections: DetectionTally;
 
   constructor(options: EngineOptions) {
     const limits = options.limits ?? DEFAULT_LIMITS;
@@ -177,6 +187,8 @@ export class WebLogEngine {
     this.ranges = options.ranges;
     this.trusted = new TrustedSources(options.trusted ?? [], options.now);
     this.classifier = this.classifierFor(options.now);
+    this.detections = new DetectionTally(limits.maxDetectionCells);
+    if (options.detections !== undefined) this.detections.configure(options.detections);
     this.tally = new WebTally({
       loadBalancer: options.source.loadBalancer,
       hash: new KeyedHash(options.hashKey),
@@ -184,6 +196,7 @@ export class WebLogEngine {
       routes: new RouteTable(options.routes ?? []),
       classifier: this.classifier,
       countries: options.countries ?? null,
+      observer: this.detections,
     });
     this.digest = new NoiseDigest(limits.maxDayClients);
   }
@@ -206,9 +219,12 @@ export class WebLogEngine {
     now: number;
     routes: readonly WebRoute[];
     trusted: readonly WebTrustedSource[];
+    /** As regras por cliente de agora (e a observação de cada uma). Sem elas, as de antes continuam. */
+    detections?: EngineDetections;
   }): void {
     this.trusted = new TrustedSources(config.trusted, config.now);
     this.classifier = this.classifierFor(config.now);
+    if (config.detections !== undefined) this.detections.configure(config.detections);
     if (!this.tally.configure(new RouteTable(config.routes), this.classifier)) return;
     this.digest.forget((key) => this.isDirect(key));
     for (const [key, { client }] of this.peaks) {
@@ -352,6 +368,21 @@ export class WebLogEngine {
     yield;
     drafts.push(...this.digest.drafts(this.source, live, now));
     yield;
+    // As regras por cliente, nas mesmas janelas (o objeto atrasado, sozinho). A fonte confiável cala a regra por endereço.
+    const detectionViews: DetectionView[] = [
+      ...[...this.tally.late.values()].map((slot) => ({ endIndex: slot.index, late: slot })),
+      ...open.map((index) => ({ endIndex: index, late: null })),
+    ];
+    const detections: DetectionDraft[] = [];
+    for (const hit of this.detections.evaluate(
+      detectionViews,
+      (index) => this.tally.slots.get(index),
+      (ip) => this.trusted.sourceOf(ip) !== null,
+    )) {
+      detections.push(toDetectionDraft(this.source, hit));
+      if (detections.length % STEP_DRAFTS === 0) yield;
+    }
+    yield;
 
     const result: EvaluateResult = {
       drafts,
@@ -370,6 +401,7 @@ export class WebLogEngine {
       catchAllSuppressed,
       unkeyed: this.unkeyed(),
       closedThrough: this.closedThrough,
+      detections,
     };
     yield;
     yield* this.roll(now);

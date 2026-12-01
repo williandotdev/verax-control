@@ -1,0 +1,94 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type DetectionListCreate,
+  detectionListEntriesAddResultSchema,
+  detectionListEntriesSchema,
+  type DetectionListEntriesAdd,
+  detectionListListSchema,
+  detectionListSchema,
+  type DetectionListUpdate,
+  type DetectionRuleCreate,
+  detectionRuleListSchema,
+  detectionRuleSchema,
+  type DetectionRuleUpdate,
+} from '@verax/shared';
+import { api } from '@/lib/api';
+
+/**
+ * As regras de detecção por cliente no painel (`/v1/detection-rules` e `/v1/detection-lists`). Só a equipe da Verax
+ * grava; os administradores do cliente leem. Toda escrita relê as listas: a tela não adianta estado.
+ */
+
+export const ENTRIES_PAGE_SIZE = 50;
+const RULES = ['detection-rules'] as const;
+const LISTS = ['detection-lists'] as const;
+const entriesKey = (listId: string) => ['detection-list-entries', listId] as const;
+const id = (value: string) => encodeURIComponent(value);
+
+export const useDetectionRules = (enabled: boolean) =>
+  useQuery({
+    queryKey: RULES,
+    queryFn: () => api.get('/v1/detection-rules', detectionRuleListSchema),
+    enabled,
+  });
+
+export const useDetectionLists = (enabled: boolean) =>
+  useQuery({
+    queryKey: LISTS,
+    queryFn: () => api.get('/v1/detection-lists', detectionListListSchema),
+    enabled,
+  });
+
+export const useDetectionListEntries = (listId: string, page: number) =>
+  useQuery({
+    queryKey: [...entriesKey(listId), page],
+    queryFn: () =>
+      api.get(
+        `/v1/detection-lists/${id(listId)}/entries?page=${page}&pageSize=${ENTRIES_PAGE_SIZE}`,
+        detectionListEntriesSchema,
+      ),
+    placeholderData: keepPreviousData,
+  });
+
+function useWrite<TInput, TOutput>(
+  keys: readonly (readonly string[])[],
+  write: (input: TInput) => Promise<TOutput>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: () => {
+      for (const key of keys) void queryClient.invalidateQueries({ queryKey: [...key] });
+    },
+  });
+}
+
+export const useCreateDetectionRule = () =>
+  useWrite([RULES], (input: DetectionRuleCreate) =>
+    api.post('/v1/detection-rules', input, detectionRuleSchema),
+  );
+export const useUpdateDetectionRule = (ruleId: string) =>
+  useWrite([RULES], (input: DetectionRuleUpdate) =>
+    api.patch(`/v1/detection-rules/${id(ruleId)}`, input, detectionRuleSchema),
+  );
+export const useDeleteDetectionRule = (ruleId: string) =>
+  useWrite([RULES], () => api.delete(`/v1/detection-rules/${id(ruleId)}`));
+
+export const useCreateDetectionList = () =>
+  useWrite([LISTS], (input: DetectionListCreate) =>
+    api.post('/v1/detection-lists', input, detectionListSchema),
+  );
+export const useUpdateDetectionList = (listId: string) =>
+  useWrite([LISTS], (input: DetectionListUpdate) =>
+    api.patch(`/v1/detection-lists/${id(listId)}`, input, detectionListSchema),
+  );
+export const useDeleteDetectionList = (listId: string) =>
+  useWrite([LISTS], () => api.delete(`/v1/detection-lists/${id(listId)}`));
+export const useAddDetectionEntries = (listId: string) =>
+  useWrite([LISTS, entriesKey(listId)], (input: DetectionListEntriesAdd) =>
+    api.post(`/v1/detection-lists/${id(listId)}/entries`, input, detectionListEntriesAddResultSchema),
+  );
+export const useDeleteDetectionEntry = (listId: string) =>
+  useWrite([LISTS, entriesKey(listId)], (entryId: string) =>
+    api.delete(`/v1/detection-lists/${id(listId)}/entries/${id(entryId)}`),
+  );

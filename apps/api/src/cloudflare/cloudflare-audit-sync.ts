@@ -19,6 +19,7 @@ import { lockCredential } from '../credentials/credential-rekey.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { AlertNotices } from '../notifications/finding-notices.js';
 import type { ScopedExceptionSource } from '../alerts/scoped-exception-match.js';
+import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import { COLLECTING_TENANT } from '../tenants/tenant-status.js';
 import { UsageMeter, utf8Bytes } from '../usage/usage-meter.js';
 import { cloudflareEventId, invalidEntryId, isCloudflareAccountId, parseAuditEntry } from './audit-entry.js';
@@ -123,6 +124,8 @@ export interface CloudflareAuditSyncOptions {
   notices?: AlertNotices;
   /** As exceções amplas (casos, PR-9), só com `CASES_MODE=on`. */
   scopedExceptions?: ScopedExceptionSource;
+  /** As listas de IOCs das regras por cliente (990602), repassadas ao `FindingStore`. */
+  iocs?: IocWatch;
   /** Os eventos de segurança (GraphQL) e os limites deles; `false` desliga o fluxo (os testes só da auditoria). */
   securityEvents?: false | CloudflareSecurityEventsOptions;
 }

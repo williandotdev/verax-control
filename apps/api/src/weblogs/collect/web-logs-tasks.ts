@@ -1,4 +1,5 @@
 import type { ScopedExceptionSource } from '../../alerts/scoped-exception-match.js';
+import type { IocWatch } from '../../detection-rules/ioc-findings.js';
 import type { WebLogsCredentials } from './web-logs-job.js';
 import { awsSourceFeatures } from '../../common/config/web-logs.js';
 import { errorKind } from '../../common/logger/error-kind.js';
@@ -16,6 +17,8 @@ export interface WebLogsTaskDeps {
   notices: AlertNotices | undefined;
   /** As exceções amplas (casos, PR-9), só com `CASES_MODE=on`. */
   scopedExceptions?: ScopedExceptionSource | undefined;
+  /** As listas de IOCs das regras por cliente (990602). */
+  iocs?: IocWatch | undefined;
   logger: { warn(fields: object, message: string): void };
 }
 
@@ -34,7 +37,7 @@ const NONE: WebLogsTasks = { tasks: [], close: () => Promise.resolve() };
  */
 export async function webLogsTasks(
   config: Parameters<typeof awsSourceFeatures>[0],
-  { prisma, credentials, notices, scopedExceptions, logger }: WebLogsTaskDeps,
+  { prisma, credentials, notices, scopedExceptions, iocs, logger }: WebLogsTaskDeps,
 ): Promise<WebLogsTasks> {
   if (!awsSourceFeatures(config).webLogs || credentials === null) return NONE;
   const [job, estimate, albLogging, { sdkDiscoveryClients }, countries] = await Promise.all([
@@ -48,6 +51,7 @@ export async function webLogsTasks(
     countries,
     ...(notices !== undefined && { notices }),
     ...(scopedExceptions !== undefined && { scopedExceptions }),
+    ...(iocs !== undefined && { iocs }),
     onEvidenceRefused: (ruleId) => {
       logger.warn({ ruleId }, 'evidência de ataque web recusada: o achado foi gravado sem ela');
     },

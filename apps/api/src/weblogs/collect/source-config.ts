@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { PrismaService } from '../../common/prisma/prisma.service.js';
+import {
+  detectionsForSource,
+  type EngineDetections,
+  loadTenantDetections,
+} from '../../detection-rules/compile.js';
 import { observedSince } from '../observed-since.js';
 import { MAX_ROUTES, type WebRoute, webRouteSchema } from '../routes.js';
 import { MAX_TRUSTED, type WebTrustedSource } from '../trusted-sources.js';
@@ -15,16 +20,19 @@ export interface SourceConfig {
   observedSince: string;
   trusted: WebTrustedSource[];
   routes: WebRoute[];
+  /** As regras por cliente que valem para este balanceador, com a observação de cada uma no `now` da leitura. */
+  detections: EngineDetections;
 }
 
 export async function loadSourceConfig(
   prisma: PrismaService,
   source: { tenantId: string; sourceId: string; authorizedAt: Date },
+  now: Date = new Date(),
 ): Promise<SourceConfig> {
   const { tenantId, sourceId } = source;
   const db = prisma.forTenant(tenantId);
   const order = [{ createdAt: 'asc' }, { id: 'asc' }] as const;
-  const [settings, trusted, routes] = await Promise.all([
+  const [settings, trusted, routes, detections] = await Promise.all([
     db.webSourceSettings.findFirst({
       where: { sourceId },
       select: { mode: true, observeUntil: true, thresholdMultiplier: true },
@@ -51,6 +59,7 @@ export async function loadSourceConfig(
         multiplier: true,
       },
     }),
+    loadTenantDetections(prisma, tenantId, now),
   ]);
   return {
     // Sem a linha da configuração (que a autorização cria), só observa.
@@ -67,6 +76,7 @@ export async function loadSourceConfig(
       const parsed = webRouteSchema.safeParse(row);
       return parsed.success ? [parsed.data] : [];
     }),
+    detections: detectionsForSource(detections, sourceId),
   };
 }
 

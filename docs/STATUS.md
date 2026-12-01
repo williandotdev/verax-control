@@ -8301,6 +8301,56 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   quarentena de 24 h.
 - **Testes:** `pnpm install --frozen-lockfile` com a quarentena de 24 h.
 
+## Detecções do piloto, fatia 1: regras genéricas e regras por cliente ⚠️ altera `infra/` e o banco (migration) (1/12/2026)
+
+- **O que mudou:** detectores novos para os incidentes de um cliente piloto, sem nada dele no código (o que é dele é dado
+  do banco do nó, cadastrado pela equipe da Verax).
+  - **Wazuh, genéricas:** `verax_app_rules.xml` (100500 a 100504, as linhas que o CloudWatch Logs entrega): erro de sintaxe
+    SQL e coluna desconhecida (12, T1190), rajada de rejeições não tratadas do Node.js (10), Redis sem memória (10);
+    `verax_aws_waf_rules.xml` (100510 a 100512, filhas do bloqueio do WAF): injeção de SQL ou XSS barrada por regra de grupo
+    da AWS ou do cliente (8, T1190) e 5 em 10 min do mesmo IP e da mesma Web ACL (12). Títulos fixos, identidade da injeção
+    barrada pela Web ACL e pelo IP (um achado por rajada), casos por rede.
+  - **Regras por cliente** (`apps/api/src/detection-rules/`, migration `20261206120000_detection_rules`): `DetectionRule`,
+    `DetectionList` e `DetectionListEntry`; o limite por rota no motor do ALB (990600, janela de 1 a 60 min por minuto, por
+    endereço ou família de User-Agent, com `**` na rota); o IOC no tráfego do ALB (990601) e na origem de qualquer alerta
+    gravado (990602, pelo `FindingStore`); observação de 24 h; API `/v1/detection-rules` e `/v1/detection-lists` (escrita
+    só da Verax, `tenants:write`; leitura dos administradores); tela "Regras de detecção"; caso `ioc`.
+  - Catálogo: SC-0025 a SC-0028.
+- **Arquivos:** `infra/wazuh/config/manager/rules/verax_app_rules.xml` e `verax_aws_waf_rules.xml` (novos),
+  `infra/wazuh/scripts/test-rules.sh`, `ci-test.sh`, `tests/test_render_manager_config.py`; `apps/api/src/alerts/`
+  (`wazuh-alert.ts`, `aws-rule-titles.ts`, `finding-draft.ts`, `aws-mitre.ts`, `finding-store.ts`, `alert-sync.ts`),
+  `apps/api/src/detection-rules/` (novo), `apps/api/src/weblogs/` (`detections.ts` novo, `engine.ts`, `tally.ts`,
+  `routes.ts`, `limits.ts`, `collect/`), `apps/api/src/cases/` (`case-key.ts`, `case-sources.ts`, `case-titles.ts`), as opções
+  dos coletores (`aws/findings/findings-job.ts`, `cloudflare/`, `gcp/`), `worker.ts`, `app.module.ts`,
+  `common/prisma/tenant-scope.ts`, `prisma/schema.prisma` e a migration; `packages/shared/src/detection-rules.ts` (novo);
+  `apps/web/src/features/detection-rules/` e `pages/admin/detection-rules-page.tsx` (novos), `layout/navigation.ts`,
+  `layout/app-layout.tsx`, `routes/router.tsx`; `detections/catalog/SC-0025` a `SC-0028`; testes novos e ajustados;
+  `docs/ARQUITETURA.md`, `docs/runbooks/regras-por-cliente.md` (novo) e `infra/wazuh/README.md`.
+- **Migration:** `20261206120000_detection_rules`, só acrescenta (três tabelas, com CHECK e chaves em cascata); **revisar
+  linha a linha antes do merge**. **Dependências novas:** nenhuma.
+- **Decisões minhas:**
+  - A injeção barrada pelo WAF tem a identidade da Web ACL e do IP, com a versão na hora cheia: sem isso, cada requisição
+    bloqueada viraria um achado. O bloqueio de injeção deixa de somar para a rajada genérica (80443).
+  - As regras do CloudWatch Logs têm `ignore` (60 s nas de SQL, 10 min nas outras): a chave do achado do CloudWatch Logs é o
+    alerta, e uma injeção automatizada faria milhares de achados críticos.
+  - O 990602 é um achado próprio, com a fonte de log do alerta, e não uma mudança de severidade do alerta original; uma
+    família de caso nova (`ioc`) junta o endereço, venha de onde vier. Nenhuma chave de caso existente muda (sem versão).
+  - Ler as regras pede o papel de administrador (403 aos outros), com a permissão `cloud_accounts:read` na rota; a entrada
+    do menu tem um filtro de papel (`NavItem.roles`). Nenhuma permissão nova.
+  - A observação do balanceador (72 h) também segura as regras por cliente; as detecções delas não entram na observação do
+    balanceador (o schema dela é fechado nas regras do motor).
+- **Testes:** `infra/wazuh/scripts/test-rules.sh` no Docker local (manager 4.14.9 da compose): 254 verificações, todas ok;
+  `shellcheck -x -S style infra/wazuh/scripts/*.sh` (limpo); `python -m unittest tests/test_render_manager_config.py`
+  (65, ok); API com o Postgres descartável: os testes novos (`detections.test.ts`, `app-waf-rules.test.ts`,
+  `detection-rules.test.ts`, `detection-rules-worker.test.ts`) e a regressão do que eles tocam (o catálogo, os títulos, os
+  alertas, os casos, as suítes do ALB, o isolamento por cliente, os contratos das rotas, as exceções, os achados da AWS, o
+  Cloudflare e as permissões): 57 arquivos, 1.796 testes, todos ok; `@verax/shared`: 44 arquivos, 796 testes; painel
+  inteiro: 95 arquivos, 1.364 testes; typecheck dos três pacotes e lint (o do pre-commit) sem erros.
+- **O que testar à mão:** no painel, como `admin_verax` com um cliente escolhido: criar uma lista de IOCs, colar endereços,
+  criar as duas regras, ver a observação de 24 h e a contagem; como `admin_cliente`, só ler; como analista, não ver.
+- **Riscos:** a regra de coluna desconhecida (100501) é crítica e também dispara num deploy com a migration atrasada (a
+  exceção a cala sozinha); o limite por rota atrás de CDN não acusa endereço (só pela família do User-Agent).
+
 ## Downloads das ferramentas do CI com nova tentativa e o OpenSSL das imagens ⚠️ altera `.github/` (01/12/2026)
 
 - **Por quê:** o download do `cfn-guard` do GitHub falhou três vezes num dia com `curl: (22) ... error: 618` (instabilidade

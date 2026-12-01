@@ -1,4 +1,4 @@
-import type { Permission } from '@verax/shared';
+import type { Permission, Role } from '@verax/shared';
 import {
   BellOff,
   BellRing,
@@ -7,6 +7,7 @@ import {
   Cloud,
   Gauge,
   Inbox,
+  ListChecks,
   type LucideIcon,
   Radar,
   ScrollText,
@@ -33,6 +34,11 @@ export interface NavItem {
   match?: readonly string[];
   /** Tela com rota própria que não tem entrada no menu: aparece como aba de outra (`alternates`). */
   menu?: false;
+  /**
+   * Só estes papéis veem a entrada (além da permissão): a tela que não tem permissão própria, porque uma permissão nova
+   * iria no `/v1/me`, que o painel de antes recusaria inteiro. A API confere o papel do mesmo jeito.
+   */
+  roles?: readonly Role[];
 }
 
 export interface NavGroup {
@@ -72,6 +78,14 @@ export const NAVIGATION: NavGroup[] = [
         permission: 'protected_resources:read',
       },
       { to: '/cadastros/excecoes', label: 'Exceções', icon: BellOff, permission: 'alert_exceptions:read' },
+      // As regras de detecção do cliente (a equipe da Verax cadastra; os administradores leem).
+      {
+        to: '/cadastros/regras',
+        label: 'Regras de detecção',
+        icon: ListChecks,
+        permission: 'cloud_accounts:read',
+        roles: ['admin_verax', 'admin_cliente'],
+      },
     ],
   },
   {
@@ -97,11 +111,12 @@ export const NAVIGATION: NavGroup[] = [
   },
 ];
 
-export function visibleNavigation(permissions: readonly Permission[]): NavGroup[] {
+export function visibleNavigation(permissions: readonly Permission[], role?: Role): NavGroup[] {
   return NAVIGATION.map((group) => ({
     ...group,
     items: group.items.flatMap((item) => {
       if (item.menu === false) return [];
+      if (item.roles !== undefined && (role === undefined || !item.roles.includes(role))) return [];
       const routes = [{ to: item.to, permission: item.permission }, ...(item.alternates ?? [])];
       const allowed = routes.filter((route) => permissions.includes(route.permission));
       const first = allowed[0];

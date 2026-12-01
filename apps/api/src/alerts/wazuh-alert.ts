@@ -38,6 +38,14 @@ export type AwsSource = (typeof AWS_SOURCES)[number];
  */
 export const VPC_FLOW_CORRELATION_RULES: readonly string[] = ['100400', '100401'];
 
+/**
+ * A injeção (SQL ou XSS) barrada pelo WAF (`infra/wazuh/config/manager/rules/verax_aws_waf_rules.xml`): o bloqueio por
+ * uma regra de injeção de grupo da AWS (100510) ou do próprio cliente (100511), e a rajada deles (100512). Um ataque é
+ * uma rajada de requisições: com a identidade da requisição, cada uma viraria um achado. A identidade é a da Web ACL e do
+ * IP, com a versão na hora cheia (`wafInjectionSchema`), como nas correlações dos flow logs.
+ */
+export const WAF_INJECTION_RULES: readonly string[] = ['100510', '100511', '100512'];
+
 export interface WazuhAwsAlert {
   /** ID do alerta no Wazuh. Muda a cada leitura do mesmo evento; o detalhe do achado busca o evento bruto por ele. */
   id: string;
@@ -507,11 +515,43 @@ const flowCorrelationSchema = z
   .object({ srcaddr: ipSchema, start: eventTimeSchema })
   .transform(({ srcaddr, start }) => ({ nativeId: srcaddr, findingId: srcaddr, lastSeenAt: hourOf(start) }));
 
+/** O nome e o id da Web ACL no ARN dela (`…:regional/webacl/<nome>/<id>` ou `…:global/webacl/<nome>/<id>`). */
+const WEB_ACL_PATH = /:(?:regional|global)\/webacl\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9-]{1,128})$/;
+
+/**
+ * A identidade de um alerta de injeção barrada pelo WAF (`WAF_INJECTION_RULES`), só com campos do registro:
+ * - o achado é a regra, a conta, a **Web ACL** (nome e id, do ARN) e o **IP** da conexão que a AWS recebeu (nenhum dos
+ *   dois vem de cabeçalho): a rajada do mesmo IP contra a mesma Web ACL é o mesmo achado, seja qual for a requisição;
+ * - a versão é a **hora cheia** (UTC) do horário do registro (o do WAF, em milissegundos). Na mesma hora, a releitura e
+ *   as requisições seguintes caem como duplicadas; em outra hora, seguem a regra de reincidência (`FindingStore.recur`).
+ * Sem a Web ACL, o IP ou o horário no formato, vale a identidade da requisição (`NATIVE_ID`).
+ */
+const wafInjectionSchema = z
+  .object({
+    webaclId: z.string().max(2048).regex(WEB_ACL_PATH),
+    timestamp: unsignedSchema(Number.MAX_SAFE_INTEGER),
+    httpRequest: z.object({ clientIp: ipSchema }),
+  })
+  .transform(({ webaclId, timestamp, httpRequest }, context) => {
+    const [, name = '', id = ''] = WEB_ACL_PATH.exec(webaclId) ?? [];
+    const at = new Date(timestamp);
+    if (Number.isNaN(at.getTime())) {
+      context.issues.push({ code: 'custom', message: 'horário fora do formato', input: timestamp });
+      return z.NEVER;
+    }
+    const nativeId = `${name}/${id}/${httpRequest.clientIp}`;
+    return { nativeId, findingId: nativeId, lastSeenAt: hourOf(at.toISOString()) };
+  });
+
 function identityOf(
   source: AwsSource,
   ruleId: string,
   aws: Record<string, unknown>,
 ): NativeIdentity | undefined {
+  if (source === 'waf' && WAF_INJECTION_RULES.includes(ruleId)) {
+    const parsed = wafInjectionSchema.safeParse(aws);
+    return parsed.success ? parsed.data : nativeIdOf(source, aws);
+  }
   if (source !== 'vpc' || !VPC_FLOW_CORRELATION_RULES.includes(ruleId)) return nativeIdOf(source, aws);
   const parsed = flowCorrelationSchema.safeParse(aws);
   return parsed.success ? parsed.data : undefined;

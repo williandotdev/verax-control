@@ -202,18 +202,27 @@ class ValidSourcesTest(unittest.TestCase):
     def test_local_rules_go_with_the_config_even_without_accounts(self):
         for sources in ([account_a()], []):
             with self.subTest(accounts=len(sources)), Run(sources) as run:
-                # As correlações por conta, as regras críticas (fase 2, PR-V7) e as correlações dos flow logs da VPC
-                # (onboarding self-service da AWS) vão como estão no bundle.
-                for name in ("verax_aws_rules.xml", "verax_aws_critical_rules.xml", "verax_aws_flow_rules.xml"):
+                # As correlações por conta, as regras críticas (fase 2, PR-V7), as correlações dos flow logs da VPC
+                # (onboarding self-service da AWS), as dos logs das aplicações e as da injeção barrada pelo WAF vão como
+                # estão no bundle.
+                for name in (
+                    "verax_aws_rules.xml",
+                    "verax_aws_critical_rules.xml",
+                    "verax_aws_flow_rules.xml",
+                    "verax_app_rules.xml",
+                    "verax_aws_waf_rules.xml",
+                ):
                     installed = run.config_dir / "etc" / "rules" / name
                     original = RULES_DIR / name
                     self.assertEqual(installed.read_text(encoding="utf-8"), original.read_text(encoding="utf-8"))
                 self.assertEqual(
                     sorted(path.name for path in (run.config_dir / "etc" / "rules").iterdir()),
                     [
+                        "verax_app_rules.xml",
                         "verax_aws_critical_rules.xml",
                         "verax_aws_flow_rules.xml",
                         "verax_aws_rules.xml",
+                        "verax_aws_waf_rules.xml",
                         "verax_reader_rules.xml",
                     ],
                 )

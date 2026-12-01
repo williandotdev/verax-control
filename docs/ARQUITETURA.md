@@ -519,6 +519,9 @@ A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 médi
 | 100200 a 100299 | Wazuh do nó (`verax_reader_rules.xml`, gerado do modelo com o IP do nó) | O papel de leitura da Verax no CloudTrail do cliente (PR-V4', passo "Coletar")                                                 |
 | 100300 a 100399 | Wazuh do nó (`verax_aws_critical_rules.xml`)                            | Regras críticas da AWS no CloudTrail do cliente (PR-V7): root, administrador, CloudTrail, GuardDuty, S3, grupo de segurança... |
 | 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)               |
+| 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória          |
+| 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                     |
+| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)             |
 | 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                               |
 | 990201 a 990299 | Não usada                                                               | Era a do coletor próprio do CloudTrail, que saiu do plano; o subconjunto crítico do catálogo dela virou a faixa 100300         |
 | 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                        |
@@ -1530,6 +1533,36 @@ do nó, e quem muda um limite muda o teste, o arquivo das regras, o README do Wa
   um alerta de cada regra por leitura (a cada 5 min); a origem que continua volta a contar na leitura seguinte. É o
   preço de uma rajada virar um alerta só. Sem o ignore, a mesma rajada daria um alerta a cada 40 (ou 15) registros, e o
   achado continuaria um só.
+
+### Regras dos logs das aplicações e da injeção barrada pelo WAF
+
+Genéricas, sem nada de cliente: o que é de um cliente vai nas regras por cliente (seção "Regras de detecção por cliente").
+
+**Logs das aplicações** (`verax_app_rules.xml`, 100500 a 100509): a linha crua que o CloudWatch Logs entrega (o `location`
+`Wazuh-AWS`, sem `integration`; em JSON pelo decoder `json`, em texto por nenhum). São regras raízes que exigem esse
+`location` e casam só com os códigos e as frases fixas do banco, do Node.js e do Redis (`<match>` em pcre2), nunca com
+palavras soltas: o evento de bucket segue a cadeia da 80200, e a linha que outro decoder reconhece segue as regras dele.
+
+| Regra  | Nível     | O que casa                                                                                          | Contra a enxurrada |
+| ------ | --------- | --------------------------------------------------------------------------------------------------- | ------------------ |
+| 100500 | 12, T1190 | Erro de sintaxe SQL (MySQL e MariaDB, PostgreSQL, SQL Server, Oracle), o XPATH e o UNION de injeção | ignore 60 s        |
+| 100501 | 12, T1190 | Coluna desconhecida (ER_BAD_FIELD_ERROR, `Unknown column`, `column "x" does not exist`)             | ignore 60 s        |
+| 100502 | 3         | Uma rejeição de promessa não tratada (abaixo do corte do nó: nunca vira alerta sozinha)             | -                  |
+| 100503 | 10        | 5 rejeições em 10 min (de todos os grupos do nó: o evento não diz o grupo)                          | ignore 10 min      |
+| 100504 | 10        | O Redis recusando escrita por falta de memória                                                      | ignore 10 min      |
+
+A 100501 também casa quando a aplicação nova sobe antes da migration do banco: é uma regra à parte para a exceção calar só
+ela. O título fixo de cada uma vale também no achado do CloudWatch Logs (`toCloudWatchFindingDraft` usa `awsAlertTitle`).
+
+**Injeção barrada pelo WAF** (`verax_aws_waf_rules.xml`, 100510 a 100519), filhas do bloqueio (80442): a regra que barrou é
+de injeção num grupo da AWS (100510: `SQLi_*`, `SQLiExtendedPatterns_*` e `CrossSiteScripting_*`, pelo `terminatingRule`
+de `ruleGroupList`) ou do próprio cliente (100511: o `conditionType` `SQL_INJECTION` ou `XSS` de
+`terminatingRuleMatchDetails`), nível 8; 5 delas em 10 min da mesma Web ACL e do mesmo IP são a 100512, nível 12, sem
+ignore. O analysisd compara as listas de objetos como o JSON formatado (com tabulação entre a chave e o valor, conferido no
+wazuh-logtest do 4.14.9): os padrões aceitam espaço entre os tokens. O bloqueio de injeção deixa de somar para a rajada
+genérica (80443), que só conta os que terminam na 80442. Na API, a identidade das três é a Web ACL e o IP, com a versão na
+hora cheia (`WAF_INJECTION_RULES`, como nas correlações dos flow logs): a rajada de um IP é um achado em aberto por regra,
+e não um por requisição. No caso, separam por rede, como a 80443.
 
 ### Alertas das fontes de bucket
 
@@ -3236,6 +3269,70 @@ próprio nome. Com as amostras expiradas, a tela diz quando saíram e onde está
 
 **Demonstração (`dev:mock`).** Ligados, com um balanceador em cada situação na conta de produção da Alfa e quatro alertas; a
 imitação da API está em `apps/web/src/mocks/web-logs.ts`. `localStorage['verax.mock.web-logs'] = 'off'` mostra o nó sem eles.
+
+## Regras de detecção por cliente (`apps/api/src/detection-rules/`)
+
+_(Fatia 1. Migration `20261206120000_detection_rules`, só acrescenta. Nenhuma permissão nova, nenhum valor de enum novo.)_
+
+O produto traz os **detectores**; o que é de um cliente (a rota da aplicação dele, o limite, os endereços de um incidente)
+é **dado** do banco do nó, cadastrado pela equipe da Verax. Nada do cliente vai para o código, para o repositório nem para
+o Wazuh.
+
+**Por que no worker, e não no Wazuh.** A regra do Wazuh é XML do bundle, igual para todos os clientes do manager, e mudar
+uma reinicia o manager; o que é de um cliente seria texto do cliente dentro do XML, com o risco de padrão mal escrito. No
+worker, a regra é uma linha do banco, conferida por schema, relida a cada passagem (sem reiniciar nada) e aplicada sobre o
+que ele já lê: as linhas do ALB (o motor de `weblogs/`) e os achados que ele grava (`FindingStore`).
+
+**O modelo.** `DetectionRule` (o tipo, a configuração em JSON com a versão dela, o nível de 5 a 12, a técnica do MITRE
+opcional, o modo `observe` ou `alert` com o fim da observação, ligada, e a contagem do que o worker viu) e `DetectionList`
+com `DetectionListEntry` (os tipos `ip_cidr`, `ja4`, `domain` e `string`; a finalidade `ioc`, que acusa, ou `allow`, que
+isenta; o valor normalizado pelo tipo, a nota e a validade). Os CHECK repetem os valores do contrato
+(`packages/shared/src/detection-rules.ts`), o mesmo na API, no worker e no painel. **Tetos:** 50 regras e 20 listas por
+cliente, 5 mil valores por lista, 500 por pedido, conferidos sob um lock do cliente. **Nenhuma expressão regular do
+cliente:** a rota é literal, com `*` no lugar de um segmento e um `**` (nenhum ou mais segmentos); as listas são valores
+literais.
+
+**Os tipos desta fatia.** O achado tem ID e título fixos por tipo; o nome da regra vai no evento, e a regra, no recurso
+(`detection:<id>`), que separa os casos e as exceções de uma regra das de outra.
+
+- `route_rate` (990600), no motor do ALB: as requisições que casam com a rota, o host, o método, a classe do status e a
+  família do User-Agent (com os grupos `script`, `browser`, `bot` e `tool`), contadas por minuto por endereço (o IPv4 ou o
+  /64, só de cliente direto) ou pela família do User-Agent. A janela, de 1 a 60 min, desliza de minuto em minuto e termina
+  no slot avaliado (perto de 60 min, a borda pode contar como piso). O achado é um por regra e chave, com a versão na hora
+  cheia, como os do motor; acima de 10 por regra numa avaliação, um resumo. A fonte confiável do cliente cala a regra por
+  endereço; a lista de isenção da regra nem deixa contar. Teto próprio de memória (`maxDetectionCells`, 20 mil células por
+  nó, divididas entre os balanceadores): no teto, sai a metade com menos requisições, e a evidência diz que é piso;
+- `ioc_match`: o endereço de uma lista `ip_cidr` de finalidade `ioc` no tráfego do ALB (990601, uma requisição basta) e como
+  origem de um alerta gravado de outra fonte de detecção (990602). O 990602 é o passo depois da gravação de todo alerta
+  (`FindingStore.persist`, com a `IocWatch` que o worker passa a todos os coletores): as regras de IOC de cada cliente ficam
+  na memória por um minuto, e o alerta sem endereço, do ALB, de postura ou de vulnerabilidade nem consulta nada. O achado
+  acompanha o alerta (a conta, a fonte de log, o evento bruto e o endereço), um por regra, endereço e fonte de log, com a
+  versão na hora cheia do alerta. No caso, os dois IOCs são a família `ioc`: a regra do cliente e a rede, de qualquer fonte.
+
+**Observar e alertar.** A regra nova observa por 24 h (`observeHours`, de 0 a 168) e depois alerta sozinha; `observe`
+observa até alguém mudar. Observando, nada é gravado: a detecção só soma a contagem da regra (`matchCount` e `lastMatchAt`,
+aproximada: um reinício do worker pode contar a mesma de novo), que a equipe da Verax olha antes de deixar alertar. No ALB,
+vale também a observação do balanceador (as primeiras 72 h): a regra só grava com os dois alertando. As detecções das regras
+por cliente não entram na observação do balanceador nem no resumo do dia.
+
+**API e permissão.** `GET` e `POST /v1/detection-rules`, `PATCH` e `DELETE /v1/detection-rules/:id`, `GET` e
+`POST /v1/detection-lists`, `PATCH` e `DELETE /v1/detection-lists/:id`, `GET` e `POST /v1/detection-lists/:id/entries` e
+`DELETE /v1/detection-lists/:id/entries/:entryId`, no cliente da sessão. Escrever pede `tenants:write` (só a equipe da
+Verax, com o cliente escolhido); ler pede `cloud_accounts:read`, e o service recusa com 403 quem não administra
+(`canReadDetectionRules`): o limite de uma regra ensinaria a quem ataca como passar por baixo dele. Toda escrita vai para a
+trilha do cliente (o recurso é o cliente; a regra ou a lista, no antes e no depois). A lista citada por uma regra não sai
+(409), e a regra só aceita a lista do tipo e da finalidade dela.
+
+**Painel.** "Regras de detecção", em Fontes e regras, só para administradores (a entrada do menu tem um filtro de papel,
+`NavItem.roles`). A equipe da Verax cria, liga, desliga, manda alertar já ou observar 24 h e apaga as regras, e mantém as
+listas (valores colados, um por linha); o administrador do cliente só lê.
+
+**Diferença de versão.** O nó de antes ignora as tabelas; o painel de antes não tem a entrada (as rotas novas não mudam
+nenhuma resposta de antes). O painel novo num nó de antes recebe 404 nas rotas novas e mostra o erro da lista.
+
+**Fora desta fatia:** a leitura dos registros liberados e dos cabeçalhos do WAF, o JA4, a leitura do CloudWatch Logs pelo
+worker (com contagem e valores distintos), primeira vez, sequência e correlação entre regras, ASN e VPN, a saúde da
+aplicação pelas métricas, a sincronização das regras pelo console e o template do CloudFormation.
 
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 

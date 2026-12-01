@@ -1,0 +1,18 @@
+{
+  "id": "SC-0027",
+  "title": "Limite de requisições por rota (regra do cliente)",
+  "goal": "Detectar o abuso de uma rota específica da aplicação, com o limite que a equipe da Verax cadastra para o cliente: requisições demais numa janela de 1 a 60 minutos, contadas por endereço de origem ou pela família do User-Agent, com filtros de método, de status e de User-Agent. Pega a negação de serviço numa rota pesada e a enumeração numa rota de consulta.",
+  "logSources": ["alb"],
+  "rules": ["990600"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": []
+  },
+  "severity": "critical",
+  "expectedResponse": "Conferir na evidência a rota, a janela e o endereço (ou a família de User-Agent) e se os pedidos tiveram sucesso. Se for abuso, limitar a taxa da rota no WAF ou bloquear a origem; se for uso legítimo, ajustar o limite da regra.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": false,
+  "evidence": []
+}

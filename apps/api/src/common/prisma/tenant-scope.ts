@@ -70,6 +70,11 @@ export const TENANT_SCOPED_MODELS = [
   'webEngineState',
   'webTrafficSlot',
   'webTrafficHour',
+  // Regras de detecção por cliente: a equipe da Verax cadastra (pelo escopo da sessão, com o cliente escolhido); o worker
+  // lê pelo escopo do cliente e só soma a contagem das detecções da regra.
+  'detectionRule',
+  'detectionList',
+  'detectionListEntry',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 

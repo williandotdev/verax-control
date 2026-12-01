@@ -32,6 +32,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { concurrencyLimit } from '../../inventory/inventory.js';
 import type { AlertNotices } from '../../notifications/finding-notices.js';
 import type { ScopedExceptionSource } from '../../alerts/scoped-exception-match.js';
+import type { IocWatch } from '../../detection-rules/ioc-findings.js';
 import { COLLECTING_TENANT } from '../../tenants/tenant-status.js';
 import type { ProviderRanges } from '../data/proxy-ranges.js';
 import { WebLogEngine } from '../engine.js';
@@ -160,6 +161,8 @@ export interface WebLogsOptions {
   notices?: AlertNotices;
   /** As exceções amplas (casos, PR-9), só com `CASES_MODE=on`. */
   scopedExceptions?: ScopedExceptionSource;
+  /** As listas de IOCs das regras por cliente (990602), repassadas ao `FindingStore`. */
+  iocs?: IocWatch;
   /** A evidência de um achado foi recusada: ele foi gravado sem ela. Recebe só o id da regra. */
   onEvidenceRefused?: (ruleId: string) => void;
   /** A tabela de países; null: o tráfego sai com o país desconhecido. */
@@ -353,6 +356,7 @@ export class WebLogsCollector {
       audit = new AuditService(),
       notices,
       scopedExceptions,
+      iocs,
       onEvidenceRefused,
       countries = null,
       name = WEB_LOGS_SYNC,
@@ -383,6 +387,7 @@ export class WebLogsCollector {
     this.store = new FindingStore(prisma, notices, {
       ...(onEvidenceRefused !== undefined && { onEvidenceRefused }),
       ...(scopedExceptions !== undefined && { scopedExceptions }),
+      ...(iocs !== undefined && { iocs }),
     });
     this.traffic = new WebTrafficStore(prisma);
     this.countries = countries;
@@ -706,9 +711,9 @@ export class WebLogsCollector {
       sourceId: source.id,
       authorizedAt: source.authorizedAt,
     };
-    let config = await loadSourceConfig(this.prisma, owner);
+    let config = await loadSourceConfig(this.prisma, owner, now);
     const replaced = await this.replacedBalancer(item, target, now, context);
-    if (replaced) config = await loadSourceConfig(this.prisma, owner);
+    if (replaced) config = await loadSourceConfig(this.prisma, owner, now);
     const memory = await this.memoryOf(item, target, config, now);
     const readerSource: ReaderSource = {
       ...owner,
@@ -749,8 +754,18 @@ export class WebLogsCollector {
       backlogLeft: false,
     };
     // A configuração de agora, sempre: a validade das fontes confiáveis só é olhada aqui.
-    memory.live.engine.configure({ now: nowMs, routes: config.routes, trusted: config.trusted });
-    memory.backlog?.context?.engine.configure({ now: nowMs, routes: config.routes, trusted: config.trusted });
+    memory.live.engine.configure({
+      now: nowMs,
+      routes: config.routes,
+      trusted: config.trusted,
+      detections: config.detections,
+    });
+    memory.backlog?.context?.engine.configure({
+      now: nowMs,
+      routes: config.routes,
+      trusted: config.trusted,
+      detections: config.detections,
+    });
     pass.pending = await this.listLive(pass, context);
     await this.readLive(pass, context.budget.slice(context.slices), context);
     item.pass = pass;
@@ -1038,8 +1053,13 @@ export class WebLogsCollector {
     const engine = this.engineOf(item, target, backlogClock(index), Math.max(BACKLOG_SHARE, this.share));
     const stored = await this.storedState(source.sourceId, source.tenantId);
     if (stored !== null) this.restore(engine, stored);
-    const config = await loadSourceConfig(this.prisma, source);
-    engine.configure({ now: pass.nowMs, routes: config.routes, trusted: config.trusted });
+    const config = await loadSourceConfig(this.prisma, source, new Date(pass.nowMs));
+    engine.configure({
+      now: pass.nowMs,
+      routes: config.routes,
+      trusted: config.trusted,
+      detections: config.detections,
+    });
     const opened = newContext(engine);
     const clock = backlogClock(index);
     const before = (await this.windowOf(pass, index - LONG_SLOTS + 1, index - 1)).filter(analysed);
@@ -1244,7 +1264,12 @@ export class WebLogsCollector {
     const engine = this.engineOf(item, target, now.getTime(), this.share);
     const stored = await this.storedState(source.id, source.tenantId);
     // Antes do estado: o `restore` esquece quem, com a configuração de agora, não é direto.
-    engine.configure({ now: now.getTime(), routes: config.routes, trusted: config.trusted });
+    engine.configure({
+      now: now.getTime(),
+      routes: config.routes,
+      trusted: config.trusted,
+      detections: config.detections,
+    });
     if (stored !== null) this.restore(engine, stored);
     const saved = readEngineState(stored?.version ?? 0, stored?.state);
     const memory: SourceMemory = {
@@ -1255,6 +1280,7 @@ export class WebLogsCollector {
       notes: [],
       attempts: new Map(),
       persisted: new Map(),
+      counted: new Set(),
       savedThrough: null,
       deepAt: null,
       deepFrom: { day: 0, after: null },
