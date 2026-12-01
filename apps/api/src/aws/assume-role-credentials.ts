@@ -3,8 +3,8 @@ import {
   type AwsConnectionErrorCode,
   awsAccountIdSchema,
   awsReaderRoleArn,
-  isAwsNodeRoleArn,
-  isAwsReaderExternalId,
+  isNodeRoleArn,
+  isReaderExternalId,
   isAwsRegion,
 } from '@verax/shared';
 import { z } from 'zod';
@@ -145,7 +145,7 @@ export class AssumeRoleCredentials implements AwsReaderCredentials {
     logger = SILENT,
   }: AssumeRoleCredentialsOptions) {
     // O valor nunca entra na mensagem.
-    if (!isAwsReaderExternalId(externalId)) throw new Error('ExternalId do nó fora do formato');
+    if (!isReaderExternalId(externalId)) throw new Error('ExternalId do nó fora do formato');
     if (!SESSION_NAME_PATTERN.test(sessionName)) throw new Error('nome da sessão fora do formato');
     this.#externalId = externalId;
     this.#sessionName = sessionName;
@@ -278,7 +278,7 @@ export async function checkNodeRole(
   expectedRoleArn: string,
   sts: Pick<STSClient, 'send'> = instanceRoleSts(STS_FALLBACK_REGION),
 ): Promise<NodeRoleCheck> {
-  const expected = isAwsNodeRoleArn(expectedRoleArn) ? NODE_ROLE_ARN_PARTS.exec(expectedRoleArn) : null;
+  const expected = isNodeRoleArn(expectedRoleArn) ? NODE_ROLE_ARN_PARTS.exec(expectedRoleArn) : null;
   let response: unknown;
   try {
     response = await sts.send(new GetCallerIdentityCommand({}));

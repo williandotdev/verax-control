@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { STSClient } from '@aws-sdk/client-sts';
-import { isAwsReaderExternalId, isAwsRegion } from '@verax/shared';
+import { isReaderExternalId, isAwsRegion } from '@verax/shared';
 import { z } from 'zod';
 import { AssumeRoleCredentials } from '../aws/assume-role-credentials.js';
 import { findWazuhSourceRows } from '../aws/wazuh-sources.js';
@@ -68,7 +68,7 @@ const assumeRoleEnvSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
     DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/.+/),
     NODE_PLATFORM: z.literal('aws'),
-    AWS_READER_EXTERNAL_ID: z.string().max(64).refine(isAwsReaderExternalId),
+    AWS_READER_EXTERNAL_ID: z.string().max(64).refine(isReaderExternalId),
   })
   .refine((env) => env.NODE_ENV !== 'production' || requiresVerifiedTls(env.DATABASE_URL), {
     path: ['DATABASE_URL'],

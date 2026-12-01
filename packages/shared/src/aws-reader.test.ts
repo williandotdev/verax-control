@@ -30,9 +30,7 @@ import {
   cloudFormationStacksUrl,
   isAwsConnectionErrorCode,
   isAwsConnectionWarningCode,
-  isAwsNodeRoleArn,
   isAwsReaderCapability,
-  isAwsReaderExternalId,
   isNodeEgressIp,
   isNodeRoleArn,
   isNodeServiceAccountId,
@@ -71,7 +69,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
       `a${'-'.repeat(63)}`,
       '0123456789abcdef',
     ]) {
-      expect(isAwsReaderExternalId(value), value).toBe(true);
+      expect(isReaderExternalId(value), value).toBe(true);
     }
     for (const value of [
       'abcdefghijklmno',
@@ -82,15 +80,13 @@ describe('papel de leitura sem chave (PR-V3)', () => {
       'verax-cliente-demo-a\n2026',
       '',
     ]) {
-      expect(isAwsReaderExternalId(value), value).toBe(false);
+      expect(isReaderExternalId(value), value).toBe(false);
     }
   });
 
   it('nó na AWS: o papel da instância, sempre em /verax/nodes/ e com o nome verax-node-<nome>', () => {
-    expect(isAwsNodeRoleArn('arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a')).toBe(
-      true,
-    );
-    expect(isAwsNodeRoleArn(`arn:aws:iam::222222222222:role/verax/nodes/verax-node-${'a'.repeat(40)}`)).toBe(
+    expect(isNodeRoleArn('arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a')).toBe(true);
+    expect(isNodeRoleArn(`arn:aws:iam::222222222222:role/verax/nodes/verax-node-${'a'.repeat(40)}`)).toBe(
       true,
     );
     for (const value of [
@@ -104,7 +100,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
       'arn:aws:iam::111111111111:user/verax/nodes/verax-node-a',
       'arn:aws:iam::111111111111:role/verax/nodes/verax-node-a/x',
     ]) {
-      expect(isAwsNodeRoleArn(value), value).toBe(false);
+      expect(isNodeRoleArn(value), value).toBe(false);
     }
   });
 

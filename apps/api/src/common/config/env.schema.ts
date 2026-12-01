@@ -1,7 +1,7 @@
 import {
   cellIdSchema,
-  isAwsNodeRoleArn,
-  isAwsReaderExternalId,
+  isNodeRoleArn,
+  isReaderExternalId,
   isNodeEgressIp,
   isPubsubSubscriptionName,
   isPubsubTopicName,
@@ -314,14 +314,14 @@ const nodePlatformEnvShape = {
   AWS_READER_EXTERNAL_ID: z
     .string()
     .max(64)
-    .refine(isAwsReaderExternalId, {
+    .refine(isReaderExternalId, {
       error: 'deve ter de 16 a 64 letras, números e hífen, começando por letra ou número',
     })
     .optional(),
   AWS_NODE_ROLE_ARN: z
     .string()
     .max(200)
-    .refine(isAwsNodeRoleArn, { error: 'deve ser arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>' })
+    .refine(isNodeRoleArn, { error: 'deve ser arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>' })
     .optional(),
 };
 const AWS_NODE_KEYS = ['AWS_READER_EXTERNAL_ID', 'AWS_NODE_ROLE_ARN'] as const;
