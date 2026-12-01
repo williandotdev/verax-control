@@ -8180,3 +8180,34 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Riscos:** as telas (Contas cloud, os textos de `trust_denied` e `metadata_unavailable`) ainda falam do Google; o
   template do papel com a confiança no papel do nó e no ExternalId é outra entrega; a região opt-in de um cliente
   precisa estar habilitada na conta da Verax.
+
+## Assinatura das versões do nó no KMS da AWS ⚠️ altera `infra/`, `.github/` e IAM (saída da GCP, 30/11/2026)
+
+- **Por quê:** a conta de faturamento da GCP ficou inadimplente, e o Cloud KMS passou a recusar a assinatura da
+  `node-v1.7.0` (`curl: (22) ... 400`, "Billing is disabled"). Sem assinatura, nenhuma versão chega a um nó.
+- **O que mudou:**
+  - `infra/aws/envs/release` (novo, conta Verax Plataforma, já aplicado): a chave `alias/verax-release-node-manifest`
+    (ECC_NIST_P256, SIGN_VERIFY, `prevent_destroy`, 30 dias de espera), o provedor OIDC do GitHub e o papel
+    `/verax/verax-release-signer`, que só assina o digest em ECDSA_SHA_256. O papel só aceita o token com o audience do
+    STS, o subject imutável, os IDs do dono e do repositório, o environment `release`, a `main` e o arquivo
+    `versao-no.yml`. A política da chave nega a assinatura a qualquer outro, inclusive ao administrador da conta
+    (conferido: `explicit deny in a resource-based policy`).
+  - `infra/node/keys/release-node-manifest-aws-v1.pem` (nova pública) e a cópia em
+    `apps/control-plane/src/provisioning/release-keys.ts`. A pública do Cloud KMS fica: os nós instalados até a
+    `node-v1.6.0` só confiam nela.
+  - `scripts/node-release.sh sign --key <ARN>`: `aws kms sign` (MessageType DIGEST), com as credenciais do ambiente; só
+    grava a assinatura se a resposta vier da chave pedida, em ECDSA_SHA_256, e fechar com as chaves do pacote.
+  - `versao-no.yml`: o passo de assinatura pede o token OIDC do GitHub, e o AWS CLI troca sozinho pelo papel
+    (`AWS_ROLE_ARN` + `AWS_WEB_IDENTITY_TOKEN_FILE`), sem credencial em argumento nem nos outros passos; sai o
+    `google-github-actions/auth`. O bundle do painel passa a ficar 7 dias (era 1): a aprovação do `release` levou mais de
+    um dia e a `node-v1.7.0` falhou com `Artifact not found`.
+  - `iac.yml`: `infra/aws` na formatação, na validação, nos testes do Terraform e num tflint com as regras da AWS.
+- **Environment `release` no GitHub:** variáveis `RELEASE_AWS_ROLE_ARN` e `RELEASE_AWS_KEY_ARN` (saída
+  `github_environment`); as três da GCP saem depois da primeira versão assinada na AWS.
+- **Testes:** `terraform test` do `infra/aws/envs/release` (6 cenários, provider simulado); `checkov` (41 aprovadas, 4
+  exceções com motivo no código); `tflint`; `scripts/test-node-release.sh` num Ubuntu 24.04 (o KMS simulado assina com
+  uma chave de teste: chave errada, outro algoritmo, chave fora do pacote, lixo e recusa não gravam a assinatura, e a
+  credencial não aparece nos argumentos); `release-manifest.test.ts` do plano de controle (16); `actionlint` nos dois
+  workflows.
+- **Riscos:** o primeiro disparo do `Versão do nó` é o teste real da federação; se o token não fechar com as condições do
+  papel, o job para em `o KMS da AWS recusou a assinatura`, antes de qualquer tag.

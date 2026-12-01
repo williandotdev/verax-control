@@ -50,7 +50,7 @@ jobs:
           unzip -q -o tflint.zip tflint -d "$RUNNER_TEMP/bin" && rm tflint.zip
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Formatação
-        run: terraform fmt -check -recursive -diff infra/terraform infra/gcp
+        run: terraform fmt -check -recursive -diff infra/terraform infra/gcp infra/aws
       - name: Validação (sem backend e sem credenciais)
         # O lock de cada raiz fixa os hashes do provider; um provider diferente do travado falha aqui.
         env:
@@ -59,7 +59,7 @@ jobs:
           mkdir -p "$TF_PLUGIN_CACHE_DIR"
           for root in infra/terraform/bootstrap infra/terraform/envs/staging infra/terraform/envs/production \
             infra/gcp/envs/verax infra/gcp/envs/homolog-sp infra/gcp/envs/celula infra/gcp/envs/control-plane infra/gcp/envs/release \
-            infra/gcp/envs/nodes-platform infra/gcp/envs/tenant infra/gcp/envs/cell-tenant; do
+            infra/gcp/envs/nodes-platform infra/gcp/envs/tenant infra/gcp/envs/cell-tenant             infra/aws/envs/release; do
             echo "::group::${root}"
             terraform -chdir="$root" init -backend=false -lockfile=readonly
             terraform -chdir="$root" validate
@@ -105,6 +105,10 @@ jobs:
           terraform -chdir=infra/gcp/envs/nodes-platform test
           terraform -chdir=infra/gcp/envs/tenant test
           terraform -chdir=infra/gcp/envs/cell-tenant test
+          # Chave de release na AWS: ECDSA P-256, a política da chave negando a assinatura a todos menos ao papel do
+          # workflow (e a ele, só o digest), e o token do GitHub aceito só do repositório e do dono pelos IDs, do
+          # environment de assinatura, da main e do arquivo do workflow.
+          terraform -chdir=infra/aws/envs/release test
           # Os segredos do plano de controle e os dos nós nascem vazios: nenhuma versão de segredo (regional ou não) passa
           # pelo Terraform, nem pelo estado de um tenant. Só a declaração do recurso conta; um comentário que cite o nome
           # não dispara.
@@ -119,6 +123,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         working-directory: infra/terraform
+        run: |
+          tflint --init --config "$PWD/.tflint.hcl"
+          tflint --recursive --config "$PWD/.tflint.hcl" --format compact
+      - name: tflint (AWS)
+        # Um ambiente por pasta (infra/aws/envs/*), com as regras do provider da AWS.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        working-directory: infra/aws
         run: |
           tflint --init --config "$PWD/.tflint.hcl"
           tflint --recursive --config "$PWD/.tflint.hcl" --format compact

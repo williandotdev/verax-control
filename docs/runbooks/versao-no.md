@@ -37,8 +37,9 @@ cliente segue é `docs/runbooks/instalacao-no-cliente.md`.
    - monta o instalador da VM própria do cliente (`scripts/node-release.sh installer`): o
      `infra/node/bin/verax-install.sh` do commit com a versão, o `verify-release.sh` e as chaves de `infra/node/keys`
      do mesmo commit embutidos, igual byte a byte em qualquer máquina;
-   - escreve o `manifest.json` (com o `panel` e o `installer`) e só então pede o token da GCP e assina no Cloud KMS. A
-     assinatura só vale se fechar com as chaves do próprio pacote e com as da `main`;
+   - escreve o `manifest.json` (com o `panel` e o `installer`) e só então pede o token do GitHub, troca pelo papel de
+     assinatura na AWS e assina no KMS da AWS. A assinatura só vale se fechar com as chaves do próprio pacote e com as
+     da `main`;
    - cria a tag no commit e o release com `verax-node.tar.gz`, `verax-install.sh`, `panel-<commit>.tar.gz`,
      `manifest.json` e `manifest.json.sig` (o pacote, o instalador e o bundle com atestação de origem).
 4. **O nó confere no host.** `infra/node/bin/verify-release.sh manifest.json manifest.json.sig` usa só o `openssl`,
@@ -64,7 +65,8 @@ O `installer` é opcional, como o `panel`: o `verify-release.sh` só confere a a
 `boot-install.sh`, o `update.sh` e o plano de controle) ignora campos que não usa, então as versões de antes dele
 continuam valendo. Só o `verax-install.sh` o exige: ele confere que é o instalador que o manifesto da versão descreve.
 
-A assinatura é ECDSA P-256 com SHA-256 sobre os bytes exatos do arquivo, no formato DER que o Cloud KMS devolve. Uma
+A assinatura é ECDSA P-256 com SHA-256 sobre os bytes exatos do arquivo, no formato DER que o KMS devolve (o da AWS
+desde a saída da GCP; o Cloud KMS até a `node-v1.6.0`, com o mesmo algoritmo e o mesmo formato). Uma
 versão sem `panel` (promovida antes de 16/11/2026) não vai para a frota (`panel_bundle_missing`): o painel não teria
 como andar junto. Os campos `minUpgradeFrom`, `migrations` e `channel` do modo próprio continuam para o SH-06; a volta
 automática do atualizador do host não depende deles (as migrations são aditivas, abaixo).
@@ -96,44 +98,53 @@ docker logout ghcr.io
 docker pull ghcr.io/williandotdev/verax-control/api:COMMIT
 ```
 
-### 2. A chave de release (`infra/gcp/envs/release`)
+### 2. A chave de release (`infra/aws/envs/release`)
 
-Um ambiente próprio do Terraform, com estado próprio (prefixo `release` no bucket do estado): o chaveiro
-`verax-release`, a chave `node-manifest` (ECDSA P-256, em software, protegida contra exclusão), a conta
-`verax-release-signer`, que só assina (`roles/cloudkms.signer` na chave, nada no projeto), e uma federação de
-identidade que só aceita o token do workflow `Versão do nó`, na `main`, por disparo manual, do environment `release`,
-num executor do GitHub. **Use o projeto do nó da Verax** (o de `envs/verax`), nunca o do plano de controle, onde vai
-ficar a chave das licenças: quem comprometer o plano de controle não assina uma versão do nó.
+Um ambiente próprio do Terraform, na conta **Verax Plataforma** (nunca na conta dos nós), com estado próprio (chave
+`release/terraform.tfstate` no bucket de estado da conta): a chave `alias/verax-release-node-manifest` (ECC_NIST_P256,
+uso SIGN_VERIFY, protegida contra exclusão), o provedor OIDC do GitHub na conta e o papel `/verax/verax-release-signer`,
+que só assina (`kms:Sign` nessa chave, só o digest, só em ECDSA_SHA_256). O papel só aceita o token do GitHub com o
+audience do STS, o subject imutável, os IDs do dono e do repositório, o environment `release`, a `main` e o arquivo
+`versao-no.yml` (as chaves de condição que o STS lê do GitHub; ele não lê `event_name` nem `runner_environment`, e a
+aprovação obrigatória do environment cobre o disparo). A política da chave nega a assinatura a qualquer outro,
+inclusive a quem administra a conta: para assinar por fora, seria preciso trocar a política, e a troca fica no
+CloudTrail.
 
-Com uma conta dona do projeto (ou com os papéis de administrar o Cloud KMS, contas de serviço, federação de identidade
-e APIs):
+Com o perfil de administrador da conta Plataforma (Identity Center):
 
 ```bash
-cd infra/gcp/envs/release
-cp terraform.tfvars.example terraform.tfvars   # project_id = o projeto do nó da Verax
-terraform init -backend-config="bucket=BUCKET_DO_ESTADO"
-terraform plan    # Plan: 12 to add, 0 to change, 0 to destroy.
-terraform apply
+cd infra/aws/envs/release
+export AWS_PROFILE=PERFIL_DA_PLATAFORMA
+terraform init -backend-config="bucket=BUCKET_DE_ESTADO_DA_PLATAFORMA"
+terraform plan -var account_id=ID_DA_CONTA_PLATAFORMA    # Plan: 5 to add, 0 to change, 0 to destroy.
+terraform apply -var account_id=ID_DA_CONTA_PLATAFORMA
 terraform output -json github_environment
-terraform output -raw release_public_key_file   # infra/node/keys/release-node-manifest-v1.pem
-terraform output -raw release_public_key_pem
+terraform output -raw release_public_key_file   # infra/node/keys/release-node-manifest-aws-v1.pem
 ```
 
-O `plan` só cria: as 5 APIs (se já estiverem ligadas, nada muda no projeto), o chaveiro, a chave, a conta, a
-concessão na chave, o pool, o provedor e a concessão na conta. O chaveiro do Cloud KMS nunca se apaga (é assim no
-serviço), e a chave tem `prevent_destroy`.
+O `plan` só cria: o provedor OIDC, o papel, a política dele, a chave e o apelido. A chave tem `prevent_destroy` e 30 dias
+de espera antes de uma exclusão. Conferir que nem o administrador assina (a resposta tem de ser `explicit deny`):
+
+```bash
+printf teste | openssl dgst -sha256 -binary > /tmp/digest.bin
+aws kms sign --key-id alias/verax-release-node-manifest --message-type DIGEST --signing-algorithm ECDSA_SHA_256 \
+  --message fileb:///tmp/digest.bin
+```
 
 ### 3. A pública no repositório
 
-Grave a saída `release_public_key_pem` no arquivo de `release_public_key_file` e abra um PR só com ele:
+Grave a saída `release_public_key_pem` no arquivo de `release_public_key_file`, copie a mesma pública, byte a byte, em
+`apps/control-plane/src/provisioning/release-keys.ts` (o teste `release-manifest.test.ts` confere) e abra um PR:
 
 ```bash
-terraform output -raw release_public_key_pem > ../../../node/keys/release-node-manifest-v1.pem
-openssl pkey -pubin -in ../../../node/keys/release-node-manifest-v1.pem -noout -text | grep 'ASN1 OID: prime256v1'
+terraform output -raw release_public_key_pem > ../../../node/keys/release-node-manifest-aws-v1.pem
+openssl pkey -pubin -in ../../../node/keys/release-node-manifest-aws-v1.pem -noout -text | grep 'ASN1 OID: prime256v1'
 ```
 
 É a pública: nada secreto. Só um commit da `main` que já tenha esse arquivo pode virar versão (o workflow para se a
-assinatura não fechar com as chaves do pacote).
+assinatura não fechar com as chaves do pacote). A pública da chave antiga do Cloud KMS (`release-node-manifest-v1.pem`)
+continua no pacote enquanto houver nó instalado com ela: um nó só aceita uma versão assinada por uma chave que ele já
+tem, e os nós instalados até a `node-v1.6.0` só têm a do Cloud KMS.
 
 ### 4. O environment `release` no GitHub
 
@@ -141,10 +152,10 @@ Settings → Environments → **New environment** → `release`:
 
 - **Required reviewers:** você. Desmarque **Prevent self-review**, senão ninguém aprova o próprio disparo;
 - **Deployment branches and tags:** **Selected branches and tags** → `main`;
-- **Environment variables:** as três da saída `github_environment` (`GCP_RELEASE_WIF_PROVIDER`, `GCP_RELEASE_SA` e
-  `RELEASE_KMS_KEY_VERSION`). Nenhum segredo.
+- **Environment variables:** as duas da saída `github_environment` (`RELEASE_AWS_ROLE_ARN` e `RELEASE_AWS_KEY_ARN`).
+  Nenhum segredo: o workflow não guarda credencial nenhuma, troca o token do GitHub pelo papel a cada versão.
 
-Sem as três variáveis, o workflow para no primeiro passo e diz qual falta.
+Sem as duas variáveis, o workflow para no primeiro passo e diz qual falta.
 
 ## Promover uma versão
 
@@ -159,8 +170,9 @@ Sem as três variáveis, o workflow para no primeiro passo e diz qual falta.
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `... não desce sem login` ou `Sem token anônimo` | O pacote ainda é privado (passo 1) ou o `Imagens do nó` não publicou esse commit no GHCR (rode o workflow, que publica o commit da `main`). |
 | `sem atestação válida do workflow Imagens do nó` | A imagem no GHCR não veio do `Imagens do nó` na `main` nesse commit. Não promova; investigue quem gravou a tag.                             |
-| `não fecha com as chaves do pacote`              | O commit não tem a pública da chave em uso (passo 3) ou `RELEASE_KMS_KEY_VERSION` aponta para outra versão.                                 |
-| `o Cloud KMS assinou com outra versão da chave`  | `RELEASE_KMS_KEY_VERSION` diferente da versão que respondeu. Confira a saída `github_environment`.                                          |
+| `não fecha com as chaves do pacote`              | O commit não tem a pública da chave em uso (passo 3) ou `RELEASE_AWS_KEY_ARN` aponta para outra chave.                                      |
+| `o KMS assinou com outra chave`                  | `RELEASE_AWS_KEY_ARN` diferente da chave que respondeu. Confira a saída `github_environment`.                                               |
+| `o KMS da AWS recusou a assinatura`              | O papel não entrou (o token não fecha com as condições do papel: outro arquivo, outra branch, outro environment) ou a chave foi trocada.    |
 | `A tag node-vX.Y.Z já existe`                    | Versões não se reaproveitam: escolha outro número.                                                                                          |
 | Falha só no job `publicar` (rede, API do GitHub) | **Re-run failed jobs**: ele aceita a tag que ele mesmo criou no mesmo commit.                                                               |
 
@@ -271,24 +283,23 @@ pedido nos metadados (o nó da Verax, a homologação), o timer roda e sai sem g
 
 ## Troca e revogação da chave
 
-O Cloud KMS não faz rotação automática de chave assimétrica. A troca é planejada:
+O KMS da AWS não faz rotação automática de chave assimétrica. A troca é planejada, com uma chave nova (no KMS da AWS,
+cada chave assimétrica tem um único par):
 
-1. Crie a versão nova e grave a pública no repositório (PR):
-
-   ```bash
-   gcloud kms keys versions create --key node-manifest --keyring verax-release --location us-east1 --project PROJETO
-   gcloud kms keys versions get-public-key 2 --key node-manifest --keyring verax-release --location us-east1 \
-     --project PROJETO --output-file infra/node/keys/release-node-manifest-v2.pem
-   ```
-
-2. Publique pelo menos uma versão, ainda assinada com a v1, cujo pacote leve as duas públicas. Os nós passam a
+1. Crie a chave nova no `infra/aws/envs/release` (um segundo `aws_kms_key` com o mesmo desenho, ou a troca do atual
+   depois do passo 4) e grave a pública no repositório (`release-node-manifest-aws-v2.pem`, e a cópia em
+   `release-keys.ts`), por PR.
+2. Publique pelo menos uma versão, ainda assinada com a chave atual, cujo pacote leve as duas públicas. Os nós passam a
    confiar nas duas.
-3. `release_key_version = 2` no `terraform.tfvars`, `terraform apply` e a variável `RELEASE_KMS_KEY_VERSION` nova no
-   environment.
-4. Numa versão seguinte, tire `release-node-manifest-v1.pem` do repositório e desative a v1
-   (`gcloud kms keys versions disable 1 ...`).
+3. Troque `RELEASE_AWS_KEY_ARN` no environment pela chave nova (e a política do papel, que só assina com a chave do
+   Terraform).
+4. Numa versão seguinte, tire a pública antiga do repositório e desative a chave antiga
+   (`aws kms disable-key --key-id ...`).
 
-**Chave comprometida:** desative a versão na hora (`gcloud kms keys versions disable`). Os nós só aceitam as chaves
-que já têm: se não houver outra pública fixada no pacote instalado, eles não aceitam mais nenhuma versão até uma
-reinstalação ou uma troca de pacote assistida. Por isso a recomendação (ainda não feita) é fixar desde já uma segunda
-versão da chave, criada e logo desativada, como reserva.
+**Chave comprometida:** desative a chave na hora (`aws kms disable-key`). Os nós só aceitam as chaves que já têm: se
+não houver outra pública fixada no pacote instalado, eles não aceitam mais nenhuma versão até uma reinstalação ou uma
+troca de pacote assistida. Por isso a recomendação (ainda não feita) é fixar desde já uma segunda chave, criada e logo
+desativada, como reserva.
+
+**A chave antiga do Cloud KMS** (`release-node-manifest-v1.pem`) assinou até a `node-v1.6.0`. Ela sai do pacote quando
+nenhum nó instalado depender dela; o `infra/gcp/envs/release` fica no repositório até a GCP ser desligada.
