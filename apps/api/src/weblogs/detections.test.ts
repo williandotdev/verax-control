@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { Harness, type LineSpec, SLOT, T0, times } from '../../test/support/alb-lines.js';
 import { compileDetections, type DetectionRuleRow, detectionsForSource } from '../detection-rules/compile.js';
 import { IpIndex } from '../detection-rules/ip-index.js';
+import { DETECTION_UA_FAMILIES } from '@verax/shared';
 import { DEFAULT_LIMITS } from './limits.js';
+import { UA_FAMILIES } from './user-agent.js';
 import { compileRouteGlob, matchesRouteGlob } from './routes.js';
 import { webEvidenceSchema } from './evidence.js';
 
@@ -75,6 +77,10 @@ const lookup = (client: string, extra: LineSpec = {}): LineSpec => ({
 });
 
 describe('regras por cliente: o caminho com curingas', () => {
+  it('as famílias de User-Agent do contrato são as do motor, na mesma ordem', () => {
+    expect([...DETECTION_UA_FAMILIES]).toEqual([...UA_FAMILIES]);
+  });
+
   it('`*` vale um segmento; `**`, nenhum ou mais; os literais passam pela normalização do caminho', () => {
     const segments = (path: string) => path.slice(1).split('/').filter(Boolean);
     const glob = (path: string) => compileRouteGlob(path);

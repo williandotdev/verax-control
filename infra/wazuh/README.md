@@ -317,6 +317,21 @@ Na API, o alerta de cada uma vira um achado por regra, conta e endereço de orig
 (`apps/api/src/alerts/aws-rule-titles.ts`); a rajada do mesmo endereço em outra hora só vira outro achado se o primeiro
 já foi triado (`apps/api/src/alerts/wazuh-alert.ts`, `VPC_FLOW_CORRELATION_RULES`).
 
+### Regras dos logs das aplicações e da injeção barrada pelo WAF
+
+O `config/manager/rules/verax_app_rules.xml` (100500 a 100509) lê as linhas que o serviço `cloudwatchlogs` do módulo
+entrega (o `location` `Wazuh-AWS`, sem `integration`): erro de sintaxe SQL e coluna desconhecida (nível 12, T1190, com
+ignore de 60 s), rejeição de promessa não tratada do Node.js (100502, nível 3, abaixo do corte) e a rajada de 5 em 10 min
+(100503, nível 10, ignore de 10 min), e o Redis sem memória (100504, nível 10, ignore de 10 min). Casam só com códigos e
+frases fixas, nunca com palavras soltas, e só com o `location` do módulo.
+
+O `config/manager/rules/verax_aws_waf_rules.xml` (100510 a 100519) sobe o bloqueio do WAF (80442) quando a regra que barrou
+é de injeção de SQL ou de XSS: de um grupo da AWS (100510, pelo `terminatingRule` de `ruleGroupList`) ou do cliente (100511,
+pelo `conditionType` de `terminatingRuleMatchDetails`), nível 8; 5 em 10 min da mesma Web ACL e do mesmo IP são a 100512,
+nível 12. O bloqueio de injeção não soma para a rajada genérica (80443). O `scripts/test-rules.sh` confere cada regra e o
+que não deve casar; o que é de um cliente (a rota, o limite, os endereços de um incidente) não entra aqui: vai nas regras
+por cliente do worker (`docs/runbooks/regras-por-cliente.md`).
+
 ## Retenção e backup
 
 - **Retenção (decisão D-6 da fase 2):** a política ISM `verax-retencao` apaga os índices diários do Wazuh
