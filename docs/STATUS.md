@@ -8158,3 +8158,13 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   workflows.
 - **Riscos:** o primeiro disparo do `Versão do nó` é o teste real da federação; se o token não fechar com as condições do
   papel, o job para em `o KMS da AWS recusou a assinatura`, antes de qualquer tag.
+
+## glob 14.0.6 no lugar da 14.0.3 (GHSA-qxr8-q827-836c, 30/11/2026)
+
+- **Por quê:** o OSV-Scanner passou a reprovar todos os PRs pelo GHSA-qxr8-q827-836c no `glob` 14.0.3, que entra pelo
+  override `glob@10.5.0` (o caminho do `@google-cloud/firestore` do plano de controle, que nunca roda).
+- **O que mudou:** o override vai para a 14.0.6 (a correção, da mesma linha). Ela pede o `minimatch` ^11.0.5, que traz
+  um pacote novo, `@isaacs/nonrecursive-glob-match` 1.1.0 (do mesmo autor do `glob` e do `minimatch`): **aprovado pelo
+  responsável em 30/11/2026**. O `minimatch` desse caminho sobe de 11.0.4 para 11.0.9; os outros continuam no override
+  `minimatch@<11.0.1`.
+- **Testes:** `pnpm install --frozen-lockfile` com a quarentena de 24 h (as versões têm mais de 2 semanas).
