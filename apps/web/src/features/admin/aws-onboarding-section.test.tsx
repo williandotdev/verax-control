@@ -99,7 +99,7 @@ function watchBrowser() {
   return { events, downloads, opened, revoke };
 }
 
-type Authorization = 'service-logs' | 'findings' | 'log-groups';
+type Authorization = 'service-logs' | 'findings' | 'log-groups' | 'runtime';
 
 /** A conta esperando a pilha, com a escolha gravada informada: o que a API devolve depois de um "Conectar" com ela. */
 const waitingFor = (capabilities: Authorization[]) =>
@@ -152,7 +152,7 @@ describe('Conectar com AWS', () => {
           requestedAt: new Date().toISOString(),
           waitingUntil: new Date(Date.now() + 45 * 60_000).toISOString(),
           // A API devolve a escolha que o clique mandou.
-          capabilities: ['service-logs', 'log-groups'],
+          capabilities: ['service-logs', 'log-groups', 'runtime'],
         },
         checks: checksFixture({ assume_role: { status: 'pending', code: 'awaiting_stack' } }),
       });
@@ -165,6 +165,7 @@ describe('Conectar com AWS', () => {
       'Logs de serviços da AWS no S3',
       'Achados de segurança',
       'Grupos do CloudWatch Logs marcados',
+      'Saúde da operação',
     ]) {
       expect(within(choices).getByRole('checkbox', { name: label })).toBeChecked();
     }
@@ -204,7 +205,7 @@ describe('Conectar com AWS', () => {
     );
     // O pedido leva a escolha das caixas (sem a descoberta, que vale sempre); o arquivo sai com a que a API confirmou.
     expect(fake.calls).toEqual([
-      { route: 'connect', sourceId: null, body: { capabilities: ['service-logs', 'log-groups'] } },
+      { route: 'connect', sourceId: null, body: { capabilities: ['service-logs', 'log-groups', 'runtime'] } },
     ]);
     const [download] = browser.downloads;
     expect(download?.name).toBe('verax-control-reader-111111111111.yaml');
@@ -251,6 +252,7 @@ describe('Conectar com AWS', () => {
     expect(cli).toHaveTextContent('NodeServiceAccountId=123456789012345678901');
     expect(cli).toHaveTextContent('ReadSecurityFindings=false');
     expect(cli).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(cli).toHaveTextContent('ReadRuntimeHealth=true');
   });
 
   it('valor do nó faltando: nenhum arquivo quebrado, só o que pedir à Verax; a alternativa manual leva os marcadores', async () => {
@@ -308,8 +310,7 @@ describe('Conectar com AWS', () => {
             connect: {
               requestedAt: new Date().toISOString(),
               waitingUntil: new Date(Date.now() + 60 * 60_000).toISOString(),
-              capabilities: (call.body as { capabilities: ('service-logs' | 'findings' | 'log-groups')[] })
-                .capabilities,
+              capabilities: (call.body as { capabilities: Authorization[] }).capabilities,
             },
           }),
     );
@@ -335,8 +336,8 @@ describe('Conectar com AWS', () => {
     await user.click(button);
     await waitFor(() => expect(browser.downloads).toHaveLength(1));
     expect(fake.calls.map((call) => call.body)).toEqual([
-      { capabilities: ['service-logs', 'findings'] },
-      { capabilities: ['service-logs', 'findings'] },
+      { capabilities: ['service-logs', 'findings', 'runtime'] },
+      { capabilities: ['service-logs', 'findings', 'runtime'] },
     ]);
     const text = (await browser.downloads[0]?.blob.text()) ?? '';
     expect(authorizationDefaults(text)).toEqual({
@@ -383,7 +384,11 @@ describe('Conectar com AWS', () => {
     await user.click(within(panel).getByRole('button', { name: 'Já criei a pilha: conectar' }));
     await waitFor(() =>
       expect(fake.calls).toEqual([
-        { route: 'connect', sourceId: null, body: { capabilities: ['service-logs', 'findings'] } },
+        {
+          route: 'connect',
+          sourceId: null,
+          body: { capabilities: ['service-logs', 'findings', 'runtime'] },
+        },
       ]),
     );
     await waitFor(() =>
@@ -416,18 +421,21 @@ describe('Conectar com AWS', () => {
     expect(box('Logs de serviços da AWS no S3')).toBeChecked();
     expect(box('Achados de segurança')).not.toBeChecked();
     expect(box('Grupos do CloudWatch Logs marcados')).not.toBeChecked();
+    // A escolha gravada antes da saúde da operação não a tem: ela também fica desligada.
+    expect(box('Saúde da operação')).not.toBeChecked();
 
     const again = within(waiting).getByRole('button', { name: 'Baixar o arquivo de novo' });
     await waitFor(() => expect(again).toBeEnabled());
     await user.click(again);
     const text = (await browser.downloads[0]?.blob.text()) ?? '';
-    // Os achados e os grupos de logs saem desligados: dois 'false' a mais do que o template já tinha.
+    // Os achados, os grupos de logs e a saúde da operação saem desligados: três 'false' a mais do que o template.
     const falses = (value: string) => value.split("    Default: 'false'").length - 1;
-    expect(falses(text)).toBe(falses(READER_TEMPLATE_TEXT) + 2);
+    expect(falses(text)).toBe(falses(READER_TEMPLATE_TEXT) + 3);
     const cli = within(waiting).getByText(/^aws cloudformation deploy/);
     expect(cli).toHaveTextContent('ReadAwsServiceLogs=true');
     expect(cli).toHaveTextContent('ReadSecurityFindings=false');
     expect(cli).toHaveTextContent('ReadTaggedLogGroups=false');
+    expect(cli).toHaveTextContent('ReadRuntimeHealth=false');
     // Baixar de novo não muda a escolha gravada: nada vai para a API.
     expect(fake.calls).toEqual([]);
   });
@@ -435,7 +443,7 @@ describe('Conectar com AWS', () => {
   it('mudar uma caixa enquanto espera a pilha grava a escolha nova na hora, e o arquivo sai com ela', async () => {
     const user = userEvent.setup();
     const browser = watchBrowser();
-    const waitingState = (capabilities: ('service-logs' | 'findings' | 'log-groups')[]) =>
+    const waitingState = (capabilities: Authorization[]) =>
       state('awaiting_authorization', {
         connect: {
           requestedAt: '2026-11-23T12:00:00.000Z',
@@ -459,7 +467,8 @@ describe('Conectar com AWS', () => {
     await waitFor(() => expect(again).toBeEnabled());
     await user.click(again);
     const falses = (value: string) => value.split("    Default: 'false'").length - 1;
-    expect(falses((await browser.downloads[0]?.blob.text()) ?? '')).toBe(falses(READER_TEMPLATE_TEXT) + 1);
+    // Os grupos de logs e a saúde da operação (fora da escolha gravada) saem desligados.
+    expect(falses((await browser.downloads[0]?.blob.text()) ?? '')).toBe(falses(READER_TEMPLATE_TEXT) + 2);
     // O prazo é o do "Conectar" de antes: gravar a escolha não o renova (a API responde com o mesmo pedido).
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -637,7 +646,7 @@ describe('Conectar com AWS', () => {
   it('esperando a pilha sem escolha gravada: o primeiro "Baixar o arquivo de novo" grava a escolha da tela, e o arquivo sai com a confirmada', async () => {
     const user = userEvent.setup();
     const browser = watchBrowser();
-    // Um "Conectar de novo" das conferências, numa conta que nunca gravou a escolha: a tela parte das três do modelo.
+    // Um "Conectar de novo" das conferências, numa conta que nunca gravou a escolha: a tela parte de todas, o padrão.
     const { account, fake } = open(
       state('awaiting_authorization', {
         connect: {
@@ -668,8 +677,8 @@ describe('Conectar com AWS', () => {
     await waitFor(() => expect(browser.downloads).toHaveLength(1));
     expect(within(waiting).queryByRole('alert')).not.toBeInTheDocument();
     expect(fake.calls.map((call) => call.body)).toEqual([
-      { capabilities: ['service-logs', 'findings', 'log-groups'] },
-      { capabilities: ['service-logs', 'findings', 'log-groups'] },
+      { capabilities: ['service-logs', 'findings', 'log-groups', 'runtime'] },
+      { capabilities: ['service-logs', 'findings', 'log-groups', 'runtime'] },
     ]);
     expect(authorizationDefaults((await browser.downloads[0]?.blob.text()) ?? '')).toEqual({
       ReadAwsServiceLogs: "'true'",
@@ -756,7 +765,7 @@ describe('na VM própria do cliente (chave de leitura): a escolha das autorizaç
     await user.click(within(steps).getByRole('button', { name: 'Verificar conexão' }));
     await waitFor(() =>
       expect(fake.calls).toEqual([
-        { route: 'verify', sourceId: null, body: { capabilities: ['service-logs', 'findings'] } },
+        { route: 'verify', sourceId: null, body: { capabilities: ['service-logs', 'findings', 'runtime'] } },
       ]),
     );
   });
@@ -1215,7 +1224,7 @@ describe('conferências e o "tentar de novo" de cada uma', () => {
 });
 
 describe('pilha na AWS: a versão do modelo e as autorizações', () => {
-  it('modelo anterior: "Atualize a pilha", com o arquivo do modelo atual (as três ligadas), os passos e a CLI', async () => {
+  it('modelo anterior: "Atualize a pilha", com o arquivo do modelo atual (todas ligadas), os passos e a CLI', async () => {
     const user = userEvent.setup();
     const browser = watchBrowser();
     const { fake } = open(
@@ -1229,7 +1238,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
       }),
     );
     const stack = await screen.findByRole('region', { name: 'Pilha na AWS' });
-    expect(stack).toHaveTextContent('versão 1 (anterior: a atual é a 3)');
+    expect(stack).toHaveTextContent('versão 1 (anterior: a atual é a 4)');
     expect(stack).toHaveTextContent('Logs de serviços da AWS no S3: desligada');
     expect(stack).toHaveTextContent('Atualize a pilha');
     expect(stack).toHaveTextContent('A pilha desta conta foi criada com o modelo anterior.');
@@ -1262,6 +1271,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(command).toHaveTextContent('ReadAwsServiceLogs=true');
     expect(command).toHaveTextContent('ReadSecurityFindings=true');
     expect(command).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(command).toHaveTextContent('ReadRuntimeHealth=true');
     expect(command).toHaveTextContent('LogBucketArns=""');
     // O "Verificar de novo" depois de atualizar leva as autorizações marcadas no bloco: a escolha gravada passa a ser
     // essa.
@@ -1271,7 +1281,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
         {
           route: 'verify',
           sourceId: null,
-          body: { capabilities: ['service-logs', 'findings', 'log-groups'] },
+          body: { capabilities: ['service-logs', 'findings', 'log-groups', 'runtime'] },
         },
       ]),
     );
@@ -1320,7 +1330,8 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     await waitFor(() => expect(download).toBeEnabled());
     await user.click(download);
     const falses = (value: string) => value.split("    Default: 'false'").length - 1;
-    expect(falses((await browser.downloads[0]?.blob.text()) ?? '')).toBe(falses(READER_TEMPLATE_TEXT) + 2);
+    // Os achados, os grupos de logs e a saúde da operação (fora da escolha gravada) saem desligados.
+    expect(falses((await browser.downloads[0]?.blob.text()) ?? '')).toBe(falses(READER_TEMPLATE_TEXT) + 3);
     // Se a pilha está como o cliente quer, ele marca as caixas como ela está e confirma: a escolha gravada muda.
     await user.click(within(choices).getByRole('checkbox', { name: 'Achados de segurança' }));
     await user.click(within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }));
@@ -1454,8 +1465,8 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     await user.click(download);
     const text = (await browser.downloads[0]?.blob.text()) ?? '';
     const falses = (value: string) => value.split("    Default: 'false'").length - 1;
-    // Só os grupos de logs continuam desligados.
-    expect(falses(text)).toBe(falses(READER_TEMPLATE_TEXT) + 1);
+    // Só os grupos de logs e a saúde da operação (que a pilha não tem) continuam desligados.
+    expect(falses(text)).toBe(falses(READER_TEMPLATE_TEXT) + 2);
     expect(text).toContain("    Default: 'arn:aws:s3:::exemplo-trilha'");
     // O comando lê esse mesmo arquivo, com a escolha nova e o bucket da conta.
     const command = within(stack).getByText(/^aws cloudformation deploy/);
@@ -1500,7 +1511,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(within(stack).getByRole('button', { name: 'Baixar o arquivo da pilha' })).toBeInTheDocument();
   });
 
-  it('modelo em dia com as três ligadas: sem aviso; o caminho para mudar fica fechado', async () => {
+  it('modelo em dia com todas ligadas: sem aviso; o caminho para mudar fica fechado', async () => {
     open(state('awaiting_sources'));
     const stack = await screen.findByRole('region', { name: 'Pilha na AWS' });
     expect(stack).toHaveTextContent('versão 2 (atual)');

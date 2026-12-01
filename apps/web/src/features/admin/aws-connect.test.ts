@@ -91,53 +91,63 @@ afterEach(() => {
 });
 
 describe('escolha das autorizações', () => {
-  it('a descoberta vale sempre; as três autorizações, as que a escolha liga, na ordem do catálogo', () => {
+  it('a descoberta vale sempre; as autorizações, as que a escolha liga, na ordem do catálogo', () => {
     expect(capabilitiesOfChoice(ALL_AWS_AUTHORIZATIONS)).toEqual([
       'discovery',
       'service-logs',
       'findings',
       'log-groups',
+      'runtime',
     ]);
-    expect(capabilitiesOfChoice({ 'service-logs': false, findings: true, 'log-groups': false })).toEqual([
-      'discovery',
-      'findings',
-    ]);
+    expect(
+      capabilitiesOfChoice({ 'service-logs': false, findings: true, 'log-groups': false, runtime: false }),
+    ).toEqual(['discovery', 'findings']);
     expect(authorizationChoiceOf(['discovery', 'service-logs'])).toEqual({
       'service-logs': true,
       findings: false,
       'log-groups': false,
+      runtime: false,
     });
-    expect(authorizationChoiceOf(['discovery', 'service-logs', 'findings', 'log-groups'])).toEqual(
+    // O papel do modelo 3 não tem a saúde da operação: a escolha que o repete a deixa desligada.
+    expect(authorizationChoiceOf(['discovery', 'service-logs', 'findings', 'log-groups'])).toEqual({
+      ...ALL_AWS_AUTHORIZATIONS,
+      runtime: false,
+    });
+    expect(authorizationChoiceOf(['discovery', 'service-logs', 'findings', 'log-groups', 'runtime'])).toEqual(
       ALL_AWS_AUTHORIZATIONS,
     );
-    expect(authorizationParameters({ 'service-logs': true, findings: false, 'log-groups': true })).toEqual([
+    expect(
+      authorizationParameters({ 'service-logs': true, findings: false, 'log-groups': true, runtime: false }),
+    ).toEqual([
       { authorization: 'service-logs', parameter: 'ReadAwsServiceLogs', value: 'true' },
       { authorization: 'findings', parameter: 'ReadSecurityFindings', value: 'false' },
       { authorization: 'log-groups', parameter: 'ReadTaggedLogGroups', value: 'true' },
+      { authorization: 'runtime', parameter: 'ReadRuntimeHealth', value: 'false' },
     ]);
   });
 
   it('os valores da pilha saem da conta e da escolha; o comando da CLI leva as autorizações escolhidas', () => {
-    const choice = { 'service-logs': true, findings: false, 'log-groups': true };
+    const choice = { 'service-logs': true, findings: false, 'log-groups': true, runtime: true };
     const withBucket = account({ buckets: { cloudtrail: 'exemplo-trilha', guardduty: null, waf: null } });
     expect(awsStackValues(withBucket, choice)).toEqual({
       nodeServiceAccountId: NODE_ID,
       egressIps: ['203.0.113.10/32'],
       audience: AWS_READER_AUDIENCE,
       buckets: ['exemplo-trilha'],
-      capabilities: ['discovery', 'service-logs', 'log-groups'],
+      capabilities: ['discovery', 'service-logs', 'log-groups', 'runtime'],
     });
     const command = awsDeployCommand(withBucket, choice);
     expect(command).toContain('ReadAwsServiceLogs=true');
     expect(command).toContain('ReadSecurityFindings=false');
     expect(command).toContain('ReadTaggedLogGroups=true');
+    expect(command).toContain('ReadRuntimeHealth=true');
     expect(command).toContain('LogBucketArns=arn:aws:s3:::exemplo-trilha');
     expect(command).toContain('--capabilities CAPABILITY_NAMED_IAM');
     expect(awsConsoleRegion(withBucket)).toBe('us-east-1');
   });
 
   it('o comando lê o arquivo que o painel baixa: o preenchido da conta, ou o do repositório na alternativa manual', () => {
-    const choice = { 'service-logs': true, findings: false, 'log-groups': true };
+    const choice = { 'service-logs': true, findings: false, 'log-groups': true, runtime: true };
     const fileOf = (command: string) => command.split(' --template-file ')[1]?.split(' ')[0];
     // O nome do arquivo preenchido é o que `prefilledReaderTemplate` dá ao arquivo que os botões baixam.
     const filled = prefilledReaderTemplate(READER_TEMPLATE_TEXT, account(), choice);
@@ -163,7 +173,7 @@ describe('escolha das autorizações', () => {
 
 describe('arquivo preenchido do "Conectar com AWS"', () => {
   it('só as linhas Default dos parâmetros do nó e das autorizações mudam; o resto do template sai igual', () => {
-    const choice = { 'service-logs': true, findings: false, 'log-groups': true };
+    const choice = { 'service-logs': true, findings: false, 'log-groups': true, runtime: true };
     const filled = prefilledReaderTemplate(READER_TEMPLATE_TEXT, account(), choice);
     if (!filled.ok) throw new Error('o template não foi preenchido');
     expect(filled.fileName).toBe('verax-control-reader-111111111111.yaml');
@@ -193,13 +203,14 @@ describe('arquivo preenchido do "Conectar com AWS"', () => {
       'service-logs': false,
       findings: false,
       'log-groups': false,
+      runtime: false,
     });
     if (!all.ok || !none.ok) throw new Error('o template não foi preenchido');
     expect(all.text).toContain("    Default: 'arn:aws:s3:::exemplo-trilha'");
     // O template já tem outros parâmetros com o padrão 'false' (a trilha e o export, que a tela não toca).
     const falses = (text: string) => text.split("    Default: 'false'").length - 1;
     expect(falses(all.text)).toBe(falses(READER_TEMPLATE_TEXT));
-    expect(falses(none.text)).toBe(falses(READER_TEMPLATE_TEXT) + 3);
+    expect(falses(none.text)).toBe(falses(READER_TEMPLATE_TEXT) + 4);
   });
 
   it('valor do nó que falta ou está fora do formato: nenhum arquivo, só o motivo', () => {

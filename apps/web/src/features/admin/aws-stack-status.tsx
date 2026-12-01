@@ -3,6 +3,8 @@ import {
   AWS_READER_POLICY_FILE,
   AWS_READER_STACK_NAME,
   AWS_READER_TEMPLATE_VERSION,
+  AWS_SOURCE_KIND_INFO,
+  AWS_SOURCE_KINDS,
   awsLogBucketArns,
   type AwsOnboarding,
   type AwsReaderAuthorization,
@@ -41,22 +43,28 @@ import { formatRelative } from '@/lib/format';
 /** Por que a pilha precisa (ou pode) ser atualizada. */
 type UpdateReason = 'outdated' | 'unreadable' | 'authorization_off' | 'change';
 
+/**
+ * As autorizações que liberam fontes de log: só elas, desligadas, deixam fontes em "Precisam de permissão adicional".
+ * A saúde da operação (modelo 4) não tem fonte: desligada, só aparece como desligada, sem pedir a atualização.
+ */
+const SOURCE_AUTHORIZATIONS = AWS_READER_AUTHORIZATIONS.filter((authorization) =>
+  AWS_SOURCE_KINDS.some((kind) => AWS_SOURCE_KIND_INFO[kind].capability === authorization),
+);
+
 function updateReason(onboarding: AwsOnboarding): UpdateReason {
   const { template } = onboarding;
   // Sem a leitura das etiquetas, não se sabe o que a pilha tem: nada a pedir, só o caminho para quem quiser atualizar.
   if (template.checkedAt === null) return 'change';
   if (template.outdated) return 'outdated';
   if (template.version === null) return 'unreadable';
-  const off = AWS_READER_AUTHORIZATIONS.some(
-    (authorization) => !template.capabilities.includes(authorization),
-  );
+  const off = SOURCE_AUTHORIZATIONS.some((authorization) => !template.capabilities.includes(authorization));
   return off ? 'authorization_off' : 'change';
 }
 
 const REASON_TEXTS: Readonly<Record<UpdateReason, { role: string; key: string }>> = {
   outdated: {
-    role: 'A pilha desta conta foi criada com o modelo anterior. Sem atualizar, o Verax não encontra todas as fontes de log da conta, e nenhuma das três autorizações vale.',
-    key: 'O usuário de leitura desta conta foi criado com as políticas do modelo anterior. Sem atualizar, o Verax não encontra todas as fontes de log da conta, e nenhuma das três autorizações vale.',
+    role: 'A pilha desta conta foi criada com o modelo anterior. Atualize-a com o arquivo abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações e a saúde da operação).',
+    key: 'O usuário de leitura desta conta foi criado com as políticas do modelo anterior. Atualize-as com os passos abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações e a saúde da operação).',
   },
   unreadable: {
     role: 'O Verax não conseguiu identificar a versão do modelo desta pilha. Atualize a pilha com o arquivo abaixo para as informações dela serem gravadas de novo.',
@@ -314,8 +322,8 @@ export function AwsStackStatus({
   const reason = updateReason(onboarding);
   const needed = reason !== 'change';
   const mismatch = authorizationMismatch(onboarding);
-  // O bloco começa com a escolha que o cliente confirmou por último aqui; sem ela, com o que a pilha tem; e, no modelo
-  // anterior (que não tinha autorizações) ou sem leitura nenhuma, com as três do padrão do modelo.
+  // O bloco começa com a escolha que o cliente confirmou por último aqui; sem ela, com o que a pilha tem; e, num modelo
+  // anterior ou sem leitura nenhuma, com todas, o padrão do modelo.
   const initial = storedAuthorizationChoice(onboarding);
   // Outra leitura das etiquetas (a pilha foi atualizada) ou outra escolha gravada recomeçam o bloco.
   const chosen = onboarding.connect.capabilities;

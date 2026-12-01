@@ -187,7 +187,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       // Sem clique nenhum: a pilha "fica pronta", o Verax entra, descobre a conta e espera a escolha das fontes.
       await expect(status).toContainText('Aguardando autorização de fontes', { timeout: STEP_TIMEOUT });
       await expect(waiting).toHaveCount(0);
-      await expect(sheet.getByRole('region', { name: 'Pilha na AWS' })).toContainText('versão 3 (atual)');
+      await expect(sheet.getByRole('region', { name: 'Pilha na AWS' })).toContainText('versão 4 (atual)');
       const found = sheet.getByRole('region', { name: 'O que encontramos' });
       await expect(found).toContainText('Última descoberta: completa');
       await expect(found).toContainText('Instâncias (EC2)');
@@ -283,7 +283,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     await page.getByRole('button', { name: /246813579135/ }).click();
     const sheet = page.getByRole('dialog', { name: 'Conta AWS 246813579135' });
 
-    // O cliente desliga uma das três autorizações antes de conectar.
+    // O cliente desliga uma das autorizações antes de conectar.
     const connect = sheet.getByRole('region', { name: 'Conectar a conta 246813579135' });
     await connect
       .getByRole('group', { name: 'O que você autoriza' })
@@ -300,6 +300,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     expect(parameterDefault(file, 'ReadTaggedLogGroups')).toBe("'false'");
     expect(parameterDefault(file, 'ReadAwsServiceLogs')).toBe("'true'");
     expect(parameterDefault(file, 'ReadSecurityFindings')).toBe("'true'");
+    expect(parameterDefault(file, 'ReadRuntimeHealth')).toBe("'true'");
 
     // A pilha "fica pronta" como o cliente escolheu: a tela mostra a autorização desligada, sem acusar diferença.
     const status = sheet.getByRole('region', { name: 'Situação da conexão' }).getByRole('status');
@@ -307,9 +308,10 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     const stack = sheet.getByRole('region', { name: 'Pilha na AWS' });
     await expect(stack).toContainText('Grupos do CloudWatch Logs marcados: desligada');
     await expect(stack).toContainText('Achados de segurança: ligada');
+    await expect(stack).toContainText('Saúde da operação: ligada');
     await expect(stack.getByText(/não está como você escolheu aqui/)).toHaveCount(0);
 
-    // Fechada e aberta de novo, a tela volta com a escolha gravada, e não com as três ligadas.
+    // Fechada e aberta de novo, a tela volta com a escolha gravada, e não com todas ligadas.
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await page.getByRole('button', { name: /246813579135/ }).click();

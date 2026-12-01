@@ -89,7 +89,7 @@ describe('Contas cloud na VM própria do cliente: as chaves de leitura', () => {
       // Nada do papel sem chave: sem template, sem os valores da pilha, sem o "Conectar com AWS".
       expect(within(section).queryByText(/Baixar o template/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Conectar com AWS' })).not.toBeInTheDocument();
-      // As três autorizações valem aqui também: entram na política de leitura e nas etiquetas do usuário.
+      // As autorizações valem aqui também: entram na política de leitura e nas etiquetas do usuário.
       expect(within(section).getByRole('checkbox', { name: 'Achados de segurança' })).toBeChecked();
       expect(within(section).getByText('verax-control-reader.json')).toBeInTheDocument();
       expect(within(section).getByText('verax-control-guardrails.json')).toBeInTheDocument();

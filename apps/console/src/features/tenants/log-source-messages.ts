@@ -86,7 +86,7 @@ export function awsStackMessage(accountId: string, stack: AwsStackView): string 
     `   NodeEgressIps: ${listText(stack.egressIps)}`,
     `   Audience: ${stack.audience}`,
     `   LogBucketArns: ${stack.bucketArns.length === 0 ? '(deixe vazio)' : listText(stack.bucketArns)}`,
-    '   ReadAwsServiceLogs, ReadSecurityFindings e ReadTaggedLogGroups: as três autorizações (os logs da AWS no S3, os achados de segurança e os grupos do CloudWatch Logs que você marcar) já vêm ligadas; troque para false a que não quiser.',
+    '   ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups e ReadRuntimeHealth: as quatro autorizações (os logs da AWS no S3, os achados de segurança, os grupos do CloudWatch Logs que você marcar e a saúde da operação, só métricas e estado dos serviços) já vêm ligadas; troque para false a que não quiser.',
     '5. Marque a confirmação de que a pilha cria recursos do IAM com nomes personalizados e crie a pilha.',
     '',
     'Ou, pela AWS CLI, na pasta do modelo:',

@@ -1064,8 +1064,9 @@ describe('na VM própria do cliente (a chave de leitura)', () => {
     expect(within(steps).queryByRole('button', { name: 'Conectar com AWS' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Pilha na AWS' })).not.toBeInTheDocument();
     expect(steps).toHaveTextContent('"Sid": "LerAchadosDeSeguranca"');
+    expect(steps).toHaveTextContent('"Sid": "LerSaudeDaOperacao"');
     expect(steps).toHaveTextContent(
-      "'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups'",
+      "'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'",
     );
     // Aqui nada é baixado: o cliente salva cada política com o nome que o bloco dela dá, e os comandos leem esses nomes.
     for (const file of ['verax-control-reader.json', 'verax-control-guardrails.json']) {
@@ -1076,7 +1077,7 @@ describe('na VM própria do cliente (a chave de leitura)', () => {
     await user.click(within(steps).getByRole('checkbox', { name: 'Achados de segurança' }));
     expect(steps).not.toHaveTextContent('"Sid": "LerAchadosDeSeguranca"');
     expect(steps).toHaveTextContent(
-      "'Key=verax-control:capabilities,Value=discovery service-logs log-groups'",
+      "'Key=verax-control:capabilities,Value=discovery service-logs log-groups runtime'",
     );
     expect(within(steps).getByLabelText('Chave secreta')).toHaveAttribute('type', 'password');
     await user.click(within(steps).getByRole('button', { name: 'Verificar conexão' }));
