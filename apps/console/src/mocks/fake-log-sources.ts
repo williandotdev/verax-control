@@ -379,6 +379,7 @@ function awsStackOf(spec: Extract<LogSourceSpec, { provider: 'aws' }>, node: Fak
       '    ReadAwsServiceLogs=true \\',
       '    ReadSecurityFindings=true \\',
       '    ReadTaggedLogGroups=true \\',
+      '    ReadRuntimeHealth=true \\',
       `    LogBucketArns=${bucketArns.length > 0 ? bucketArns.join(',') : '""'}`,
     ].join('\n'),
     consoleUrl: `https://console.aws.amazon.com/cloudformation/home?region=${region}#/stacks/create`,

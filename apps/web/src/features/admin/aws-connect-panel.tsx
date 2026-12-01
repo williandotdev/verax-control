@@ -39,7 +39,7 @@ import { AWS_READER_GUIDE_URL } from '@/features/admin/labels';
 import { formatDuration } from '@/lib/format';
 
 /**
- * "O que você autoriza": as três autorizações do papel de leitura, cada uma com o que permite e o que não permite, e a
+ * "O que você autoriza": as autorizações do papel de leitura, cada uma com o que permite e o que não permite, e a
  * descoberta, que vale sempre. A escolha vai para o arquivo que a tela baixa (e para o comando da CLI): quem decide o
  * que o Verax lê é o cliente, antes de criar a pilha.
  */

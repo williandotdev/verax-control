@@ -27,14 +27,15 @@ import {
  * em `aws-onboarding-labels.ts`.
  */
 
-/** As três autorizações que o cliente liga ou desliga na tela (a descoberta vale sempre). */
+/** As autorizações que o cliente liga ou desliga na tela (a descoberta vale sempre). */
 export type AwsAuthorizationChoice = Readonly<Record<AwsReaderAuthorization, boolean>>;
 
-/** O padrão do template: as três ligadas. */
+/** O padrão do template: todas ligadas. */
 export const ALL_AWS_AUTHORIZATIONS: AwsAuthorizationChoice = {
   'service-logs': true,
   findings: true,
   'log-groups': true,
+  runtime: true,
 };
 
 /** A escolha que repete o que o papel já tem (as capacidades lidas das etiquetas dele). */
@@ -43,6 +44,7 @@ export function authorizationChoiceOf(capabilities: readonly AwsReaderCapability
     'service-logs': capabilities.includes('service-logs'),
     findings: capabilities.includes('findings'),
     'log-groups': capabilities.includes('log-groups'),
+    runtime: capabilities.includes('runtime'),
   };
 }
 
@@ -62,7 +64,7 @@ export function chosenAuthorizations(choice: AwsAuthorizationChoice): AwsReaderA
 /** O que a escolha inicial e o aviso de diferença leem do estado da conta. */
 type ChoiceFacts = Pick<AwsOnboarding, 'connect' | 'template'>;
 
-/** As etiquetas do papel foram lidas, e são do modelo atual (o único que tem as três autorizações)? */
+/** As etiquetas do papel foram lidas, e são do modelo atual (o único que tem todas as autorizações)? */
 function readsCurrentTemplate({ template }: ChoiceFacts): boolean {
   return template.checkedAt !== null && template.version !== null && !template.outdated;
 }
@@ -71,8 +73,10 @@ function readsCurrentTemplate({ template }: ChoiceFacts): boolean {
  * A escolha com que a tela começa, para ela nunca marcar mais do que o cliente escolheu:
  * 1. a que ele confirmou por último aqui (a gravada no "Conectar" ou no "Verificar" depois de atualizar a pilha);
  * 2. sem escolha gravada, o que o papel já tem (as etiquetas dele, no modelo atual);
- * 3. sem nenhuma das duas (a conta nova, ou a pilha do modelo anterior, que não tinha autorizações), as três do padrão
- *    do modelo.
+ * 3. sem nenhuma das duas (a conta nova, ou a pilha de um modelo anterior), todas, o padrão do modelo.
+ *
+ * Uma escolha gravada antes de uma autorização existir (a saúde da operação, no modelo 4) a traz desligada: a tela não
+ * marca o que o cliente não escolheu, e ele a liga ao atualizar a pilha.
  */
 export function storedAuthorizationChoice(onboarding: ChoiceFacts): AwsAuthorizationChoice {
   if (onboarding.connect.capabilities !== null) return authorizationChoiceOf(onboarding.connect.capabilities);

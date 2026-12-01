@@ -29,7 +29,7 @@ function account(overrides: Partial<OnboardingAccountFacts> = {}): OnboardingAcc
     collectionError: null,
     checkRequestedAt: null,
     awsConnectRequestedAt: T0,
-    awsTemplateVersion: 3,
+    awsTemplateVersion: 4,
     awsCapabilitiesCheckedAt: later(1),
     ...overrides,
   };
@@ -431,8 +431,11 @@ describe('conferências', () => {
     expect(codeOf(outdated, 'template')).toBe('template_outdated');
     // O template antigo não derruba o estado: a conta segue no passo em que está.
     expect(outdated.state).toBe('awaiting_sources');
-    const current = deriveAwsOnboarding(facts({ account: account({ awsTemplateVersion: 3 }) }));
+    const current = deriveAwsOnboarding(facts({ account: account({ awsTemplateVersion: 4 }) }));
     expect(statusOf(current).template).toBe('ok');
+    // O papel do modelo 3 (sem o nó na AWS e sem a saúde da operação) pede a pilha nova.
+    const previous = deriveAwsOnboarding(facts({ account: account({ awsTemplateVersion: 3 }) }));
+    expect(codeOf(previous, 'template')).toBe('template_outdated');
     // As tags foram lidas, mas a da versão não é um número: não é "em dia", e o estado da conta segue o passo dela.
     const unreadable = deriveAwsOnboarding(facts({ account: account({ awsTemplateVersion: null }) }));
     expect([statusOf(unreadable).template, codeOf(unreadable, 'template')]).toEqual([

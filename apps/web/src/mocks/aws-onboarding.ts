@@ -909,7 +909,7 @@ function enterRole(account: CloudAccount, fake: AwsFake, now: number, connect: b
   });
   // A demonstração não tem uma pilha de verdade: toda verificação que dá certo acha o papel no modelo atual, com as
   // autorizações que o cliente escolheu na tela (como se a pilha tivesse acabado de ser criada ou atualizada pelos
-  // passos dela); sem escolha gravada, com as três. Mudou o que o papel pode ler, a descoberta roda de novo, como na
+  // passos dela); sem escolha gravada, com todas. Mudou o que o papel pode ler, a descoberta roda de novo, como na
   // API.
   const chosen = fake.chosenCapabilities;
   const capabilities = AWS_READER_CAPABILITIES.filter(
@@ -1216,7 +1216,7 @@ export function demoAwsOnboardingStore(
     fake.capabilitiesCheckedAt = iso(at - 3 * HOUR);
     // A Beta criou a pilha com o modelo anterior; a produção da Alfa desligou a leitura dos grupos de logs.
     fake.templateVersion = beta ? 1 : AWS_READER_TEMPLATE_VERSION;
-    fake.capabilities = beta ? ['discovery'] : ['discovery', 'service-logs', 'findings'];
+    fake.capabilities = beta ? ['discovery'] : ['discovery', 'service-logs', 'findings', 'runtime'];
     fake.discoveryErrors = beta
       ? []
       : [

@@ -19,6 +19,22 @@
             "aws:SourceIp": ["203.0.113.10/32"]
           }
         }
+      },
+      {
+        "Sid": "SoONoDaVeraxNaAws",
+        "Effect": "Allow",
+        "Principal": {
+          "AWS": "arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a"
+        },
+        "Action": "sts:AssumeRole",
+        "Condition": {
+          "StringEquals": {
+            "sts:ExternalId": "verax-cliente-a-0000000001"
+          },
+          "IpAddress": {
+            "aws:SourceIp": ["203.0.113.10/32"]
+          }
+        }
       }
     ]
   },
@@ -30,19 +46,6 @@
         "Effect": "Allow",
         "Action": ["iam:GetRole", "iam:SimulatePrincipalPolicy"],
         "Resource": "arn:aws:iam::111111111111:role/verax/verax-control-reader"
-      },
-      {
-        "Sid": "ValidarFontes",
-        "Effect": "Allow",
-        "Resource": "*",
-        "Action": [
-          "cloudtrail:DescribeTrails",
-          "cloudtrail:GetTrailStatus",
-          "guardduty:ListDetectors",
-          "guardduty:GetDetector",
-          "guardduty:ListPublishingDestinations",
-          "guardduty:DescribePublishingDestination"
-        ]
       },
       {
         "Sid": "PosturaEAtivos",
@@ -73,7 +76,9 @@
         "Resource": "*",
         "Action": [
           "access-analyzer:ListAnalyzers",
+          "cloudtrail:DescribeTrails",
           "cloudtrail:GetEventSelectors",
+          "cloudtrail:GetTrailStatus",
           "config:DescribeConfigurationRecorders",
           "config:DescribeConfigurationRecorderStatus",
           "config:DescribeDeliveryChannels",
@@ -81,6 +86,10 @@
           "ec2:DescribeVpcs",
           "elasticloadbalancing:DescribeLoadBalancers",
           "elasticloadbalancing:DescribeLoadBalancerAttributes",
+          "guardduty:DescribePublishingDestination",
+          "guardduty:GetDetector",
+          "guardduty:ListDetectors",
+          "guardduty:ListPublishingDestinations",
           "inspector2:BatchGetAccountStatus",
           "logs:DescribeLogGroups",
           "logs:ListTagsForResource",
@@ -161,9 +170,30 @@
         }
       },
       {
+        "Sid": "LerSaudeDaOperacao",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Action": [
+          "cloudwatch:GetMetricData",
+          "cloudwatch:ListMetrics",
+          "ecs:DescribeClusters",
+          "ecs:DescribeServices",
+          "ecs:DescribeTasks",
+          "ecs:ListClusters",
+          "ecs:ListServices",
+          "ecs:ListTasks",
+          "elasticache:DescribeCacheClusters",
+          "elasticache:DescribeEvents",
+          "elasticache:DescribeReplicationGroups",
+          "elasticloadbalancing:DescribeTargetGroups",
+          "elasticloadbalancing:DescribeTargetHealth",
+          "rds:DescribeEvents"
+        ]
+      },
+      {
         "Sid": "ListarBucketsDeLog",
         "Effect": "Allow",
-        "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+        "Action": "s3:ListBucket",
         "Resource": [
           "arn:aws:s3:::trilha-111111111111",
           "arn:aws:s3:::guardduty-111111111111",

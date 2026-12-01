@@ -37,19 +37,20 @@ ExternalId, nem a do nó na AWS**, que ficaram fora do caminho.
   cria com o template `infra/cloudformation/verax-control-reader.yaml`. Só o nó dele entra no papel, com um token de
   até 1 hora que o Google assina para a conta de serviço do nó, e só a partir do IP de saída do nó. Não existe chave
   para criar, copiar, guardar ou trocar, nem ExternalId.
-- **Quem conecta é o cliente, pelo painel** (o onboarding self-service, seção 4.1): o botão "Conectar com AWS" baixa
-  o template já preenchido e abre o CloudFormation; depois, o nó descobre sozinho as fontes de log da conta, e o
-  cliente autoriza as que quer. Ele escolhe, na pilha, três autorizações: os logs que a AWS grava no S3 (CloudTrail,
-  VPC Flow Logs, WAF e o export do GuardDuty), os achados de segurança (GuardDuty, Security Hub, Inspector e Access
-  Analyzer, pelas APIs) e os grupos do CloudWatch Logs que ele marcar com uma tag. Ninguém digita bucket, ARN, região
-  nem nome de grupo.
+- **Quem conecta é o cliente, pelo painel** (o onboarding self-service, seção 4.1): o botão "Conectar com AWS" baixa o
+  template já preenchido e abre o CloudFormation; depois, o nó descobre sozinho as fontes de log da conta, e o cliente
+  autoriza as que quer. Ele escolhe, na pilha, quatro autorizações: os logs que a AWS grava no S3 (CloudTrail, VPC
+  Flow Logs, WAF e o export do GuardDuty), os achados de segurança (GuardDuty, Security Hub, Inspector e Access
+  Analyzer, pelas APIs), os grupos do CloudWatch Logs que ele marcar com uma tag e a saúde da operação (as métricas do
+  CloudWatch e o estado do ECS, do ElastiCache e dos destinos dos balanceadores, sem conteúdo de log). Ninguém digita
+  bucket, ARN, região nem nome de grupo.
 - A Verax nunca liga nem altera nada na conta do cliente. O que o diagnóstico (seção 2) mostrar desligado continua
   desligado até o cliente decidir, e ligar tem custo na AWS.
 - Não há venda assistida: a primeira venda só acontece depois do provisionamento automático (fase 3).
 
 Na reunião:
 
-- Combine o que o cliente vai autorizar (as três autorizações e, depois da descoberta, as fontes): pese o volume dos
+- Combine o que o cliente vai autorizar (as quatro autorizações e, depois da descoberta, as fontes): pese o volume dos
   flow logs e dos grupos de logs, e lembre que log de aplicação pode ter dado pessoal. Só os buckets fora do padrão
   `AWSLogs/<conta>/` (um prefixo próprio, um bucket central) precisam ser digitados, com as chaves KMS deles.
 - Avise o que o cliente vai ver: o IAM Access Analyzer mostra o papel com acesso externo federado (esperado: papel com
@@ -136,9 +137,9 @@ painel não monta o arquivo da pilha (a tela diz "peça à Verax") e o worker n�
 
 1. **Cadastra a conta**, em Contas cloud → Cadastrar conta → AWS: só o ID da conta (12 dígitos) e a região principal.
    Os buckets ficam recolhidos em "Avançado: buckets fora do padrão" e só servem para as exceções (abaixo).
-2. **Escolhe o que autoriza**, em "O que você autoriza": a descoberta vale sempre, e as três autorizações vêm
-   marcadas (os logs que a AWS grava no S3, os achados de segurança e os grupos do CloudWatch Logs que ele marcar). A
-   escolha fica gravada: a tela recarregada devolve as mesmas caixas e o mesmo arquivo.
+2. **Escolhe o que autoriza**, em "O que você autoriza": a descoberta vale sempre, e as quatro autorizações vêm
+   marcadas (os logs que a AWS grava no S3, os achados de segurança, os grupos do CloudWatch Logs que ele marcar e a
+   saúde da operação). A escolha fica gravada: a tela recarregada devolve as mesmas caixas e o mesmo arquivo.
 3. **Clica em "Conectar com AWS".** O painel abre o CloudFormation em outra aba e baixa o arquivo
    `verax-control-reader-<conta>.yaml`, já com os valores do nó e a escolha dele. O arquivo só sai depois de a
    escolha ser gravada: se a tela mostrar um erro no lugar, nenhum arquivo foi baixado, e é só clicar de novo. Lá no
@@ -331,8 +332,8 @@ Continua valendo, para o cliente que cria a pilha fora do painel (pela CLI, pelo
 
 - em "Alternativa manual (sem o arquivo preenchido)", a tela mostra o link "Baixar o template" (o
   `verax-control-reader.yaml` do repositório, sem nada preenchido), os valores a digitar, com cópia (o ID da conta de
-  serviço do nó, o IP de saída, o audience, as três autorizações e, se houver, o `LogBucketArns`), e o comando da CLI
-  (`aws cloudformation deploy`), que cria a pilha ou atualiza a que já existe;
+  serviço do nó, o IP de saída, o audience, as quatro autorizações e, se houver, o `LogBucketArns`), e o comando da
+  CLI (`aws cloudformation deploy`), que cria a pilha ou atualiza a que já existe;
 - criada a pilha, o cliente clica em "Já criei a pilha: conectar" (o nó passa a conferir sozinho, como no botão
   principal);
 - no console do responsável (Fontes de log do cliente), o bloco "Papel de leitura da AWS (CloudFormation)" traz o
@@ -354,11 +355,11 @@ meses de log: a leitura conta no medidor do plano).
 
 Na VM própria (`NODE_PLATFORM=vm`), o nó não tem identidade do Google, e a conta continua lida com a chave de um
 usuário IAM só de leitura, cifrada no cofre do nó (`docs/runbooks/instalacao-no-cliente.md`). Não há pilha nem
-"Conectar com AWS": em "Chave de leitura e políticas do usuário", o cliente escolhe as mesmas três autorizações, cria
-as duas políticas e o usuário com os comandos da tela, cola a chave e clica em "Verificar conexão". Dali em diante, a
-descoberta, as fontes, a autorização e a saúde são as mesmas. Para mudar o que está autorizado, "Usuário de leitura
-na AWS" → "Mudar o que está autorizado" traz a política nova e os comandos (uma versão nova da política e as tags do
-usuário). A recomendação é trocar a chave a cada 90 dias.
+"Conectar com AWS": em "Chave de leitura e políticas do usuário", o cliente escolhe as mesmas quatro autorizações,
+cria as duas políticas e o usuário com os comandos da tela, cola a chave e clica em "Verificar conexão". Dali em
+diante, a descoberta, as fontes, a autorização e a saúde são as mesmas. Para mudar o que está autorizado, "Usuário de
+leitura na AWS" → "Mudar o que está autorizado" traz a política nova e os comandos (uma versão nova da política e as
+tags do usuário). A recomendação é trocar a chave a cada 90 dias.
 
 #### Revogação
 
