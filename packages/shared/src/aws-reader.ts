@@ -3,10 +3,11 @@ import { AWS_READER_ALB_LOGS_PARAMETER } from './web-alb-logging.js';
 
 /**
  * Papel de leitura sem chave na conta AWS do cliente (fase 2, PR-V2' e PR-V3'; `docs/ARQUITETURA.md`, "Por que papel
- * sem chave"). O cliente cria a pilha `infra/cloudformation/verax-control-reader.yaml` no console da AWS com três
- * valores do nó (nenhum é segredo): o ID único da conta de serviço do nó, o IP de saída do nó e o audience do token. O
- * nó entra no papel com o token que o Google assina para a conta de serviço dele (`AssumeRoleWithWebIdentity`). Não
- * existe chave nem ExternalId.
+ * sem chave"). O cliente cria a pilha `infra/cloudformation/verax-control-reader.yaml` no console da AWS com os valores
+ * do nó (nenhum é segredo) e o IP de saída dele. O nó entra no papel de um de dois jeitos, sem chave:
+ * - o nó na AWS (modelo 4), com o papel dele (`NodeRoleArn`) e o ExternalId desta conta (`sts:AssumeRole`);
+ * - o nó na GCP, com o token que o Google assina para a conta de serviço dele (`NodeServiceAccountId` e o audience do
+ *   token; `AssumeRoleWithWebIdentity`).
  */
 
 /** Caminho e nome fixos do papel no template (`CAPABILITY_NAMED_IAM`): o ARN é previsível. */
@@ -32,19 +33,30 @@ export function awsReaderRoleArn(accountId: string): string {
 /**
  * A versão do modelo do papel (`verax-control-reader.yaml`), gravada na etiqueta `verax-control:template` do papel.
  * O modelo 1 não tem etiqueta. O 2 trouxe a descoberta das fontes e as três autorizações do cliente. O 3 lista também
- * `<prefixo>/AWSLogs/<conta>/` (o log do ALB gravado com um prefixo) e liga o log do ALB pelo painel.
+ * `<prefixo>/AWSLogs/<conta>/` (o log do ALB gravado com um prefixo) e liga o log do ALB pelo painel. O 4 aceita o nó na
+ * AWS (o papel dele com o ExternalId desta conta, ao lado da conta de serviço do nó no Google, agora opcional) e traz a
+ * autorização da saúde da operação (`runtime`). Um papel de modelo anterior aparece como desatualizado
+ * (`isAwsTemplateOutdated`), e a etiqueta de um modelo mais novo que este código é lida pelo que ela tem de conhecido.
  */
-export const AWS_READER_TEMPLATE_VERSION = 3;
+export const AWS_READER_TEMPLATE_VERSION = 4;
 
 /**
  * O que o papel pode fazer, como a etiqueta `verax-control:capabilities` dele diz:
  * - `discovery`: a descoberta das fontes e a postura (só configuração; vale sempre);
  * - `service-logs`: os logs que a AWS grava no S3 em `AWSLogs/<conta>/` (parâmetro `ReadAwsServiceLogs`);
  * - `findings`: os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer (`ReadSecurityFindings`);
- * - `log-groups`: os grupos do CloudWatch Logs com a etiqueta `AWS_LOG_GROUP_TAG` (`ReadTaggedLogGroups`).
- * A ordem é a da etiqueta.
+ * - `log-groups`: os grupos do CloudWatch Logs com a etiqueta `AWS_LOG_GROUP_TAG` (`ReadTaggedLogGroups`);
+ * - `runtime` (modelo 4): a saúde da operação, só metadados (métricas, ECS, ElastiCache, destinos dos ALB e eventos;
+ *   `ReadRuntimeHealth`).
+ * A ordem é a da etiqueta: uma capacidade nova entra sempre no fim.
  */
-export const AWS_READER_CAPABILITIES = ['discovery', 'service-logs', 'findings', 'log-groups'] as const;
+export const AWS_READER_CAPABILITIES = [
+  'discovery',
+  'service-logs',
+  'findings',
+  'log-groups',
+  'runtime',
+] as const;
 export type AwsReaderCapability = (typeof AWS_READER_CAPABILITIES)[number];
 /** As autorizações que o cliente liga ou desliga na pilha (a descoberta não tem interruptor). */
 export type AwsReaderAuthorization = Exclude<AwsReaderCapability, 'discovery'>;
@@ -52,6 +64,7 @@ export const AWS_READER_AUTHORIZATIONS = [
   'service-logs',
   'findings',
   'log-groups',
+  'runtime',
 ] as const satisfies readonly AwsReaderAuthorization[];
 
 export function isAwsReaderCapability(value: string): value is AwsReaderCapability {
@@ -63,6 +76,7 @@ export const AWS_READER_CAPABILITY_PARAMETERS = {
   'service-logs': 'ReadAwsServiceLogs',
   findings: 'ReadSecurityFindings',
   'log-groups': 'ReadTaggedLogGroups',
+  runtime: 'ReadRuntimeHealth',
 } as const satisfies Record<AwsReaderAuthorization, string>;
 
 /** As etiquetas do papel que o nó lê (`iam:GetRole` no próprio papel). Não dão permissão: só informam. */
@@ -135,10 +149,10 @@ const MAX_IAM_TAG_VALUE_LENGTH = 256;
  * ignorado, e nada do texto recebido sai daqui.
  *
  * - Sem a etiqueta `verax-control:template`, o papel é do modelo 1: a descoberta de antes (conferência das fontes e
- *   postura) e nenhuma das três autorizações. Os buckets do `LogBucketArns` não são uma autorização: valem à parte.
+ *   postura) e nenhuma autorização. Os buckets do `LogBucketArns` não são uma autorização: valem à parte.
  * - Com ela, a versão é a da etiqueta (null quando não é um número) e as autorizações são as da etiqueta
- *   `verax-control:capabilities`; sem esta, só a descoberta. A chave de uma etiqueta de papel não distingue
- *   maiúsculas de minúsculas no IAM.
+ *   `verax-control:capabilities`; sem esta, só a descoberta. Uma capacidade que este código não conhece (a de um modelo
+ *   mais novo) fica de fora. A chave de uma etiqueta de papel não distingue maiúsculas de minúsculas no IAM.
  */
 export function parseReaderRoleTags(
   tags: readonly AwsReaderRoleTag[] | null | undefined,
@@ -182,6 +196,46 @@ export function isNodeServiceAccountId(value: string): boolean {
   return value.length === 21 && every(value, isDigit);
 }
 
+const NODE_ROLE_ARN_PREFIX = 'arn:aws:iam::';
+const NODE_ROLE_PATH = ':role/verax/nodes/verax-node-';
+/** O tamanho máximo do nome do papel do nó depois de `verax-node-` (o `AllowedPattern` do `NodeRoleArn`). */
+const MAX_NODE_ROLE_SUFFIX_LENGTH = 40;
+
+/**
+ * O papel do nó na AWS (modelo 4): `arn:aws:iam::<conta, 12 dígitos>:role/verax/nodes/verax-node-<nome>`, com o nome de
+ * 1 a 40 minúsculas, números e hífen. É o `AllowedPattern` do `NodeRoleArn`
+ * (`^arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40}$`), conferido por partes: sem curinga, outra
+ * partição, outro caminho ou outro tipo de principal.
+ */
+export function isNodeRoleArn(value: string): boolean {
+  if (!value.startsWith(NODE_ROLE_ARN_PREFIX)) return false;
+  const account = value.slice(NODE_ROLE_ARN_PREFIX.length, NODE_ROLE_ARN_PREFIX.length + 12);
+  const rest = value.slice(NODE_ROLE_ARN_PREFIX.length + 12);
+  if (account.length !== 12 || !every(account, isDigit) || !rest.startsWith(NODE_ROLE_PATH)) return false;
+  const name = rest.slice(NODE_ROLE_PATH.length);
+  return (
+    name.length <= MAX_NODE_ROLE_SUFFIX_LENGTH &&
+    every(name, (code, char) => isLowerAlnum(code) || char === '-')
+  );
+}
+
+export const MIN_READER_EXTERNAL_ID_LENGTH = 16;
+export const MAX_READER_EXTERNAL_ID_LENGTH = 64;
+
+/**
+ * O ExternalId desta conta, com o papel do nó na AWS: de 16 a 64 letras, números e hífen, começando por letra ou número
+ * (o `AllowedPattern` do `ExternalId`, `^[A-Za-z0-9][A-Za-z0-9-]{15,63}$`). Não é segredo: ele amarra a entrada do nó a
+ * esta conta, contra o confused deputy.
+ */
+export function isReaderExternalId(value: string): boolean {
+  return (
+    value.length >= MIN_READER_EXTERNAL_ID_LENGTH &&
+    value.length <= MAX_READER_EXTERNAL_ID_LENGTH &&
+    isAsciiAlnum(value.charCodeAt(0)) &&
+    every(value, (code, char) => isAsciiAlnum(code) || char === '-')
+  );
+}
+
 export const MAX_AUDIENCE_LENGTH = 256;
 
 /**
@@ -223,8 +277,9 @@ export const MAX_NODE_EGRESS_IPS = 4;
 /**
  * Códigos de erro da conexão da AWS, gravados em `CloudAccount.connectionError` pela tarefa `aws-check` do worker
  * (fase 2: o "Verificar" do PR-V3' e a conferência real do PR-V5'). Só o código: nunca a mensagem da AWS.
- * - `trust_denied`: a AWS recusou a entrada no papel (pilha ainda não criada, ID da conta de serviço, IP ou audience
- *   diferentes dos do nó, papel feito pelo assistente do console, ou uma SCP ou RCP que nega a federação do Google);
+ * - `trust_denied`: a AWS recusou a entrada no papel (pilha ainda não criada, ID da conta de serviço, papel do nó,
+ *   ExternalId, IP ou audience diferentes dos do nó, papel feito pelo assistente do console, ou uma SCP ou RCP que nega
+ *   a federação do Google ou o papel do nó);
  * - `token_invalid`: a AWS recusou o token do Google (vencido, malformado ou com claims recusadas);
  * - `idp_unavailable`: o Google não respondeu à AWS ao conferir o token;
  * - `region_disabled`: o STS da região está desligado na conta;
@@ -323,18 +378,27 @@ export function parseAwsConnectionError(
 
 /** No comando da CLI, no lugar do que o nó ainda não informa. */
 export const NODE_SERVICE_ACCOUNT_ID_PLACEHOLDER = 'ID_DA_CONTA_DE_SERVICO_DO_NO';
+export const NODE_ROLE_ARN_PLACEHOLDER = 'PAPEL_DO_NO_NA_AWS';
+export const READER_EXTERNAL_ID_PLACEHOLDER = 'EXTERNAL_ID_DESTA_CONTA';
 export const NODE_EGRESS_IPS_PLACEHOLDER = 'IP_DE_SAIDA_DO_NO/32';
 
 /** Os valores da pilha que vêm do nó e da conta cadastrada. */
 export interface AwsReaderStackValues {
-  /** ID único da conta de serviço do nó; null quando o nó não informa. */
+  /** ID único da conta de serviço do nó no Google; null quando o nó não o informa (o nó na AWS). */
   nodeServiceAccountId: string | null;
+  /**
+   * O papel do nó na AWS (modelo 4), que vai com o ExternalId desta conta; sem o campo, ou null, o nó não entra por ele
+   * (o nó na GCP).
+   */
+  nodeRoleArn?: string | null | undefined;
+  /** O ExternalId desta conta, junto do papel do nó na AWS; sem o campo, ou null, nenhum. */
+  externalId?: string | null | undefined;
   /** IPs de saída do nó, com /32; vazio quando o nó não informa. */
   egressIps: readonly string[];
   audience: string;
   /** Nomes dos buckets de log cadastrados na conta (os buckets adicionais da pilha, fora do padrão AWSLogs). */
   buckets: readonly string[];
-  /** As autorizações dadas na pilha; sem o campo, as três (o padrão do template). A descoberta vale sempre. */
+  /** As autorizações dadas na pilha; sem o campo, todas (o padrão do template). A descoberta vale sempre. */
   capabilities?: readonly AwsReaderCapability[];
   /**
    * `true` liga `EnableAlbAccessLogs` (o painel liga o log de acesso dos ALB). Sem o campo, o template fica como está
@@ -402,11 +466,17 @@ function isTemplateFileName(value: string): boolean {
  * cola no terminal dele: um valor fora do formato vira o marcador, nunca texto livre. As chaves KMS ficam de fora,
  * porque o cadastro não as tem.
  *
+ * Quem entra no papel: o nó na AWS leva o `NodeRoleArn` e o `ExternalId`; o nó no Google, o `NodeServiceAccountId` e o
+ * `Audience`; com os dois, os quatro. Sem nenhum (o nó que ainda não informa), o marcador da conta de serviço, como
+ * antes do modelo 4. Um valor fora do formato vira o marcador dele.
+ *
  * O mesmo comando atualiza a pilha que já existe: o `deploy` mantém o valor anterior de todo parâmetro que não recebe.
  * Por isso o `LogBucketArns` vai sempre, vazio (`""`) quando a conta não tem bucket: sem ele, tirar o último bucket no
- * painel e rodar o comando de novo deixaria o papel lendo os buckets antigos. Pelo mesmo motivo, as três autorizações
- * vão sempre, com `true` ou `false`: desligar uma no painel e rodar o comando de novo tira a permissão dela. Só os
- * nomes de `AWS_READER_CAPABILITIES` contam; qualquer outro texto na lista é ignorado.
+ * painel e rodar o comando de novo deixaria o papel lendo os buckets antigos. Pelo mesmo motivo, as autorizações vão
+ * sempre, com `true` ou `false`: desligar uma no painel e rodar o comando de novo tira a permissão dela. Só os nomes de
+ * `AWS_READER_CAPABILITIES` contam; qualquer outro texto na lista é ignorado. A identidade que o comando não leva também
+ * fica como estava: o comando do nó na AWS, numa pilha que já tinha a conta de serviço do nó no Google, mantém as duas
+ * declarações na confiança (cada uma só do IP informado).
  *
  * O arquivo que o comando lê é o do repositório, ou o que `options.templateFile` disser: o painel passa o nome do
  * arquivo que o botão ao lado baixa (o preenchido, `awsReaderPrefilledFileName`), para o comando copiado achar o
@@ -421,17 +491,34 @@ export function awsReaderDeployCommand(
     options.templateFile !== undefined && isTemplateFileName(options.templateFile)
       ? options.templateFile
       : AWS_READER_TEMPLATE_FILE;
-  const serviceAccount =
-    values.nodeServiceAccountId !== null && isNodeServiceAccountId(values.nodeServiceAccountId)
-      ? values.nodeServiceAccountId
-      : NODE_SERVICE_ACCOUNT_ID_PLACEHOLDER;
-  const audience = isWebIdentityAudience(values.audience) ? values.audience : AWS_READER_AUDIENCE;
-  const overrides = [
-    `NodeServiceAccountId=${serviceAccount}`,
-    `NodeEgressIps=${stackEgressIps(values.egressIps) ?? NODE_EGRESS_IPS_PLACEHOLDER}`,
-    `Audience=${audience}`,
+  const role = values.nodeRoleArn ?? null;
+  const externalId = values.externalId ?? null;
+  const onAws = role !== null || externalId !== null;
+  // Sem nenhuma identidade, o marcador da conta de serviço (o nó de antes do modelo 4 ainda sem o ID).
+  const onGoogle = values.nodeServiceAccountId !== null || !onAws;
+  const overrides: string[] = [];
+  if (onGoogle) {
+    const serviceAccount =
+      values.nodeServiceAccountId !== null && isNodeServiceAccountId(values.nodeServiceAccountId)
+        ? values.nodeServiceAccountId
+        : NODE_SERVICE_ACCOUNT_ID_PLACEHOLDER;
+    overrides.push(`NodeServiceAccountId=${serviceAccount}`);
+  }
+  if (onAws) {
+    overrides.push(
+      `NodeRoleArn=${role !== null && isNodeRoleArn(role) ? role : NODE_ROLE_ARN_PLACEHOLDER}`,
+      `ExternalId=${externalId !== null && isReaderExternalId(externalId) ? externalId : READER_EXTERNAL_ID_PLACEHOLDER}`,
+    );
+  }
+  overrides.push(`NodeEgressIps=${stackEgressIps(values.egressIps) ?? NODE_EGRESS_IPS_PLACEHOLDER}`);
+  if (onGoogle) {
+    overrides.push(
+      `Audience=${isWebIdentityAudience(values.audience) ? values.audience : AWS_READER_AUDIENCE}`,
+    );
+  }
+  overrides.push(
     ...capabilityParameters(values.capabilities).map(([parameter, value]) => `${parameter}=${value}`),
-  ];
+  );
   const arns = awsLogBucketArns(values.buckets);
   overrides.push(`LogBucketArns=${arns.length > 0 ? arns.join(',') : '""'}`);
   if (values.albLogs === true) overrides.push(`${AWS_READER_ALB_LOGS_PARAMETER}=true`);
@@ -449,7 +536,9 @@ export const CLOUDFORMATION_TEMPLATE_BODY_MAX_BYTES = 51200;
 /**
  * Por que o template não pôde ser preenchido. Só o código: o valor recusado nunca vai para a mensagem.
  * - `service_account`, `egress_ips`, `audience`, `capabilities` e `buckets`: o valor do nó ou da conta está fora do
- *   formato que o template aceita (ou falta);
+ *   formato que o template aceita (ou falta). Sem nenhuma identidade do nó, o código é `service_account`;
+ * - `node_role` e `external_id` (modelo 4): o papel do nó na AWS ou o ExternalId desta conta está fora do formato, ou
+ *   veio um sem o outro (o template só aceita os dois juntos);
  * - `template`: o texto recebido não é o template do papel de leitura (um parâmetro esperado não está nele, ou está
  *   escrito de outro jeito);
  * - `too_large`: o arquivo preenchido passaria do limite do `TemplateBody`;
@@ -457,6 +546,8 @@ export const CLOUDFORMATION_TEMPLATE_BODY_MAX_BYTES = 51200;
  */
 export const AWS_READER_PREFILL_PROBLEMS = [
   'service_account',
+  'node_role',
+  'external_id',
   'egress_ips',
   'audience',
   'capabilities',
@@ -477,9 +568,11 @@ export class AwsReaderPrefillError extends Error {
   }
 }
 
-/** Os parâmetros do template que o preenchimento toca, e só eles. */
+/** Os parâmetros do template que o preenchimento toca, e só eles (o log dos ALB, só quando pedido). */
 export const AWS_READER_PREFILLED_PARAMETERS = [
   'NodeServiceAccountId',
+  'NodeRoleArn',
+  'ExternalId',
   'NodeEgressIps',
   'Audience',
   ...AWS_READER_AUTHORIZATIONS.map((capability) => AWS_READER_CAPABILITY_PARAMETERS[capability]),
@@ -497,24 +590,43 @@ function isPlainAscii(value: string): boolean {
  */
 function prefillDefaults(values: AwsReaderStackValues): Map<string, string> {
   const serviceAccount = values.nodeServiceAccountId;
-  if (serviceAccount === null || !isNodeServiceAccountId(serviceAccount)) {
+  const role = values.nodeRoleArn ?? null;
+  const externalId = values.externalId ?? null;
+  if (serviceAccount !== null && !isNodeServiceAccountId(serviceAccount)) {
     throw new AwsReaderPrefillError('service_account');
   }
+  if (role !== null && !isNodeRoleArn(role)) throw new AwsReaderPrefillError('node_role');
+  if (externalId !== null && !isReaderExternalId(externalId)) throw new AwsReaderPrefillError('external_id');
+  // O papel do nó e o ExternalId só vão juntos (a regra PapelDoNoComExternalId do template).
+  if (role === null && externalId !== null) throw new AwsReaderPrefillError('node_role');
+  if (role !== null && externalId === null) throw new AwsReaderPrefillError('external_id');
+  if (serviceAccount === null && role === null) throw new AwsReaderPrefillError('service_account');
   const egressIps = stackEgressIps(values.egressIps);
   if (egressIps === null) throw new AwsReaderPrefillError('egress_ips');
-  if (!isWebIdentityAudience(values.audience)) throw new AwsReaderPrefillError('audience');
+  // O audience só vale para o nó no Google: sem a conta de serviço, a linha dele fica como está no template.
+  if (serviceAccount !== null && !isWebIdentityAudience(values.audience)) {
+    throw new AwsReaderPrefillError('audience');
+  }
   if (values.capabilities !== undefined && !values.capabilities.every(isAwsReaderCapability)) {
     throw new AwsReaderPrefillError('capabilities');
   }
   if (!values.buckets.every((name) => bucketNameProblem(name) === null)) {
     throw new AwsReaderPrefillError('buckets');
   }
+  // Sem a identidade do Google, o NodeServiceAccountId fica vazio, como o template o traz; sem a da AWS, o NodeRoleArn e
+  // o ExternalId também.
   const defaults = new Map<string, string>([
-    ['NodeServiceAccountId', serviceAccount],
     ['NodeEgressIps', egressIps],
-    ['Audience', values.audience],
     ...capabilityParameters(values.capabilities),
   ]);
+  if (serviceAccount !== null) {
+    defaults.set('NodeServiceAccountId', serviceAccount);
+    defaults.set('Audience', values.audience);
+  }
+  if (role !== null && externalId !== null) {
+    defaults.set('NodeRoleArn', role);
+    defaults.set('ExternalId', externalId);
+  }
   // Os buckets adicionais só entram quando a conta os tem: sem eles, a linha do template fica como está (vazia).
   const arns = awsLogBucketArns(values.buckets);
   if (arns.length > 0) defaults.set('LogBucketArns', arns.join(','));
@@ -607,8 +719,9 @@ function templateParameters(lines: readonly string[]): TemplateParameter[] {
  * O template do papel de leitura com os valores deste nó e desta conta já gravados como o padrão (`Default:`) dos
  * parâmetros: o arquivo que o botão "Conectar com AWS" baixa, para o cliente só revisar e confirmar no console do
  * CloudFormation. Muda só a linha `Default:` de `AWS_READER_PREFILLED_PARAMETERS` (ou a acrescenta, logo depois do
- * `Type:`, nos dois parâmetros que não têm padrão); toda outra linha sai igual, byte a byte. Função pura, sem regex e
- * sem dependência: roda no navegador.
+ * `Type:`, no parâmetro que não tem padrão, o `NodeEgressIps`); toda outra linha sai igual, byte a byte. Só a
+ * identidade informada é gravada: a outra fica vazia, como no template. Função pura, sem regex e sem dependência: roda
+ * no navegador.
  *
  * O texto do template é conteúdo do repositório (o arquivo servido pelo painel); os valores vêm do nó e da conta e
  * são conferidos um a um antes de entrar (`prefillDefaults`). Qualquer problema lança `AwsReaderPrefillError`, e nada

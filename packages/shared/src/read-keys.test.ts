@@ -171,7 +171,7 @@ describe('o usuário IAM de leitura da AWS', () => {
 
   /** As declarações que cada capacidade soma à política de leitura, no papel e no usuário. */
   const CAPABILITY_SIDS: Record<AwsReaderCapability, readonly string[]> = {
-    discovery: ['AutoInspecao', 'ValidarFontes', 'PosturaEAtivos', 'DescobrirFontes'],
+    discovery: ['AutoInspecao', 'PosturaEAtivos', 'DescobrirFontes'],
     'service-logs': [
       'LerLogsDaAwsDestaConta',
       'ListarLogsDaAwsDestaConta',
@@ -180,6 +180,7 @@ describe('o usuário IAM de leitura da AWS', () => {
     ],
     findings: ['LerAchadosDeSeguranca'],
     'log-groups': ['LerGruposDeLogEtiquetados'],
+    runtime: ['LerSaudeDaOperacao'],
   };
   const BUCKET_SIDS = ['ListarBucketsDeLog', 'LerObjetosDeLog'];
   const actionsOf = (policy: IamPolicy, sids: readonly string[]) =>
@@ -230,6 +231,14 @@ describe('o usuário IAM de leitura da AWS', () => {
     expect(user.get('LerGruposDeLogEtiquetados')?.Condition).toEqual({
       StringEquals: { 'aws:ResourceTag/verax-control': 'leitura' },
     });
+    // A saúde da operação: só metadados, em "*", e nunca a definição das tarefas do ECS (as variáveis de ambiente).
+    expect(user.get('LerSaudeDaOperacao')).toMatchObject({ Effect: 'Allow', Resource: '*' });
+    expect(user.get('LerSaudeDaOperacao')?.Condition).toBeUndefined();
+    expect(
+      awsReaderUserPolicy(values)
+        .Statement.flatMap((statement) => [statement.Action].flat())
+        .filter((action) => action.toLowerCase().startsWith('ecs:describetaskdefinition')),
+    ).toEqual([]);
     // Nenhuma ação de escrita na leitura, e nenhum curinga numa ação liberada.
     const actions = awsReaderUserPolicy(values).Statement.flatMap((statement) => [statement.Action].flat());
     expect(
@@ -258,7 +267,7 @@ describe('o usuário IAM de leitura da AWS', () => {
       awsReaderUserPolicy({ ...values, buckets, capabilities }).Statement.map((statement) => statement.Sid);
     expect(sidsOf([])).toEqual(CAPABILITY_SIDS.discovery);
     expect(sidsOf(['discovery'])).toEqual(CAPABILITY_SIDS.discovery);
-    for (const capability of ['service-logs', 'findings', 'log-groups'] as const) {
+    for (const capability of ['service-logs', 'findings', 'log-groups', 'runtime'] as const) {
       expect(sidsOf([capability])).toEqual([...CAPABILITY_SIDS.discovery, ...CAPABILITY_SIDS[capability]]);
     }
     expect(sidsOf(['log-groups', 'service-logs'])).toEqual([
@@ -266,7 +275,7 @@ describe('o usuário IAM de leitura da AWS', () => {
       ...CAPABILITY_SIDS['service-logs'],
       ...CAPABILITY_SIDS['log-groups'],
     ]);
-    // Sem a lista, as três (o padrão do template).
+    // Sem a lista, todas (o padrão do template).
     expect(
       awsReaderUserPolicy({ ...values, buckets: [] }).Statement.map((statement) => statement.Sid),
     ).toEqual(AWS_READER_CAPABILITIES.flatMap((capability) => CAPABILITY_SIDS[capability]));
@@ -352,10 +361,10 @@ describe('o usuário IAM de leitura da AWS', () => {
     expect(commands).toContain('aws iam create-access-key --user-name verax-control-reader');
     // As etiquetas do usuário são as do papel: o modelo e o que foi autorizado, separado por espaço.
     expect(commands).toContain(
-      " --tags Key=verax-control:template,Value=3 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups'\n",
+      " --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'\n",
     );
     expect(awsReaderUserCommands('111111111111', ['findings'])).toContain(
-      " --tags Key=verax-control:template,Value=3 'Key=verax-control:capabilities,Value=discovery findings'\n",
+      " --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery findings'\n",
     );
     // Um texto qualquer na lista não entra no comando que o cliente cola no terminal.
     const hostile = awsReaderUserCommands('111111111111', [
@@ -375,11 +384,11 @@ describe('o usuário IAM de leitura da AWS', () => {
   it('os comandos de atualização gravam uma versão nova da política de leitura e as etiquetas do usuário', () => {
     expect(awsReaderUserUpdateCommands('111111111111').split('\n')).toEqual([
       'aws iam create-policy-version --policy-arn arn:aws:iam::111111111111:policy/verax/VeraxControlReader --policy-document file://verax-control-reader.json --set-as-default',
-      "aws iam tag-user --user-name verax-control-reader --tags Key=verax-control:template,Value=3 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups'",
+      "aws iam tag-user --user-name verax-control-reader --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'",
     ]);
     // Com as autorizações escolhidas, a etiqueta diz só as escolhidas (a descoberta vale sempre).
     expect(awsReaderUserUpdateCommands('111111111111', ['findings'])).toContain(
-      " --tags Key=verax-control:template,Value=3 'Key=verax-control:capabilities,Value=discovery findings'",
+      " --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery findings'",
     );
     expect(awsReaderUserUpdateCommands('111111111111', [])).toContain(
       "'Key=verax-control:capabilities,Value=discovery'",

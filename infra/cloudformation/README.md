@@ -2,15 +2,15 @@
 
 O template `verax-control-reader.yaml` cria na sua conta o papel IAM **somente leitura** `verax-control-reader`
 (caminho `/verax/`) e duas políticas gerenciadas. **Não existe chave de acesso:** ninguém cria, copia, guarda ou troca
-uma chave. O nó do Verax Control roda na Google Cloud e prova quem é com um token que o Google assina para a conta de
-serviço dele e que vale no máximo 1 hora. A AWS troca esse token por uma sessão do papel, também de no máximo 1 hora,
-e **só aceita o pedido vindo do IP de saída do nó**. O motivo de usar um papel sem chave está em `docs/ARQUITETURA.md`
-("Por que papel sem chave").
+uma chave. O nó do Verax Control prova quem é sem chave: o nó na AWS (numa conta da Verax) assume o papel com o papel
+dele e o `ExternalId` desta conta; o nó na Google Cloud, com um token que o Google assina para a conta de serviço dele.
+A sessão do papel vale no máximo 1 hora, e a AWS **só aceita o pedido vindo do IP de saída do nó**. O motivo de usar um
+papel sem chave está em `docs/ARQUITETURA.md` ("Por que papel sem chave").
 
 O papel **enxerga** o que a conta já registra (só configuração) e **lê só o que você autorizar** ao criar a pilha:
-os logs que a AWS grava no S3 para a sua conta, os achados de segurança e os grupos do CloudWatch Logs que você
-etiquetar. Cada autorização é um parâmetro `true`/`false`, e a seção "O que cada permissão libera" diz, uma a uma, o
-que o papel passa a ler e o que ele continua sem poder fazer.
+os logs que a AWS grava no S3 para a sua conta, os achados de segurança, os grupos do CloudWatch Logs que você
+etiquetar e a saúde da operação (métricas e o estado dos serviços). Cada autorização é um parâmetro `true`/`false`, e a
+seção "O que cada permissão libera" diz, uma a uma, o que o papel passa a ler e o que ele continua sem poder fazer.
 
 Nada que já existe na conta é alterado: trilhas, destinos de log, buckets, assinaturas e políticas continuam como
 estão, e o **WAF nunca é tocado**. O Verax Control não liga nenhum serviço na sua conta. A trilha do CloudTrail e o
@@ -21,18 +21,26 @@ novas (seção no fim).
 
 ## O que a pilha cria
 
-| Recurso                                  | Para quê                                                                                                                                                                                                       |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Papel `/verax/verax-control-reader`      | O nó entra nele com o token do Google (`sts:AssumeRoleWithWebIdentity`), em sessões de até 1 hora. Tem as duas políticas abaixo e, como limite de permissões (_permissions boundary_), a `VeraxControlReader`. |
-| Política `/verax/VeraxControlReader`     | A leitura mínima, abaixo. Como também é o limite de permissões do papel, uma política que alguém anexe a ele depois não passa dela.                                                                            |
-| Política `/verax/VeraxControlGuardrails` | As negações explícitas, abaixo.                                                                                                                                                                                |
+| Recurso                                  | Para quê                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Papel `/verax/verax-control-reader`      | O nó entra nele pelo papel dele na AWS, com o `ExternalId` desta conta (`sts:AssumeRole`), ou com o token do Google (`sts:AssumeRoleWithWebIdentity`), em sessões de até 1 hora. Tem as duas políticas abaixo e, como limite de permissões (_permissions boundary_), a `VeraxControlReader`. |
+| Política `/verax/VeraxControlReader`     | A leitura mínima, abaixo. Como também é o limite de permissões do papel, uma política que alguém anexe a ele depois não passa dela.                                                                                                                                                          |
+| Política `/verax/VeraxControlGuardrails` | As negações explícitas, abaixo.                                                                                                                                                                                                                                                              |
 
 O ARN do papel é sempre `arn:aws:iam::<sua conta>:role/verax/verax-control-reader`: o painel o deriva do ID da conta
 que você cadastrou. Nenhuma saída da pilha é segredo.
 
 ## Quem entra no papel
 
-Só o nó do Verax Control que atende a sua empresa. A política de confiança do papel, com valores fictícios:
+Só o nó do Verax Control que atende a sua empresa, e só do IP de saída dele. O nó entra de um de dois jeitos, e a pilha
+cria na confiança só a declaração do que você informar (os valores vêm do painel):
+
+- **o nó na AWS**, numa conta da Verax: com o papel dele (`NodeRoleArn`) e o `ExternalId` desta conta, pelo
+  `sts:AssumeRole`;
+- **o nó na Google Cloud**: com o token que o Google assina para a conta de serviço dele (`NodeServiceAccountId`), pelo
+  `sts:AssumeRoleWithWebIdentity`.
+
+A política de confiança com as duas declarações, com valores fictícios:
 
 ```json
 {
@@ -41,7 +49,9 @@ Só o nó do Verax Control que atende a sua empresa. A política de confiança d
     {
       "Sid": "SoONoDaVerax",
       "Effect": "Allow",
-      "Principal": { "Federated": "accounts.google.com" },
+      "Principal": {
+        "Federated": "accounts.google.com"
+      },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": {
@@ -53,50 +63,74 @@ Só o nó do Verax Control que atende a sua empresa. A política de confiança d
           "aws:SourceIp": ["203.0.113.10/32"]
         }
       }
+    },
+    {
+      "Sid": "SoONoDaVeraxNaAws",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a"
+      },
+      "Action": "sts:AssumeRole",
+      "Condition": {
+        "StringEquals": {
+          "sts:ExternalId": "verax-cliente-a-0000000001"
+        },
+        "IpAddress": {
+          "aws:SourceIp": ["203.0.113.10/32"]
+        }
+      }
     }
   ]
 }
 ```
 
+- **`Principal: AWS` e `sts:AssumeRole`:** só o papel do nó, `arn:aws:iam::<conta da Verax>:role/verax/nodes/verax-node-<nome>`,
+  como o painel mostra; nenhum outro papel, usuário ou conta. O IAM guarda o ID único do papel: um papel apagado e
+  recriado com o mesmo nome não entra até a pilha ser atualizada. Esse papel precisa existir quando a pilha é criada (o
+  IAM recusa uma confiança num papel que não existe).
+- **`sts:ExternalId`:** o identificador desta conta no Verax Control, que o painel mostra. Não é segredo: ele amarra a
+  entrada do nó a esta conta. Se outro cliente da Verax cadastrar a sua conta AWS no painel dele, o nó chega com o
+  ExternalId daquele cliente, e o seu papel recusa (o problema do _confused deputy_).
 - **`Federated: accounts.google.com`:** o Google é um provedor de identidade já embutido na AWS, e não se cria
-  provedor OIDC no IAM. Só a troca do token (`sts:AssumeRoleWithWebIdentity`) é permitida; nenhum usuário, papel ou
-  conta da AWS entra.
+  provedor OIDC no IAM. Só a troca do token (`sts:AssumeRoleWithWebIdentity`) é permitida.
 - **`accounts.google.com:aud` e `accounts.google.com:sub`:** o ID único da conta de serviço do nó, com 21 dígitos. No
   token de uma conta de serviço, a AWS lê o `aud` do campo `azp`, que é esse ID. O `sub` é o identificador estável: uma
   conta de serviço apagada e recriada com o mesmo nome ganha outro ID e não entra mais. O ID não é segredo, mas não se
   forja, porque o token é assinado pelo Google.
 - **`accounts.google.com:oaud`:** o _audience_ que o nó pede ao Google, `https://control.veraxsistemas.com.br/aws-reader`,
   o mesmo para todo cliente. Um token que o nó emitiu para outro destino não serve aqui.
-- **`aws:SourceIp`:** o IP de saída do nó. Um token vazado não entra de outro lugar.
+- **`aws:SourceIp`:** o IP de saída do nó, nas duas declarações. Uma credencial vazada não entra de outro lugar.
 
-Todas as condições comparam o valor exato (`StringEquals` e `IpAddress`), sem curinga. Cada cliente tem o próprio nó e
-a própria conta de serviço: se outro cliente da Verax cadastrar a sua conta AWS no painel dele, o nó dele chega com
-outro `sub` e de outro IP, e o seu papel recusa. É isso que substitui o ExternalId do conector antigo.
+Todas as condições comparam o valor exato (`StringEquals` e `IpAddress`), sem curinga. Cada cliente tem o próprio nó:
+o papel de um nó, o ExternalId de uma conta e a conta de serviço de um nó não entram no papel de outro cliente.
 
 > **Não crie o papel pelo assistente "Web identity → Google" do console da AWS.** Ele grava o audience em
 > `accounts.google.com:aud`, onde a AWS espera o ID da conta de serviço, e o papel nunca aceitaria o nó. Use o
 > template ou a política escrita à mão (seção "Sem CloudFormation").
 
-Se a sua organização usa uma RCP (_resource control policy_) de perímetro de dados que nega a federação de provedores
-fora de uma lista, inclua `accounts.google.com` nela ou marque o papel como exceção. A decisão é sua.
+Se a sua organização usa uma RCP (_resource control policy_) de perímetro de dados, ela precisa deixar o nó entrar: no
+nó na AWS, um perímetro que só aceite principais da sua organização (`aws:PrincipalOrgID`) recusaria o papel do nó; no
+nó na Google Cloud, um que negue a federação de provedores fora de uma lista recusaria o `accounts.google.com`. Inclua
+a exceção ou marque o papel como exceção. A decisão é sua.
 
 ## O que cada permissão libera
 
-O papel tem uma parte que vale sempre, a **descoberta**, que só enxerga configuração, e três **autorizações** que você
+O papel tem uma parte que vale sempre, a **descoberta**, que só enxerga configuração, e quatro **autorizações** que você
 liga ou desliga ao criar a pilha (`true` ou `false`; o padrão é `true`). Com uma autorização desligada, a permissão
 dela nem é criada na política. Nenhuma delas escreve, cria, apaga ou altera nada na conta.
 
-| O quê                         | Parâmetro              | O que o papel passa a ler                                                       |
-| ----------------------------- | ---------------------- | ------------------------------------------------------------------------------- |
-| Descoberta e postura          | (vale sempre)          | Só configuração: o que a conta registra e como está protegida. Nenhum conteúdo  |
-| Logs que a AWS grava no S3    | `ReadAwsServiceLogs`   | Os objetos da pasta `AWSLogs/<conta>/`, em qualquer bucket, e só eles           |
-| Achados de segurança          | `ReadSecurityFindings` | Os achados do GuardDuty, do Security Hub, do Inspector e do IAM Access Analyzer |
-| Grupos do CloudWatch Logs     | `ReadTaggedLogGroups`  | Os eventos só dos grupos de log que você etiquetar com `verax-control=leitura`  |
-| Buckets fora do padrão da AWS | `LogBucketArns`        | Os buckets que você informar, inteiros (ou só os prefixos de `LogObjectPrefix`) |
+| O quê                         | Parâmetro              | O que o papel passa a ler                                                                     |
+| ----------------------------- | ---------------------- | --------------------------------------------------------------------------------------------- |
+| Descoberta e postura          | (vale sempre)          | Só configuração: o que a conta registra e como está protegida. Nenhum conteúdo                |
+| Logs que a AWS grava no S3    | `ReadAwsServiceLogs`   | Os objetos da pasta `AWSLogs/<conta>/`, em qualquer bucket, e só eles                         |
+| Achados de segurança          | `ReadSecurityFindings` | Os achados do GuardDuty, do Security Hub, do Inspector e do IAM Access Analyzer               |
+| Grupos do CloudWatch Logs     | `ReadTaggedLogGroups`  | Os eventos só dos grupos de log que você etiquetar com `verax-control=leitura`                |
+| Saúde da operação             | `ReadRuntimeHealth`    | Métricas do CloudWatch e o estado do ECS, do ElastiCache e dos destinos dos ALB: só metadados |
+| Buckets fora do padrão da AWS | `LogBucketArns`        | Os buckets que você informar, inteiros (ou só os prefixos de `LogObjectPrefix`)               |
 
 O papel carrega duas etiquetas que não dão permissão nenhuma, só informam: `verax-control:template` (a versão deste
-modelo, `2`) e `verax-control:capabilities` (o que foi autorizado, separado por espaço, como
-`discovery service-logs findings log-groups`). O nó as lê do próprio papel, e o painel mostra o que está ligado.
+modelo, `4`) e `verax-control:capabilities` (o que foi autorizado, separado por espaço, como
+`discovery service-logs findings log-groups runtime`). O nó as lê do próprio papel, e o painel mostra o que está ligado.
 
 ### Descoberta e postura (vale sempre)
 
@@ -178,6 +212,27 @@ aws logs untag-resource --resource-arn <arn do log group> --tag-keys verax-contr
 - O papel **não consegue etiquetar** um grupo para ganhar a leitura: `logs:TagResource` é negado a ele.
 - A consulta do Logs Insights, a exportação e as assinaturas dos grupos ficam fora: o papel não tem essas permissões.
 
+### Saúde da operação (`ReadRuntimeHealth`)
+
+Para o Verax avisar quando a sua aplicação fica fora do ar ou degrada (um serviço do ECS sem tarefas, destinos de um
+balanceador fora de serviço, um evento de falha num cache ou num banco), o papel lê só **metadados de operação**:
+
+- **métricas do CloudWatch:** `cloudwatch:ListMetrics` e `cloudwatch:GetMetricData`, só os números (CPU, memória,
+  erros, latência), nunca um evento de log;
+- **ECS:** `ecs:ListClusters`, `ecs:DescribeClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListTasks` e
+  `ecs:DescribeTasks`: o estado dos serviços e das tarefas, e o motivo de uma tarefa ter parado;
+- **ElastiCache:** `elasticache:DescribeReplicationGroups`, `elasticache:DescribeCacheClusters` e
+  `elasticache:DescribeEvents`;
+- **balanceadores:** `elasticloadbalancing:DescribeTargetGroups` e `elasticloadbalancing:DescribeTargetHealth`;
+- **RDS:** `rds:DescribeEvents` (falhas, manutenções e reinícios dos bancos).
+
+Essas leituras valem em toda a conta (`Resource: "*"`): parte delas só aceita o `*` no IAM, e os clusters, os serviços e
+os caches mudam com o tempo. O papel **não lê** conteúdo de log nem dado de banco ou de cache, **não lê a definição das
+tarefas do ECS** (`ecs:DescribeTaskDefinition`, onde ficam as variáveis de ambiente) e não muda nada (escalar, parar
+tarefa, registrar destino). Um cuidado: o `ecs:DescribeTasks` mostra as variáveis que alguém passou a uma tarefa na hora
+de iniciá-la (_overrides_ do `RunTask`), quando há; segredo fica no Secrets Manager ou no Parameter Store, que o papel
+não lê. O `GetMetricData` é cobrado pela AWS por métrica pedida (seção "Custos na sua conta").
+
 ### Buckets adicionais, fora do padrão AWSLogs (`LogBucketArns`)
 
 Só para as exceções acima. Informe em `LogBucketArns` o ARN de cada bucket (exemplo:
@@ -224,13 +279,14 @@ mesmo se alguém anexar outra política ao papel:
 
 - Use um usuário ou papel com permissão de administrador na conta. A pilha cria nomes fixos no IAM e põe etiquetas no
   papel, então o CloudFormation pede a confirmação `CAPABILITY_NAMED_IAM`.
-- Os **três valores do nó** estão no painel, em Contas cloud → AWS, e o botão **Conectar com AWS** já os entrega
+- Os **valores do nó** estão no painel, em Contas cloud → AWS, e o botão **Conectar com AWS** já os entrega
   preenchidos. Nenhum deles é segredo:
-  - o **ID da conta de serviço do nó** (`NodeServiceAccountId`), com 21 dígitos;
-  - o **IP de saída do nó** (`NodeEgressIps`), com `/32` (até 4, separados por vírgula);
-  - o **audience** (`Audience`), `https://control.veraxsistemas.com.br/aws-reader`.
+  - no nó na AWS, o **papel do nó** (`NodeRoleArn`) e o **ExternalId** desta conta (`ExternalId`);
+  - no nó na Google Cloud, o **ID da conta de serviço do nó** (`NodeServiceAccountId`), com 21 dígitos, e o
+    **audience** (`Audience`), `https://control.veraxsistemas.com.br/aws-reader`, que já vem preenchido;
+  - nos dois, o **IP de saída do nó** (`NodeEgressIps`), com `/32` (até 4, separados por vírgula).
 
-  Sem o ID e o IP, a pilha não é criada.
+  Sem uma identidade do nó e o IP, a pilha não é criada; com o papel do nó, o ExternalId também é obrigatório.
 
 - Decida o que autorizar (seção "O que cada permissão libera"). Você pode começar com menos e ligar o resto depois,
   atualizando a pilha.
@@ -265,29 +321,36 @@ GuardDuty, use a região do detector.
    sessão `verax-control-reader/verax-control-worker`.
 
 **Manual, pelo console:** baixe o `verax-control-reader.yaml` (pelo painel ou deste repositório), siga os passos 2 a
-5 e, no passo 3, preencha os três valores do nó que o painel mostra.
+5 e, no passo 3, preencha os valores do nó que o painel mostra.
 
 **Pela CLI** (ou no AWS CloudShell, com o arquivo enviado pelo menu _Actions_ → _Upload file_). O template tem cerca
-de 47 KB, abaixo do limite de 51.200 bytes do CloudFormation, e vai direto, sem bucket. Os valores abaixo são
-fictícios: troque pelos seus e pelos do painel, que também mostra o comando pronto.
+de 48 KB, abaixo do limite de 51.200 bytes do CloudFormation, e vai direto, sem bucket. Os valores abaixo são
+fictícios (o nó na AWS): troque pelos seus e pelos do painel, que também mostra o comando pronto.
 
 ```sh
 aws cloudformation deploy --stack-name verax-control-reader \
   --template-file verax-control-reader.yaml --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
-    NodeServiceAccountId=123456789012345678901 \
+    NodeRoleArn=arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a \
+    ExternalId=verax-cliente-a-0000000001 \
     NodeEgressIps=203.0.113.10/32 \
     ReadAwsServiceLogs=true \
     ReadSecurityFindings=true \
-    ReadTaggedLogGroups=true
+    ReadTaggedLogGroups=true \
+    ReadRuntimeHealth=true
 ```
+
+No nó na Google Cloud, no lugar do `NodeRoleArn` e do `ExternalId`, vai o `NodeServiceAccountId` (o `Audience` já vem
+preenchido).
 
 O mesmo comando atualiza uma pilha que já existe: para ligar ou desligar uma autorização, troque o valor dela e rode
 de novo. Só as políticas e a etiqueta do papel mudam, e o nó continua entrando.
 
-**Quem já tem a pilha do modelo anterior** (a que pedia os buckets): atualize a pilha com este arquivo (_Update
-stack_ → _Replace existing template_, ou o comando acima). Os parâmetros que você já tinha continuam valendo, os
-buckets informados continuam legíveis, e as três autorizações entram ligadas; desligue as que não quiser.
+**Quem já tem a pilha de um modelo anterior:** atualize a pilha com este arquivo (_Update stack_ → _Replace existing
+template_, ou o comando acima, com os seus valores). Os parâmetros que você já tinha continuam valendo (o nó na Google
+Cloud continua entrando como antes), os buckets informados continuam legíveis, e as autorizações novas entram ligadas;
+desligue as que não quiser. Para passar ao nó na AWS, informe o `NodeRoleArn`, o `ExternalId` e o IP que o painel
+mostrar.
 
 Para incluir ou tirar um **bucket adicional** depois, mude a lista no painel (**Buckets de log**, na conta) e
 atualize a pilha com o `LogBucketArns` novo que o painel mostra (_Update stack_ → _Use existing template_ no console,
@@ -310,9 +373,9 @@ Não existe chave para lembrar de apagar.
 ## Num incidente
 
 - **Para tirar o acesso da Verax na hora:** os passos 2 e 3 de "Como desconectar".
-- **Para ver o que o nó fez:** no seu CloudTrail, cada entrada no papel aparece como `AssumeRoleWithWebIdentity`, com
-  o ID da conta de serviço do nó e o IP de origem, e cada leitura, como a sessão
-  `assumed-role/verax-control-reader/...`.
+- **Para ver o que o nó fez:** no seu CloudTrail, cada entrada no papel aparece como `AssumeRole` (o nó na AWS, com o
+  papel dele) ou `AssumeRoleWithWebIdentity` (o nó na Google Cloud, com o ID da conta de serviço), com o IP de origem, e
+  cada leitura, como a sessão `assumed-role/verax-control-reader/...`.
 
 ## Opcional: trilha e export do GuardDuty
 
@@ -385,13 +448,15 @@ prefixos valem para todos os buckets adicionais informados.
 ## Sem CloudFormation
 
 O `verax-control-reader.policy.json` traz a confiança (`AssumeRolePolicyDocument`) e as duas políticas com os mesmos
-valores fictícios (a conta `111111111111`, a conta de serviço `123456789012345678901`, três buckets adicionais e o
-IP `203.0.113.10/32`) e as três autorizações ligadas. Troque pelos seus e pelos do painel, e apague o que não se
-aplicar: as declarações dos buckets adicionais (`ListarBucketsDeLog` e `LerObjetosDeLog`) e as de uma autorização que
-você não queira dar (as de `Sid` `LerLogsDaAwsDestaConta`, `ListarLogsDaAwsDestaConta`, `VerPrimeiroNivelDosBuckets`
-e `DecifrarLogsDaAwsSoPeloS3`; `LerAchadosDeSeguranca`; `LerGruposDeLogEtiquetados`). Ponha no papel as duas
-etiquetas, com a lista do que ficou (sempre com `discovery`; o IAM não aceita vírgula no valor, por isso o espaço). O
-audience não muda. A trilha e o export do GuardDuty ficam só na pilha.
+valores fictícios (a conta `111111111111`, o papel do nó na AWS com o ExternalId e a conta de serviço do nó no Google,
+três buckets adicionais e o IP `203.0.113.10/32`) e as quatro autorizações ligadas. Troque pelos seus e pelos do
+painel, e apague o que não se aplicar: na confiança, a declaração da identidade que o seu nó não usa (`SoONoDaVeraxNaAws`
+é a do nó na AWS; `SoONoDaVerax`, a do nó na Google Cloud); as declarações dos buckets adicionais (`ListarBucketsDeLog`
+e `LerObjetosDeLog`); e as de uma autorização que você não queira dar (as de `Sid` `LerLogsDaAwsDestaConta`,
+`ListarLogsDaAwsDestaConta`, `VerPrimeiroNivelDosBuckets` e `DecifrarLogsDaAwsSoPeloS3`; `LerAchadosDeSeguranca`;
+`LerGruposDeLogEtiquetados`; `LerSaudeDaOperacao`). Ponha no papel as duas etiquetas, com a lista do que ficou (sempre
+com `discovery`; o IAM não aceita vírgula no valor, por isso o espaço). O audience não muda. A trilha e o export do
+GuardDuty ficam só na pilha.
 
 ### Com a CLI
 
@@ -401,7 +466,7 @@ Com o `jq` (já instalado no AWS CloudShell):
 conta=$(aws sts get-caller-identity --query Account --output text)
 aws iam create-policy --path /verax/ --policy-name VeraxControlReader --policy-document "$(jq -c .VeraxControlReader verax-control-reader.policy.json)"
 aws iam create-policy --path /verax/ --policy-name VeraxControlGuardrails --policy-document "$(jq -c .VeraxControlGuardrails verax-control-reader.policy.json)"
-aws iam create-role --path /verax/ --role-name verax-control-reader --max-session-duration 3600 --permissions-boundary "arn:aws:iam::$conta:policy/verax/VeraxControlReader" --assume-role-policy-document "$(jq -c .AssumeRolePolicyDocument verax-control-reader.policy.json)" --tags Key=verax-control:template,Value=3 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups'
+aws iam create-role --path /verax/ --role-name verax-control-reader --max-session-duration 3600 --permissions-boundary "arn:aws:iam::$conta:policy/verax/VeraxControlReader" --assume-role-policy-document "$(jq -c .AssumeRolePolicyDocument verax-control-reader.policy.json)" --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'
 aws iam attach-role-policy --role-name verax-control-reader --policy-arn "arn:aws:iam::$conta:policy/verax/VeraxControlReader"
 aws iam attach-role-policy --role-name verax-control-reader --policy-arn "arn:aws:iam::$conta:policy/verax/VeraxControlGuardrails"
 ```
@@ -438,25 +503,38 @@ resource "aws_iam_role" "verax_control_reader" {
   max_session_duration = 3600
   permissions_boundary = aws_iam_policy.verax_control_reader.arn
   tags = {
-    "verax-control:template"     = "2"
-    "verax-control:capabilities" = "discovery service-logs findings log-groups"
+    "verax-control:template"     = "4"
+    "verax-control:capabilities" = "discovery service-logs findings log-groups runtime"
   }
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "SoONoDaVerax"
-      Effect    = "Allow"
-      Principal = { Federated = "accounts.google.com" }
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Condition = {
-        StringEquals = {
-          "accounts.google.com:aud"  = "123456789012345678901"
-          "accounts.google.com:sub"  = "123456789012345678901"
-          "accounts.google.com:oaud" = "https://control.veraxsistemas.com.br/aws-reader"
+    # Fique só com a declaração do seu nó: a do nó na AWS ou a do nó na Google Cloud.
+    Statement = [
+      {
+        Sid       = "SoONoDaVeraxNaAws"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a" }
+        Action    = "sts:AssumeRole"
+        Condition = {
+          StringEquals = { "sts:ExternalId" = "verax-cliente-a-0000000001" }
+          IpAddress    = { "aws:SourceIp" = ["203.0.113.10/32"] }
         }
-        IpAddress = { "aws:SourceIp" = ["203.0.113.10/32"] }
-      }
-    }]
+      },
+      {
+        Sid       = "SoONoDaVerax"
+        Effect    = "Allow"
+        Principal = { Federated = "accounts.google.com" }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "accounts.google.com:aud"  = "123456789012345678901"
+            "accounts.google.com:sub"  = "123456789012345678901"
+            "accounts.google.com:oaud" = "https://control.veraxsistemas.com.br/aws-reader"
+          }
+          IpAddress = { "aws:SourceIp" = ["203.0.113.10/32"] }
+        }
+      },
+    ]
   })
 }
 
@@ -482,7 +560,10 @@ descoberta e de leitura dos achados não são cobradas pela AWS. Ligar o GuardDu
 trilha nova ou flow logs tem custo na AWS, e o Verax Control nunca liga nenhum deles: a decisão é sua. Cada
 entrada do nó no papel é um evento de gerenciamento a mais no seu CloudTrail (alguns por hora, por bucket), que a
 primeira trilha da conta registra sem custo. A trilha e o export opcionais somam o armazenamento nos buckets novos e,
-no caso da trilha, a cópia extra dos eventos se a conta já tiver outra.
+no caso da trilha, a cópia extra dos eventos se a conta já tiver outra. Na saúde da operação, o `GetMetricData` é
+cobrado pela AWS por métrica pedida, e as outras chamadas do CloudWatch passam da cota gratuita só com volume alto (os
+[preços do CloudWatch](https://aws.amazon.com/cloudwatch/pricing/)); as leituras do ECS, do ElastiCache, dos
+balanceadores e do RDS não são cobradas.
 
 ## Conector com papel e ExternalId (obsoleto)
 
@@ -610,10 +691,11 @@ cfn-guard (binário com o SHA-256 fixado, regras em `guard/`) e os testes de `te
 `tests/test_reader.py` monta a pilha com valores fictícios, decide cada chamada com as duas políticas juntas e cada
 entrada no papel com a confiança, e confere que o `verax-control-reader.policy.json` é a pilha com os valores do
 exemplo e que a confiança deste README e o exemplo de Terraform são os mesmos. Do modelo 2, ele confere que cada
-autorização soma só as declarações dela (nas oito combinações), que toda ação liberada está numa lista exata
+autorização soma só as declarações dela (em todas as combinações), que toda ação liberada está numa lista exata
 (`ALLOWED_ACTIONS`: uma ação nova só passa se entrar nela e neste README), os padrões do S3 e a etiqueta dos grupos de
 log, as etiquetas do papel e o tamanho das políticas (o limite do IAM é 6.144 caracteres; a maior fica a mais de 500
-dele). Localmente:
+dele). Do modelo 4, a confiança: uma declaração por identidade do nó, cada uma só com o parâmetro dela preenchido, e as
+regras que exigem uma identidade e, com o papel do nó na AWS, o ExternalId. Localmente:
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r infra/cloudformation/requirements-lint.txt
@@ -626,20 +708,29 @@ cfn-guard test --rules-file infra/cloudformation/guard/verax-control-reader.guar
 ```
 
 O arquivo que o botão **Conectar com AWS** baixa é montado no navegador por `prefillReaderTemplate`
-(`packages/shared/src/aws-reader.ts`): o texto deste template com a linha `Default:` de sete parâmetros trocada pelos
-valores do nó e da conta, cada um conferido antes de entrar. O teste dela compara linha a linha com este arquivo.
+(`packages/shared/src/aws-reader.ts`): o texto deste template com a linha `Default:` dos parâmetros do nó, das
+autorizações e dos buckets trocada pelos valores do nó e da conta, cada um conferido antes de entrar. O teste dela
+compara linha a linha com este arquivo.
 Por isso os parâmetros ficam como estão escritos aqui: um por bloco, com `Type:` e `Default:` cada um na sua linha.
 
 O que muda ao mexer nas permissões:
 
-- a versão do modelo (`verax-control:template`, hoje `2`) sobe quando o nó precisa distinguir o papel novo do antigo;
+- a versão do modelo (`verax-control:template`, hoje `4`) sobe quando o nó precisa distinguir o papel novo do antigo;
   o painel a compara com `AWS_READER_TEMPLATE_VERSION`;
 - as ações de cada autorização têm espelho em `packages/shared/src/read-keys.ts` (o usuário IAM da VM própria do
   cliente usa as mesmas), e um teste compara os dois com o `verax-control-reader.policy.json`;
 - o valor da etiqueta `verax-control:capabilities` é separado por espaço porque o IAM recusa vírgula no valor de uma
   etiqueta (`[\p{L}\p{Z}\p{N}_.:/=+\-@]*`).
 
-Os dois valores de quem entra no papel que não mudam de cliente para cliente:
+Do nó na AWS (modelo 4):
+
+- **O papel do nó** (`NodeRoleArn`) é o papel da instância do nó, em `/verax/nodes/`. Recriado, ele ganha outro ID
+  único, e o papel de cada cliente daquele nó só volta a aceitá-lo depois de a pilha ser atualizada.
+- **O ExternalId** é um por conta cadastrada, informado pelo painel; não é segredo.
+- **O nó chama o STS e as APIs da AWS pelo IP de saída dele** (o Elastic IP), nunca por um VPC endpoint: por um
+  endpoint, `aws:SourceIp` não vem no pedido, e a confiança e a negação de fora do IP recusam a chamada.
+
+Os dois valores de quem entra no papel pelo Google que não mudam de cliente para cliente:
 
 - **O audience `https://control.veraxsistemas.com.br/aws-reader` é uma constante do produto:** o padrão do parâmetro
   `Audience`, o valor que o nó pede ao Google ao emitir o token (no PR-V4', `AWS_WEB_IDENTITY_AUDIENCE` no

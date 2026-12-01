@@ -18,7 +18,7 @@ import {
  * As leituras próprias da postura nativa (fase 2, PR-15'), feitas na mesma coleta do inventário e com os mesmos
  * clientes (a sessão do papel, o sinal da tarefa e a fila do IAM). O resto das checagens sai do que o inventário já
  * leu. Só leitura, e poucas chamadas (cada uma é uma linha no CloudTrail do cliente), todas na política `PosturaEAtivos`
- * ou `ValidarFontes` do papel `verax-control-reader`, sem mudança no template:
+ * ou `DescobrirFontes` do papel `verax-control-reader`, sem mudança no template:
  * - `GetAccountPasswordPolicy` (IAM), uma vez;
  * - `GetPublicAccessBlock` do S3 Control (o bloqueio de acesso público da conta), uma vez, pela região de partida;
  * - por região monitorada: `GetEbsEncryptionByDefault`, `ListDetectors` e, com um detector, `GetDetector`;
