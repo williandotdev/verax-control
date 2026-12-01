@@ -30,6 +30,27 @@ export function awsReaderRoleArn(accountId: string): string {
 }
 
 /**
+ * O nó na AWS (`NODE_PLATFORM=aws`, uma EC2 da Verax): o worker e o Wazuh entram no papel de leitura de cada conta com
+ * `sts:AssumeRole`, com a credencial do papel da instância (`AWS_NODE_ROLE_ARN`, na conta da Verax) e o ExternalId do nó
+ * (`AWS_READER_EXTERNAL_ID`), os dois exigidos pela confiança do papel do cliente. Nenhum é segredo: o painel os mostra
+ * para a pilha. As mesmas expressões do `install.sh`, do `start.sh` e do `verax-install.sh`:
+ * - o ExternalId, de 16 a 64 letras, números e hífen, começando por letra ou número (o IAM aceita de 2 a 1.224
+ *   caracteres; o curto demais seria adivinhável);
+ * - o papel do nó, sempre no caminho `/verax/nodes/` e com o nome `verax-node-<nome>`.
+ */
+export const AWS_READER_EXTERNAL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{15,63}$/;
+export const AWS_NODE_ROLE_ARN_PATTERN =
+  /^arn:aws:iam::[0-9]{12}:role\/verax\/nodes\/verax-node-[a-z0-9-]{1,40}$/;
+
+export function isAwsReaderExternalId(value: string): boolean {
+  return AWS_READER_EXTERNAL_ID_PATTERN.test(value);
+}
+
+export function isAwsNodeRoleArn(value: string): boolean {
+  return AWS_NODE_ROLE_ARN_PATTERN.test(value);
+}
+
+/**
  * A versão do modelo do papel (`verax-control-reader.yaml`), gravada na etiqueta `verax-control:template` do papel.
  * O modelo 1 não tem etiqueta. O 2 trouxe a descoberta das fontes e as três autorizações do cliente. O 3 lista também
  * `<prefixo>/AWSLogs/<conta>/` (o log do ALB gravado com um prefixo) e liga o log do ALB pelo painel.

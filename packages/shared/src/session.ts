@@ -37,8 +37,9 @@ export const authClientConfigSchema = z.strictObject({
   adminMasterUrl: z.url({ protocol: /^https$/ }).nullable(),
   /**
    * Onde o nó roda (`NODE_PLATFORM`): na GCP, a AWS e a GCP são lidas sem chave (o papel de leitura e a identidade da
-   * VM); na VM própria do cliente (`vm`), com a chave de leitura colada em Contas cloud. O painel escolhe as instruções
-   * por ele; quem recusa o tipo de credencial que não vale no nó é a API.
+   * VM); na VM própria do cliente (`vm`), com a chave de leitura colada em Contas cloud; no nó na AWS (`aws`), a AWS sem
+   * chave (o papel de leitura, com o papel da instância e o ExternalId do nó) e a GCP com a chave colada. O painel
+   * escolhe as instruções por ele; quem recusa o tipo de credencial que não vale no nó é a API.
    */
   nodePlatform: z.enum(NODE_PLATFORMS),
 });

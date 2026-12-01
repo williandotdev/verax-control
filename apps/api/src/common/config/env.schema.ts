@@ -1,5 +1,7 @@
 import {
   cellIdSchema,
+  isAwsNodeRoleArn,
+  isAwsReaderExternalId,
   isNodeEgressIp,
   isPubsubSubscriptionName,
   isPubsubTopicName,
@@ -299,32 +301,105 @@ const awsReaderEnvShape = {
  * Onde o nó roda (`NODE_PLATFORM` do node.conf, que o start.sh passa à API e ao worker; sem a linha, `gcp`): na GCP,
  * a AWS e a GCP são lidas sem chave (o papel de leitura com o token do Google da VM, e a conta de serviço da VM no
  * Pub/Sub); na VM própria do cliente (`vm`), sem identidade de nuvem, com a chave de leitura que o admin cola em
- * Contas cloud (`aws_access_key` e `gcp_service_account_key`, no cofre). Só a VM própria aceita esses dois tipos.
+ * Contas cloud (`aws_access_key` e `gcp_service_account_key`, no cofre); no nó na AWS (`aws`, uma EC2 da Verax), a AWS
+ * sem chave (o papel de leitura, assumido com o papel da instância e o ExternalId do nó) e a GCP com a chave colada,
+ * como na VM própria (`credentialKindAllowed`, em `packages/shared`).
+ *
+ * No nó na AWS, o start.sh passa também os dois valores da confiança do papel do cliente, que não são segredo e só
+ * existem lá: o ExternalId do nó (`AWS_READER_EXTERNAL_ID`) e o papel da instância (`AWS_NODE_ROLE_ARN`), nos formatos
+ * de `packages/shared/src/aws-reader.ts`. O worker entra no papel com os dois; a API os mostra para a pilha.
  */
 const nodePlatformEnvShape = {
-  NODE_PLATFORM: z.enum(NODE_PLATFORMS, { error: 'use gcp ou vm' }).default('gcp'),
+  NODE_PLATFORM: z.enum(NODE_PLATFORMS, { error: 'use gcp, vm ou aws' }).default('gcp'),
+  AWS_READER_EXTERNAL_ID: z
+    .string()
+    .max(64)
+    .refine(isAwsReaderExternalId, {
+      error: 'deve ter de 16 a 64 letras, números e hífen, começando por letra ou número',
+    })
+    .optional(),
+  AWS_NODE_ROLE_ARN: z
+    .string()
+    .max(200)
+    .refine(isAwsNodeRoleArn, { error: 'deve ser arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>' })
+    .optional(),
 };
+const AWS_NODE_KEYS = ['AWS_READER_EXTERNAL_ID', 'AWS_NODE_ROLE_ARN'] as const;
 
-/** A VM própria é sempre um nó dedicado, sem a identidade do Google (que levaria o worker ao metadata). */
+/**
+ * Fora da GCP (a VM própria e o nó na AWS), o nó é sempre dedicado e não tem a identidade do Google (que levaria o
+ * worker ao metadata da GCP). O ExternalId e o papel da instância são obrigatórios no nó na AWS e só existem nele.
+ */
 function checkNodePlatformEnv(
   env: {
     NODE_PLATFORM: (typeof NODE_PLATFORMS)[number];
     NODE_MODE: NodeMode;
     NODE_SA_UNIQUE_ID?: string | undefined;
+    AWS_READER_EXTERNAL_ID?: string | undefined;
+    AWS_NODE_ROLE_ARN?: string | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
-  if (env.NODE_PLATFORM !== 'vm') return;
+  for (const key of AWS_NODE_KEYS) {
+    if (env.NODE_PLATFORM === 'aws' && env[key] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [key], message: 'obrigatória com NODE_PLATFORM=aws' });
+    }
+    if (env.NODE_PLATFORM !== 'aws' && env[key] !== undefined) {
+      ctx.addIssue({ code: 'custom', path: [key], message: 'só existe com NODE_PLATFORM=aws' });
+    }
+  }
+  if (env.NODE_PLATFORM === 'gcp') return;
+  const platform = env.NODE_PLATFORM;
   if (env.NODE_MODE === 'cell') {
-    ctx.addIssue({ code: 'custom', path: ['NODE_PLATFORM'], message: 'vm não aceita NODE_MODE=cell' });
+    ctx.addIssue({
+      code: 'custom',
+      path: ['NODE_PLATFORM'],
+      message: `${platform} não aceita NODE_MODE=cell`,
+    });
   }
   if (env.NODE_SA_UNIQUE_ID !== undefined) {
+    const where = platform === 'vm' ? 'a VM própria' : 'o nó na AWS';
     ctx.addIssue({
       code: 'custom',
       path: ['NODE_SA_UNIQUE_ID'],
-      message: 'não existe com NODE_PLATFORM=vm (a VM própria não tem conta de serviço do Google)',
+      message: `não existe com NODE_PLATFORM=${platform} (${where} não tem conta de serviço do Google)`,
     });
   }
+}
+
+/**
+ * As variáveis `AWS_*` que o worker conhece. No nó na AWS, a credencial do worker é o papel da instância, que o SDK
+ * busca no metadata da EC2 pela cadeia padrão de credenciais: qualquer outra variável `AWS_*` no ambiente (uma chave, um
+ * perfil, um arquivo de configuração, outro endereço do metadata ou do STS) passaria na frente dele ou o desviaria.
+ */
+const WORKER_AWS_VARIABLES: ReadonlySet<string> = new Set([
+  'AWS_REGION',
+  'AWS_WEB_IDENTITY_AUDIENCE',
+  'AWS_WEB_LOGS_ENABLED',
+  ...AWS_NODE_KEYS,
+]);
+
+/**
+ * No nó na AWS, os nomes das variáveis `AWS_*` do ambiente que o worker não conhece (vazio fora dele). O worker e o
+ * CLI `aws-sessions`, que roda dentro dele, recusam a partida com elas: o papel da instância é a única credencial.
+ */
+export function foreignAwsVariables(source: Readonly<Record<string, unknown>>): string[] {
+  if (source.NODE_PLATFORM !== 'aws') return [];
+  return Object.keys(source).filter((key) => key.startsWith('AWS_') && !WORKER_AWS_VARIABLES.has(key));
+}
+
+/** No worker do nó na AWS, cada variável `AWS_*` estranha impede a partida, citada só pelo nome. */
+function refuseForeignAwsVariables(source: unknown, ctx: z.RefinementCtx): unknown {
+  if (typeof source !== 'object' || source === null) return source;
+  for (const key of foreignAwsVariables(source as Record<string, unknown>)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [key],
+      message:
+        'não existe no nó na AWS: a credencial do worker é só o papel da instância (o metadata da EC2)',
+    });
+  }
+  return source;
 }
 
 /**
@@ -900,16 +975,18 @@ const workerEnvObjectSchema = z
           'a fonte cloudflare lê o token do cofre de credenciais: exige CREDENTIALS_PRIVATE_KEYS_FILE e CREDENTIALS_KEY_CURRENT',
       });
     }
+    // Fora da GCP (a VM própria e o nó na AWS), sem a identidade do Google, o Pub/Sub é lido com a chave da conta de
+    // serviço de leitura de cada conta, que só abre com o cofre.
     if (
-      env.NODE_PLATFORM === 'vm' &&
+      env.NODE_PLATFORM !== 'gcp' &&
       env.SYNC_SOURCES.includes('gcp') &&
       env.CREDENTIALS_PRIVATE_KEYS_FILE === undefined
     ) {
+      const where = env.NODE_PLATFORM === 'vm' ? 'na VM própria' : 'no nó na AWS';
       ctx.addIssue({
         code: 'custom',
         path: ['SYNC_SOURCES'],
-        message:
-          'na VM própria, a fonte gcp lê a chave da conta de serviço do cofre de credenciais: exige CREDENTIALS_PRIVATE_KEYS_FILE e CREDENTIALS_KEY_CURRENT',
+        message: `${where}, a fonte gcp lê a chave da conta de serviço do cofre de credenciais: exige CREDENTIALS_PRIVATE_KEYS_FILE e CREDENTIALS_KEY_CURRENT`,
       });
     }
     if (env.NODE_ENV === 'production' && !requiresVerifiedTls(env.DATABASE_URL)) {
@@ -1003,6 +1080,9 @@ const workerEnvObjectSchema = z
     },
   );
 
-export const workerEnvSchema = z.preprocess(refuseKeysInEnvironment, workerEnvObjectSchema);
+export const workerEnvSchema = z.preprocess(
+  (source, ctx) => refuseForeignAwsVariables(refuseKeysInEnvironment(source, ctx), ctx),
+  workerEnvObjectSchema,
+);
 
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
