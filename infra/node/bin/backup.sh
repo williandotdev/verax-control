@@ -4,9 +4,10 @@
 # cópias locais ficam 2 dias, para uma restauração rápida sem baixar.
 # Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS), o dump fica na VM por
 # BACKUP_RETENTION_DAYS dias (padrão 7; de 1 a 365). Na VM própria não há bucket. No nó na AWS, com BACKUP_BUCKET, cada
-# dump vai também para s3://<bucket>/postgres/, cifrado no S3 (SSE-S3, AES256), com o papel da instância (só
-# s3:PutObject nesse prefixo) e o AWS CLI do host; o envio que falha deixa o dump na VM e sai com erro (o journal do
-# verax-backup mostra o motivo).
+# dump vai também para s3://<bucket>/<nó>/postgres/, com o papel da instância (que só grava em <bucket>/<nó>/; o <nó> é
+# o último segmento do prefixo do SSM, /verax/nodes/<nó>) e o AWS CLI do host. A cifra é a padrão do bucket (SSE-KMS):
+# o envio não escolhe outra. O envio que falha deixa o dump na VM e sai com erro (o journal do verax-backup mostra o
+# motivo).
 set -euo pipefail
 umask 077
 
@@ -28,20 +29,23 @@ if [[ ${NODE_PLATFORM:-gcp} == vm || ${NODE_PLATFORM:-gcp} == aws ]]; then
   find "$dir" -name 'verax-*.dump' -mtime +"$retention" -delete
   echo "Backup local: $(basename "$file") (guardado por $retention dias em $dir)."
   if [[ $NODE_PLATFORM == vm || -z ${BACKUP_BUCKET:-} ]]; then exit 0; fi
-  # O bucket e a região nos formatos do install.sh: fora deles, nada é enviado (o dump fica na VM), e o erro aparece.
+  # O bucket, a região e o prefixo do SSM nos formatos do install.sh: fora deles, nada é enviado (o dump fica na VM), e
+  # o erro aparece.
+  node=${AWS_SSM_PREFIX:-}
   if [[ ! $BACKUP_BUCKET =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ || $BACKUP_BUCKET == *..* ||
-    ! ${AWS_NODE_REGION:-} =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]]; then
-    echo 'ERRO: BACKUP_BUCKET ou AWS_NODE_REGION inválido em /etc/verax/node.conf: o backup ficou só na VM.' >&2
+    ! ${AWS_NODE_REGION:-} =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ||
+    ! $node =~ ^(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}){1,8}$ ]]; then
+    echo 'ERRO: BACKUP_BUCKET, AWS_NODE_REGION ou AWS_SSM_PREFIX inválido em /etc/verax/node.conf: o backup ficou só na VM.' >&2
     exit 1
   fi
+  target=s3://$BACKUP_BUCKET/${node##*/}/postgres/
   # O AWS CLI do apt (/usr/bin) ou, sem ele, o do snap, que o PATH do systemd não traz.
   PATH=$PATH:/snap/bin
-  if ! aws s3 cp --only-show-errors --sse AES256 --region "$AWS_NODE_REGION" "$file" \
-    "s3://$BACKUP_BUCKET/postgres/$(basename "$file")"; then
-    echo "ERRO: o backup $(basename "$file") não chegou a s3://$BACKUP_BUCKET/postgres/ (fica só na VM, em $dir)." >&2
+  if ! aws s3 cp --only-show-errors --region "$AWS_NODE_REGION" "$file" "$target$(basename "$file")"; then
+    echo "ERRO: o backup $(basename "$file") não chegou a $target (fica só na VM, em $dir)." >&2
     exit 1
   fi
-  echo "Backup enviado: s3://$BACKUP_BUCKET/postgres/$(basename "$file")"
+  echo "Backup enviado: $target$(basename "$file")"
   exit 0
 fi
 gcloud storage cp --quiet "$file" "gs://$BACKUP_BUCKET/postgres/$(basename "$file")"

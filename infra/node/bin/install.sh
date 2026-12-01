@@ -127,9 +127,12 @@ if [[ ${NODE_PLATFORM:-gcp} != gcp ]]; then
     { echo "NODE_PLATFORM=$NODE_PLATFORM: IMAGES_REPOSITORY tem de ser o do GHCR (ghcr.io/...)." >&2; exit 2; }
 fi
 # Nó na AWS: o ExternalId do nó e o papel da instância, os dois valores da confiança do papel de leitura de cada cliente,
-# nos formatos da API (packages/shared/src/aws-reader.ts); a região da EC2 (o AWS CLI do backup.sh a usa); e, opcional,
-# o bucket de backups do S3, com o AWS CLI no host (o verax-install.sh o instala). Nenhum é segredo.
+# nos formatos da API (packages/shared/src/aws-reader.ts); o prefixo do SSM de onde a configuração veio (o --atualizar
+# o relê, e o último segmento dele é a pasta do nó no bucket de backups); a região da EC2 (o AWS CLI do backup.sh a usa);
+# e, opcional, o bucket de backups do S3, com o AWS CLI no host (o verax-install.sh o instala). Nenhum é segredo.
 if $aws; then
+  [[ ${AWS_SSM_PREFIX:-} =~ ^(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}){1,8}$ ]] ||
+    { echo 'AWS_SSM_PREFIX ausente ou inválido em /etc/verax/node.conf: o prefixo do SSM do nó (ex.: /verax/nodes/<nome>).' >&2; exit 2; }
   [[ ${AWS_READER_EXTERNAL_ID:-} =~ ^[A-Za-z0-9][A-Za-z0-9-]{15,63}$ ]] ||
     { echo 'AWS_READER_EXTERNAL_ID ausente ou inválido em /etc/verax/node.conf: o ExternalId do nó, de 16 a 64 letras, números e hífen.' >&2; exit 2; }
   [[ ${AWS_NODE_ROLE_ARN:-} =~ ^arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40}$ ]] ||

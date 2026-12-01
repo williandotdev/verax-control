@@ -261,8 +261,8 @@ grep -q 'Private-Key: (3072 bit' < <(openssl pkey -in "$key" -noout -text 2>/dev
 [[ $(stat -c %a "$key") == 600 ]] || fail "modo da chave do cofre"
 
 for line in NODE_MODE=cell WAZUH_AGENTS=true IMAGES_REPOSITORY=us-docker.pkg.dev/projeto/repo \
-  AWS_READER_EXTERNAL_ID= AWS_READER_EXTERNAL_ID=curto-demais AWS_NODE_ROLE_ARN= \
-  AWS_NODE_ROLE_ARN=arn:aws:iam::111111111111:role/admin AWS_NODE_REGION= AWS_NODE_REGION=Virginia \
+  AWS_SSM_PREFIX= AWS_SSM_PREFIX=sem-barra AWS_READER_EXTERNAL_ID= AWS_READER_EXTERNAL_ID=curto-demais \
+  AWS_NODE_ROLE_ARN= AWS_NODE_ROLE_ARN=arn:aws:iam::111111111111:role/admin AWS_NODE_REGION= AWS_NODE_REGION=Virginia \
   BACKUP_BUCKET=Bucket_Invalido BACKUP_BUCKET=a..b; do
   scenario="install.sh recusa ($line)"
   new_node "$line"
@@ -375,7 +375,7 @@ grep -q wazuh-apply.sh "$state/wazuh.log" || fail "a configuração do manager n
 grep -q 'exec -T wazuh.manager curl .*169.254.169.254' "$state/docker.log" || fail "não conferiu o metadata do manager"
 
 # --- Backup ------------------------------------------------------------------------------------------------------------
-scenario='backup local e no S3, cifrado no bucket'
+scenario='backup local e no S3, na pasta do nó, com a cifra padrão do bucket (sem --sse)'
 new_node
 run install || fail "install.sh falhou"
 backups=$root/var/lib/verax/backups
@@ -386,19 +386,22 @@ nothing_forbidden
 [[ ! -e $backups/verax-20261108T063000Z.dump && -e $backups/verax-20261113T063000Z.dump ]] || fail "retenção de 7 dias"
 dump=$(find "$backups" -name 'verax-*.dump' -newer "$backups/verax-20261113T063000Z.dump" -printf '%f\n')
 [[ -n $dump && $(cat "$backups/$dump") == dump-de-teste ]] || fail "o dump novo"
-grep -qx "aws s3 cp --only-show-errors --sse AES256 --region us-east-1 $backups/$dump s3://verax-backups-exemplo/postgres/$dump" \
+# A pasta do nó é o último segmento do prefixo do SSM (o papel da instância só grava nela), e nenhum --sse.
+grep -qx "aws s3 cp --only-show-errors --region us-east-1 $backups/$dump s3://verax-backups-exemplo/cliente-demo-a/postgres/$dump" \
   "$state/aws.log" || fail "o envio ao S3: $(cat "$state/aws.log")"
+! grep -q -- '--sse' "$state/aws.log" || fail "escolheu a cifra no lugar do bucket: $(cat "$state/aws.log")"
 [[ $(cat "$state/s3/$dump") == dump-de-teste ]] || fail "o dump não chegou ao bucket"
-grep -q "Backup enviado: s3://verax-backups-exemplo/postgres/$dump" "$state/out" || fail "sem a mensagem: $(cat "$state/out")"
+grep -q "Backup enviado: s3://verax-backups-exemplo/cliente-demo-a/postgres/$dump" "$state/out" ||
+  fail "sem a mensagem: $(cat "$state/out")"
 
 scenario='o envio ao S3 falha: o dump fica na VM e o backup sai com erro'
 new_node
 run install || fail "install.sh falhou"
 : >"$state/s3-fails"
 if run backup; then fail "o backup passou sem chegar ao bucket"; fi
-[[ $(find "$backups" -name 'verax-*.dump' | wc -l) -ge 1 ]] || true
 [[ $(find "$root/var/lib/verax/backups" -name 'verax-*.dump' -exec cat {} +) == dump-de-teste ]] || fail "o dump local sumiu"
-grep -q 'não chegou a s3://verax-backups-exemplo/postgres/' "$state/out" || fail "sem o erro: $(cat "$state/out")"
+grep -q 'não chegou a s3://verax-backups-exemplo/cliente-demo-a/postgres/' "$state/out" ||
+  fail "sem o erro: $(cat "$state/out")"
 
 scenario='sem o bucket de backups: só o local, sem o AWS CLI'
 new_node BACKUP_BUCKET=

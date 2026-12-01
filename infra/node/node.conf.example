@@ -14,8 +14,8 @@
 # e hífen), que a pilha do cliente exige. Os dois são obrigatórios no aws, só existem nele e não são segredo (o painel os
 # mostra para a pilha). AWS_SSM_PREFIX é o prefixo do SSM de onde a configuração veio (o --atualizar o usa), e
 # AWS_NODE_REGION, a região da EC2. BACKUP_BUCKET, opcional no aws, é um bucket do S3: cada dump vai também para
-# s3://<bucket>/postgres/, com SSE-S3 (AES256), pelo AWS CLI do host. Sem a sincronização com o plano de controle, mesmo
-# com CUSTOMER_MODE=true.
+# s3://<bucket>/<nó>/postgres/ (o <nó> é o último segmento do AWS_SSM_PREFIX), com a cifra padrão do bucket, pelo AWS
+# CLI do host. Sem a sincronização com o plano de controle, mesmo com CUSTOMER_MODE=true.
 # NODE_PLATFORM=aws
 # AWS_SSM_PREFIX=/verax/nodes/cliente-demo-a
 # AWS_NODE_REGION=us-east-1
