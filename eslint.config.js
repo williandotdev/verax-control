@@ -106,6 +106,7 @@ export default tseslint.config(
     // Testes criam arquivos em diretórios temporários gerados pelo próprio teste.
     files: [
       '**/*.test.{ts,tsx}',
+      'scripts/**/*.test.mjs',
       'apps/api/test/**/*.ts',
       'apps/control-plane/test/**/*.ts',
       'apps/web/e2e/**/*.ts',
@@ -142,6 +143,17 @@ export default tseslint.config(
       ...tseslint.configs.disableTypeChecked.languageOptions,
       sourceType: 'script',
       globals: { ...globals.browser },
+    },
+  },
+  {
+    // Funções da CloudFront dos painéis (infra/aws/envs/panel/functions): scripts do runtime cloudfront-js-2.0, sem
+    // módulos e sem globais do navegador ou do Node; a CloudFront chama o `handler` de cada uma.
+    files: ['infra/aws/envs/panel/functions/*.js'],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      ...tseslint.configs.disableTypeChecked.languageOptions,
+      sourceType: 'script',
+      globals: {},
     },
   },
 );
