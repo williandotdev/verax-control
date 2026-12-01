@@ -4,6 +4,7 @@ import { AWS_FINDING_RULES } from '../aws/findings/finding-rules.js';
 import { CLOUDFLARE_RULES } from '../cloudflare/cloudflare-rules.js';
 import { CLOUDFLARE_SECURITY_RULES } from '../cloudflare/cloudflare-security-rules.js';
 import { GCP_RULES } from '../gcp/gcp-rules.js';
+import { TENANT_RULES } from '../detection-rules/tenant-rules.js';
 import { WEB_RULES } from '../weblogs/rules.js';
 import { type CaseFamily, type CaseFold, type CaseKeyPart, RULE_PART } from './case-key.js';
 
@@ -20,6 +21,7 @@ const FAMILY_TITLES: Readonly<Record<CaseFamily, string>> = {
   'web-login': 'Ataque ao login da aplicação',
   'vpc-flow': 'Tráfego de rede suspeito',
   'cloudwatch-logs': 'Alertas nos logs das aplicações',
+  ioc: 'Endereço de uma lista de IOCs do cliente',
   'gcp-audit': 'Atividade suspeita no projeto da GCP',
   'cloudflare-audit': 'Mudança sensível na conta do Cloudflare',
   host: 'Atividade suspeita numa instância',
@@ -58,7 +60,10 @@ const titlesOf = (rules: readonly { id: string; title: string }[]): ReadonlyMap<
 const RULE_TITLES: Readonly<Partial<Record<CaseFamily, ReadonlyMap<string, string>>>> = {
   cloudtrail: AWS_RULE_TITLES,
   waf: new Map([...AWS_RULE_TITLES, ...titlesOf(CLOUDFLARE_SECURITY_RULES)]),
-  web: new Map(Object.entries(WEB_RULES).map(([id, rule]) => [id, rule.title])),
+  web: new Map(
+    [...Object.entries(WEB_RULES), ...Object.entries(TENANT_RULES)].map(([id, rule]) => [id, rule.title]),
+  ),
+  'cloudwatch-logs': AWS_RULE_TITLES,
   'vpc-flow': AWS_RULE_TITLES,
   'gcp-audit': titlesOf(GCP_RULES),
   'cloudflare-audit': titlesOf(CLOUDFLARE_RULES),

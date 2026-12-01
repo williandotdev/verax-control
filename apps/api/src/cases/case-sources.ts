@@ -43,6 +43,8 @@ const FAMILY_SOURCES: Readonly<Record<CaseFamily, FamilySources>> = {
   'web-login': 'alb',
   'vpc-flow': 'vpc_flow',
   'cloudwatch-logs': 'cloudwatch_logs',
+  // A fonte é a do alerta (o ALB ou qualquer outra): só ele diz.
+  ioc: null,
   'gcp-audit': 'gcp_audit',
   'cloudflare-audit': 'cloudflare_audit',
   host: 'wazuh_agent',
