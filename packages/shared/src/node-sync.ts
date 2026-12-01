@@ -16,7 +16,7 @@ import {
   ACCEPTED_CREDENTIAL_KINDS,
   CLOUD_CREDENTIAL_KINDS,
   CREDENTIAL_KIND_PROVIDERS,
-  NODE_PLATFORMS,
+  type NodePlatform,
 } from './cloud-credentials.js';
 import { cloudflareOauthConfigSchema } from './cloudflare-oauth.js';
 import { TENANT_ROLES, USER_STATUSES, userCreateSchema } from './users.js';
@@ -52,6 +52,14 @@ export const NODE_SYNC_PATH = '/v1/node-sync' as const;
  */
 export const NODE_SYNC_CAPABILITIES = ['log_sources', 'users', 'cloudflare_oauth'] as const;
 export type NodeSyncCapability = (typeof NODE_SYNC_CAPABILITIES)[number];
+
+/**
+ * As plataformas que sincronizam (o `node.platform` do pedido): o nó da GCP, com o token do Google, e a VM própria, com
+ * a chave do nó do registro. O nó na AWS (`NODE_PLATFORM=aws`) não sincroniza, porque o plano de controle não tem a
+ * identidade dele: o worker recusa a sincronização lá, e o contrato continua só com as duas.
+ */
+export const NODE_SYNC_PLATFORMS = ['gcp', 'vm'] as const satisfies readonly NodePlatform[];
+export type NodeSyncPlatform = (typeof NODE_SYNC_PLATFORMS)[number];
 
 /** Intervalo da sincronização no nó, em segundos, com uma variação aleatória de até ±30 s. */
 export const NODE_SYNC_INTERVAL_SECONDS = 300;
@@ -192,7 +200,7 @@ export type NodeSyncVaultKey = z.infer<typeof nodeSyncVaultKeySchema>;
 export const nodeSyncNodeSchema = z.strictObject({
   /** O commit da versão do nó (40 hexadecimais). */
   commit: z.string().regex(/^[0-9a-f]{40}$/, { error: 'commit inválido' }),
-  platform: z.enum(NODE_PLATFORMS),
+  platform: z.enum(NODE_SYNC_PLATFORMS),
   /** Só o nó dedicado sincroniza; a célula compartilhada tem o canal dela (`cell-protocol.ts`). */
   mode: z.literal('dedicated'),
   /** O id do cliente no banco do nó (o do rótulo dos envelopes); null antes do primeiro cliente ou com mais de um. */

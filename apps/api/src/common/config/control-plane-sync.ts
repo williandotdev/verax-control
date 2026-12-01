@@ -16,6 +16,8 @@ import { isHttpsOrigin } from './sso.js';
  * - na VM própria do cliente (`NODE_PLATFORM=vm`), sem identidade do Google, a chave do nó que o registro deixou no
  *   cofre local, num arquivo do tmpfs montado só leitura no worker (`CONTROL_PLANE_NODE_KEY_FILE`). A chave nunca vem
  *   pelo ambiente, que o Docker grava no disco na configuração do contêiner.
+ * - o nó na AWS (`NODE_PLATFORM=aws`) não sincroniza: o plano de controle não tem a identidade dele (o contrato só
+ *   aceita as duas plataformas acima, `NODE_SYNC_PLATFORMS`), e o `start.sh` não liga a sincronização lá.
  * - `VERAX_NODE_COMMIT`, o commit instalado (o nó o informa a cada chamada);
  * - `CONTROL_PLANE_USERS` (padrão true): os usuários do cliente que a Verax pede no console. Com false (o interruptor do
  *   cliente no `node.conf`), o nó continua anunciando a capacidade, mas recusa cada pedido com `users_disabled`, para
@@ -118,10 +120,17 @@ export function checkControlPlaneSyncEnv(env: ControlPlaneSyncEnv, ctx: z.Refine
     ctx.addIssue({
       code: 'custom',
       path: ['CONTROL_PLANE_NODE_KEY_FILE'],
-      message: 'só existe com NODE_PLATFORM=vm (o nó da GCP se identifica com o token do Google)',
+      message: 'só existe com NODE_PLATFORM=vm (a chave do nó vem do registro da VM própria)',
     });
   }
   if (!env.CONTROL_PLANE_SYNC) return;
+  if (env.NODE_PLATFORM === 'aws') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CONTROL_PLANE_SYNC'],
+      message: 'não existe com NODE_PLATFORM=aws (o plano de controle ainda não atende o nó na AWS)',
+    });
+  }
   if (env.NODE_MODE === 'cell') {
     ctx.addIssue({
       code: 'custom',
@@ -176,7 +185,8 @@ export function controlPlaneSyncConfigOf(
   env: ControlPlaneSyncEnv,
   ctx: z.RefinementCtx,
 ): ControlPlaneSyncConfig | null {
-  if (!env.CONTROL_PLANE_SYNC || env.VERAX_NODE_COMMIT === undefined) return null;
+  if (!env.CONTROL_PLANE_SYNC || env.VERAX_NODE_COMMIT === undefined || env.NODE_PLATFORM === 'aws')
+    return null;
   let credential: ControlPlaneCredential;
   if (env.NODE_PLATFORM === 'vm') {
     if (env.CONTROL_PLANE_NODE_KEY_FILE === undefined) return null;

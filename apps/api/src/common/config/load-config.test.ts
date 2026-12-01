@@ -183,12 +183,75 @@ describe('loadConfig', () => {
   it('onde o nó roda (NODE_PLATFORM): gcp sem a linha; vm só num nó dedicado e sem a conta de serviço do Google', () => {
     expect(loadConfig(validEnv).NODE_PLATFORM).toBe('gcp');
     expect(loadConfig({ ...validEnv, NODE_PLATFORM: 'vm' }).NODE_PLATFORM).toBe('vm');
-    expect(problemsOf({ ...validEnv, NODE_PLATFORM: 'aws' })).toEqual(['NODE_PLATFORM: use gcp ou vm']);
+    expect(problemsOf({ ...validEnv, NODE_PLATFORM: 'azure' })).toEqual([
+      'NODE_PLATFORM: use gcp, vm ou aws',
+    ]);
     expect(
       problemsOf({ ...validEnv, NODE_PLATFORM: 'vm', NODE_SA_UNIQUE_ID: '123456789012345678901' }),
     ).toEqual([
       'NODE_SA_UNIQUE_ID: não existe com NODE_PLATFORM=vm (a VM própria não tem conta de serviço do Google)',
     ]);
+  });
+
+  describe('nó na AWS (NODE_PLATFORM=aws)', () => {
+    const awsNode = {
+      ...validEnv,
+      NODE_PLATFORM: 'aws',
+      AWS_READER_EXTERNAL_ID: 'verax-cliente-demo-a-0001',
+      AWS_NODE_ROLE_ARN: 'arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a',
+    };
+
+    it('aceita o ExternalId do nó e o papel da instância, os dois obrigatórios', () => {
+      expect(loadConfig(awsNode)).toMatchObject({
+        NODE_PLATFORM: 'aws',
+        AWS_READER_EXTERNAL_ID: 'verax-cliente-demo-a-0001',
+        AWS_NODE_ROLE_ARN: 'arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a',
+      });
+      expect(
+        problemsOf({ ...awsNode, AWS_READER_EXTERNAL_ID: undefined, AWS_NODE_ROLE_ARN: undefined }),
+      ).toEqual([
+        'AWS_READER_EXTERNAL_ID: obrigatória e não definida',
+        'AWS_NODE_ROLE_ARN: obrigatória e não definida',
+      ]);
+    });
+
+    it('recusa o ExternalId e o papel fora do formato, sem repetir o valor', () => {
+      const problems = problemsOf({
+        ...awsNode,
+        AWS_READER_EXTERNAL_ID: 'curto-x',
+        AWS_NODE_ROLE_ARN: 'arn:aws:iam::111111111111:role/admin',
+      });
+      expect(problems).toEqual([
+        'AWS_READER_EXTERNAL_ID: deve ter de 16 a 64 letras, números e hífen, começando por letra ou número',
+        'AWS_NODE_ROLE_ARN: deve ser arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>',
+      ]);
+      expect(problems.join(' ')).not.toContain('curto-x');
+    });
+
+    it('como a VM própria: nó dedicado, sem a conta de serviço do Google', () => {
+      expect(problemsOf({ ...awsNode, NODE_SA_UNIQUE_ID: '123456789012345678901' })).toEqual([
+        'NODE_SA_UNIQUE_ID: não existe com NODE_PLATFORM=aws (o nó na AWS não tem conta de serviço do Google)',
+      ]);
+      expect(
+        problemsOf({
+          ...awsNode,
+          NODE_MODE: 'cell',
+          CELL_DOMAIN: 'exemplo.com.br',
+          CELL_STAFF_SLUG: 'verax',
+          WEB_ORIGIN: 'https://verax.control.exemplo.com.br',
+          API_ORIGIN: 'https://api-verax.exemplo.com.br',
+        }),
+      ).toContain('NODE_PLATFORM: aws não aceita NODE_MODE=cell');
+    });
+
+    it('o ExternalId e o papel da instância só existem no nó na AWS', () => {
+      for (const platform of [undefined, 'gcp', 'vm']) {
+        expect(problemsOf({ ...awsNode, NODE_PLATFORM: platform }), String(platform)).toEqual([
+          'AWS_READER_EXTERNAL_ID: só existe com NODE_PLATFORM=aws',
+          'AWS_NODE_ROLE_ARN: só existe com NODE_PLATFORM=aws',
+        ]);
+      }
+    });
   });
 
   it('papel de leitura sem chave da AWS: o ID da conta de serviço do nó e o audience, opcionais e conferidos', () => {
@@ -786,6 +849,76 @@ describe('configuração do worker do sync (T5.3)', () => {
     );
     // Na GCP, a fonte gcp lê com a identidade da VM, sem o cofre.
     expect(loadWorkerConfig({ ...workerEnv, SYNC_SOURCES: 'gcp' }).SYNC_SOURCES).toEqual(['gcp']);
+  });
+
+  describe('nó na AWS (NODE_PLATFORM=aws)', () => {
+    const awsWorker = {
+      ...workerEnv,
+      NODE_PLATFORM: 'aws',
+      AWS_READER_EXTERNAL_ID: 'verax-cliente-demo-a-0001',
+      AWS_NODE_ROLE_ARN: 'arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a',
+      NODE_EGRESS_IPS: '203.0.113.10/32',
+      AWS_WEB_LOGS_ENABLED: 'true',
+      AWS_REGION: 'us-east-1',
+    };
+
+    it('o ExternalId e o papel da instância, obrigatórios; sem a conta de serviço do Google; a fonte gcp só com o cofre', () => {
+      expect(loadWorkerConfig(awsWorker)).toMatchObject({
+        NODE_PLATFORM: 'aws',
+        AWS_READER_EXTERNAL_ID: 'verax-cliente-demo-a-0001',
+        AWS_NODE_ROLE_ARN: 'arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a',
+      });
+      expect(problemsOfWorker({ ...awsWorker, AWS_READER_EXTERNAL_ID: undefined })).toEqual([
+        'AWS_READER_EXTERNAL_ID: obrigatória e não definida',
+      ]);
+      expect(() => loadWorkerConfig({ ...awsWorker, NODE_SA_UNIQUE_ID: '123456789012345678901' })).toThrow(
+        'não existe com NODE_PLATFORM=aws',
+      );
+      expect(() => loadWorkerConfig({ ...awsWorker, SYNC_SOURCES: 'wazuh,gcp' })).toThrow(
+        'no nó na AWS, a fonte gcp lê a chave da conta de serviço do cofre',
+      );
+      expect(() =>
+        loadWorkerConfig({ ...workerEnv, AWS_READER_EXTERNAL_ID: 'verax-cliente-demo-a-0001' }),
+      ).toThrow('AWS_READER_EXTERNAL_ID: só existe com NODE_PLATFORM=aws');
+    });
+
+    it('nenhuma variável AWS_* passa na frente do papel da instância: só as do Verax Control, citadas pelo nome', () => {
+      const planted = 'valor-plantado-no-teste';
+      for (const extra of [
+        { AWS_ACCESS_KEY_ID: planted, AWS_SECRET_ACCESS_KEY: planted },
+        { AWS_SESSION_TOKEN: planted },
+        { AWS_PROFILE: 'outro' },
+        { AWS_SHARED_CREDENTIALS_FILE: '/tmp/credentials', AWS_CONFIG_FILE: '/tmp/config' },
+        { AWS_WEB_IDENTITY_TOKEN_FILE: '/tmp/token', AWS_ROLE_ARN: 'arn:aws:iam::222222222222:role/x' },
+        { AWS_CONTAINER_CREDENTIALS_FULL_URI: 'http://127.0.0.1:9999/' },
+        { AWS_EC2_METADATA_SERVICE_ENDPOINT: 'http://203.0.113.9/' },
+        { AWS_EC2_METADATA_DISABLED: 'true' },
+        { AWS_ENDPOINT_URL_STS: 'https://sts.exemplo.com.br' },
+      ]) {
+        const problems = problemsOfWorker({ ...awsWorker, ...extra });
+        expect(problems).toEqual(
+          Object.keys(extra).map(
+            (key) =>
+              `${key}: não existe no nó na AWS: a credencial do worker é só o papel da instância (o metadata da EC2)`,
+          ),
+        );
+        expect(problems.join(' ')).not.toContain(planted);
+      }
+      // Fora do nó na AWS, nada muda: o SDK recebe a credencial de cada conta explicitamente.
+      expect(loadWorkerConfig({ ...workerEnv, AWS_PROFILE: 'local' }).NODE_PLATFORM).toBe('gcp');
+    });
+
+    it('sem a sincronização com o plano de controle: ele não tem a identidade do nó na AWS', () => {
+      expect(() =>
+        loadWorkerConfig({ ...awsWorker, CONTROL_PLANE_SYNC: 'true', VERAX_NODE_COMMIT: 'a'.repeat(40) }),
+      ).toThrow('CONTROL_PLANE_SYNC: não existe com NODE_PLATFORM=aws');
+      expect(() =>
+        loadWorkerConfig({ ...awsWorker, CONTROL_PLANE_NODE_KEY_FILE: '/run/cp/node-key' }),
+      ).toThrow('CONTROL_PLANE_NODE_KEY_FILE: só existe com NODE_PLATFORM=vm');
+      expect(
+        loadWorkerConfig({ ...awsWorker, VERAX_NODE_COMMIT: 'a'.repeat(40) }).controlPlaneSync,
+      ).toBeNull();
+    });
   });
 
   it("PR-V5': o ID da conta de serviço, o audience e o IP de saída do nó, opcionais e com as regras da API", () => {

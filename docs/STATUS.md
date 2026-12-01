@@ -8128,6 +8128,59 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Riscos:** num nó de antes, o painel novo com `?tipo=vulnerabilidade` e os casos desligados recebe a lista vazia (o nó de
   antes filtra pelo caso); com os casos em medição, funciona.
 
+## Nó na AWS: `NODE_PLATFORM=aws` com o papel de leitura sem chave e a configuração do SSM ⚠️ altera `infra/` e `.github/`
+
+- **O que mudou:** a terceira plataforma do nó, para o nó gerenciado de cliente numa EC2 da conta "Verax Servidores"
+  (us-east-1), no lugar da VM da GCP. É a VM própria do cliente (`vm`) em tudo, menos:
+  - **a AWS dos clientes sem chave:** o worker entra no papel de leitura de cada conta com `sts:AssumeRole`, a
+    credencial do papel da instância (IMDSv2, pela cadeia padrão do SDK) e o ExternalId do nó, na sessão
+    `verax-control-worker` (`AssumeRoleCredentials`, com as regras do `WebIdentityCredentials`: cache até 5 min antes
+    de vencer, o STS da região com a volta para us-east-1, segredos vivos, os mesmos códigos de erro); na partida, a
+    credencial da EC2 é conferida com o `AWS_NODE_ROLE_ARN`. O Wazuh recebe as sessões (`verax-control-wazuh`) pelo
+    `aws-token.sh`, que roda o CLI `aws-sessions --assume-role` dentro do worker (`docker compose exec`);
+  - **a instalação pelo SSM Parameter Store:** `verax-install.sh --aws <prefixo>` lê `config/*` (String) e `secret/*`
+    (SecureString), confere tudo com as regras do registro e do schema e grava o que o `apply_claim` grava na VM
+    própria, mais o ExternalId, o papel da instância, o prefixo e a região, sem o plano de controle. `--atualizar` exige
+    a versão do `config/release`.
+  - A configuração (API e worker) exige `AWS_READER_EXTERNAL_ID` e `AWS_NODE_ROLE_ARN` no `aws` e os recusa fora dele; no
+    worker do `aws`, recusa qualquer variável `AWS_*` estranha (nada passa na frente do papel da instância) e a
+    sincronização com o plano de controle (o contrato `NODE_SYNC_PLATFORMS` continua só com gcp e vm). A API aceita a
+    chave da conta de serviço da GCP no `aws` e recusa a chave da AWS.
+  - Host: a guarda do metadata da EC2 (só o worker, TCP 80; IPv6 fechado), o `verax-node` de `systemd/aws`, o backup
+    também no S3 com `BACKUP_BUCKET` (em `<bucket>/<nó>/postgres/`, com a cifra padrão do bucket, sem `--sse`), sem a
+    sincronização mesmo no modo cliente, e as duas senhas do primeiro acesso em arquivos só de root.
+- **Arquivos:** `packages/shared/src/{cloud-credentials,aws-reader,node-sync,session}.ts` e testes;
+  `apps/api/src/aws/assume-role-credentials.ts` (novo), `apps/api/src/worker.ts`, `apps/api/src/cli/aws-sessions.ts`,
+  `apps/api/src/common/config/{env.schema,control-plane-sync}.ts`,
+  `apps/api/src/control-plane-sync/{control-plane-sync,control-plane-sync-task}.ts`; testes
+  `apps/api/test/aws/assume-role-credentials.test.ts` (novo), `apps/api/src/cli/aws-sessions.test.ts`,
+  `apps/api/src/common/config/load-config.test.ts`; `infra/node/bin/{start,install,verax-install,aws-token,backup,wazuh-apply}.sh`,
+  `infra/node/bin/aws-metadata-guard.sh` (novo), `infra/node/systemd/aws/*` (novos),
+  `infra/node/systemd/wazuh/verax-aws-token.service`, `infra/node/node.conf.example`; testes
+  `infra/node/tests/{aws-install,aws-node,aws-metadata-guard}-test.sh` (novos), `wazuh-apply-test.sh`,
+  `vm-node-test.sh`, `fake-gcp.py` (o IMDSv2); `.github/workflows/iac.yml` (os três testes novos);
+  `apps/control-plane/src/{admin/admin-log-sources.schema,admin/admin-log-sources.service,admin/admin-node-sync-common,node-sync/node-sync.schema}.ts`
+  (a plataforma dos nós que sincronizam tipada com `NODE_SYNC_PLATFORMS`: o contrato com o console não muda);
+  `docs/runbooks/no-na-aws.md` (novo), `docs/ARQUITETURA.md`.
+- **Migration:** nenhuma. **Dependências novas:** nenhuma (o `@aws-sdk/client-sts` já estava; o AWS CLI do host vem do
+  apt do Debian 12 ou do snap).
+- **Decisões minhas:**
+  - No `aws`, a senha da conta de suporte da Verax fica num arquivo só de root, como a do administrador (na VM própria
+    ela é descartada): a EC2 é da Verax, e sem ela a conta de suporte ficaria sem acesso.
+  - O contrato da sincronização não ganhou o `aws` (`NODE_SYNC_PLATFORMS`): o plano de controle segue igual.
+  - O perfil `lean` e o porte (`config/size`) também vêm do SSM; o `--atualizar` não reescreve o node.conf (reinstalar
+    com `--aws` relê o SSM, e nunca com outro prefixo).
+  - O CLI das sessões dentro do worker roda com o heap de 128 MB.
+- **Testes:** API com o Postgres descartável (13 arquivos tocados ou afetados, verdes); bash: `aws-install-test.sh`,
+  `aws-node-test.sh`, `wazuh-apply-test.sh`, `vm-install-test.sh`, `vm-node-test.sh`, `start-test.sh`, `cell-test.sh`,
+  `vault-test.sh`, `update-test.sh` e `boot-install-test.sh` num contêiner Ubuntu 24.04; as guardas do metadata (a da
+  AWS nova, a da VM própria e a da GCP) num contêiner com `NET_ADMIN`; shellcheck (`-x -S style`) nos scripts tocados;
+  checagem de tipos da API, do plano de controle, do painel, do console e do pacote compartilhado; os testes do plano de
+  controle da sincronização e do console (o contrato).
+- **Riscos:** as telas (Contas cloud, os textos de `trust_denied` e `metadata_unavailable`) ainda falam do Google; o
+  template do papel com a confiança no papel do nó e no ExternalId é outra entrega; a região opt-in de um cliente
+  precisa estar habilitada na conta da Verax.
+
 ## Assinatura das versões do nó no KMS da AWS ⚠️ altera `infra/`, `.github/` e IAM (saída da GCP, 30/11/2026)
 
 - **Por quê:** a conta de faturamento da GCP ficou inadimplente, e o Cloud KMS passou a recusar a assinatura da

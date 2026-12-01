@@ -74,6 +74,11 @@ case " $* " in
   *' run --rm -T aws-sessions '*)
     [[ -f $state/sessions ]] || { echo 'Error: P1001 (simulado)' >&2; exit 1; }
     cat "$state/sessions" ;;
+  # As sessões do papel de leitura (nó na AWS), pelo CLI dentro do worker no ar: o arquivo do cenário, ou o erro (o
+  # worker parado).
+  *' exec -T '*' worker node dist/cli/aws-sessions.js --assume-role ')
+    [[ -f $state/sessions ]] || { echo 'service "worker" is not running (simulado)' >&2; exit 1; }
+    cat "$state/sessions" ;;
   *' run --rm -T wazuh-sources '*)
     [[ ! -f $state/sources.fail ]] || { echo 'Error: P1001 (simulado)' >&2; exit 1; }
     cat "$state/sources" ;;
@@ -270,6 +275,34 @@ mkdir -p "$run/wazuh-aws"
 printf '%s\n' "$SESSIONS" >"$state/sessions"
 expect "sem o cofre de credenciais: recusa sem chamar o job" '2 ausente' \
   "$(code_of aws-token) $([[ -f $state/docker.log ]] && echo chamado || echo ausente)"
+
+echo "== aws-token.sh no nó na AWS: as sessões do papel de leitura, pelo CLI dentro do worker"
+new_root NODE_PROFILE=standard NODE_PLATFORM=aws CREDENTIALS_VAULT=true
+mkdir -m 0755 "$run/wazuh-aws"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+expect "renovadas, sem chamar o metadata do Google" '0 ausente' \
+  "$(code_of aws-token) $([[ -f $state/curl.log ]] && echo chamado || echo ausente)"
+expect "o arquivo credentials é o que o CLI imprimiu" igual "$(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+expect "credentials 0600, pasta 0700, sem temporário" '600 700 credentials' \
+  "$(mode "$run/wazuh-aws/credentials") $(mode "$run/wazuh-aws") $(listing "$run/wazuh-aws")"
+expect "o segredo nunca sai na saída" 0 "$(grep -c "$SESSION_SECRET" "$state/out" || true)"
+expect "dentro do worker que está no ar (exec, nunca um contêiner novo), com o heap limitado e o projeto do start.sh" 1 \
+  "$(grep -c -- '^compose --project-directory /opt/verax -f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml -f /opt/verax/compose.vault.yaml --env-file /etc/verax/images.env exec -T -e NODE_OPTIONS=--max-old-space-size=128 worker node dist/cli/aws-sessions.js --assume-role$' "$state/docker.log")"
+expect "nem o job da VM própria" 0 "$(grep -c 'run --rm' "$state/docker.log" || true)"
+expect "o sinal para o worker, só com a hora" "\\{\"tokenAt\":\"$ISO\"\\}" "$(cat "$run/wazuh-signal/aws-token")"
+for bad in 'aws_access_key_id = AKIAEXEMPLO000000000' 'credential_process = /bin/sh' "role_arn = arn:aws:iam::111122223333:role/x"; do
+  printf '%s\n%s\n' "$SESSIONS" "$bad" >"$state/sessions"
+  expect "linha fora do formato (${bad:0:24}…): recusada, as sessões anteriores ficam" '1 igual' \
+    "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+done
+rm -f "$state/sessions"
+expect "o worker parado: as sessões anteriores ficam" '1 igual' \
+  "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+new_root NODE_PROFILE=standard NODE_PLATFORM=aws CREDENTIALS_VAULT=false
+mkdir -p "$run/wazuh-aws"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+expect "sem o cofre (a AWS não passa por ele): renovadas, com o projeto sem o compose.vault.yaml" '0 0' \
+  "$(code_of aws-token) $(grep -c compose.vault.yaml "$state/docker.log" || true)"
 
 echo "== wazuh-apply.sh"
 SOURCES='[{"accountId":"111122223333","region":"sa-east-1","onlyLogsAfter":"2026-NOV-01","cloudtrailBucket":"trilha-111122223333"}]'
@@ -478,6 +511,15 @@ scenario
 code_of wazuh-apply >/dev/null
 expect "nos nós da GCP, o gerador com o papel e sem o job das sessões" '1 0' \
   "$(grep -c -- '-e VERAX_AWS_STATIC_KEYS=0 manager-config' "$state/docker.log") $(grep -c aws-sessions "$state/docker.log" || true)"
+
+echo "== wazuh-apply.sh no nó na AWS: o gerador sem o papel do Google e as sessões do papel de leitura logo depois"
+scenario NODE_PLATFORM=aws CREDENTIALS_VAULT=true
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+expect "aplicada" 0 "$(code_of wazuh-apply)"
+expect "o gerador no modo das credenciais do arquivo (como na VM própria)" 1 \
+  "$(grep -c -- '-e VERAX_AWS_STATIC_KEYS=1 manager-config' "$state/docker.log")"
+expect "as sessões renovadas depois da lista, de dentro do worker" '1 igual' \
+  "$(grep -c 'exec -T .* worker node dist/cli/aws-sessions.js --assume-role$' "$state/docker.log") $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
 
 echo "== wazuh-apply.sh: o projeto do Compose e o IP de saída do node.conf"
 scenario NODE_EGRESS_IPS=203.0.113.10/24

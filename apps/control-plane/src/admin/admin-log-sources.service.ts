@@ -37,7 +37,7 @@ import {
   isNodeServiceAccountId,
   LOG_SOURCES,
   NODE_SYNC_MAX_SOURCES,
-  type NodePlatform,
+  type NodeSyncPlatform,
   type NodeSyncSourceCode,
   type NodeSyncSourceReport,
 } from '@verax/shared';
@@ -1136,7 +1136,7 @@ function reportOf(
   return parseDocument(logSourceReportSchema, COLLECTIONS.logSourceReports(tenantId), sourceId, data);
 }
 
-function nodeViewOf(state: NodeSyncState, platform: NodePlatform, now: Date): NodeSyncView {
+function nodeViewOf(state: NodeSyncState, platform: NodeSyncPlatform, now: Date): NodeSyncView {
   const vaultKey = state.vaultKey;
   return {
     lastSeenAt: state.lastSeenAt,

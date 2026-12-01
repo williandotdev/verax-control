@@ -4,19 +4,22 @@ import type { CloudProvider } from './cloud-accounts.js';
 /**
  * Credencial de leitura colada no painel e guardada cifrada no cofre do nó (fase 2; `docs/ARQUITETURA.md`, "Cofre de
  * credenciais"). A rota é `PUT /v1/cloud-accounts/:id/credential`, com o corpo discriminado por `kind`: o token do
- * Cloudflare (PR-11', em todo nó) e, só no nó na VM própria do cliente (`NODE_PLATFORM=vm`), a chave de acesso de um
- * usuário IAM só de leitura da AWS e a chave de uma conta de serviço só de leitura da GCP. No nó da GCP, a AWS e a GCP
- * são lidas sem chave (o papel de leitura, `aws-reader.ts`, e a identidade da VM): a API recusa os dois tipos lá.
+ * Cloudflare (PR-11', em todo nó), a chave de acesso de um usuário IAM só de leitura da AWS (só na VM própria do
+ * cliente, `NODE_PLATFORM=vm`) e a chave de uma conta de serviço só de leitura da GCP (fora da GCP: a VM própria e o nó
+ * na AWS). No nó da GCP, a AWS e a GCP são lidas sem chave (o papel de leitura, `aws-reader.ts`, e a identidade da VM);
+ * no nó na AWS, a AWS também (o papel de leitura, com o papel da instância). A API recusa os tipos fora da plataforma.
  *
  * O segredo vai num sentido só: a API confere, cifra e grava. Nada dele volta (a resposta é a conta, com os metadados
  * em `keyStatus`), e nem a auditoria nem o log o recebem.
  */
 
 /**
- * Onde o nó roda (`NODE_PLATFORM` do `node.conf`): na GCP (o gerenciado, com a identidade do Google da VM) ou na VM
- * própria do cliente (`vm`, sem identidade de nuvem nenhuma). O painel lê pelo `GET /v1/auth/client-config`.
+ * Onde o nó roda (`NODE_PLATFORM` do `node.conf`): na GCP (o gerenciado, com a identidade do Google da VM), na VM
+ * própria do cliente (`vm`, sem identidade de nuvem nenhuma) ou na AWS (`aws`, o nó da Verax numa EC2: a AWS é lida sem
+ * chave, com o papel da instância e o ExternalId do nó; o resto, como na VM própria). O painel lê pelo
+ * `GET /v1/auth/client-config`.
  */
-export const NODE_PLATFORMS = ['gcp', 'vm'] as const;
+export const NODE_PLATFORMS = ['gcp', 'vm', 'aws'] as const;
 export type NodePlatform = (typeof NODE_PLATFORMS)[number];
 
 /**
@@ -47,17 +50,24 @@ export const CREDENTIAL_KIND_PROVIDERS = {
 } as const satisfies Record<CloudCredentialKind, CloudProvider>;
 
 /**
- * Tipos que só o nó na VM própria do cliente aceita: lá não há identidade de nuvem, e a AWS e a GCP são lidas com a
- * chave de leitura colada no painel. No nó da GCP, os dois ficam de fora (a leitura é sem chave), e a API recusa.
+ * As plataformas em que cada chave de leitura vale (um tipo fora daqui vale em todo nó, como o token do Cloudflare):
+ * - a chave de acesso da AWS, só na VM própria do cliente, que não tem identidade de nuvem. Na GCP e no nó na AWS, a
+ *   AWS é lida sem chave (o papel de leitura), e a API recusa;
+ * - a chave da conta de serviço da GCP, fora da GCP (a VM própria e o nó na AWS), onde não há a identidade do Google
+ *   para ler o Pub/Sub. No nó da GCP, a API recusa.
  */
-export const VM_ONLY_CREDENTIAL_KINDS = [
-  'aws_access_key',
-  'gcp_service_account_key',
-] as const satisfies readonly AcceptedCredentialKind[];
+const CREDENTIAL_KIND_PLATFORMS: ReadonlyMap<AcceptedCredentialKind, readonly NodePlatform[]> = new Map<
+  AcceptedCredentialKind,
+  readonly NodePlatform[]
+>([
+  ['aws_access_key', ['vm']],
+  ['gcp_service_account_key', ['vm', 'aws']],
+]);
 
-/** O tipo vale no nó desta plataforma? O Cloudflare vale em todos; as chaves da AWS e da GCP, só na VM própria. */
+/** O tipo vale no nó desta plataforma? O Cloudflare vale em todos; as chaves da AWS e da GCP, só onde a lista diz. */
 export function credentialKindAllowed(kind: AcceptedCredentialKind, platform: NodePlatform): boolean {
-  return platform === 'vm' || !(VM_ONLY_CREDENTIAL_KINDS as readonly string[]).includes(kind);
+  const platforms = CREDENTIAL_KIND_PLATFORMS.get(kind);
+  return platforms === undefined || platforms.includes(platform);
 }
 
 /** O tipo de credencial que o provedor recebe no nó desta plataforma (null: o provedor é lido sem chave). */

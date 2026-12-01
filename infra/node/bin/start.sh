@@ -27,8 +27,8 @@
 # foram gerados pelo install.sh e ficam em /var/lib/verax/secrets (0600, só root). A chave do cofre de credenciais (nó
 # de cliente) foi gerada pelo install.sh direto no Secret Manager; as versões ativas dela passam pela memória (um
 # arquivo numa pasta de /run/verax montada só leitura no worker), nunca por variável de ambiente. Nenhum valor é
-# impresso. No modo vm (NODE_PLATFORM=vm, a VM própria do cliente, fora da GCP), os segredos de fora e a chave do cofre
-# vêm de arquivos do cofre local, /etc/verax/vault (ver `vm` abaixo).
+# impresso. Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó da Verax numa EC2), os
+# segredos de fora e a chave do cofre vêm de arquivos do cofre local, /etc/verax/vault (ver `vm` e `on_aws` abaixo).
 set -euo pipefail
 umask 077
 
@@ -135,6 +135,17 @@ is_tenant_slug() { [[ $1 =~ $re_tenant_slug && ${1:2:2} != '--' ]]; }
 # token do Google, troca a chave da AWS de cada conta por uma sessão de 1 hora para o Wazuh. Os nós da GCP não mudam:
 # sem a linha, tudo é como antes.
 vm() { [[ ${NODE_PLATFORM:-gcp} == vm ]]; }
+# Nó na AWS (NODE_PLATFORM=aws): a EC2 da Verax, instalada pelo bin/verax-install.sh --aws com a configuração do SSM
+# Parameter Store (docs/runbooks/no-na-aws.md). É a VM própria em tudo (o cofre local, as entradas do primeiro acesso em
+# arquivos, nada da GCP), menos a AWS, que é lida sem chave: o worker, o único contêiner que alcança o metadata da EC2
+# (aws-metadata-guard.sh), entra no papel de leitura de cada conta com o papel da instância e o ExternalId do nó
+# (AWS_READER_EXTERNAL_ID e AWS_NODE_ROLE_ARN no node.conf, que vão para a API e o worker), e o aws-token.sh pede de
+# dentro do worker a sessão de 1 hora de cada conta para o Wazuh. Sem a sincronização com o plano de controle (ele não
+# tem a identidade do nó na AWS); as duas senhas do primeiro acesso ficam em arquivos só de root, porque a EC2 é da
+# Verax e não há plano de controle para recebê-las.
+on_aws() { [[ ${NODE_PLATFORM:-gcp} == aws ]]; }
+# Fora da GCP (vm ou aws): nada fala com o servidor de metadados do Google nem com o Secret Manager.
+outside_gcp() { vm || on_aws; }
 vault_dir=/etc/verax/vault
 customer_inputs=/etc/verax/customer
 customer_output=/var/lib/verax/enrollment
@@ -170,7 +181,7 @@ internal_secret() { cat "$secrets/$1"; }
 # ambiente e poderia injetar outra variável). Sai com 3 quando o cofre ainda não tem valor (NOT_FOUND) e com 1 em
 # qualquer outro erro (permissão, rede, valor inválido), mostrando o motivo que o gcloud deu.
 external_secret() {
-  if vm; then
+  if outside_gcp; then
     vault_secret "$1"
     return
   fi
@@ -199,9 +210,9 @@ external_secret() {
   printf '%s' "$value"
 }
 
-# Modo vm: o segredo de fora num arquivo do cofre local (o instalador grava os que vêm do plano de controle). As mesmas
-# saídas do external_secret: 3 sem o arquivo, 1 com um arquivo que não é comum, aberto para outros (o modo tem de ser
-# 0600 ou 0400) ou com o valor vazio ou com quebra de linha.
+# Fora da GCP: o segredo de fora num arquivo do cofre local (o instalador grava os que vêm do plano de controle, na VM
+# própria, ou do SSM, no nó na AWS). As mesmas saídas do external_secret: 3 sem o arquivo, 1 com um arquivo que não é
+# comum, aberto para outros (o modo tem de ser 0600 ou 0400) ou com o valor vazio ou com quebra de linha.
 vault_secret() { # <nome>
   local file=$vault_dir/$1 value
   if [[ ! -e $file && ! -L $file ]]; then
@@ -254,7 +265,7 @@ vault_key_bits() { # <base64 do PEM>
 # listas vazias e o arquivo vazio: a API e o worker sobem sem o cofre. Qualquer outro erro (permissão, rede, conteúdo
 # que não é chave) para a partida, e nada do cofre fica na memória (nem o arquivo da partida anterior).
 credentials_vault() {
-  if vm; then
+  if outside_gcp; then
     vm_credentials_vault
     return
   fi
@@ -335,9 +346,9 @@ credentials_vault() {
   vault_worker=("CREDENTIALS_PRIVATE_KEYS_FILE=$WORKER_KEYS_MOUNT" "CREDENTIALS_KEY_CURRENT=$current")
 }
 
-# Modo vm: a chave do cofre de credenciais é o arquivo `credentials-key` do cofre local (PEM, gerado na VM pelo
-# install.sh), a versão 1 e única. A mesma conferência e as mesmas saídas do credentials_vault: sem o arquivo, avisa e
-# sobe sem o cofre; um arquivo que não é chave RSA de 3072 a 4096 bits para a partida.
+# Fora da GCP (vm e aws): a chave do cofre de credenciais é o arquivo `credentials-key` do cofre local (PEM, gerado na
+# VM pelo install.sh), a versão 1 e única. A mesma conferência e as mesmas saídas do credentials_vault: sem o arquivo,
+# avisa e sobe sem o cofre; um arquivo que não é chave RSA de 3072 a 4096 bits para a partida.
 vm_credentials_vault() {
   local file=$vault_dir/credentials-key data bits public
   if [[ ! -e $file && ! -L $file ]]; then
@@ -652,6 +663,22 @@ tenant_bootstrap_dirs() {
   install -d -m 0700 -o 0 -g 0 "$TENANT_PAYLOADS"
 }
 
+# Nó na AWS: os dois valores da confiança do papel de leitura de cada cliente, conferidos antes de qualquer arquivo ser
+# escrito, nos formatos da API e do install.sh (packages/shared/src/aws-reader.ts): o ExternalId do nó e o papel da
+# instância. Nenhum é segredo. Vão para `platform`, declarada no render: a API os mostra para a pilha, e o worker entra no
+# papel com eles. Sem eles, o worker não entraria no papel de conta nenhuma: a partida para.
+aws_reader_role() {
+  if [[ ! ${AWS_READER_EXTERNAL_ID:-} =~ ^[A-Za-z0-9][A-Za-z0-9-]{15,63}$ ]]; then
+    echo 'AWS_READER_EXTERNAL_ID ausente ou inválido em /etc/verax/node.conf: o ExternalId do nó, de 16 a 64 letras, números e hífen.' >&2
+    return 1
+  fi
+  if [[ ! ${AWS_NODE_ROLE_ARN:-} =~ ^arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40}$ ]]; then
+    echo 'AWS_NODE_ROLE_ARN ausente ou inválido em /etc/verax/node.conf: o papel da instância, arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>.' >&2
+    return 1
+  fi
+  platform+=("AWS_READER_EXTERNAL_ID=$AWS_READER_EXTERNAL_ID" "AWS_NODE_ROLE_ARN=$AWS_NODE_ROLE_ARN")
+}
+
 render() {
   case ${NODE_PROFILE:-lean} in
     lean | standard) ;;
@@ -660,26 +687,28 @@ render() {
       return 1
       ;;
   esac
-  # Modo vm: só o que não depende da GCP. A célula (canal pelo Pub/Sub, cofres no Secret Manager) e os agentes (portas
-  # de entrada; a VM só tem saída) ficam de fora. A fonte `gcp` vale: o worker lê o Pub/Sub com a chave da conta de
-  # serviço de leitura de cada conta, do cofre de credenciais (que ela exige).
+  # Fora da GCP (vm e aws): só o que não depende da GCP. A célula (canal pelo Pub/Sub, cofres no Secret Manager) e os
+  # agentes (portas de entrada; a VM só tem saída) ficam de fora. A fonte `gcp` vale: o worker lê o Pub/Sub com a chave
+  # da conta de serviço de leitura de cada conta, do cofre de credenciais (que ela exige).
   local platform=()
   case ${NODE_PLATFORM:-gcp} in
     gcp) ;;
-    vm)
+    vm | aws)
       if cell || agents; then
-        echo 'NODE_PLATFORM=vm não aceita NODE_MODE=cell nem WAZUH_AGENTS=true (/etc/verax/node.conf).' >&2
+        echo "NODE_PLATFORM=$NODE_PLATFORM não aceita NODE_MODE=cell nem WAZUH_AGENTS=true (/etc/verax/node.conf)." >&2
         return 1
       fi
       if [[ ,${SYNC_SOURCES:-}, == *,gcp,* && ${CREDENTIALS_VAULT:-false} != true ]]; then
-        echo 'NODE_PLATFORM=vm: a fonte gcp em SYNC_SOURCES lê a chave do cofre e exige CREDENTIALS_VAULT=true (/etc/verax/node.conf).' >&2
+        echo "NODE_PLATFORM=$NODE_PLATFORM: a fonte gcp em SYNC_SOURCES lê a chave do cofre e exige CREDENTIALS_VAULT=true (/etc/verax/node.conf)." >&2
         return 1
       fi
-      # A API só aceita as chaves de leitura da AWS e da GCP com ela; o worker lê as duas nuvens com elas.
-      platform=(NODE_PLATFORM=vm)
+      # A API só aceita as chaves de leitura com ela (as da AWS e da GCP na VM própria; a da GCP no nó na AWS); o worker
+      # lê as nuvens com elas e, no nó na AWS, a AWS pelo papel da instância.
+      platform=("NODE_PLATFORM=$NODE_PLATFORM")
+      if on_aws; then aws_reader_role || return 1; fi
       ;;
     *)
-      echo 'NODE_PLATFORM inválido em /etc/verax/node.conf: use gcp ou vm.' >&2
+      echo 'NODE_PLATFORM inválido em /etc/verax/node.conf: use gcp, vm ou aws.' >&2
       return 1
       ;;
   esac
@@ -698,7 +727,7 @@ render() {
   esac
   # Modo cliente: o worker publica o estado do nó nos guest attributes, com a versão instalada (o commit que o
   # install.sh grava em /etc/verax/images.env). Conferido antes de qualquer arquivo ser escrito. Sem a linha, nada muda.
-  # No modo vm não há guest attributes: o worker não publica nada.
+  # Fora da GCP (vm e aws) não há guest attributes: o worker não publica nada.
   local node_status=() version
   case ${CUSTOMER_MODE:-false} in
     true)
@@ -707,8 +736,8 @@ render() {
         echo "NODE_VERSION ausente ou fora do formato em $images_env: rode o deploy.sh (ou o install.sh na VM) de novo." >&2
         return 1
       fi
-      # A versão vai também na VM própria: o worker a informa ao plano de controle na sincronização.
-      if vm; then
+      # A versão vai também fora da GCP: na VM própria, o worker a informa ao plano de controle na sincronização.
+      if outside_gcp; then
         node_status=("VERAX_NODE_COMMIT=$version")
       else
         node_status=(NODE_STATUS=true "VERAX_NODE_COMMIT=$version")
@@ -795,10 +824,11 @@ render() {
   # já confere): com um node.conf editado depois fora delas, a variável fica de fora e a API sobe mesmo assim, com
   # Contas cloud mostrando o comando com o tópico a preencher.
   # Na célula, o tópico é de cada conta (`vxc-<célula>-gcp-<UUID da conta>`, envs/cell-tenant), nunca o do nome do
-  # projeto (que voltaria depois da exclusão de um cliente): a API sobe sem o prefixo. No modo vm não há projeto do nó
-  # (o cliente cria o tópico e a assinatura no projeto dele e cola a chave de leitura): também sem o prefixo, e sem aviso.
+  # projeto (que voltaria depois da exclusão de um cliente): a API sobe sem o prefixo. Fora da GCP (vm e aws) não há
+  # projeto do nó (o cliente cria o tópico e a assinatura no projeto dele e cola a chave de leitura): também sem o
+  # prefixo, e sem aviso.
   local sink_topic=()
-  if cell || vm; then
+  if cell || outside_gcp; then
     :
   elif [[ $VERAX_GCP_PROJECT =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && $VERAX_SECRET_PREFIX =~ ^[a-z][a-z0-9-]{3,18}$ ]]; then
     sink_topic=("GCP_SINK_TOPIC_PREFIX=projects/$VERAX_GCP_PROJECT/topics/$VERAX_SECRET_PREFIX-security-")
@@ -834,10 +864,10 @@ render() {
   if cell && [[ -n ${NODE_SA_UNIQUE_ID:-} ]]; then
     echo "AVISO: NODE_SA_UNIQUE_ID não vale na célula (a conta de serviço da VM é de todos os clientes): a API e o" \
       "worker sobem sem ela, e a conexão da AWS espera a identidade de cada cliente." >&2
-  elif vm && [[ -n ${NODE_SA_UNIQUE_ID:-} ]]; then
+  elif outside_gcp && [[ -n ${NODE_SA_UNIQUE_ID:-} ]]; then
     # Fora da GCP não há conta de serviço da VM: com a variável, o worker pediria o token ao metadata do Google.
-    echo "AVISO: NODE_SA_UNIQUE_ID não vale no modo vm (não há conta de serviço do Google na VM): a API e o worker" \
-      "sobem sem ela." >&2
+    echo "AVISO: NODE_SA_UNIQUE_ID não vale no modo $NODE_PLATFORM (não há conta de serviço do Google na VM): a API e o" \
+      "worker sobem sem ela." >&2
   elif [[ -n ${NODE_SA_UNIQUE_ID:-} ]]; then
     if [[ $NODE_SA_UNIQUE_ID =~ ^[0-9]{21}$ ]]; then
       aws_reader+=("NODE_SA_UNIQUE_ID=$NODE_SA_UNIQUE_ID")
@@ -882,13 +912,13 @@ render() {
       cases=(CASES_MODE=off)
       ;;
   esac
-  # Sincronização com o plano de controle: no modo cliente, nas duas plataformas, nunca na célula (que tem o canal
-  # dela). A origem vem do node.conf só no formato (a origem https, sem caminho); fora dele ou sem a linha, o worker usa
-  # a de produção. Sem a identidade, o nó sobe sem a sincronização, com o aviso: nos nós da GCP, o NODE_SA_UNIQUE_ID
-  # (o plano de controle confere o `sub` do token); na VM própria, a chave do nó do cofre local. Nenhum valor vai para a
-  # tela.
+  # Sincronização com o plano de controle: no modo cliente, nos nós da GCP e na VM própria, nunca na célula (que tem o
+  # canal dela) nem no nó na AWS (o plano de controle não tem a identidade dele; o worker recusaria). A origem vem do
+  # node.conf só no formato (a origem https, sem caminho); fora dele ou sem a linha, o worker usa a de produção. Sem a
+  # identidade, o nó sobe sem a sincronização, com o aviso: nos nós da GCP, o NODE_SA_UNIQUE_ID (o plano de controle
+  # confere o `sub` do token); na VM própria, a chave do nó do cofre local. Nenhum valor vai para a tela.
   local control_plane=()
-  if customer && ! cell; then
+  if customer && ! cell && ! on_aws; then
     # A chave da partida anterior sai antes de tudo: só a do cofre de agora entra.
     control_plane_dir
     rm -f "$CONTROL_PLANE_DIR"/.node-key.* "$CONTROL_PLANE_KEY"
@@ -1100,12 +1130,13 @@ wazuh_down() {
 up() {
   # A guarda do metadata já está valendo desde antes do Docker (verax-metadata-guard.service); aqui ela é só
   # reafirmada, para uma partida sem reboot logo depois de uma atualização do script. No modo vm, a guarda é a da VM
-  # própria (verax-vm-metadata-guard.service: todos os contêineres sem o metadata da nuvem).
-  if vm; then
-    /opt/verax/bin/vm-metadata-guard.sh
-  else
-    /opt/verax/bin/metadata-guard.sh
-  fi
+  # própria (verax-vm-metadata-guard.service: todos os contêineres sem o metadata da nuvem); no nó na AWS, a da EC2
+  # (verax-aws-metadata-guard.service: só o worker alcança o metadata, pela credencial do papel da instância).
+  case ${NODE_PLATFORM:-gcp} in
+    vm) /opt/verax/bin/vm-metadata-guard.sh ;;
+    aws) /opt/verax/bin/aws-metadata-guard.sh ;;
+    *) /opt/verax/bin/metadata-guard.sh ;;
+  esac
   render
   # Standard: a pasta dos sinais do Wazuh antes de o worker subir (o compose.wazuh.yaml a monta nele, com escrita). Sem
   # ela, o Docker a criaria só para o root, e a tarefa wazuh-config do worker falharia até o wazuh-up.
@@ -1275,7 +1306,7 @@ secret_add_version_to() { # <segredo> <conteúdo>
 # As senhas que o node-bootstrap deixou na pasta, cada uma para o seu segredo; o arquivo sai só depois de o Secret
 # Manager confirmar (numa falha, fica no tmpfs para a próxima execução). A pasta é do usuário do contêiner: um arquivo
 # que não seja regular (um link para outro arquivo do host, por exemplo) ou fora do formato do contrato é recusado sem
-# ser enviado. No modo vm não há prefixo (nem Secret Manager): o keep_payload guarda a senha na VM.
+# ser enviado. Fora da GCP (vm e aws) não há prefixo (nem Secret Manager): o keep_payload guarda a senha na VM.
 push_customer_secrets() { # <pasta>
   push_payloads "$1" "${VERAX_SECRET_PREFIX:-}" "${CUSTOMER_SECRETS[@]}"
 }
@@ -1296,7 +1327,7 @@ push_payloads() { # <pasta> <prefixo do segredo> <nome...>
       echo "$file fora do formato do contrato: nada foi gravado no Secret Manager." >&2
       return 1
     fi
-    if vm; then
+    if outside_gcp; then
       keep_payload "$name" "$content" "$file"
       continue
     fi
@@ -1306,25 +1337,32 @@ push_payloads() { # <pasta> <prefixo do segredo> <nome...>
   done
 }
 
-# Modo vm (sem Secret Manager): a senha do administrador do cliente vai para um arquivo só de root
-# (customer_output/admin-bootstrap.json, 0600, troca de uma vez), de onde o instalador a entrega ao plano de controle e
-# a apaga. A da conta de suporte da Verax não fica na VM nem sai dela (a Verax não tem acesso à VM): é descartada.
+# Fora da GCP (sem Secret Manager): a senha do administrador do cliente vai para um arquivo só de root
+# (customer_output/admin-bootstrap.json, 0600, troca de uma vez). Na VM própria, o instalador a entrega ao plano de
+# controle e a apaga; a da conta de suporte da Verax não fica na VM nem sai dela (a Verax não tem acesso à VM): é
+# descartada. No nó na AWS, a EC2 é da Verax e não há plano de controle para receber as senhas: as duas ficam, cada uma
+# no seu arquivo (support-bootstrap.json para a de suporte), e quem opera a EC2 as entrega e apaga
+# (docs/runbooks/no-na-aws.md). Nenhuma senha vai para a tela.
 keep_payload() { # <nome> <conteúdo> <arquivo da pasta montada>
   local file
-  if [[ $1 == admin-bootstrap ]]; then
+  if [[ $1 == admin-bootstrap ]] || on_aws; then
     install -d -m 0700 "$customer_output"
-    file=$(mktemp "$customer_output/.admin-bootstrap.XXXXXX")
+    file=$(mktemp "$customer_output/.$1.XXXXXX")
     printf '%s' "$2" >"$file"
-    mv -fT "$file" "$customer_output/admin-bootstrap.json"
-    echo "Senha temporária do administrador guardada para o instalador ($customer_output, só root)."
+    mv -fT "$file" "$customer_output/$1.json"
+    if on_aws; then
+      echo "Senha temporária nova ($1) guardada em $customer_output/$1.json (só root)."
+    else
+      echo "Senha temporária do administrador guardada para o instalador ($customer_output, só root)."
+    fi
   else
     echo 'Senha da conta de suporte descartada: no modo vm ela não fica na VM nem sai dela.'
   fi
   rm -f "$3"
 }
 
-# Modo vm: uma entrada do primeiro acesso, do arquivo que o instalador gravou (com o nome da chave dos metadados), com
-# as mesmas regras do metadata_attribute. Sai com 3 sem o arquivo e com 1 com um arquivo fora das regras.
+# Fora da GCP: uma entrada do primeiro acesso, do arquivo que o instalador gravou (com o nome da chave dos metadados),
+# com as mesmas regras do metadata_attribute. Sai com 3 sem o arquivo e com 1 com um arquivo fora das regras.
 local_attribute() { # <chave>
   local file=$customer_inputs/$1 value
   [[ -e $file || -L $file ]] || return 3
@@ -1369,10 +1407,10 @@ customer_bootstrap() {
     key=${pair%%=*}
     variable=${pair#*=}
     status=0
-    if vm; then
+    if outside_gcp; then
       value=$(local_attribute "$key") || status=$?
       if ((status == 3)); then
-        echo "Falta $customer_inputs/$key: o instalador (verax-install.sh) o grava a partir do registro." >&2
+        echo "Falta $customer_inputs/$key: o instalador (verax-install.sh) o grava a partir do registro (no nó na AWS, do SSM)." >&2
         return 1
       fi
     else

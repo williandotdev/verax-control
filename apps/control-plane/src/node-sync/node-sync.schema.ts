@@ -1,7 +1,7 @@
 import {
   ACCEPTED_CREDENTIAL_KINDS,
   cloudAccountCreateSchema,
-  NODE_PLATFORMS,
+  NODE_SYNC_PLATFORMS,
   NODE_SYNC_CAPABILITIES,
   type NodeSyncCapability,
   NODE_SYNC_ENVELOPE_PATTERN,
@@ -71,7 +71,7 @@ export const nodeSyncStateSchema = z.strictObject({
   lastSentAt: z.date(),
   sequence: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   authKind: z.enum(NODE_SYNC_AUTH_KINDS),
-  platform: z.enum(NODE_PLATFORMS),
+  platform: z.enum(NODE_SYNC_PLATFORMS),
   commit: node.commit,
   capabilities: z.array(z.enum(NODE_SYNC_CAPABILITIES)).max(NODE_SYNC_MAX_CAPABILITIES),
   nodeTenantId: node.tenantId,

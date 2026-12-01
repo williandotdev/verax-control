@@ -122,12 +122,17 @@ interface AwsConnectionSetup {
  * paga a memória dele e responde `check_unavailable`, sem chamar a AWS nem o metadata. Na partida, o `sub` do token
  * do nó é conferido com o ID (sem o token no log); sem `NODE_EGRESS_IPS`, a simulação da permissão demais fica de
  * fora, e o log diz isso.
+ *
+ * No nó na AWS (`NODE_PLATFORM=aws`), a mesma conferência, com a sessão do `AssumeRole` (o papel da instância, pelo
+ * metadata da EC2, e o ExternalId do nó; `aws/assume-role-credentials.ts`); na partida, a credencial da EC2 é conferida
+ * com o `AWS_NODE_ROLE_ARN`.
  */
 async function awsConnectionSetup(
   config: Readonly<WorkerEnv>,
   prisma: PrismaService,
   logger: Logger,
 ): Promise<AwsConnectionSetup> {
+  if (config.NODE_PLATFORM === 'aws') return assumeRoleSetup(config, logger);
   // VM própria do cliente: sem identidade do Google, a conta é lida com a chave do usuário IAM de leitura que o admin
   // colou no painel, aberta do cofre só aqui. Sem o cofre, nada a conferir.
   if (config.NODE_PLATFORM === 'vm') {
@@ -182,6 +187,42 @@ async function awsConnectionSetup(
         );
       }
       identity.reportNodeIdentity(await identity.checkNodeIdentity(serviceAccountId, idToken), logger);
+    },
+  };
+}
+
+/**
+ * O nó na AWS: a sessão de cada conta sai do `AssumeRole` com o papel da instância (a cadeia padrão do SDK, que no worker
+ * só alcança o metadata da EC2) e o ExternalId do nó, e a conferência é a mesma da GCP. O SDK só é carregado aqui. O
+ * ExternalId e o papel da instância são obrigatórios nesta plataforma (a configuração já conferiu).
+ */
+async function assumeRoleSetup(config: Readonly<WorkerEnv>, logger: Logger): Promise<AwsConnectionSetup> {
+  const externalId = config.AWS_READER_EXTERNAL_ID;
+  const nodeRoleArn = config.AWS_NODE_ROLE_ARN;
+  if (externalId === undefined || nodeRoleArn === undefined) {
+    throw new Error('NODE_PLATFORM=aws exige AWS_READER_EXTERNAL_ID e AWS_NODE_ROLE_ARN');
+  }
+  const [roles, { WebIdentityAwsConnectionChecker }] = await Promise.all([
+    import('./aws/assume-role-credentials.js'),
+    import('./aws/web-identity-checker.js'),
+  ]);
+  const credentials = new roles.AssumeRoleCredentials({ externalId, logger });
+  const checker = new WebIdentityAwsConnectionChecker({
+    credentials,
+    egressIps: config.NODE_EGRESS_IPS ?? [],
+    logger,
+  });
+  return {
+    checker,
+    credentials,
+    start: async () => {
+      if (!checker.simulatesPermissions) {
+        logger.warn(
+          {},
+          'sem NODE_EGRESS_IPS no worker: a simulação da permissão demais da AWS fica de fora (o Deny de IP da pilha negaria tudo)',
+        );
+      }
+      roles.reportNodeRole(await roles.checkNodeRole(nodeRoleArn), logger);
     },
   };
 }
@@ -344,13 +385,14 @@ async function main(): Promise<void> {
           },
         ];
       }
-      // Auditoria da GCP: o token vem da identidade da VM do nó, sem chave. Na VM própria do cliente, da chave da conta
-      // de serviço de leitura de cada conta, aberta do cofre só aqui (a configuração exige as chaves privadas).
+      // Auditoria da GCP: o token vem da identidade da VM do nó, sem chave. Fora da GCP (a VM própria do cliente e o nó
+      // na AWS), da chave da conta de serviço de leitura de cada conta, aberta do cofre só aqui (a configuração exige as
+      // chaves privadas).
       let reader: PubsubReader;
-      if (loaded.NODE_PLATFORM === 'vm') {
+      if (loaded.NODE_PLATFORM !== 'gcp') {
         const keyring = loaded.credentialsKeyring;
         if (keyring === null)
-          throw new Error('SYNC_SOURCES: a fonte gcp na VM própria exige o cofre de credenciais');
+          throw new Error('SYNC_SOURCES: a fonte gcp fora da GCP exige o cofre de credenciais');
         reader = new VaultPubsubReader(prisma, keyring);
       } else {
         reader = new PubsubRestReader(new MetadataTokenProvider());
