@@ -101,8 +101,8 @@ jobs:
           # O GHCR só aceita minúsculas no nome.
           ghcr="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "repository=$ghcr" >> "$GITHUB_OUTPUT"
+          # O login fica até o passo "Sair do GHCR": as atestações gravam no registro com ele.
           docker login -u "$GITHUB_ACTOR" --password-stdin ghcr.io <<<"$GHCR_TOKEN"
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           for target in api migrate; do
             docker tag "verax-$target:$GITHUB_SHA" "$ghcr/$target:$GITHUB_SHA"
             docker push --quiet "$ghcr/$target:$GITHUB_SHA"
@@ -130,6 +130,9 @@ jobs:
           subject-digest: ${{ steps.push.outputs.migrate_digest }}
           push-to-registry: true
           create-storage-record: false
+      - name: Sair do GHCR
+        if: always()
+        run: docker logout ghcr.io >/dev/null 2>&1 || true
       - name: Resumo
         env:
           GHCR: ${{ steps.push.outputs.repository }}
