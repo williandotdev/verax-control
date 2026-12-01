@@ -1,5 +1,9 @@
 # Publicação do painel (Firebase Hosting)
 
+> **Saída da GCP:** os painéis dos clientes passam para a AWS (S3 e CloudFront, na conta Verax Plataforma), cliente a
+> cliente: veja [painel-na-aws.md](painel-na-aws.md). Este roteiro vale para a demonstração e para quem ainda não
+> virou.
+
 O painel é estático e fica no Firebase Hosting, um site por destino, cada um com o próprio domínio. Desde a
 atualização da frota (decisão de 16/11/2026), há dois caminhos:
 

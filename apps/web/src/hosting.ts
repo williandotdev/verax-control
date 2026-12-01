@@ -9,8 +9,8 @@ export interface HostingConfig {
 
 /**
  * Dois anos de HTTPS obrigatório, inclusive nos subdomínios (o painel e a API de cada cliente). O Firebase Hosting
- * serve o próprio HSTS (1 ano, com subdomínios e preload) no lugar deste; ele fica para o caso de o painel mudar de
- * hospedagem.
+ * serve o próprio HSTS (1 ano, com subdomínios e preload) no lugar deste; na CloudFront (infra/aws/envs/panel, a saída
+ * da GCP), é este que vale, pela função viewer-response.
  */
 export const STRICT_TRANSPORT_SECURITY = 'max-age=63072000; includeSubDomains';
 
