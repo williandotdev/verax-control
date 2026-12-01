@@ -44,6 +44,10 @@ resource "aws_s3_bucket_versioning" "panel" {
   }
 }
 
+# Exceção à regra AWS-0132 do Trivy (chave própria do KMS), pelo mesmo motivo do CKV_AWS_145 no bucket: o conteúdo é o
+# bundle público do painel, sem dado de cliente, e SSE-KMS só traria custo por pedido e a política da chave para a
+# CloudFront.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "panel" {
   bucket = aws_s3_bucket.panel.id
 
@@ -208,6 +212,8 @@ resource "aws_cloudfront_function" "viewer_response" {
   code    = file("${path.module}/functions/viewer-response.js")
 }
 
+# Exceção à regra AWS-0011 do Trivy (WAF na distribuição), pelo mesmo motivo do CKV_AWS_68 abaixo.
+#trivy:ignore:AWS-0011
 resource "aws_cloudfront_distribution" "panel" {
   #checkov:skip=CKV_AWS_68:Só conteúdo estático e público (o bundle do painel); a API de cada cliente, onde estão os dados, tem a proteção dela (Cloudflare e o próprio nó).
   #checkov:skip=CKV2_AWS_47:Sem WAF (CKV_AWS_68), não há regra de Log4j a configurar; a origem é o S3, sem Java.

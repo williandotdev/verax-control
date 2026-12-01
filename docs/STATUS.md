@@ -8195,7 +8195,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `tflint` (sem achados), `checkov` em `infra/aws` (77 aprovadas, 0 falhas, 15 exceções; as 11 novas com o motivo no
   código), lock do provider conferido com `terraform providers lock` nas três plataformas; `pnpm test:scripts` (40, mais
   1 pulado no Windows por falta de permissão para criar link); vitest de `hosting-cloudfront.test.ts` e `hosting.test.ts`;
-  ESLint, Prettier, `tsc` do painel e `actionlint`.
+  ESLint, Prettier, `tsc` do painel e `actionlint`. Como no `security.yml`: Trivy em `infra/aws` (sem achado HIGH ou
+  CRITICAL; duas exceções novas com o motivo no código, AWS-0011 e AWS-0132, as mesmas do checkov) e Semgrep nos
+  arquivos novos (0 achados).
 - **Teste manual:** o roteiro, na ordem: certificado, registro de validação no Cloudflare, `apply`, deploy de um cliente
   com `--dry-run` e depois de verdade, `curl --connect-to` na CloudFront antes do DNS, e a troca do `CNAME`.
 - **Riscos e sugestões:**
