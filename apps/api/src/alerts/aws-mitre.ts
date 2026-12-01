@@ -4,8 +4,8 @@ import type { WazuhAwsAlert } from './wazuh-alert.js';
 /**
  * Táticas e técnicas do MITRE ATT&CK dos alertas da AWS que a regra de fábrica do Wazuh deixa sem elas (conferido no
  * `0350-amazon_rules.xml` do 4.14.9: nenhuma regra do GuardDuty, 80300 a 80307, nem do WAF, 80440 a 80443, tem
- * `<mitre>`). As regras do nó (`infra/wazuh/config/manager/rules`, inclusive as dos flow logs da VPC, 100400 e 100401)
- * já trazem o delas, e o alerta as leva.
+ * `<mitre>`). As regras do nó (`infra/wazuh/config/manager/rules`, inclusive as dos flow logs da VPC, 100400 e 100401,
+ * e as da injeção barrada pelo WAF, 100510 a 100512, com a T1190) já trazem o delas, e o alerta as leva.
  *
  * Só o que está documentado, e nada inventado: na dúvida, o alerta fica sem tática, e a técnica só sai quando o tipo não
  * deixa outra leitura. Ficam sem nada, de propósito:
@@ -13,7 +13,8 @@ import type { WazuhAwsAlert } from './wazuh-alert.js';
  *   aberto ou sem uso (Access Analyzer): são fraquezas, e o ATT&CK classifica ações de um atacante;
  * - a chamada negada (80250) e o login com falha isolado (80254) do CloudTrail: um evento só não diz a intenção. A
  *   repetição diz (80255, força bruta, com o MITRE da própria regra);
- * - no WAF, a requisição liberada (80441) e o bloqueio isolado (80442), que nem viram achado (níveis 0 e 3).
+ * - no WAF, a requisição liberada (80441) e o bloqueio isolado que não é de injeção (80442), que nem viram achado
+ *   (níveis 0 e 3). O bloqueio de injeção sai pelas regras do nó (100510 e 100511), com a técnica delas.
  */
 export interface AlertMitre {
   tactics: readonly MitreTacticName[];

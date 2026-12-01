@@ -1,0 +1,82 @@
+<!--
+  Verax Control: sinais de ataque e de falha nos logs das aplicações do cliente, lidos do CloudWatch Logs (onboarding
+  self-service da AWS: o serviço `cloudwatchlogs` do módulo aws-s3), faixa 100500 a 100509.
+
+  COMO O EVENTO CHEGA: o módulo entrega ao analysisd a linha de log crua de cada grupo autorizado, com o `location`
+  `Wazuh-AWS` e sem `integration`, conta ou nome do grupo (apps/api/src/alerts/cloudwatch-alert.ts). A linha em JSON
+  passa pelo decoder `json`; a de texto, por nenhum. As regras daqui casam com o texto da linha (`<match>`), e todas
+  exigem o `location` do módulo: a mesma linha vinda de um agente, de outro arquivo, não casa. O evento de bucket do
+  mesmo módulo (`integration: aws`) segue a cadeia da 80200 do Wazuh antes de chegar aqui, e a linha que outro decoder
+  reconhece (sshd, por exemplo) segue as regras dele: estas regras são raízes que só valem para o que sobrou.
+
+  O QUE CASA: só os códigos e as frases fixas que o servidor do banco, o Node.js e o Redis escrevem, nunca palavras
+  soltas ("error", "failed", "syntax"). Um JSON inválido ("Unexpected token } in JSON") ou um erro de conexão não casa.
+
+  - 100500, nível 12 (crítica), T1190: erro de sintaxe SQL vazando no log. MySQL e MariaDB (ER_PARSE_ERROR, "You have
+    an error in your SQL syntax", "XPATH syntax error" das funções extractvalue e updatexml, o UNION com número
+    diferente de colunas), PostgreSQL ("syntax error at or near", "unterminated quoted string at or near"), SQL Server
+    ("Unclosed quotation mark after the character string") e Oracle (ORA-00933 e ORA-01756). Uma ocorrência basta: na
+    aplicação que monta a consulta direito, o texto do usuário nunca vira erro de sintaxe;
+  - 100501, nível 12 (crítica), T1190: coluna desconhecida numa consulta (ER_BAD_FIELD_ERROR, "Unknown column 'x' in
+    'where clause'" e o "column "x" does not exist" do PostgreSQL): a enumeração das colunas numa injeção baseada em
+    erro. A mesma mensagem aparece quando uma versão nova da aplicação sobe antes da migration do banco: por isso é uma
+    regra à parte, que uma exceção cala sozinha;
+  - 100502, nível 3 (abaixo do corte dos alertas do nó, nunca vira alerta sozinha): uma rejeição de promessa não
+    tratada no Node.js (`unhandledRejection`, UnhandledPromiseRejection, ERR_UNHANDLED_REJECTION);
+  - 100503, nível 10 (alta): 5 rejeições não tratadas em 10 min. O evento não diz de que grupo ou stream veio, então a
+    contagem é de todos os grupos autorizados do nó (um cliente só: o sync recusa o alerta do CloudWatch Logs quando há
+    mais de um dono possível);
+  - 100504, nível 10 (alta): o Redis recusando escrita por falta de memória ("OOM command not allowed when used memory
+    > 'maxmemory'"), que a aplicação registra ao receber o erro.
+
+  Contra a enxurrada, cada regra tem `ignore`: depois de um alerta, a regra fica calada por 60 s (as de SQL) ou 10 min
+  (a rajada e o Redis). O ignore do Wazuh é da regra, e não da linha: uma injeção que gera milhares de erros vira no
+  máximo um alerta crítico por minuto, e cada alerta é um achado (a chave do achado do CloudWatch Logs é o alerta).
+
+  Sem MITRE na rajada e no Redis: a falha da aplicação pode vir de um ataque, mas a regra não diz qual. O título em
+  português de cada regra está no dicionário da API (apps/api/src/alerts/aws-rule-titles.ts), e a descrição começa por
+  ele. O scripts/test-rules.sh confere cada regra, com as linhas que casam e as parecidas que não casam.
+-->
+<group name="verax_app,">
+
+  <rule id="100500" level="12" ignore="60">
+    <location>^Wazuh-AWS$</location>
+    <match type="pcre2">\bER_PARSE_ERROR\b|You have an error in your SQL syntax|XPATH syntax error|\bER_WRONG_NUMBER_OF_COLUMNS_IN_SELECT\b|The used SELECT statements have a different number of columns|syntax error at or near|unterminated quoted string at or near|each UNION query must have the same number of columns|Unclosed quotation mark after the character string|\bORA-0(?:0933|1756)\b</match>
+    <description>Verax Control: Erro de sintaxe SQL no log da aplicação (possível injeção de SQL).</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>verax_app_sql,</group>
+  </rule>
+
+  <rule id="100501" level="12" ignore="60">
+    <location>^Wazuh-AWS$</location>
+    <match type="pcre2">\bER_BAD_FIELD_ERROR\b|Unknown column '[^']{1,128}' in '(?:field list|where clause|order clause|on clause|having clause|group statement)'|column \\?"[^"\\]{1,128}\\?" does not exist</match>
+    <description>Verax Control: Coluna desconhecida em consulta SQL no log da aplicação (possível injeção de SQL).</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>verax_app_sql,</group>
+  </rule>
+
+  <rule id="100502" level="3">
+    <location>^Wazuh-AWS$</location>
+    <match type="pcre2">(?i)unhandled[ _-]?(?:promise[ _-]?)?rejection</match>
+    <description>Verax Control: Rejeição de promessa não tratada no log da aplicação.</description>
+    <group>verax_app_health,</group>
+  </rule>
+
+  <rule id="100503" level="10" frequency="5" timeframe="600" ignore="600">
+    <if_matched_sid>100502</if_matched_sid>
+    <description>Verax Control: Rajada de rejeições de promessa não tratadas no log da aplicação.</description>
+    <group>verax_app_health,</group>
+  </rule>
+
+  <rule id="100504" level="10" ignore="600">
+    <location>^Wazuh-AWS$</location>
+    <match type="pcre2">OOM command not allowed when used memory</match>
+    <description>Verax Control: Redis sem memória recusando escrita no log da aplicação.</description>
+    <group>verax_app_health,</group>
+  </rule>
+
+</group>

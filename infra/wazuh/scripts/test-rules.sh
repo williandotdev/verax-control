@@ -45,6 +45,20 @@
 #     fato aconteça não é silenciada;
 # 12. guarda de versão: as regras críticas são filhas da mesma cadeia das do papel ou de outra regra crítica, e nenhum
 #     padrão passa do tamanho que o XML do Wazuh aceita.
+#
+# Logs das aplicações lidos do CloudWatch Logs (verax_app_rules.xml, 100500 a 100509), com a linha crua e o `location`
+# `Wazuh-AWS`, como o serviço `cloudwatchlogs` do módulo a entrega:
+# 13. erro de sintaxe SQL (100500) e coluna desconhecida (100501): nível 12, T1190, em JSON e em texto, de cada banco;
+#     as linhas parecidas (JSON inválido, conexão recusada, a palavra "error" solta) e a mesma linha vinda de outro
+#     `location` não casam; o ignore de 60 s deixa um alerta por minuto; a rejeição não tratada sozinha (100502) fica
+#     abaixo do corte, e a quinta em 10 min vira a rajada (100503, nível 10, com ignore de 10 min); o Redis sem memória
+#     (100504) é nível 10.
+#
+# Injeção barrada pelo WAF (verax_aws_waf_rules.xml, 100510 a 100519), com os campos como o módulo os entrega:
+# 14. o bloqueio por uma regra de injeção de SQL ou de XSS de grupo da AWS (100510) ou do próprio cliente (100511) é
+#     nível 8, T1190; outro bloqueio, a injeção só contada (fora da regra que barrou) e a liberada não; o quinto em
+#     10 min da mesma Web ACL e do mesmo IP é nível 12 (100512); IPs ou contas diferentes não somam; o bloqueio de
+#     injeção não soma para a rajada genérica (80443).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -688,6 +702,150 @@ unexpected=$(awk -v chain="${parents//<if_sid>/}" '
   }' "$critical")
 expect "toda mãe é a cadeia ou uma regra crítica já declarada" "" "$unexpected"
 
+# --- logs das aplicações pelo CloudWatch Logs (verax_app_rules.xml) e injeção barrada pelo WAF (verax_aws_waf_rules.xml) ---
+
+# O `location` com que o módulo aws-s3 entrega o que lê (o do CloudWatch Logs e o dos buckets).
+CLOUDWATCH=Wazuh-AWS
+# Por evento, "<regra> <nível> <MITRE> <alerta|sem-alerta>", com o `location` dado; "nenhuma - - sem-alerta" quando
+# nenhuma regra casa. Só a fase 3 conta: o campo `level` de uma linha em JSON aparece decodificado na fase 2.
+logtest_at() { # <location>
+  docker exec -i "$NAME" /var/ossec/bin/wazuh-logtest -l "$1" 2>&1 | awk '
+    function flush() {
+      if (started) print (rule == "" ? "nenhuma" : rule), (level == "" ? "-" : level), (mitre == "" ? "-" : mitre), (alert ? "alerta" : "sem-alerta")
+      rule = ""; level = ""; mitre = ""; alert = 0; phase3 = 0
+    }
+    /\*\*Phase 1:/ { flush(); started = 1 }
+    /\*\*Phase 3:/ { phase3 = 1 }
+    phase3 && /^[[:space:]]+id: / { rule = $2 }
+    phase3 && /^[[:space:]]+level: / { level = $2 }
+    phase3 && /^[[:space:]]+mitre\.id: / { mitre = substr($0, index($0, ": ") + 2); gsub(/ /, "", mitre) }
+    /^\*\*Alert to be generated/ { alert = 1 }
+    END { flush() }' | tr -d "'[]"
+}
+# Como o run_cases, com o `location` dado e sem a coluna do alerta (o ignore das regras de SQL cala a repetição).
+run_cases_at() { # <location>
+  local out index=0 entry
+  out=$(for entry in "${cases[@]}"; do printf '%s\n' "${entry##*|}"; done | logtest_at "$1" | cut -d' ' -f1-3)
+  for entry in "${cases[@]}"; do
+    index=$((index + 1))
+    IFS='|' read -r description expected _ <<<"$entry"
+    expect "$description" "$expected" "$(sed -n "${index}p" <<<"$out")"
+  done
+  cases=()
+}
+repeat_line() { # <n> <linha>
+  local i
+  for ((i = 0; i < $1; i++)); do printf '%s\n' "$2"; done
+}
+
+sql='100500 12 T1190'
+column='100501 12 T1190'
+mysql_json="{\"level\":50,\"msg\":\"falha na consulta\",\"err\":{\"type\":\"Error\",\"message\":\"You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near ''1'' at line 1\",\"code\":\"ER_PARSE_ERROR\",\"errno\":1064}}"
+
+echo "== Logs das aplicações (CloudWatch Logs): erro de SQL (100500 e 100501)"
+check "MySQL, em JSON: ER_PARSE_ERROR e a mensagem do servidor" "$sql" "$mysql_json"
+check "MySQL, em texto: só o código" "$sql" '2026-11-01T10:00:00.000Z ERROR Error: ER_PARSE_ERROR: consulta recusada'
+check "MySQL: XPATH syntax error (injeção baseada em erro, extractvalue)" "$sql" \
+  "{\"level\":\"error\",\"msg\":\"Error: XPATH syntax error: '~5.7.44'\",\"code\":\"ER_UNKNOWN_ERROR\"}"
+check "MySQL: UNION com número diferente de colunas" "$sql" \
+  'Error: The used SELECT statements have a different number of columns'
+check "PostgreSQL, em JSON (aspas escapadas)" "$sql" \
+  "{\"level\":\"error\",\"msg\":\"error: syntax error at or near \\\"OR\\\"\",\"code\":\"42601\"}"
+check "PostgreSQL: aspa sem fim" "$sql" "error: unterminated quoted string at or near \"' LIMIT 1\""
+check "SQL Server: aspa sem fim" "$sql" "{\"level\":\"error\",\"msg\":\"Unclosed quotation mark after the character string ''.\"}"
+check "Oracle: ORA-01756" "$sql" 'ORA-01756: quoted string not properly terminated'
+check "MySQL, em JSON: ER_BAD_FIELD_ERROR" "$column" \
+  "{\"level\":\"error\",\"err\":{\"code\":\"ER_BAD_FIELD_ERROR\",\"message\":\"Unknown column 'nome_x' in 'where clause'\"}}"
+check "MySQL, em texto: coluna desconhecida na ordenação" "$column" "Error: Unknown column 'abc' in 'order clause'"
+check "PostgreSQL, em JSON: a coluna não existe" "$column" "{\"level\":\"error\",\"msg\":\"column \\\"senha\\\" does not exist\"}"
+check "PostgreSQL, em texto: a coluna não existe" "$column" 'ERROR:  column "senha" does not exist at character 8'
+check "JSON inválido (SyntaxError) não é erro de SQL: a regra genérica do Wazuh" '1002 2 -' \
+  '{"level":"error","msg":"SyntaxError: Unexpected token } in JSON at position 1"}'
+check "conexão recusada pelo banco não é erro de SQL" '1002 2 -' '{"level":"error","msg":"Error: connect ECONNREFUSED 10.0.0.5:3306"}'
+check "a palavra coluna solta, sem o formato da mensagem do banco" '1002 2 -' '{"level":"error","msg":"Unknown column in report"}'
+check "uma consulta que deu certo, com SQL no log" 'nenhuma - -' "{\"level\":\"info\",\"msg\":\"consulta ok\",\"sql\":\"select * from t where syntax = 'x'\"}"
+check "um evento de bucket com a mesma frase segue a cadeia da AWS (80200)" '80200 0 -' \
+  "$(printf '{"integration": "aws", "aws": {"log_info": {"aws_account_alias": "", "log_file": "AWSLogs/%s/CloudTrail/sa-east-1/2026/11/01/t.json.gz", "s3bucket": "trilha-%s"}, "eventVersion": "1.08", "userIdentity": {"type": "IAMUser", "accountId": "%s", "userName": "dev"}, "eventTime": "2026-11-01T10:00:00Z", "eventSource": "rds-data.amazonaws.com", "eventName": "ExecuteStatement", "awsRegion": "sa-east-1", "sourceIPAddress": "%s", "errorCode": "BadRequestException", "errorMessage": "You have an error in your SQL syntax", "eventType": "AwsApiCall", "recipientAccountId": "%s", "source": "cloudtrail", "aws_account_id": "%s"}}' \
+    "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" "$CUSTOMER_IP" "$ACCOUNT_A" "$ACCOUNT_A")"
+run_cases_at "$CLOUDWATCH"
+check "a mesma linha de outro location (o arquivo de um agente): não casa" '1002 2 -' "$mysql_json"
+run_cases_at /var/log/app/app.log
+out=$(repeat_line 2 "$mysql_json" | logtest_at "$CLOUDWATCH")
+expect "o ignore de 60 s: o segundo erro seguido casa e não vira alerta" "$sql alerta|$sql sem-alerta" "$(paste -sd'|' - <<<"$out")"
+
+echo "== Logs das aplicações: rejeições não tratadas (100502 e 100503) e o Redis sem memória (100504)"
+rejection='{"level":"error","event":"unhandledRejection","reason":"Error: timeout"}'
+out=$({ repeat_line 2 "$rejection"; printf '%s\n' \
+  "[UnhandledPromiseRejection: This error originated either by throwing inside of an async function] { code: 'ERR_UNHANDLED_REJECTION' }" \
+  'Unhandled promise rejection: Error: timeout'; } | logtest_at "$CLOUDWATCH")
+expect "4 rejeições em 10 min, de escritas diferentes: cada uma na 100502, nada mais" "100502" "$(rules_in "$out")"
+expect "a 100502 fica abaixo do corte dos alertas do nó (log_alert_level 5)" "3 5" \
+  "$(grep -oE '<rule id="100502" level="[0-9]+"' config/manager/rules/verax_app_rules.xml | grep -oE '[0-9]+"$' | tr -d '"') $alert_level"
+out=$(repeat_line 10 "$rejection" | logtest_at "$CLOUDWATCH")
+expect "a quinta vira a rajada: nível 10, sem MITRE" "100503 10 - alerta" "$(sed -n 5p <<<"$out")"
+expect "a décima casa de novo dentro do ignore de 10 min: sem alerta" "100503 10 - sem-alerta" "$(sed -n 10p <<<"$out")"
+out=$(printf '%s\n' "{\"level\":\"error\",\"msg\":\"ReplyError: OOM command not allowed when used memory > 'maxmemory'.\"}" \
+  '{"level":"warn","msg":"Redis memory usage high: 90%"}' | logtest_at "$CLOUDWATCH")
+expect "o Redis sem memória: nível 10; o aviso de memória alta, não" "100504 10 - alerta|nenhuma - - sem-alerta" \
+  "$(paste -sd'|' - <<<"$out")"
+
+echo "== Injeção barrada pelo WAF (100510 a 100512)"
+# Um registro do WAF com a lista de grupos e os detalhes da regra que barrou, como o módulo o entrega.
+waf_event() { # <conta> <ip> <ruleGroupList> <terminatingRuleMatchDetails> [ação]
+  printf '{"integration": "aws", "aws": {"log_info": {"aws_account_alias": "", "log_file": "AWSLogs/%s/WAFLogs/sa-east-1/painel/2026/11/01/10/00/w.log.gz", "s3bucket": "aws-waf-logs-%s"}, "timestamp": 1793527200000, "formatVersion": 1, "webaclId": "arn:aws:wafv2:sa-east-1:%s:regional/webacl/painel/0000", "terminatingRuleId": "regra-do-cliente", "terminatingRuleType": "MANAGED_RULE_GROUP", "action": "%s", "terminatingRuleMatchDetails": %s, "httpSourceName": "ALB", "httpSourceId": "%s-app/painel/0000", "ruleGroupList": %s, "rateBasedRuleList": [], "nonTerminatingMatchingRules": [], "httpRequest": {"clientIp": "%s", "country": "BR", "headers": {"Host": "app.exemplo"}, "uri": "/api/v2/lookup", "args": "id=1", "httpVersion": "HTTP/1.1", "httpMethod": "GET", "requestId": "1-0000"}, "source": "waf"}}\n' \
+    "$1" "$1" "$1" "${5:-BLOCK}" "$4" "$1" "$3" "$2"
+}
+terminated_by() { # <grupo> <regra>: o grupo de regras com a regra que barrou
+  printf '[{"ruleGroupId": "AWS#%s", "terminatingRule": {"ruleId": "%s", "action": "BLOCK", "ruleMatchDetails": null}, "nonTerminatingMatchingRules": [], "excludedRules": null}]' "$1" "$2"
+}
+SQLI_DETAILS='[{"conditionType": "SQL_INJECTION", "sensitivityLevel": "LOW", "location": "QUERY_STRING", "matchedData": ["1", "or", "1"]}]'
+sqli_block() { waf_event "$1" "$2" "$(terminated_by AWSManagedRulesSQLiRuleSet SQLi_QUERYARGUMENTS)" "$SQLI_DETAILS"; } # <conta> <ip>
+injection='100510 8 T1190'
+# Um IP por caso: na mesma sessão, cinco bloqueios de injeção do mesmo IP já seriam a rajada (100512).
+check "o grupo de injeção de SQL da AWS barrou: nível 8, T1190" "$injection" "$(sqli_block "$ACCOUNT_A" 198.51.100.1)"
+check "o padrão estendido do mesmo grupo, sem os detalhes" "$injection" \
+  "$(waf_event "$ACCOUNT_A" 198.51.100.2 "$(terminated_by AWSManagedRulesSQLiRuleSet SQLiExtendedPatterns_BODY)" '[]')"
+check "o XSS do grupo comum da AWS" "$injection" \
+  "$(waf_event "$ACCOUNT_A" 198.51.100.3 "$(terminated_by AWSManagedRulesCommonRuleSet CrossSiteScripting_BODY)" '[]')"
+check "a inspeção de injeção de SQL do próprio cliente (sem grupo)" '100511 8 T1190' \
+  "$(waf_event "$ACCOUNT_A" 198.51.100.4 '[]' "$SQLI_DETAILS")"
+check "a inspeção de XSS do próprio cliente" '100511 8 T1190' \
+  "$(waf_event "$ACCOUNT_A" 198.51.100.5 '[]' '[{"conditionType": "XSS", "location": "BODY", "matchedData": ["<", "script"]}]')"
+check "outro grupo da AWS barrou (entradas ruins conhecidas): o bloqueio do Wazuh" '80442 3 -' \
+  "$(waf_event "$ACCOUNT_A" "$ATTACKER_IP" "$(terminated_by AWSManagedRulesKnownBadInputsRuleSet Log4JRCE_QUERYSTRING)" '[]')"
+check "a injeção só contada, com o bloqueio de outra regra: o bloqueio do Wazuh" '80442 3 -' \
+  "$(waf_event "$ACCOUNT_A" "$ATTACKER_IP" '[{"ruleGroupId": "AWS#AWSManagedRulesSQLiRuleSet", "terminatingRule": null, "nonTerminatingMatchingRules": [{"ruleId": "SQLi_BODY", "action": "COUNT"}], "excludedRules": null}]' '[]')"
+check "a requisição liberada: a do Wazuh (que o módulo nem entrega no nó)" '80441 0 -' \
+  "$(waf_event "$ACCOUNT_A" "$ATTACKER_IP" "$(terminated_by AWSManagedRulesSQLiRuleSet SQLi_BODY)" "$SQLI_DETAILS" ALLOW)"
+run_cases_at "$CLOUDWATCH"
+OTHER_ATTACKER=203.0.113.51
+out=$(for _ in 1 2 3 4 5; do sqli_block "$ACCOUNT_A" "$ATTACKER_IP"; done | logtest_at "$CLOUDWATCH")
+expect "4 bloqueios de injeção do mesmo IP não passam da 100510" "$injection alerta" "$(sed -n 4p <<<"$out")"
+expect "o quinto em 10 min, da mesma Web ACL e do mesmo IP: nível 12" "100512 12 T1190 alerta" "$(sed -n 5p <<<"$out")"
+out=$({ for _ in 1 2 3 4; do sqli_block "$ACCOUNT_A" "$ATTACKER_IP"; done
+  for _ in 1 2 3 4; do sqli_block "$ACCOUNT_A" "$OTHER_ATTACKER"; done; } | logtest_at "$CLOUDWATCH")
+expect "4 + 4 de IPs diferentes: sem a rajada" "100510" "$(rules_in "$out")"
+out=$({ for _ in 1 2 3 4; do sqli_block "$ACCOUNT_A" "$ATTACKER_IP"; done
+  for _ in 1 2 3 4; do sqli_block "$ACCOUNT_B" "$ATTACKER_IP"; done; } | logtest_at "$CLOUDWATCH")
+expect "4 + 4 do mesmo IP em Web ACLs de contas diferentes: sem a rajada" "100510" "$(rules_in "$out")"
+out=$({ for _ in 1 2 3 4; do sqli_block "$ACCOUNT_A" "$ATTACKER_IP"; done; repeat 4 waf_block "$ACCOUNT_A"; } | logtest_at "$CLOUDWATCH")
+expect "o bloqueio de injeção não soma para a rajada genérica: 4 + 4 sem a 80443" "100510 80442" "$(rules_in "$out")"
+
+echo "== Guarda das regras das aplicações e do WAF"
+app_rules=config/manager/rules/verax_app_rules.xml
+waf_rules=config/manager/rules/verax_aws_waf_rules.xml
+app_ids=$(grep -oE '<rule id="[0-9]+"' "$app_rules" | grep -oE '[0-9]+')
+waf_ids=$(grep -oE '<rule id="[0-9]+"' "$waf_rules" | grep -oE '[0-9]+')
+expect "as das aplicações são da faixa 100500 a 100509, sem repetição" "" \
+  "$(grep -vxE '10050[0-9]' <<<"$app_ids"; sort <<<"$app_ids" | uniq -d)"
+expect "as do WAF são da faixa 100510 a 100519, sem repetição" "" \
+  "$(grep -vxE '10051[0-9]' <<<"$waf_ids"; sort <<<"$waf_ids" | uniq -d)"
+expect "nenhuma das duas sobrescreve regra do Wazuh" "0 0" "$(grep -c 'overwrite=' "$app_rules") $(grep -c 'overwrite=' "$waf_rules")"
+expect "toda raiz das aplicações exige o location do módulo; a rajada é filha da 100502" "4 4 <if_matched_sid>100502</if_matched_sid>" \
+  "$(grep -c '<match type="pcre2">' "$app_rules") $(grep -c '<location>^Wazuh-AWS\$</location>' "$app_rules") $(grep -oE '<if(_matched)?_sid>[^<]+</if(_matched)?_sid>' "$app_rules")"
+expect "as do WAF são filhas só do bloqueio (80442) ou do grupo das duas" "<if_matched_group>verax_waf_injection</if_matched_group> <if_sid>80442</if_sid> 2" \
+  "$(grep -oE '<if(_matched)?_(sid|group)>[^<]+</if(_matched)?_(sid|group)>' "$waf_rules" | sort -u | paste -sd' ' -) $(grep -c '<group>.*verax_waf_injection' "$waf_rules")"
+
 echo "== Tamanho dos padrões (o XML do Wazuh recusa o conteúdo de um elemento com 2.048 caracteres ou mais)"
 expect "nenhum padrão das regras locais passa de 2.047 caracteres" "" \
   "$(grep -noE '>[^<]{2048,}<' config/manager/rules/*.xml config/manager/rules/*.tmpl | cut -d: -f1,2)"
@@ -696,4 +854,4 @@ if ((failures > 0)); then
   echo "$failures verificação(ões) falharam."
   exit 1
 fi
-echo "Correlações da AWS separadas por conta, regras dos flow logs nos limites documentados e regras do papel de leitura e regras críticas no nível certo."
+echo "Correlações da AWS separadas por conta, regras dos flow logs nos limites documentados e regras do papel de leitura, críticas, das aplicações e do WAF no nível certo."

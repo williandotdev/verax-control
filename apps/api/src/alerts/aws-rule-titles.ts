@@ -6,9 +6,10 @@
  *
  * Cobre toda regra local com nível acima de 0 (`infra/wazuh/config/manager/rules`): as críticas da AWS (100300 a
  * 100324), as do papel de leitura do nó (100202 a 100205, PR-V4'), as correlações separadas por conta (80252, 80255
- * e 80443) e as dos flow logs da VPC (100400 e 100401), mais o login com falha do Wazuh (80254), que o catálogo da
- * AWS também lista. As demais regras do Wazuh (o GuardDuty, cujo título vem da própria AWS, e o CloudTrail genérico)
- * seguem com a descrição.
+ * e 80443), as dos flow logs da VPC (100400 e 100401), as dos logs das aplicações lidos do CloudWatch Logs (100500 a
+ * 100504) e as da injeção barrada pelo WAF (100510 a 100512), mais o login com falha do Wazuh (80254), que o catálogo
+ * da AWS também lista. As demais regras do Wazuh (o GuardDuty, cujo título vem da própria AWS, o CloudTrail genérico e
+ * as genéricas que leem a linha de um grupo do CloudWatch Logs) seguem com a descrição.
  */
 export const AWS_RULE_TITLES: ReadonlyMap<string, string> = new Map([
   // Regras do Wazuh que o catálogo da AWS usa, e as correlações dele separadas por conta (verax_aws_rules.xml).
@@ -50,6 +51,16 @@ export const AWS_RULE_TITLES: ReadonlyMap<string, string> = new Map([
   // Correlações dos flow logs da VPC (verax_aws_flow_rules.xml; onboarding self-service da AWS).
   ['100400', 'Possível varredura de rede vinda do mesmo endereço'],
   ['100401', 'Insistência em porta de administração remota vinda do mesmo endereço'],
+  // Os logs das aplicações lidos do CloudWatch Logs (verax_app_rules.xml; a 100502 sozinha fica abaixo do corte do nó).
+  ['100500', 'Erro de sintaxe SQL no log da aplicação'],
+  ['100501', 'Coluna desconhecida em consulta SQL no log da aplicação'],
+  ['100502', 'Rejeição de promessa não tratada no log da aplicação'],
+  ['100503', 'Rajada de rejeições de promessa não tratadas no log da aplicação'],
+  ['100504', 'Redis sem memória recusando escrita no log da aplicação'],
+  // A injeção barrada pelo WAF (verax_aws_waf_rules.xml).
+  ['100510', 'Ataque de injeção barrado pelo WAF'],
+  ['100511', 'Ataque de injeção barrado pelo WAF'],
+  ['100512', 'Ataques de injeção repetidos barrados pelo WAF vindos do mesmo IP'],
 ]);
 
 /** O título do achado: o fixo da regra, quando ela tem um; senão, a descrição que o Wazuh gravou no alerta. */

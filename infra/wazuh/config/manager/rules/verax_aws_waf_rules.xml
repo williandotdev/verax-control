@@ -1,0 +1,65 @@
+<!--
+  Verax Control: injeção (SQL ou XSS) barrada pelo WAF da AWS, faixa 100510 a 100519.
+
+  O Wazuh 4.14.9 só classifica cada bloqueio do WAF (0350-amazon_rules.xml: 80442, nível 3, abaixo do corte dos alertas
+  do nó) e conta a rajada de bloqueios do mesmo IP (80443, 8 em 120 s, separada por Web ACL em verax_aws_rules.xml).
+  Um bloqueio isolado de injeção de SQL nunca virava alerta. Estas regras são filhas da 80442 (só o bloqueio, `BLOCK`):
+
+  - 100510, nível 8 (média), T1190: a regra que barrou é de um grupo de regras com as regras de injeção da AWS
+    (AWSManagedRulesSQLiRuleSet, `SQLi_*` e `SQLiExtendedPatterns_*`; AWSManagedRulesCommonRuleSet,
+    `CrossSiteScripting_*`), pelo `terminatingRule` do grupo em `ruleGroupList`;
+  - 100511, nível 8 (média), T1190: a regra que barrou é uma inspeção de injeção de SQL ou de XSS do próprio cliente,
+    pelo `conditionType` de `terminatingRuleMatchDetails` (a AWS só o preenche nessas duas inspeções);
+  - 100512, nível 12 (crítica), T1190: 5 bloqueios de injeção (100510 ou 100511) em 10 min, da mesma Web ACL e do
+    mesmo IP. Sem ignore: a contagem recomeça depois de cada alerta, e a rajada que continua alerta de novo a cada 5.
+
+  Como o decoder lê os campos: `ruleGroupList` e `terminatingRuleMatchDetails` são listas de objetos, e o analysisd
+  compara o JSON delas com quebras de linha e tabulação (`"ruleId":<tab>"SQLi_QUERYARGUMENTS"`, conferido no
+  wazuh-logtest do 4.14.9): os padrões aceitam qualquer espaço entre os tokens. O `terminatingRuleId` é o nome que o
+  cliente deu à regra na Web ACL, e não decide nada.
+
+  O bloqueio de injeção sai como 100510 ou 100511, e não como 80442: ele deixa de somar para a rajada genérica (80443),
+  que só conta os bloqueios que terminam na 80442. A rajada de injeção é a 100512, com limite menor e nível maior.
+
+  A API dá a estas três regras a identidade da Web ACL e do IP, com a versão na hora cheia
+  (apps/api/src/alerts/wazuh-alert.ts, `WAF_INJECTION_RULES`): a rajada de um IP é um achado em aberto por regra, e não
+  um por requisição. O título em português está no dicionário da API (apps/api/src/alerts/aws-rule-titles.ts), e a
+  descrição começa por ele. O scripts/test-rules.sh confere cada regra.
+-->
+<group name="verax_aws_waf,">
+
+  <rule id="100510" level="8">
+    <if_sid>80442</if_sid>
+    <field name="aws.ruleGroupList" type="pcre2">"terminatingRule":\s*\{\s*"ruleId":\s*"(?:SQLi|SQLiExtendedPatterns|CrossSiteScripting)_</field>
+    <options>no_full_log</options>
+    <description>Verax Control: Ataque de injeção barrado pelo WAF ($(aws.httpRequest.clientIp)).</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>aws_waf,aws_waf_block,verax_waf_injection,</group>
+  </rule>
+
+  <rule id="100511" level="8">
+    <if_sid>80442</if_sid>
+    <field name="aws.terminatingRuleMatchDetails" type="pcre2">"conditionType":\s*"(?:SQL_INJECTION|XSS)"</field>
+    <options>no_full_log</options>
+    <description>Verax Control: Ataque de injeção barrado pelo WAF ($(aws.httpRequest.clientIp)).</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>aws_waf,aws_waf_block,verax_waf_injection,</group>
+  </rule>
+
+  <rule id="100512" level="12" frequency="5" timeframe="600">
+    <if_matched_group>verax_waf_injection</if_matched_group>
+    <same_field>aws.webaclId</same_field>
+    <same_field>aws.httpRequest.clientIp</same_field>
+    <options>no_full_log</options>
+    <description>Verax Control: Ataques de injeção repetidos barrados pelo WAF vindos do mesmo IP ($(aws.httpRequest.clientIp)).</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>aws_waf,aws_waf_block,</group>
+  </rule>
+
+</group>

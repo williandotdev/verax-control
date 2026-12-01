@@ -248,8 +248,10 @@ export function cloudWatchFindingKey(
 /**
  * Achado de um alerta do CloudWatch Logs, com o dono decidido pelo sync (`cloudwatch-alert-sync.ts`: um só cliente e
  * uma só conta com grupo autorizado no nó, e a prova de que o manager só coletou os grupos dele). A chave leva o id do
- * alerta (`cloudWatchFindingKey`). A severidade vem do nível da regra, e o MITRE, da regra. O recurso fica vazio: o
- * evento não diz de que grupo veio. O IP e o usuário vêm da linha de log, só para mostrar e agrupar.
+ * alerta (`cloudWatchFindingKey`). A severidade vem do nível da regra, e o MITRE, da regra. O título é o fixo das regras
+ * da Verax para os logs das aplicações (`AWS_RULE_TITLES`, 100500 a 100504) e, nas regras genéricas do Wazuh, a
+ * descrição. O recurso fica vazio: o evento não diz de que grupo veio. O IP e o usuário vêm da linha de log, só para
+ * mostrar e agrupar.
  */
 export function toCloudWatchFindingDraft(
   alert: WazuhCloudWatchAlert,
@@ -265,7 +267,7 @@ export function toCloudWatchFindingDraft(
     severity: severityOfLevel(alert.rule.level),
     ruleId: alert.rule.id,
     ruleLevel: alert.rule.level,
-    title: alert.rule.description,
+    title: awsAlertTitle(alert.rule),
     logSource: 'cloudwatch_logs',
     eventName: alert.decoder ?? null,
     region: null,
