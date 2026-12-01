@@ -27,7 +27,10 @@ RUN pnpm --filter @verax/shared build && pnpm --filter @verax/vault-envelope bui
 RUN pnpm --filter @verax/api deploy --prod --legacy --ignore-scripts /out
 
 FROM ${NODE_IMAGE} AS runtime
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# As correções de segurança do OpenSSL da Alpine que a imagem base ainda não traz (CVE-2026-124709, 3.5.9-r2): só
+# esses dois pacotes, do mesmo ramo da Alpine da imagem fixada.
+RUN apk upgrade --no-cache libcrypto3 libssl3 \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
   /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
 # CAs do RDS, para a conexão com o banco validar o certificado (sslmode=verify-full&sslrootcert=...).

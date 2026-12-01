@@ -8350,3 +8350,18 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   criar as duas regras, ver a observação de 24 h e a contagem; como `admin_cliente`, só ler; como analista, não ver.
 - **Riscos:** a regra de coluna desconhecida (100501) é crítica e também dispara num deploy com a migration atrasada (a
   exceção a cala sozinha); o limite por rota atrás de CDN não acusa endereço (só pela família do User-Agent).
+
+## Downloads das ferramentas do CI com nova tentativa e o OpenSSL das imagens ⚠️ altera `.github/` (01/12/2026)
+
+- **Por quê:** o download do `cfn-guard` do GitHub falhou três vezes num dia com `curl: (22) ... error: 618` (instabilidade
+  do GitHub ao servir o asset ao executor; o mesmo endereço respondia 200 de fora) e derrubava o job "CloudFormation".
+- **O que mudou:** os downloads de ferramentas (trivy, syft, terraform, tflint, cfn-guard, gitleaks, osv-scanner,
+  actionlint) passam a usar `curl --retry 5 --retry-all-errors --retry-delay 5`. A conferência do SHA-256 fixado de cada
+  arquivo continua igual: um arquivo diferente ainda para o job.
+- **OpenSSL nas imagens da API e do plano de controle:** o Trivy passou a reprovar as duas pelo CVE-2026-124709 (alto,
+  vazamento de memória no QUIC) no `libcrypto3`/`libssl3` 3.5.9-r0 da Alpine. O `node:24-alpine` mais novo ainda traz a
+  r0; o estágio final das duas imagens passa a rodar `apk upgrade --no-cache libcrypto3 libssl3` (3.5.9-r2, do mesmo
+  ramo), como a imagem do executor do Terraform já fazia com o `apk upgrade`. Sai quando a imagem base trouxer a
+  correção.
+- **Testes:** `actionlint` nos quatro workflows; `docker build --check` nos dois Dockerfiles; o `apk upgrade` conferido
+  numa `node:24-alpine` (3.5.9-r0 → 3.5.9-r2).

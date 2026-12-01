@@ -37,7 +37,10 @@ RUN pnpm --filter @verax/console build
 RUN pnpm --filter @verax/control-plane deploy --prod --legacy --ignore-scripts /out
 
 FROM ${NODE_IMAGE} AS control-plane
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# As correções de segurança do OpenSSL da Alpine que a imagem base ainda não traz (CVE-2026-124709, 3.5.9-r2): só
+# esses dois pacotes, do mesmo ramo da Alpine da imagem fixada.
+RUN apk upgrade --no-cache libcrypto3 libssl3 \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
   /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
 # Arquivos do root: o usuário `node` não consegue alterá-los (e a raiz ainda é montada só leitura).
