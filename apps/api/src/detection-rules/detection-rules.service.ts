@@ -119,6 +119,9 @@ function refusal(
   return new ApiError(status, message, code, details);
 }
 
+/** A configuração como JSON do banco (já conferida pelo schema do tipo dela). */
+const toJson = (spec: DetectionRuleSpec): Prisma.InputJsonObject => ({ ...spec });
+
 /** O fim da observação pedida (null: alerta já). */
 const observeUntilOf = (hours: number, now: Date): Date | null =>
   hours === 0 ? null : new Date(now.getTime() + hours * HOUR_MS);
@@ -171,7 +174,7 @@ export class DetectionRulesService {
       data: {
         kind: input.kind,
         name: input.name,
-        spec: input.spec,
+        spec: toJson(input.spec),
         level: input.level,
         mitre: input.mitre ?? null,
         mode: input.mode ?? 'alert',
@@ -207,7 +210,7 @@ export class DetectionRulesService {
       where: { id },
       data: {
         name: input.name,
-        ...(input.spec !== undefined && { spec: input.spec }),
+        ...(input.spec !== undefined && { spec: toJson(input.spec) }),
         level: input.level,
         ...(input.mitre !== undefined && { mitre: input.mitre }),
         mode: input.mode,
