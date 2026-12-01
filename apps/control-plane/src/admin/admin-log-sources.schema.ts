@@ -3,7 +3,7 @@ import {
   type CloudAccountCreate,
   cloudAccountCreateSchema,
   cloudCredentialInputSchema,
-  type NodePlatform,
+  type NodeSyncPlatform,
   type NodeSyncNodeError,
   type NodeSyncSourceCode,
   type NodeSyncSourceReport,
@@ -50,7 +50,7 @@ export interface NodeSyncView {
   lastSeenAt: Date;
   /** Mais de 15 minutos sem chamada aceita. */
   stale: boolean;
-  platform: NodePlatform;
+  platform: NodeSyncPlatform;
   /** A plataforma informada não é a do lugar do cliente (gerenciado: `gcp`; VM do cliente: `vm`). */
   platformMismatch: boolean;
   commit: string;
@@ -181,7 +181,7 @@ export interface LogSourceView {
 export interface NodeSyncOverview {
   hosting: Hosting;
   /** A plataforma do nó deste cliente: `gcp` no gerenciado, `vm` na VM do cliente. */
-  platform: NodePlatform;
+  platform: NodeSyncPlatform;
   /** Os tipos de credencial que o console aceita colar para este cliente. */
   credentialKinds: AcceptedCredentialKind[];
   /** A geração do estado desejado (sobe a cada mudança no console). */
