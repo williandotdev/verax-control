@@ -415,8 +415,10 @@ describe('AssumeRole pelo SDK, com o papel da instância de um metadata IMDSv2 f
       createServer((request, response) => {
         void readBody(request).then((body) => {
           const authorization = request.headers.authorization ?? '';
-          // A região do escopo da assinatura: `Credential=<chave>/<data>/<região>/sts/aws4_request`.
-          const region = /Credential=[^/]+\/\d{8}\/([a-z0-9-]+)\/sts\//.exec(authorization)?.[1] ?? '';
+          // A região do escopo da assinatura: `Credential=<chave>/<data>/<região>/sts/aws4_request`. Por partes, sem
+          // expressão regular sobre o cabeçalho recebido.
+          const scope = (authorization.split('Credential=')[1] ?? '').split(',')[0]?.split('/') ?? [];
+          const region = scope.length === 5 && scope[3] === 'sts' ? (scope[2] ?? '') : '';
           const securityToken = request.headers['x-amz-security-token'];
           stsSeen.push({
             region,
