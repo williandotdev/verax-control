@@ -8159,6 +8159,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `infra/node/systemd/wazuh/verax-aws-token.service`, `infra/node/node.conf.example`; testes
   `infra/node/tests/{aws-install,aws-node,aws-metadata-guard}-test.sh` (novos), `wazuh-apply-test.sh`,
   `vm-node-test.sh`, `fake-gcp.py` (o IMDSv2); `.github/workflows/iac.yml` (os três testes novos);
+  `apps/control-plane/src/{admin/admin-log-sources.schema,admin/admin-log-sources.service,admin/admin-node-sync-common,node-sync/node-sync.schema}.ts`
+  (a plataforma dos nós que sincronizam tipada com `NODE_SYNC_PLATFORMS`: o contrato com o console não muda);
   `docs/runbooks/no-na-aws.md` (novo), `docs/ARQUITETURA.md`.
 - **Migration:** nenhuma. **Dependências novas:** nenhuma (o `@aws-sdk/client-sts` já estava; o AWS CLI do host vem do
   apt do Debian 12 ou do snap).
@@ -8172,7 +8174,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** API com o Postgres descartável (13 arquivos tocados ou afetados, verdes); bash: `aws-install-test.sh`,
   `aws-node-test.sh`, `wazuh-apply-test.sh`, `vm-install-test.sh`, `vm-node-test.sh`, `start-test.sh`, `cell-test.sh`,
   `vault-test.sh`, `update-test.sh` e `boot-install-test.sh` num contêiner Ubuntu 24.04; as guardas do metadata (a da
-  AWS nova, a da VM própria e a da GCP) num contêiner com `NET_ADMIN`; shellcheck (`-x -S style`) nos scripts tocados.
+  AWS nova, a da VM própria e a da GCP) num contêiner com `NET_ADMIN`; shellcheck (`-x -S style`) nos scripts tocados;
+  checagem de tipos da API, do plano de controle, do painel, do console e do pacote compartilhado; os testes do plano de
+  controle da sincronização e do console (o contrato).
 - **Riscos:** as telas (Contas cloud, os textos de `trust_denied` e `metadata_unavailable`) ainda falam do Google; o
   template do papel com a confiança no papel do nó e no ExternalId é outra entrega; a região opt-in de um cliente
   precisa estar habilitada na conta da Verax.
