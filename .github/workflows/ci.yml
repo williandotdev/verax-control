@@ -118,7 +118,7 @@ jobs:
           docker build -f apps/api/Dockerfile --target migrate -t verax-api-migrate:teste .
       - name: Instalar trivy (checksum fixado)
         run: |
-          curl -fsSLo trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
           echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
           tar -xzf trivy.tar.gz trivy && rm trivy.tar.gz
       - name: Trivy nas imagens
@@ -156,7 +156,7 @@ jobs:
         run: docker build -f apps/control-plane/Dockerfile -t verax-control-plane:teste .
       - name: Instalar trivy (checksum fixado)
         run: |
-          curl -fsSLo trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
           echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum --check --strict
           tar -xzf trivy.tar.gz trivy && rm trivy.tar.gz
       - name: Trivy na imagem

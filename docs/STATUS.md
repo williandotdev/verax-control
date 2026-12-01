@@ -8249,3 +8249,12 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   pais aceitam a linha 7); as dependências da 7.1.2 são as mesmas da 7.0.6, sem pacote novo, e a versão passou da
   quarentena de 24 h.
 - **Testes:** `pnpm install --frozen-lockfile` com a quarentena de 24 h.
+
+## Downloads das ferramentas do CI com nova tentativa ⚠️ altera `.github/` (01/12/2026)
+
+- **Por quê:** o download do `cfn-guard` do GitHub falhou três vezes num dia com `curl: (22) ... error: 618` (instabilidade
+  do GitHub ao servir o asset ao executor; o mesmo endereço respondia 200 de fora) e derrubava o job "CloudFormation".
+- **O que mudou:** os downloads de ferramentas (trivy, syft, terraform, tflint, cfn-guard, gitleaks, osv-scanner,
+  actionlint) passam a usar `curl --retry 5 --retry-all-errors --retry-delay 5`. A conferência do SHA-256 fixado de cada
+  arquivo continua igual: um arquivo diferente ainda para o job.
+- **Testes:** `actionlint` nos quatro workflows.

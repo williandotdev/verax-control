@@ -42,10 +42,10 @@ jobs:
       - name: Instalar terraform e tflint (checksum fixado)
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSLo terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
           echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum --check --strict
           unzip -q -o terraform.zip terraform -d "$RUNNER_TEMP/bin" && rm terraform.zip
-          curl -fsSLo tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
           echo "${TFLINT_SHA256}  tflint.zip" | sha256sum --check --strict
           unzip -q -o tflint.zip tflint -d "$RUNNER_TEMP/bin" && rm tflint.zip
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -767,7 +767,7 @@ jobs:
       - name: Instalar cfn-guard (checksum fixado)
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSLo cfn-guard.tar.gz "https://github.com/aws-cloudformation/cloudformation-guard/releases/download/${CFN_GUARD_VERSION}/cfn-guard-v3-x86_64-ubuntu-latest.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o cfn-guard.tar.gz "https://github.com/aws-cloudformation/cloudformation-guard/releases/download/${CFN_GUARD_VERSION}/cfn-guard-v3-x86_64-ubuntu-latest.tar.gz"
           echo "${CFN_GUARD_SHA256}  cfn-guard.tar.gz" | sha256sum --check --strict
           tar -xzf cfn-guard.tar.gz -C "$RUNNER_TEMP/bin" --strip-components=1 cfn-guard-v3-x86_64-ubuntu-latest/cfn-guard
           rm cfn-guard.tar.gz
