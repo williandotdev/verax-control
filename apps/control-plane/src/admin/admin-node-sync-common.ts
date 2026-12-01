@@ -1,4 +1,4 @@
-import type { NodePlatform } from '@verax/shared';
+import type { NodeSyncPlatform } from '@verax/shared';
 import {
   CredentialVaultError,
   type EnvelopePublicKey,
@@ -17,7 +17,7 @@ import type { Hosting } from '../tenants/tenant.schema.js';
  */
 
 /** A plataforma do nó pelo lugar do cliente: o gerenciado roda na GCP; o do cliente, na VM dele. */
-export function platformOf(hosting: Hosting): NodePlatform {
+export function platformOf(hosting: Hosting): NodeSyncPlatform {
   return hosting === 'verax' ? 'gcp' : 'vm';
 }
 
@@ -54,7 +54,7 @@ export interface NodeVault {
  */
 export function nodeVaultOf(
   state: NodeSyncState | undefined,
-  platform: NodePlatform,
+  platform: NodeSyncPlatform,
 ): { ok: true; vault: NodeVault } | { ok: false; code: NodeVaultRefusal } {
   if (state?.nodeTenantId === null || state?.nodeTenantId === undefined) {
     return { ok: false, code: 'node_not_synced' };

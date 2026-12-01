@@ -21,6 +21,13 @@
 # e imprime o arquivo `credentials` dos profiles, com os mesmos nomes dos do `config`. A chave de longo prazo nunca sai
 # do job: só a sessão chega à pasta do manager, conferida linha a linha e trocada de uma vez (0600). O mesmo timer, a
 # mesma folga e o mesmo sinal para o worker.
+#
+# No nó na AWS (NODE_PLATFORM=aws), não há chave nem token do Google: a sessão de 1 hora de cada conta sai do papel de
+# leitura dela, assumido com o papel da instância e o ExternalId do nó, pelo CLI `aws-sessions --assume-role`, que roda
+# dentro do worker (`docker compose exec`): ele é o único contêiner que alcança o metadata da EC2
+# (aws-metadata-guard.sh), e o host não guarda credencial de cliente. O CLI divide a memória do contêiner com o worker:
+# roda com o heap limitado (SESSIONS_HEAP_MB). O mesmo arquivo `credentials`, a mesma conferência linha a linha, a mesma
+# troca atômica, o mesmo timer e o mesmo sinal para o worker.
 set -euo pipefail
 umask 077
 
@@ -41,6 +48,8 @@ DEFAULT_AUDIENCE=https://control.veraxsistemas.com.br/aws-reader
 IDENTITY_URL=http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity
 # Um ID token do Google tem pouco mais de 1 KB; o teto só recusa uma resposta absurda.
 MAX_TOKEN_BYTES=8192
+# O heap do CLI aws-sessions dentro do worker (nó na AWS), em MB: a memória do contêiner é a do worker.
+SESSIONS_HEAP_MB=128
 
 if [[ ! -d $dir ]]; then
   echo "Sem $dir (o Wazuh não está no ar): nada a renovar."
@@ -59,6 +68,30 @@ signal_renewed() {
   mv -fT "$file" "$signal/aws-token"
 }
 
+# As sessões (o arquivo `credentials` que veio da VM própria ou do nó na AWS) na pasta do manager: cada linha no formato
+# do arquivo, e nada mais (o nome do profile, o do config; a chave temporária, ASIA; o segredo e o token da sessão), com
+# um teto para 100 contas, e o arquivo trocado de uma vez. <origem> só entra nas mensagens; nenhuma traz o conteúdo.
+write_sessions() { # <conteúdo> <origem>
+  local sessions=$1 origin=$2 line file
+  if ((${#sessions} > 1048576)); then
+    echo "$origin devolveu um arquivo grande demais: as sessões anteriores ficam até vencer." >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ -z $line || $line =~ ^\[verax-[0-9]{12}\]$ || $line =~ ^aws_access_key_id\ =\ ASIA[A-Z0-9]{16}$ ||
+      $line =~ ^aws_secret_access_key\ =\ [A-Za-z0-9/+]{40}$ ||
+      $line =~ ^aws_session_token\ =\ [A-Za-z0-9/+=]{16,4096}$ ]] || {
+      echo "$origin devolveu uma linha fora do formato: as sessões anteriores ficam até vencer." >&2
+      return 1
+    }
+  done <<<"$sessions"
+  chmod 0700 "$dir"
+  file=$(mktemp "$dir/.credentials.XXXXXX")
+  if [[ -n $sessions ]]; then printf '%s\n' "$sessions" >"$file"; fi
+  # 0600 pelo umask; o rename troca o arquivo de uma vez (o manager monta a pasta, e não o arquivo).
+  mv -fT "$file" "$dir/credentials"
+}
+
 if [[ ${NODE_PLATFORM:-gcp} == vm ]]; then
   # O job aws-sessions é do compose.vault.yaml: a chave de leitura está no cofre de credenciais. O mesmo projeto do
   # Compose do start.sh e do wazuh-apply.sh.
@@ -75,25 +108,26 @@ if [[ ${NODE_PLATFORM:-gcp} == vm ]]; then
     echo 'As sessões da AWS não vieram do job aws-sessions: as anteriores ficam até vencer (1 hora).' >&2
     exit 1
   }
-  # Cada linha no formato do arquivo credentials, e nada mais: o nome do profile (o do config), a chave temporária
-  # (ASIA), o segredo e o token da sessão. Um teto para 100 contas.
-  if ((${#sessions} > 1048576)); then
-    echo 'O job aws-sessions devolveu um arquivo grande demais: as sessões anteriores ficam até vencer.' >&2
+  write_sessions "$sessions" 'O job aws-sessions' || exit 1
+  signal_renewed
+  exit 0
+fi
+
+if [[ ${NODE_PLATFORM:-gcp} == aws ]]; then
+  # O CLI dentro do worker que está no ar (o único com o metadata da EC2), no mesmo projeto do Compose do start.sh: com
+  # o cofre, o compose.vault.yaml também (só muda o worker). A chave nenhuma: o CLI não lê o cofre.
+  files=(-f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml)
+  if [[ ${CREDENTIALS_VAULT:-false} == true ]]; then files+=(-f /opt/verax/compose.vault.yaml); fi
+  env_files=(--env-file /etc/verax/images.env)
+  if [[ -f $run/memory.env ]]; then env_files+=(--env-file "$run/memory.env"); fi
+  # Numa variável, antes de tocar no arquivo: um erro (o worker parado, o banco ou o STS fora) mantém as anteriores.
+  sessions=$(docker compose --project-directory /opt/verax "${files[@]}" "${env_files[@]}" \
+    exec -T -e "NODE_OPTIONS=--max-old-space-size=$SESSIONS_HEAP_MB" worker \
+    node dist/cli/aws-sessions.js --assume-role </dev/null) || {
+    echo 'As sessões da AWS não vieram do worker (aws-sessions --assume-role): as anteriores ficam até vencer (1 hora).' >&2
     exit 1
-  fi
-  while IFS= read -r line; do
-    [[ -z $line || $line =~ ^\[verax-[0-9]{12}\]$ || $line =~ ^aws_access_key_id\ =\ ASIA[A-Z0-9]{16}$ ||
-      $line =~ ^aws_secret_access_key\ =\ [A-Za-z0-9/+]{40}$ ||
-      $line =~ ^aws_session_token\ =\ [A-Za-z0-9/+=]{16,4096}$ ]] || {
-      echo 'O job aws-sessions devolveu uma linha fora do formato: as sessões anteriores ficam até vencer.' >&2
-      exit 1
-    }
-  done <<<"$sessions"
-  chmod 0700 "$dir"
-  file=$(mktemp "$dir/.credentials.XXXXXX")
-  if [[ -n $sessions ]]; then printf '%s\n' "$sessions" >"$file"; fi
-  # 0600 pelo umask; o rename troca o arquivo de uma vez (o manager monta a pasta, e não o arquivo).
-  mv -fT "$file" "$dir/credentials"
+  }
+  write_sessions "$sessions" 'O worker (aws-sessions --assume-role)' || exit 1
   signal_renewed
   exit 0
 fi
