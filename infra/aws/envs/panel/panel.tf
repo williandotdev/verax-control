@@ -195,7 +195,7 @@ resource "aws_cloudfront_cache_policy" "panel" {
 resource "aws_cloudfront_function" "viewer_request" {
   name    = "verax-panel-viewer-request"
   runtime = "cloudfront-js-2.0"
-  comment = "Verax Control - paineis: cliente pelo Host, rotas para o index.html, prefixo sites/<cliente>"
+  comment = "Verax Control - paineis: cliente pelo Host, rotas para o index.html e prefixo sites/cliente"
   publish = true
   code    = file("${path.module}/functions/viewer-request.js")
 }
