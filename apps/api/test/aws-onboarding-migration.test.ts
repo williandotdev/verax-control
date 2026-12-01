@@ -65,6 +65,8 @@ const SCOPED_EXCEPTIONS = '20261204120000_scoped_exceptions';
 const FINDING_CHANGE = '20261205120000_finding_change';
 /** O log de acesso do ALB ligado pelo painel. */
 const WEB_ALB_LOGGING = '20261205130000_web_alb_logging';
+/** As regras de detecção por cliente (`detection-rules.test.ts`): três tabelas novas, nada mais. */
+const DETECTION_RULES = '20261206120000_detection_rules';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -127,6 +129,7 @@ describe(`migration ${MIGRATION}`, () => {
       SCOPED_EXCEPTIONS,
       FINDING_CHANGE,
       WEB_ALB_LOGGING,
+      DETECTION_RULES,
     ]);
     const additive = [
       MIGRATION,
@@ -141,6 +144,7 @@ describe(`migration ${MIGRATION}`, () => {
       SCOPED_EXCEPTIONS,
       FINDING_CHANGE,
       WEB_ALB_LOGGING,
+      DETECTION_RULES,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);
