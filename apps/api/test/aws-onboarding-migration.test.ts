@@ -65,6 +65,8 @@ const SCOPED_EXCEPTIONS = '20261204120000_scoped_exceptions';
 const FINDING_CHANGE = '20261205120000_finding_change';
 /** O log de acesso do ALB ligado pelo painel. */
 const WEB_ALB_LOGGING = '20261205130000_web_alb_logging';
+/** O modelo 4 do papel de leitura: os dois CHECKs da conta com a autorização `runtime` a mais. */
+const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -127,6 +129,7 @@ describe(`migration ${MIGRATION}`, () => {
       SCOPED_EXCEPTIONS,
       FINDING_CHANGE,
       WEB_ALB_LOGGING,
+      READER_RUNTIME,
     ]);
     const additive = [
       MIGRATION,
@@ -175,6 +178,43 @@ describe(`migration ${MIGRATION}`, () => {
       ),
     ]);
     expect(AWS_SOURCE_NOTES).toContain('flow_logs_read_together');
+  });
+
+  it('a do modelo 4 só troca os dois CHECKs da conta pelos mesmos, com a autorização runtime a mais', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const block = (name: string, opening: string) => {
+      const lines = statements(name);
+      const from = lines.indexOf(opening);
+      return lines.slice(from, lines.indexOf(');', from) + 1);
+    };
+    const onboarding = block(
+      MIGRATION,
+      'ALTER TABLE "CloudAccount" ADD CONSTRAINT "CloudAccount_aws_onboarding_check" CHECK (',
+    );
+    const chosen = block(
+      CHOSEN,
+      'ALTER TABLE "CloudAccount" ADD CONSTRAINT "CloudAccount_aws_chosen_capabilities_check" CHECK (',
+    );
+    expect(onboarding.length).toBeGreaterThan(5);
+    expect(chosen.length).toBeGreaterThan(3);
+    // Cada constraint sai e a mesma volta, só com o valor novo: nenhuma tabela, coluna ou linha é tocada.
+    expect(statements(READER_RUNTIME)).toEqual([
+      'ALTER TABLE "CloudAccount" DROP CONSTRAINT "CloudAccount_aws_onboarding_check";',
+      ...onboarding.map((line) => line.replace("'log-groups']", "'log-groups', 'runtime']")),
+      'ALTER TABLE "CloudAccount" DROP CONSTRAINT "CloudAccount_aws_chosen_capabilities_check";',
+      // Com uma função: no texto da troca, o `$'` da expressão seria lido como um padrão do `replace`.
+      ...chosen.map((line) =>
+        line.replace(
+          "'^((service-logs)( findings)?( log-groups)?|(findings)( log-groups)?|(log-groups))?$'",
+          () =>
+            "'^((service-logs)( findings)?( log-groups)?( runtime)?|(findings)( log-groups)?( runtime)?|(log-groups)( runtime)?|(runtime))?$'",
+        ),
+      ),
+    ]);
+    expect(AWS_READER_CAPABILITIES.at(-1)).toBe('runtime');
   });
 
   it('a da prova do dono dos alertas do CloudWatch Logs só cria a tabela dela, do sistema: sem cliente e sem chave estrangeira', () => {
@@ -337,9 +377,15 @@ describe(`migration ${MIGRATION}`, () => {
           [awsId],
         ),
       ).rejects.toThrow(/CloudAccount_aws_onboarding_check/);
+      // O modelo 4: a saúde da operação, lida das tags do papel, fica gravada.
+      await client.query(
+        `UPDATE "CloudAccount" SET "awsTemplateVersion" = 4,
+           "awsCapabilities" = ARRAY['discovery', 'service-logs', 'findings', 'log-groups', 'runtime'] WHERE "id" = $1`,
+        [awsId],
+      );
     });
 
-    it('a escolha do "Conectar": só na conta AWS, só as três autorizações, sem repetir e na ordem do catálogo', async () => {
+    it('a escolha do "Conectar": só na conta AWS, só as autorizações do catálogo, sem repetir e na ordem dele', async () => {
       const set = (id: string, value: string | null) =>
         client.query(`UPDATE "CloudAccount" SET "awsChosenCapabilities" = $2 WHERE "id" = $1`, [id, value]);
       // Toda combinação das autorizações do contrato, na ordem dele, vale (a vazia também: só a descoberta).
@@ -347,7 +393,7 @@ describe(`migration ${MIGRATION}`, () => {
         (all, authorization) => [...all, ...all.map((chosen) => [...chosen, authorization])],
         [[]],
       );
-      expect(combinations).toHaveLength(8);
+      expect(combinations).toHaveLength(16);
       for (const chosen of combinations) await set(awsId, chosen.join(' '));
       await set(awsId, null);
       for (const value of [
@@ -360,6 +406,9 @@ describe(`migration ${MIGRATION}`, () => {
         ' findings',
         'service-logs  findings',
         'resposta',
+        'runtime findings',
+        'runtime runtime',
+        'service-logs runtime log-groups',
       ]) {
         await expect(set(awsId, value), value).rejects.toThrow(/CloudAccount_aws_chosen_capabilities_check/);
       }

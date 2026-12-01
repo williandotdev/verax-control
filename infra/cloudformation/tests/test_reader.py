@@ -2,13 +2,14 @@
 
 Leem o template com o parser do cfn-lint (mesmo venv do CI, sem dependência nova) e conferem o que o cliente aceita ao
 criar a pilha: só o papel, sem chave, e as duas políticas (a trilha e o export do GuardDuty só se pedidos); só o nó do
-Verax Control entra no papel, com o token que o Google assina para a conta de serviço dele, pedido com o audience da
-Verax e só a partir do IP de saída do nó; o papel só lê, só desse IP, e nunca altera logs nem o próprio acesso.
+Verax Control entra no papel, e só a partir do IP de saída dele: o nó no Google, com o token que o Google assina para a
+conta de serviço dele, pedido com o audience da Verax; o nó na AWS (modelo 4), com o papel dele e o ExternalId desta
+conta. O papel só lê, só desse IP, e nunca altera logs nem o próprio acesso.
 
-Modelo 2: a descoberta e a postura valem sempre, e três autorizações do cliente (parâmetros true/false) somam, cada
-uma, só as declarações dela: os logs que a AWS grava no S3 em AWSLogs/<conta>/, os achados de segurança e os grupos do
-CloudWatch Logs com a etiqueta verax-control = leitura. As etiquetas do papel dizem a versão do modelo e o que foi
-autorizado. Toda ação liberada está numa lista exata de leitura.
+Modelo 2: a descoberta e a postura valem sempre, e as autorizações do cliente (parâmetros true/false) somam, cada uma,
+só as declarações dela: os logs que a AWS grava no S3 em AWSLogs/<conta>/, os achados de segurança, os grupos do
+CloudWatch Logs com a etiqueta verax-control = leitura e, do modelo 4, a saúde da operação. As etiquetas do papel dizem a
+versão do modelo e o que foi autorizado. Toda ação liberada está numa lista exata de leitura.
 
 Além das conferências no texto do template, um avaliador mínimo de políticas do IAM monta a pilha com parâmetros
 fictícios e decide cada chamada com as duas políticas juntas (negação explícita, permissão e limite de permissões) e
@@ -59,12 +60,21 @@ BUCKETS = [
     f"arn:aws:s3:::guardduty-{ACCOUNT}",
     f"arn:aws:s3:::aws-waf-logs-{ACCOUNT}",
 ]
-# O nó (os valores que o painel mostra) e os logs do exemplo: os mesmos do verax-control-reader.policy.json.
+# O nó na AWS (modelo 4): o papel dele na conta da Verax (fictícia) e o ExternalId desta conta, que o painel mostra.
+VERAX_ACCOUNT = "222222222222"
+NODE_ROLE = f"arn:aws:iam::{VERAX_ACCOUNT}:role/verax/nodes/verax-node-cliente-a"
+OTHER_ROLE = f"arn:aws:iam::{VERAX_ACCOUNT}:role/verax/nodes/verax-node-cliente-b"
+EXTERNAL_ID = "verax-cliente-a-0000000001"
+OTHER_EXTERNAL_ID = "verax-cliente-b-0000000002"
+ASSUME_ROLE = "sts:AssumeRole"
+# O nó (os valores que o painel mostra) e os logs do exemplo: os mesmos do verax-control-reader.policy.json. O exemplo tem
+# as duas identidades do nó (a troca do nó no Google pelo nó na AWS); NODE e AWS_NODE, uma só.
 NODE = {"NodeServiceAccountId": NODE_SA, "NodeEgressIps": f"{NODE_IP}/32"}
-EXAMPLE = {**NODE, "LogBucketArns": ",".join(BUCKETS), "LogKmsKeyArns": KMS_KEY}
+AWS_NODE = {"NodeRoleArn": NODE_ROLE, "ExternalId": EXTERNAL_ID, "NodeEgressIps": f"{NODE_IP}/32"}
+EXAMPLE = {**NODE, **AWS_NODE, "LogBucketArns": ",".join(BUCKETS), "LogKmsKeyArns": KMS_KEY}
 
-# As três autorizações do cliente: o parâmetro, a condição do template, o nome na etiqueta do papel e as declarações
-# que cada uma soma à política de leitura (e só ela). A descoberta vale sempre e não tem parâmetro.
+# As autorizações do cliente: o parâmetro, a condição do template, o nome na etiqueta do papel e as declarações que
+# cada uma soma à política de leitura (e só ela). A descoberta vale sempre e não tem parâmetro.
 CAPABILITIES = {
     "ReadAwsServiceLogs": {
         "condition": "ReadsServiceLogs",
@@ -98,13 +108,36 @@ CAPABILITIES = {
         "sids": {"LerGruposDeLogEtiquetados"},
         "actions": {"logs:DescribeLogStreams", "logs:FilterLogEvents", "logs:GetLogEvents"},
     },
+    # Modelo 4: só metadados de operação (nenhum conteúdo de log nem dado), para a saúde da operação.
+    "ReadRuntimeHealth": {
+        "condition": "ReadsRuntimeHealth",
+        "tag": "runtime",
+        "sids": {"LerSaudeDaOperacao"},
+        "actions": {
+            "cloudwatch:GetMetricData",
+            "cloudwatch:ListMetrics",
+            "ecs:DescribeClusters",
+            "ecs:DescribeServices",
+            "ecs:DescribeTasks",
+            "ecs:ListClusters",
+            "ecs:ListServices",
+            "ecs:ListTasks",
+            "elasticache:DescribeCacheClusters",
+            "elasticache:DescribeEvents",
+            "elasticache:DescribeReplicationGroups",
+            "elasticloadbalancing:DescribeTargetGroups",
+            "elasticloadbalancing:DescribeTargetHealth",
+            "rds:DescribeEvents",
+        },
+    },
 }
 ALL_OFF = dict.fromkeys(CAPABILITIES, "false")
-# As declarações que existem com qualquer combinação: a descoberta e a postura.
-ALWAYS_SIDS = {"AutoInspecao", "ValidarFontes", "PosturaEAtivos", "DescobrirFontes"}
+# As declarações que existem com qualquer combinação: a descoberta e a postura (no modelo 4, a conferência da trilha e do
+# export do GuardDuty, a antiga ValidarFontes, entrou na DescobrirFontes).
+ALWAYS_SIDS = {"AutoInspecao", "PosturaEAtivos", "DescobrirFontes"}
 # A etiqueta dos grupos do CloudWatch Logs que o cliente autoriza (a mesma do painel, AWS_LOG_GROUP_TAG).
 LOG_GROUP_TAG = ("verax-control", "leitura")
-TEMPLATE_VERSION = "3"
+TEMPLATE_VERSION = "4"
 # O que o IAM aceita no valor de uma etiqueta (API_Tag): letras, números, espaço e _ . : / = + - @. Vírgula, não.
 IAM_TAG_VALUE = re.compile(r"[\w .:/=+\-@]{0,256}")
 
@@ -181,6 +214,8 @@ ALLOWED_ACTIONS = frozenset(
         "cloudtrail:DescribeTrails",
         "cloudtrail:GetEventSelectors",
         "cloudtrail:GetTrailStatus",
+        "cloudwatch:GetMetricData",
+        "cloudwatch:ListMetrics",
         "config:DescribeConfigurationRecorderStatus",
         "config:DescribeConfigurationRecorders",
         "config:DescribeDeliveryChannels",
@@ -190,8 +225,19 @@ ALLOWED_ACTIONS = frozenset(
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeVpcs",
         "ec2:GetEbsEncryptionByDefault",
+        "ecs:DescribeClusters",
+        "ecs:DescribeServices",
+        "ecs:DescribeTasks",
+        "ecs:ListClusters",
+        "ecs:ListServices",
+        "ecs:ListTasks",
+        "elasticache:DescribeCacheClusters",
+        "elasticache:DescribeEvents",
+        "elasticache:DescribeReplicationGroups",
         "elasticloadbalancing:DescribeLoadBalancerAttributes",
         "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
         "guardduty:DescribePublishingDestination",
         "guardduty:GetDetector",
         "guardduty:GetFindings",
@@ -218,6 +264,7 @@ ALLOWED_ACTIONS = frozenset(
         "logs:ListTagsForResource",
         "rds:DescribeDBClusters",
         "rds:DescribeDBInstances",
+        "rds:DescribeEvents",
         "s3:GetAccountPublicAccessBlock",
         "s3:GetBucketAcl",
         "s3:GetBucketLocation",
@@ -351,6 +398,13 @@ OUTSIDE_BOUNDARY = {
     "rds-data:ExecuteStatement",
     "iam:ListRoles",
     "wafv2:GetWebACL",
+    # Modelo 4: a definição da tarefa do ECS traz as variáveis de ambiente (e os segredos que alguém pôs nelas); a saúde
+    # da operação nunca a lê, nem o que muda o ECS, o ElastiCache e as métricas.
+    "ecs:DescribeTaskDefinition",
+    "ecs:ExecuteCommand",
+    "ecs:UpdateService",
+    "cloudwatch:PutMetricData",
+    "elasticache:ModifyReplicationGroup",
 }
 # Conteúdo: objetos, eventos de log e achados. Fora das declarações de cada autorização (que são comparadas inteiras
 # com EXPECTED_CAPABILITY_STATEMENTS), os objetos e o Decrypt só existem nos recursos informados ou criados pela
@@ -358,14 +412,16 @@ OUTSIDE_BOUNDARY = {
 # os achados, em declaração nenhuma.
 CONTENT_ACTIONS = {"s3:GetObject", "s3:ListBucket", "kms:Decrypt"}
 CAPABILITY_ONLY_ACTIONS = (
-    CAPABILITIES["ReadSecurityFindings"]["actions"] | CAPABILITIES["ReadTaggedLogGroups"]["actions"]
+    CAPABILITIES["ReadSecurityFindings"]["actions"]
+    | CAPABILITIES["ReadTaggedLogGroups"]["actions"]
+    | CAPABILITIES["ReadRuntimeHealth"]["actions"]
 )
 ANY_RESOURCE = (
     "arn:aws:s3:::bucket-qualquer",
     "arn:aws:s3:::bucket-qualquer/x",
     f"arn:aws:kms:sa-east-1:{ACCOUNT}:key/x",
 )
-# As declarações das três autorizações, como o template as escreve: o recurso e a condição exatos de cada uma.
+# As declarações das autorizações, como o template as escreve: o recurso e a condição exatos de cada uma.
 OWN_LOGS = "AWSLogs/${AWS::AccountId}/*"
 ORGANIZATION_LOGS = "AWSLogs/o-*/${AWS::AccountId}/*"
 ANY_BUCKET = {"Fn::Sub": "arn:${AWS::Partition}:s3:::*"}
@@ -420,6 +476,12 @@ EXPECTED_CAPABILITY_STATEMENTS = {
         ],
         "Condition": {"StringEquals": {f"aws:ResourceTag/{LOG_GROUP_TAG[0]}": LOG_GROUP_TAG[1]}},
     },
+    "LerSaudeDaOperacao": {
+        "Sid": "LerSaudeDaOperacao",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Action": sorted(CAPABILITIES["ReadRuntimeHealth"]["actions"]),
+    },
 }
 # Tipos que dariam a alguém uma chave, uma senha ou outra credencial de longa duração, ou um usuário onde pendurá-las.
 USER_OR_KEY_TYPES = {
@@ -433,14 +495,49 @@ USER_OR_KEY_TYPES = {
 }
 # Uma saída cujo nome ou valor lembre um segredo.
 SECRET_WORDS = re.compile(r"secret|password|senha|token|credential|accesskey", re.IGNORECASE)
-# A confiança inteira, condição por condição, como o template a escreve: só valores dos parâmetros validados.
+# A confiança inteira, condição por condição, como o template a escreve: só valores dos parâmetros validados. Uma
+# declaração por identidade do nó, cada uma sob a condição do parâmetro dela (Fn::If, com NoValue no ramo falso).
+NODE_IPS = {"Fn::Split": [",", {"Ref": "NodeEgressIps"}]}
 TRUST_CONDITION = {
     "StringEquals": {
         f"{GOOGLE}:aud": {"Ref": "NodeServiceAccountId"},
         f"{GOOGLE}:sub": {"Ref": "NodeServiceAccountId"},
         f"{GOOGLE}:oaud": {"Ref": "Audience"},
     },
-    "IpAddress": {"aws:SourceIp": {"Fn::Split": [",", {"Ref": "NodeEgressIps"}]}},
+    "IpAddress": {"aws:SourceIp": NODE_IPS},
+}
+AWS_TRUST_CONDITION = {
+    "StringEquals": {"sts:ExternalId": {"Ref": "ExternalId"}},
+    "IpAddress": {"aws:SourceIp": NODE_IPS},
+}
+TRUST_STATEMENTS = {
+    "HasGoogleNode": {
+        "Sid": "SoONoDaVerax",
+        "Effect": "Allow",
+        "Principal": {"Federated": GOOGLE},
+        "Action": WEB_IDENTITY,
+        "Condition": TRUST_CONDITION,
+    },
+    "HasAwsNode": {
+        "Sid": "SoONoDaVeraxNaAws",
+        "Effect": "Allow",
+        "Principal": {"AWS": {"Ref": "NodeRoleArn"}},
+        "Action": ASSUME_ROLE,
+        "Condition": AWS_TRUST_CONDITION,
+    },
+}
+
+
+def filled(parameter):
+    return {"Fn::Not": [{"Fn::Equals": [{"Ref": parameter}, ""]}]}
+
+
+TRUST_CONDITIONS = {"HasGoogleNode": filled("NodeServiceAccountId"), "HasAwsNode": filled("NodeRoleArn")}
+# Os três parâmetros de quem entra: vazios por padrão, e cada um só no formato que o painel informa.
+IDENTITY_PATTERNS = {
+    "NodeServiceAccountId": "^([0-9]{21})?$",
+    "NodeRoleArn": "^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$",
+    "ExternalId": "^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$",
 }
 PSEUDO = {"AWS::Partition": "aws", "AWS::AccountId": ACCOUNT, "AWS::Region": "sa-east-1"}
 NO_VALUE = object()
@@ -560,24 +657,45 @@ def problems_no_user_or_key(template):
 
 
 def problems_trust(template):
-    """Só o Google, só a troca do token, e as quatro condições exatas (aud, sub e oaud em StringEquals, IP do nó)."""
+    """Uma declaração por identidade do nó, cada uma sob a condição do parâmetro dela e exatamente a esperada: o Google
+    só pela troca do token, com aud, sub e oaud exatos e o IP do nó; o papel do nó na AWS só pelo AssumeRole, com o
+    ExternalId e o IP do nó. Nenhuma outra declaração, nenhuma fora de um Fn::If, e as regras que exigem uma identidade
+    e, com o papel, o ExternalId."""
     found = []
     trust = trust_statements(template)
     if not trust:
         found.append("papel sem política de confiança")
-    for statement in trust:
-        sid = statement.get("Sid")
-        if statement.get("Effect") != "Allow" or "NotPrincipal" in statement or "NotAction" in statement:
-            found.append(f"{sid}: declaração fora do formato")
-        if statement.get("Principal") != {"Federated": GOOGLE}:
-            found.append(f"{sid}: outro principal além do Google")
-        if statement.get("Action") != WEB_IDENTITY:
-            found.append(f"{sid}: outra ação além da troca do token")
-        if statement.get("Condition") != TRUST_CONDITION:
-            found.append(f"{sid}: condições diferentes de aud, sub e oaud exatos e do IP do nó")
-    account = template["Parameters"].get("NodeServiceAccountId", {})
-    if "Default" in account or account.get("AllowedPattern") != "^[0-9]{21}$":
-        found.append("NodeServiceAccountId sem os 21 dígitos obrigatórios")
+    seen = []
+    for item in trust:
+        if not (isinstance(item, dict) and set(item) == {"Fn::If"}):
+            found.append(f"{item.get('Sid') if isinstance(item, dict) else item}: declaração fora de um Fn::If")
+            continue
+        condition, statement, otherwise = item["Fn::If"]
+        sid = statement.get("Sid") if isinstance(statement, dict) else statement
+        if otherwise != {"Ref": "AWS::NoValue"}:
+            found.append(f"{sid}: o ramo falso de uma declaração da confiança deve ser NoValue")
+        if TRUST_STATEMENTS.get(condition) != statement:
+            found.append(f"{sid}: diferente da declaração esperada da identidade {condition}")
+        seen.append(condition)
+    if sorted(seen) != sorted(TRUST_STATEMENTS):
+        found.append(f"identidades do nó na confiança: {sorted(seen)}")
+    for name, expected in TRUST_CONDITIONS.items():
+        if template.get("Conditions", {}).get(name) != expected:
+            found.append(f"{name}: não é o parâmetro da identidade preenchido")
+    for name, pattern in IDENTITY_PATTERNS.items():
+        spec = template["Parameters"].get(name, {})
+        if spec.get("Default") != "" or spec.get("AllowedPattern") != pattern:
+            found.append(f"{name}: fora do formato exato (vazio ou o valor que o painel informa)")
+    rules = template.get("Rules", {})
+    assertions = rules.get("NoDaVeraxObrigatorio", {}).get("Assertions", [])
+    either = {"Fn::Or": [filled("NodeRoleArn"), filled("NodeServiceAccountId")]}
+    if not assertions or assertions[0].get("Assert") != either:
+        found.append("sem a regra que exige uma identidade do nó")
+    external = rules.get("PapelDoNoComExternalId", {})
+    if external.get("RuleCondition") != filled("NodeRoleArn") or [
+        assertion.get("Assert") for assertion in external.get("Assertions", [])
+    ] != [filled("ExternalId")]:
+        found.append("sem a regra que exige o ExternalId com o papel do nó na AWS")
     audience = template["Parameters"].get("Audience", {})
     pattern = audience.get("AllowedPattern", "")
     if audience.get("Default") != AUDIENCE or not pattern or any(
@@ -912,13 +1030,26 @@ class Stack:
         token = google_token() if token is None else token
         return self.assumes("Federated", GOOGLE, WEB_IDENTITY, web_identity_context(token, source_ip))
 
+    def aws_node_assumes(self, role=NODE_ROLE, external_id=EXTERNAL_ID, source_ip=NODE_IP, action=ASSUME_ROLE):
+        """O nó na AWS assume o papel com o papel dele (AssumeRole); sem o ExternalId, a chave não vem no pedido."""
+        context = {"aws:SourceIp": source_ip}
+        if external_id is not None:
+            context["sts:ExternalId"] = external_id
+        return self.assumes("AWS", role, action, context)
+
 
 def principal_matches(statement, kind, principal):
     assert "NotPrincipal" not in statement, "NotPrincipal sem suporte no teste"
     declared = statement["Principal"]
     if declared == "*":
         return True
-    return any(value in ("*", principal) for value in as_list(declared.get(kind, [])))
+    for value in as_list(declared.get(kind, [])):
+        if value in ("*", principal):
+            return True
+        # A conta inteira (arn:aws:iam::<conta>:root): qualquer principal dela que a própria conta deixe assumir.
+        if kind == "AWS" and value.endswith(":root") and value.split(":")[4] == principal.split(":")[4]:
+            return True
+    return False
 
 
 def applies(statement, action, resource, context):
@@ -992,7 +1123,7 @@ def log_group(name="/aws/lambda/pedidos", region="sa-east-1", account=ACCOUNT):
 
 
 def combinations():
-    """As oito combinações das três autorizações."""
+    """As dezesseis combinações das quatro autorizações."""
     for values in itertools.product(("true", "false"), repeat=len(CAPABILITIES)):
         yield dict(zip(CAPABILITIES, values))
 
@@ -1011,8 +1142,7 @@ class ReaderTemplateTest(unittest.TestCase):
         cls.parameters = cls.template["Parameters"]
 
     def stack(self, **values):
-        """A pilha do exemplo: o nó, os três buckets adicionais com a chave e as três autorizações (ligadas por
-        padrão)."""
+        """A pilha do exemplo: o nó, os três buckets adicionais com a chave e as autorizações (ligadas por padrão)."""
         return Stack(self.template, **{**EXAMPLE, **values})
 
     def legacy(self, **values):
@@ -1039,7 +1169,11 @@ class ReaderTemplateTest(unittest.TestCase):
         """A regra NoDaVeraxObrigatorio recusa o parâmetro vazio, se o padrão dele deixar passar."""
         stack = self.stack()
         assertions = self.template["Rules"]["NoDaVeraxObrigatorio"]["Assertions"]
-        rule = next(a["Assert"] for a in assertions if {"Ref": parameter} in a["Assert"]["Fn::Not"][0]["Fn::Equals"])
+        rule = next(
+            a["Assert"]
+            for a in assertions
+            if "Fn::Not" in a["Assert"] and {"Ref": parameter} in a["Assert"]["Fn::Not"][0]["Fn::Equals"]
+        )
         self.assertTrue(stack.resolve(rule))
         stack.params[parameter] = ""
         self.assertFalse(stack.resolve(rule))
@@ -1110,8 +1244,9 @@ class ReaderTemplateTest(unittest.TestCase):
     # --- Quem entra no papel ---
 
     def test_the_trust_has_the_four_exact_conditions(self):
+        # O nó no Google (os nós de antes): a mesma declaração do modelo 3, e só ela.
         self.assertEqual(problems_trust(self.template), [])
-        (statement,) = self.stack().properties("ReaderRole")["AssumeRolePolicyDocument"]["Statement"]
+        (statement,) = Stack(self.template, **NODE).properties("ReaderRole")["AssumeRolePolicyDocument"]["Statement"]
         self.assertEqual(
             statement,
             {
@@ -1153,7 +1288,7 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertFalse(customer_b.node_assumes(google_token(sub=NODE_SA), "198.51.100.20"))
 
     def test_only_web_identity_from_google(self):
-        stack = self.stack()
+        stack = Stack(self.template, **NODE)
         context = web_identity_context(google_token(), NODE_IP)
         for kind, principal, action in (
             ("Federated", "cognito-identity.amazonaws.com", WEB_IDENTITY),
@@ -1167,18 +1302,137 @@ class ReaderTemplateTest(unittest.TestCase):
         ):
             with self.subTest(principal=principal, action=action):
                 self.assertFalse(stack.assumes(kind, principal, action, context))
+        # Nem o papel do nó na AWS: sem o NodeRoleArn, a declaração dele não existe.
+        self.assertFalse(stack.aws_node_assumes())
+
+    # --- Quem entra no papel: o nó na AWS (modelo 4) ---
+
+    def test_the_aws_node_trust_is_its_role_with_the_external_id_from_the_node_ip(self):
+        (statement,) = Stack(self.template, **AWS_NODE).properties("ReaderRole")["AssumeRolePolicyDocument"]["Statement"]
+        self.assertEqual(
+            statement,
+            {
+                "Sid": "SoONoDaVeraxNaAws",
+                "Effect": "Allow",
+                "Principal": {"AWS": NODE_ROLE},
+                "Action": ASSUME_ROLE,
+                "Condition": {
+                    "StringEquals": {"sts:ExternalId": EXTERNAL_ID},
+                    "IpAddress": {"aws:SourceIp": [f"{NODE_IP}/32"]},
+                },
+            },
+        )
+
+    def test_only_the_aws_node_role_with_the_external_id_from_the_node_ip_enters(self):
+        stack = Stack(self.template, **AWS_NODE)
+        self.assertTrue(stack.aws_node_assumes())
+        for case, call in (
+            ("sem o ExternalId", {"external_id": None}),
+            ("com o ExternalId de outro cliente", {"external_id": OTHER_EXTERNAL_ID}),
+            ("com o ExternalId vazio", {"external_id": ""}),
+            ("de outro IP (o papel do nó vazado)", {"source_ip": OTHER_IP}),
+            ("do IP vizinho", {"source_ip": "203.0.113.11"}),
+            ("o papel do nó de outro cliente", {"role": OTHER_ROLE}),
+            ("qualquer papel da conta da Verax", {"role": f"arn:aws:iam::{VERAX_ACCOUNT}:root"}),
+            ("um papel desta conta", {"role": f"arn:aws:iam::{ACCOUNT}:role/admin"}),
+            ("pela troca de um token", {"action": WEB_IDENTITY}),
+            ("pelo SAML", {"action": "sts:AssumeRoleWithSAML"}),
+        ):
+            with self.subTest(case=case):
+                self.assertFalse(stack.aws_node_assumes(**call))
+        # Nem o Google: sem o NodeServiceAccountId, a declaração dele não existe.
+        self.assertFalse(stack.node_assumes())
+
+    def test_another_customer_node_never_enters_on_aws(self):
+        # Confused deputy: o cliente A cadastra no painel dele a conta AWS do cliente B. O nó de A chega com o papel de A
+        # e o ExternalId de A, e o papel de B (que confia só no nó de B, com o ExternalId de B) recusa; nem um nó que
+        # atendesse os dois (o mesmo papel) entraria com o ExternalId de outro cliente.
+        customer_b = Stack(
+            self.template, NodeRoleArn=OTHER_ROLE, ExternalId=OTHER_EXTERNAL_ID, NodeEgressIps="198.51.100.20/32"
+        )
+        b_ip = "198.51.100.20"
+        self.assertTrue(customer_b.aws_node_assumes(role=OTHER_ROLE, external_id=OTHER_EXTERNAL_ID, source_ip=b_ip))
+        self.assertFalse(customer_b.aws_node_assumes(role=NODE_ROLE, external_id=EXTERNAL_ID, source_ip=NODE_IP))
+        self.assertFalse(customer_b.aws_node_assumes(role=NODE_ROLE, external_id=OTHER_EXTERNAL_ID, source_ip=b_ip))
+        self.assertFalse(customer_b.aws_node_assumes(role=OTHER_ROLE, external_id=EXTERNAL_ID, source_ip=b_ip))
+
+    def test_each_identity_enters_only_with_its_parameter(self):
+        # Só o Google (os nós de antes, e a pilha do modelo 3 atualizada), só a AWS, e as duas (a troca do nó).
+        def sids(stack):
+            return [s["Sid"] for s in stack.properties("ReaderRole")["AssumeRolePolicyDocument"]["Statement"]]
+
+        google, aws, both = Stack(self.template, **NODE), Stack(self.template, **AWS_NODE), self.stack()
+        self.assertEqual(sids(google), ["SoONoDaVerax"])
+        self.assertEqual(sids(aws), ["SoONoDaVeraxNaAws"])
+        self.assertEqual(sids(both), ["SoONoDaVerax", "SoONoDaVeraxNaAws"])
+        self.assertEqual((google.node_assumes(), google.aws_node_assumes()), (True, False))
+        self.assertEqual((aws.node_assumes(), aws.aws_node_assumes()), (False, True))
+        self.assertEqual((both.node_assumes(), both.aws_node_assumes()), (True, True))
+        # As duas com o mesmo IP: nenhuma entra de outro.
+        self.assertFalse(both.node_assumes(source_ip=OTHER_IP))
+        self.assertFalse(both.aws_node_assumes(source_ip=OTHER_IP))
+        # E as chamadas do nó na AWS também ficam presas ao IP (a negação vale para a sessão, não só para a entrada).
+        self.assertTrue(aws.allows("iam:ListUsers"))
+        self.assertFalse(aws.allows("iam:ListUsers", source_ip=OTHER_IP))
+
+    def test_rules_require_an_identity_and_the_external_id_with_the_role(self):
+        ip = f"{NODE_IP}/32"
+        for case, values in (
+            ("nenhuma identidade", {"NodeEgressIps": ip}),
+            ("só o ExternalId", {"ExternalId": EXTERNAL_ID, "NodeEgressIps": ip}),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(ValueError, "regra NoDaVeraxObrigatorio: Informe quem entra no papel"):
+                    Stack(self.template, **values)
+        with self.assertRaisesRegex(ValueError, "regra PapelDoNoComExternalId"):
+            Stack(self.template, NodeRoleArn=NODE_ROLE, NodeEgressIps=ip)
+        # As duas regras, como o template as escreve: problems_trust as confere; aqui, só que cada uma vale sozinha.
+        Stack(self.template, **NODE)
+        Stack(self.template, **AWS_NODE)
+        Stack(self.template, **NODE, ExternalId=EXTERNAL_ID)
+
+    def test_node_role_and_external_id_have_the_panel_format(self):
+        for name in ("NodeRoleArn", "ExternalId"):
+            with self.subTest(parameter=name):
+                self.assertEqual(self.parameters[name]["Type"], "String")
+                self.assertEqual(self.parameters[name]["Default"], "")
+        role = f"arn:aws:iam::{VERAX_ACCOUNT}:role/verax/nodes/verax-node-"
+        self.assert_pattern(
+            "NodeRoleArn",
+            valid=["", NODE_ROLE, f"{role}{'a' * 40}", f"{role}0"],
+            invalid=[
+                "*",
+                f"{role}*",
+                f"{role}",
+                f"{role}{'a' * 41}",
+                f"{role}Cliente",
+                f"{role}a b",
+                f"arn:aws:iam::{VERAX_ACCOUNT}:root",
+                f"arn:aws:iam::{VERAX_ACCOUNT}:role/verax-node-cliente-a",
+                f"arn:aws:iam::{VERAX_ACCOUNT}:role/verax/nodes/outro-cliente-a",
+                f"arn:aws:iam::{VERAX_ACCOUNT}:user/verax/nodes/verax-node-cliente-a",
+                f"arn:aws:sts::{VERAX_ACCOUNT}:assumed-role/verax-node-cliente-a/sessao",
+                "arn:aws:iam::*:role/verax/nodes/verax-node-cliente-a",
+                f"arn:aws-cn:iam::{VERAX_ACCOUNT}:role/verax/nodes/verax-node-cliente-a",
+                f"{NODE_ROLE},{OTHER_ROLE}",
+            ],
+        )
+        self.assert_pattern(
+            "ExternalId",
+            valid=["", EXTERNAL_ID, "a" * 16, "A" * 64, "0123456789abcdef"],
+            invalid=["a" * 15, "a" * 65, f"-{EXTERNAL_ID}", "*", f"{EXTERNAL_ID}*", "verax cliente a 01", "verax_cliente_a_0001"],
+        )
 
     # --- Parâmetros ---
 
-    def test_node_service_account_id_is_required_and_has_21_digits(self):
+    def test_node_service_account_id_is_optional_and_has_21_digits(self):
         parameter = self.parameters["NodeServiceAccountId"]
         self.assertEqual(parameter["Type"], "String")
-        self.assertNotIn("Default", parameter)
+        self.assertEqual(parameter["Default"], "")
         self.assert_pattern(
             "NodeServiceAccountId",
-            valid=[NODE_SA, OTHER_SA],
+            valid=["", NODE_SA, OTHER_SA],
             invalid=[
-                "",
                 "*",
                 NODE_SA[:-1],
                 f"{NODE_SA}1",
@@ -1188,9 +1442,10 @@ class ReaderTemplateTest(unittest.TestCase):
                 "verax-homolog@projeto-exemplo.iam.gserviceaccount.com",
             ],
         )
-        with self.assertRaisesRegex(ValueError, "obrigatório sem valor: NodeServiceAccountId"):
+        # Vazio só com o papel do nó na AWS: sem nenhuma das duas identidades, a regra recusa a pilha.
+        with self.assertRaisesRegex(ValueError, "regra NoDaVeraxObrigatorio"):
             Stack(self.template, NodeEgressIps=f"{NODE_IP}/32")
-        self.assert_rule_refuses_empty("NodeServiceAccountId")
+        Stack(self.template, **AWS_NODE)
 
     def test_audience_is_the_verax_constant(self):
         parameter = self.parameters["Audience"]
@@ -1414,7 +1669,7 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertEqual({s["Effect"] for s in stack.policy_document("GuardrailsPolicy")["Statement"]}, {"Deny"})
 
     def test_without_any_authorization_nothing_of_content_is_readable(self):
-        # Só o nó, com as três autorizações desligadas: nenhum objeto, nenhuma listagem de bucket, nenhum Decrypt,
+        # Só o nó, com as autorizações desligadas: nenhum objeto, nenhuma listagem de bucket, nenhum Decrypt,
         # nenhum evento de log e nenhum achado. A descoberta e a postura continuam.
         stack = self.node_only(**ALL_OFF)
         for action in sorted(CONTENT_ACTIONS):
@@ -1481,16 +1736,16 @@ class ReaderTemplateTest(unittest.TestCase):
         # E a simulação continua liberada, só no próprio papel.
         self.assertTrue(everything.allows("iam:SimulatePrincipalPolicy", ROLE_ARN))
 
-    # --- As três autorizações do cliente ---
+    # --- As autorizações do cliente ---
 
-    def test_capabilities_are_three_switches_on_by_default(self):
+    def test_capabilities_are_switches_on_by_default(self):
         self.assertEqual(problems_capabilities(self.template), [])
         for parameter in CAPABILITIES:
             for value in ("", "yes", "True", "1"):
                 with self.subTest(parameter=parameter, value=value):
                     with self.assertRaisesRegex(ValueError, parameter):
                         self.node_only(**{parameter: value})
-        # No console, as três ficam num grupo só, e todo parâmetro tem grupo e rótulo.
+        # No console, as autorizações ficam num grupo só, e todo parâmetro tem grupo e rótulo.
         interface = self.template["Metadata"]["AWS::CloudFormation::Interface"]
         groups = [group["Parameters"] for group in interface["ParameterGroups"]]
         self.assertIn(list(CAPABILITIES), groups)
@@ -1709,6 +1964,45 @@ class ReaderTemplateTest(unittest.TestCase):
                 self.assertFalse(off.reads_log_group(action, arn, tag="leitura"))
         self.assertTrue(off.allows("logs:DescribeLogGroups"))
 
+    def test_runtime_health_reads_only_operational_metadata(self):
+        stack = self.node_only(ReadAwsServiceLogs="false", ReadSecurityFindings="false", ReadTaggedLogGroups="false")
+        for action in sorted(CAPABILITIES["ReadRuntimeHealth"]["actions"]):
+            with self.subTest(action=action):
+                self.assertTrue(stack.allows(action))
+        # Nunca a definição da tarefa (as variáveis de ambiente), nem com uma política de administrador anexada; e nada
+        # que mude o ECS, o ElastiCache, as métricas ou os destinos dos balanceadores, nem conteúdo de log ou de banco.
+        for action in (
+            "ecs:DescribeTaskDefinition",
+            "ecs:ListTaskDefinitions",
+            "ecs:ExecuteCommand",
+            "ecs:UpdateService",
+            "ecs:StopTask",
+            "ecs:RunTask",
+            "cloudwatch:PutMetricData",
+            "cloudwatch:PutMetricAlarm",
+            "cloudwatch:DeleteAlarms",
+            "cloudwatch:GetMetricStream",
+            "elasticache:ModifyReplicationGroup",
+            "elasticache:RebootCacheCluster",
+            "elasticloadbalancing:RegisterTargets",
+            "elasticloadbalancing:DeregisterTargets",
+            "rds:DownloadDBLogFilePortion",
+            "logs:GetLogEvents",
+            "logs:StartQuery",
+        ):
+            with self.subTest(action=action):
+                self.assertFalse(stack.allows(action, extra=[ADMIN]))
+        # O DescribeTaskDefinition não está em declaração nenhuma do template.
+        allowed = {a for s in all_statements(self.template) if s["Effect"] == "Allow" for a in as_list(s["Action"])}
+        self.assertNotIn("ecs:DescribeTaskDefinition", allowed)
+        self.assertFalse({action for action in allowed if action.lower() == "ecs:describetaskdefinition"})
+        # Desligada, nenhuma dessas leituras; a descoberta continua.
+        off = self.node_only(ReadRuntimeHealth="false")
+        for action in sorted(CAPABILITIES["ReadRuntimeHealth"]["actions"]):
+            with self.subTest(off=action):
+                self.assertFalse(off.allows(action))
+        self.assertTrue(off.allows("elasticloadbalancing:DescribeLoadBalancers"))
+
     def test_security_findings_are_read_and_never_changed(self):
         stack = self.node_only(ReadAwsServiceLogs="false", ReadTaggedLogGroups="false")
         for action in sorted(CAPABILITIES["ReadSecurityFindings"]["actions"]):
@@ -1757,9 +2051,10 @@ class ReaderTemplateTest(unittest.TestCase):
             for action in sorted(POSTURE_CALLS | VALIDATION_CALLS):
                 with self.subTest(action=action):
                     self.assertTrue(stack.allows(action, resource_for(action)))
-        # Os parâmetros do modelo 1 continuam todos, com o mesmo tipo e o mesmo padrão.
+        # Os parâmetros do modelo 1 continuam todos, com o mesmo tipo e o mesmo padrão (o ID da conta de serviço do nó
+        # no Google passou a ser opcional no modelo 4, vazio por padrão: a pilha que já o tem fica com ele).
         first_template = (
-            ("NodeServiceAccountId", "String", None),
+            ("NodeServiceAccountId", "String", ""),
             ("NodeEgressIps", "String", None),
             ("Audience", "String", AUDIENCE),
             ("LogBucketArns", "CommaDelimitedList", ""),
@@ -1774,10 +2069,19 @@ class ReaderTemplateTest(unittest.TestCase):
             with self.subTest(parameter=name):
                 self.assertEqual(self.parameters[name]["Type"], kind)
                 self.assertEqual(self.parameters[name].get("Default"), default)
-        # Depois do modelo 2, só um parâmetro novo, desligado por padrão: a pilha atualizada não ganha nada sem pedir.
+        # Depois do modelo 2: o log dos ALB (desligado por padrão) e as duas do nó na AWS (vazias por padrão).
         self.assertEqual(
-            set(self.parameters) - set(CAPABILITIES) - {"EnableAlbAccessLogs"}, {name for name, _, _ in first_template}
+            set(self.parameters) - set(CAPABILITIES) - {"EnableAlbAccessLogs", "NodeRoleArn", "ExternalId"},
+            {name for name, _, _ in first_template},
         )
+        # A pilha do modelo 3 de um nó no Google, atualizada sem informar nada novo: a confiança é a de antes, e nenhuma
+        # declaração do nó na AWS aparece.
+        updated = Stack(self.template, **NODE)
+        self.assertEqual(
+            [s["Sid"] for s in updated.properties("ReaderRole")["AssumeRolePolicyDocument"]["Statement"]],
+            ["SoONoDaVerax"],
+        )
+        self.assertTrue(updated.node_assumes())
 
     # --- O que o papel nunca faz ---
 
@@ -2193,8 +2497,9 @@ class ReaderTemplateTest(unittest.TestCase):
         )
 
     def test_policies_fit_the_managed_policy_size_limit(self):
-        # Limite do IAM: 6.144 caracteres sem espaços. Com 10 buckets adicionais, 10 chaves, 4 IPs e todos os opcionais
-        # ligados, em cada combinação das autorizações (sem a dos logs da AWS, a lista de chaves entra na política).
+        # Limite do IAM: 6.144 caracteres sem espaços. Com 10 buckets adicionais, 10 chaves, 4 IPs, as duas identidades
+        # do nó e todos os opcionais ligados, em cada combinação das autorizações (sem a dos logs da AWS, a lista de
+        # chaves entra na política).
         sizes = {}
         for capabilities in combinations():
             stack = self.stack(
@@ -2220,9 +2525,9 @@ class ReaderTemplateTest(unittest.TestCase):
         # Folga para um nome de bucket mais longo ou uma ação a mais: a maior política fica a mais de 500 caracteres
         # do limite. Se este número cair, é hora de enxugar (ou dividir a política), não de subir o limite do teste.
         self.assertLess(max(sizes.values()), 6144 - 500)
-        # Com os padrões (só o nó e as três autorizações), a política de leitura tem menos da metade do limite.
+        # Com os padrões (só o nó e as quatro autorizações), a política de leitura fica abaixo de 60% do limite.
         default = self.node_only()
-        self.assertLess(len(json.dumps(default.policy_document("ReaderPolicy"), separators=(",", ":"))), 3072)
+        self.assertLess(len(json.dumps(default.policy_document("ReaderPolicy"), separators=(",", ":"))), 6144 * 0.6)
 
     def test_role_tags_fit_what_iam_accepts(self):
         # O valor de uma etiqueta do IAM não aceita vírgula (API_Tag): a lista vai separada por espaço. Até 256
@@ -2325,6 +2630,9 @@ class ReaderTemplateTest(unittest.TestCase):
             rf'"accounts\.google\.com:sub"\s*=\s*"{NODE_SA}"',
             rf'"accounts\.google\.com:oaud"\s*=\s*"{re.escape(AUDIENCE)}"',
             rf'IpAddress\s*=\s*\{{\s*"aws:SourceIp"\s*=\s*\["{re.escape(NODE_IP)}/32"\]\s*\}}',
+            rf'Principal\s*=\s*\{{\s*AWS\s*=\s*"{re.escape(NODE_ROLE)}"\s*\}}',
+            r'Action\s*=\s*"sts:AssumeRole"',
+            rf'"sts:ExternalId"\s*=\s*"{EXTERNAL_ID}"',
             r'jsondecode\(file\("\$\{path\.module\}/verax-control-reader\.policy\.json"\)\)',
         ):
             with self.subTest(pattern=pattern):
@@ -2369,12 +2677,13 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertFalse(missing, f"ações liberadas que o README não cita: {sorted(missing)}")
 
     def test_readme_deploy_example_is_accepted_by_the_template(self):
-        # O comando de exemplo do README, com os valores fictícios: todo parâmetro existe e todo valor passa.
+        # O comando de exemplo do README (o nó na AWS), com os valores fictícios: todo parâmetro existe e todo valor passa.
         block = readme_block("sh", "**Pela CLI**")
         overrides = dict(re.findall(r"^\s+([A-Za-z]+)=(\S+?)(?: \\)?$", block, re.MULTILINE))
-        self.assertTrue({"NodeServiceAccountId", "NodeEgressIps", *CAPABILITIES} <= set(overrides))
+        self.assertTrue({"NodeRoleArn", "ExternalId", "NodeEgressIps", *CAPABILITIES} <= set(overrides))
+        self.assertNotIn("NodeServiceAccountId", overrides)
         stack = Stack(self.template, **overrides)
-        self.assertTrue(stack.node_assumes())
+        self.assertTrue(stack.aws_node_assumes())
 
 
 class MutationTest(unittest.TestCase):
@@ -2387,8 +2696,9 @@ class MutationTest(unittest.TestCase):
     def mutated(self):
         return copy.deepcopy(self.template)
 
-    def trust(self, template):
-        return trust_statements(template)[0]
+    def trust(self, template, condition="HasGoogleNode"):
+        """A declaração da confiança de uma identidade do nó (o ramo verdadeiro do Fn::If dela)."""
+        return next(item["Fn::If"][1] for item in trust_statements(template) if item["Fn::If"][0] == condition)
 
     def test_without_the_ip_deny(self):
         template = self.mutated()
@@ -2568,6 +2878,69 @@ class MutationTest(unittest.TestCase):
                 self.trust(template)[key] = value
                 self.assertTrue(problems_trust(template))
 
+    def test_aws_trust_loosened(self):
+        stack = Stack(self.template, **AWS_NODE)
+        self.assertFalse(stack.aws_node_assumes(external_id=OTHER_EXTERNAL_ID))
+        # Sem o ExternalId: o nó entraria a pedido de qualquer cliente da Verax (confused deputy).
+        template = self.mutated()
+        del self.trust(template, "HasAwsNode")["Condition"]["StringEquals"]
+        self.assertTrue(problems_trust(template))
+        self.assertTrue(Stack(template, **AWS_NODE).aws_node_assumes(external_id=OTHER_EXTERNAL_ID))
+        self.assertTrue(Stack(template, **AWS_NODE).aws_node_assumes(external_id=None))
+        # O ExternalId com curinga.
+        template = self.mutated()
+        condition = self.trust(template, "HasAwsNode")["Condition"]
+        del condition["StringEquals"]
+        condition["StringLike"] = {"sts:ExternalId": "*"}
+        self.assertTrue(problems_trust(template))
+        self.assertTrue(Stack(template, **AWS_NODE).aws_node_assumes(external_id=OTHER_EXTERNAL_ID))
+        # Sem o IP: o papel do nó, vazado, entraria de qualquer lugar.
+        template = self.mutated()
+        del self.trust(template, "HasAwsNode")["Condition"]["IpAddress"]
+        self.assertTrue(problems_trust(template))
+        self.assertTrue(Stack(template, **AWS_NODE).aws_node_assumes(source_ip=OTHER_IP))
+        # A conta da Verax inteira, qualquer principal ou outra ação no lugar do papel do nó.
+        for key, value in (
+            ("Principal", {"AWS": f"arn:aws:iam::{VERAX_ACCOUNT}:root"}),
+            ("Principal", "*"),
+            ("Principal", {"AWS": "*"}),
+            ("Principal", {"AWS": {"Ref": "NodeRoleArn"}, "Federated": GOOGLE}),
+            ("Action", [ASSUME_ROLE, WEB_IDENTITY]),
+            ("Action", "sts:*"),
+        ):
+            with self.subTest(key=key, value=value):
+                template = self.mutated()
+                self.trust(template, "HasAwsNode")[key] = value
+                self.assertTrue(problems_trust(template))
+        template = self.mutated()
+        self.trust(template, "HasAwsNode")["Principal"] = {"AWS": f"arn:aws:iam::{VERAX_ACCOUNT}:root"}
+        self.assertTrue(Stack(template, **AWS_NODE).aws_node_assumes(role=OTHER_ROLE))
+        # A declaração fora do Fn::If (valeria sem o parâmetro) ou sob a condição da outra identidade.
+        template = self.mutated()
+        items = trust_statements(template)
+        index = next(i for i, item in enumerate(items) if item["Fn::If"][0] == "HasAwsNode")
+        items[index] = items[index]["Fn::If"][1]
+        self.assertTrue(problems_trust(template))
+        template = self.mutated()
+        next(item for item in trust_statements(template) if item["Fn::If"][0] == "HasAwsNode")["Fn::If"][0] = (
+            "HasGoogleNode"
+        )
+        self.assertTrue(problems_trust(template))
+        # Sem a regra do ExternalId, ou com o papel aceitando qualquer texto.
+        template = self.mutated()
+        del template["Rules"]["PapelDoNoComExternalId"]
+        self.assertTrue(problems_trust(template))
+        Stack(template, NodeRoleArn=NODE_ROLE, NodeEgressIps=f"{NODE_IP}/32")
+        for parameter in ("NodeRoleArn", "ExternalId"):
+            with self.subTest(parameter=parameter):
+                template = self.mutated()
+                template["Parameters"][parameter]["AllowedPattern"] = "^.*$"
+                self.assertTrue(problems_trust(template))
+        # Sem a regra de quem entra: a pilha sem nenhuma identidade seria criada (e o IAM recusaria a confiança vazia).
+        template = self.mutated()
+        template["Rules"]["NoDaVeraxObrigatorio"]["Assertions"].pop(0)
+        self.assertTrue(problems_trust(template))
+
     def test_console_wizard_audience_pitfall(self):
         # O assistente "Web identity / Google" do console grava o audience pedido ao Google em accounts.google.com:aud.
         # No token de uma conta de serviço, a AWS lê essa chave do azp (o ID da conta): o papel nunca aceitaria o nó.
@@ -2580,6 +2953,8 @@ class MutationTest(unittest.TestCase):
         for parameter, key, value in (
             ("NodeServiceAccountId", "AllowedPattern", "^.*$"),
             ("NodeServiceAccountId", "Default", NODE_SA),
+            ("NodeRoleArn", "Default", NODE_ROLE),
+            ("ExternalId", "Default", EXTERNAL_ID),
             ("Audience", "Default", "https://outro.example/aws"),
             ("Audience", "AllowedPattern", "^.*$"),
         ):
@@ -2699,6 +3074,24 @@ class MutationTest(unittest.TestCase):
         statement["Action"].append("logs:StartQuery")
         self.assertTrue(problems_read_only(template))
 
+    def test_runtime_statement_with_more_than_metadata(self):
+        # A definição da tarefa (as variáveis de ambiente), uma escrita, ou um curinga no lugar das ações exatas.
+        for action in ("ecs:DescribeTaskDefinition", "ecs:UpdateService", "cloudwatch:PutMetricData", "ecs:Describe*"):
+            with self.subTest(action=action):
+                template = self.mutated()
+                *_, statement = self.reader_item(template, "LerSaudeDaOperacao")
+                statement["Action"].append(action)
+                self.assertTrue(problems_read_only(template))
+        template = self.mutated()
+        *_, statement = self.reader_item(template, "LerSaudeDaOperacao")
+        statement["Action"].append("ecs:DescribeTaskDefinition")
+        self.assertTrue(Stack(template, **NODE).allows("ecs:DescribeTaskDefinition"))
+        # Uma ação da saúde da operação na descoberta (valeria com a autorização desligada).
+        template = self.mutated()
+        *_, statement = self.reader_item(template, "DescobrirFontes")
+        statement["Action"].append("ecs:DescribeTasks")
+        self.assertTrue(problems_read_only(template))
+
     def test_findings_statement_with_a_write(self):
         for action in ("guardduty:ArchiveFindings", "securityhub:BatchUpdateFindings", "inspector2:Enable"):
             with self.subTest(action=action):
@@ -2742,11 +3135,13 @@ class MutationTest(unittest.TestCase):
             "ReadTaggedLogGroups": lambda stack: stack.reads_log_group(
                 "logs:FilterLogEvents", log_group(), tag=LOG_GROUP_TAG[1]
             ),
+            "ReadRuntimeHealth": lambda stack: stack.allows("ecs:DescribeServices"),
         }
         sids = {
             "ReadAwsServiceLogs": "LerLogsDaAwsDestaConta",
             "ReadSecurityFindings": "LerAchadosDeSeguranca",
             "ReadTaggedLogGroups": "LerGruposDeLogEtiquetados",
+            "ReadRuntimeHealth": "LerSaudeDaOperacao",
         }
         for parameter, probe in probes.items():
             with self.subTest(parameter=parameter):

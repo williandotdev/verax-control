@@ -309,7 +309,7 @@ export const AWS_CHECK_CODE_TEXTS: Readonly<Record<(typeof AWS_ONBOARDING_CHECK_
     'Aguardando a pilha: o papel de leitura ainda não existe na conta. O Verax tenta de novo sozinho, sem você fazer nada aqui.',
   verifying: 'Verificação pedida: o Verax está conferindo a conexão.',
   template_outdated:
-    'A pilha desta conta é de um modelo anterior, sem a descoberta completa nem as autorizações. Atualize a pilha, em "Pilha na AWS".',
+    'A pilha desta conta é de um modelo anterior, sem tudo o que o Verax usa hoje. Atualize a pilha, em "Pilha na AWS".',
   template_unreadable:
     'A etiqueta verax-control:template do papel não traz um número de versão. Atualize a pilha com o arquivo desta tela, em "Pilha na AWS", para as etiquetas serem gravadas de novo.',
   awaiting_collector: 'Aguardando o coletor iniciar a leitura das fontes autorizadas.',
@@ -851,6 +851,23 @@ export const AWS_AUTHORIZATION_TEXTS: Readonly<Record<AwsReaderAuthorization, Au
       },
     ],
   },
+  runtime: {
+    label: 'Saúde da operação',
+    lines: [
+      {
+        label: 'Lê',
+        text: 'as métricas do CloudWatch e o estado dos serviços e das tarefas do ECS, do ElastiCache, dos destinos dos balanceadores (ALB) e os eventos do RDS, para avisar quando a aplicação cai ou degrada.',
+      },
+      {
+        label: 'Não lê',
+        text: 'Conteúdo de log, dado de banco ou de cache, nem a definição das tarefas do ECS (onde ficam as variáveis de ambiente).',
+      },
+      {
+        label: 'Custo',
+        text: 'A AWS cobra a leitura dos números das métricas por métrica pedida (centavos), e a lista das métricas só acima da cota gratuita. As leituras do ECS, do ElastiCache, dos balanceadores e do RDS não são cobradas.',
+      },
+    ],
+  },
 };
 
 /** A parte que vale sempre: sem ela não há o que mostrar nesta tela. */
@@ -865,7 +882,7 @@ export const AWS_DISCOVERY_AUTHORIZATION_TEXT: AuthorizationText = {
   ],
 };
 
-/** O que vale para as três: nada é criado nem alterado, e como tirar o acesso. */
+/** O que vale para todas: nada é criado nem alterado, e como tirar o acesso. */
 export const AWS_AUTHORIZATION_FOOTNOTE =
   'Nada é criado nem alterado na sua conta AWS: o Verax só lê. Para tirar o acesso, desligue uma autorização (atualizando a pilha) ou apague a pilha verax-control-reader: vale na hora.';
 
@@ -873,6 +890,10 @@ export const AWS_AUTHORIZATION_FOOTNOTE =
 export const AWS_PREFILL_PROBLEM_TEXTS: Readonly<Record<AwsReaderPrefillProblem, string>> = {
   service_account:
     'Este ambiente ainda não informa o ID da conta de serviço dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
+  node_role:
+    'Este ambiente não informa o papel dele na AWS num formato que a pilha aceita (ou falta o papel ao lado do ExternalId). Peça à Verax antes de criar a pilha.',
+  external_id:
+    'Este ambiente não informa o ExternalId desta conta num formato que a pilha aceita (ou ele falta ao lado do papel do nó). Peça à Verax antes de criar a pilha.',
   egress_ips:
     'Este ambiente ainda não informa o IP de saída dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
   audience:

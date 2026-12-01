@@ -116,7 +116,7 @@ function ReconnectPanel({ account, canWrite }: { account: CloudAccount; canWrite
  *
  * As autorizações marcadas também saem dele: a tela começa com a escolha que a API guardou (`storedAuthorizationChoice`)
  * e só passa a valer a que o cliente mudar aqui. Recarregada ou reaberta, ela devolve as mesmas caixas, e o arquivo
- * baixado de novo é o mesmo: nunca volta sozinha para as três ligadas. A gravação da escolha é uma só para a tela
+ * baixado de novo é o mesmo: nunca volta sozinha para todas ligadas. A gravação da escolha é uma só para a tela
  * inteira (`useAwsChoice`): um pedido de cada vez, e o arquivo sempre com a escolha que a API confirmou.
  */
 /**

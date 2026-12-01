@@ -349,12 +349,17 @@ describe('fontes de log', () => {
       'O cliente conecta pelo painel dele: em Contas cloud, o botão “Conectar com AWS” baixa o modelo já preenchido e abre o CloudFormation.',
     );
     expect(stack).toHaveTextContent('O que está abaixo é o caminho manual');
-    // As três autorizações do comando, explicadas numa linha.
+    // As quatro autorizações do comando, explicadas numa linha.
     expect(stack).toHaveTextContent(
-      'O comando leva as três autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em AWSLogs/), ReadSecurityFindings (os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer) e ReadTaggedLogGroups (os grupos do CloudWatch Logs que o cliente marcar).',
+      'O comando leva as quatro autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em AWSLogs/), ReadSecurityFindings (os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer), ReadTaggedLogGroups (os grupos do CloudWatch Logs que o cliente marcar) e ReadRuntimeHealth (a saúde da operação: métricas e o estado do ECS, do ElastiCache e dos destinos dos balanceadores, sem conteúdo de log).',
     );
     const command = within(stack).getByLabelText('Comando da AWS CLI', { selector: 'pre' });
-    for (const flag of ['ReadAwsServiceLogs=true', 'ReadSecurityFindings=true', 'ReadTaggedLogGroups=true']) {
+    for (const flag of [
+      'ReadAwsServiceLogs=true',
+      'ReadSecurityFindings=true',
+      'ReadTaggedLogGroups=true',
+      'ReadRuntimeHealth=true',
+    ]) {
       expect(command).toHaveTextContent(flag);
     }
 
@@ -387,13 +392,13 @@ describe('fontes de log', () => {
     expect(message).toContain(`   NodeServiceAccountId: ${FAKE_NODE_SERVICE_ACCOUNT_ID}`);
     expect(message).toContain(`   NodeEgressIps: ${FAKE_EGRESS_IPS.join(',')}`);
     expect(message).toContain('Ou, pela AWS CLI, na pasta do modelo:');
-    // A mensagem começa pelo caminho do painel; a pilha à mão vem depois, com as três autorizações explicadas.
+    // A mensagem começa pelo caminho do painel; a pilha à mão vem depois, com as quatro autorizações explicadas.
     expect(message).toContain(
       'O jeito mais simples é pelo painel do Verax Control: em Contas cloud, abra a conta 111111111111 e clique em "Conectar com AWS".',
     );
     expect(message).toContain('Se preferir criar a pilha à mão, pelo console da AWS:');
     expect(message).toContain(
-      '   ReadAwsServiceLogs, ReadSecurityFindings e ReadTaggedLogGroups: as três autorizações',
+      '   ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups e ReadRuntimeHealth: as quatro autorizações',
     );
     expect(message).toContain('Nada é coletado até você autorizar cada fonte no painel.');
     expect(message.indexOf('pelo painel do Verax Control')).toBeLessThan(
