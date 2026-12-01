@@ -102,12 +102,12 @@ describe('regras por cliente: o caminho com curingas', () => {
 
   it('o índice de redes acha o endereço e a faixa, IPv4 e IPv6, e mais nada', () => {
     const index = new IpIndex();
-    for (const value of ['203.0.113.7/32', '198.51.100.0/24', '2001:db8:66::/48', 'lixo']) index.add(value);
+    for (const value of ['203.0.113.7/32', '198.51.100.0/25', '2001:db8:66::/48', 'lixo']) index.add(value);
     expect(index.size).toBe(3);
     expect(index.hasText('203.0.113.7')).toBe(true);
     expect(index.hasText('203.0.113.8')).toBe(false);
-    expect(index.hasText('198.51.100.250')).toBe(true);
-    expect(index.hasText('198.51.101.1')).toBe(false);
+    expect(index.hasText('198.51.100.127')).toBe(true);
+    expect(index.hasText('198.51.100.128')).toBe(false);
     expect(index.hasText('2001:db8:66:1::9')).toBe(true);
     expect(index.hasText('2001:db8:67::9')).toBe(false);
     expect(index.hasText('::ffff:203.0.113.7')).toBe(true);
