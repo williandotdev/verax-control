@@ -184,7 +184,7 @@ export class DetectionRulesService {
       select: RULE_SELECT,
     });
     const rule = this.ruleOf(row, now);
-    this.audit.describe({ resourceId: row.id, after: rule });
+    this.audit.describe({ after: rule });
     return rule;
   }
 
@@ -218,7 +218,7 @@ export class DetectionRulesService {
       select: RULE_SELECT,
     });
     const after = this.ruleOf(row, now);
-    this.audit.describe({ resourceId: id, before: toRule(current, now), after });
+    this.audit.describe({ before: toRule(current, now), after });
     return after;
   }
 
@@ -226,7 +226,7 @@ export class DetectionRulesService {
     this.describe('detection_rule.delete');
     const current = await this.findRule(id);
     await this.prisma.scoped().detectionRule.delete({ where: { id }, select: { id: true } });
-    this.audit.describe({ resourceId: id, before: toRule(current, new Date()) });
+    this.audit.describe({ before: toRule(current, new Date()) });
   }
 
   // --- As listas ---
@@ -264,7 +264,7 @@ export class DetectionRulesService {
       select: LIST_SELECT,
     });
     const list = toList(row);
-    this.audit.describe({ resourceId: row.id, after: list });
+    this.audit.describe({ after: list });
     return list;
   }
 
@@ -277,7 +277,7 @@ export class DetectionRulesService {
       select: LIST_SELECT,
     });
     const after = toList(row);
-    this.audit.describe({ resourceId: id, before, after });
+    this.audit.describe({ before, after });
     return after;
   }
 
@@ -303,7 +303,7 @@ export class DetectionRulesService {
       );
     }
     await this.prisma.scoped().detectionList.delete({ where: { id }, select: { id: true } });
-    this.audit.describe({ resourceId: id, before });
+    this.audit.describe({ before });
   }
 
   async entries(
@@ -406,7 +406,7 @@ export class DetectionRulesService {
       select: { id: true },
     });
     const result = { added: count, duplicates: input.entries.length - count };
-    this.audit.describe({ resourceId: listId, after: { listId, ...result } });
+    this.audit.describe({ after: { listId, ...result } });
     return result;
   }
 
@@ -425,7 +425,7 @@ export class DetectionRulesService {
       data: { updatedBy: auth.userId },
       select: { id: true },
     });
-    this.audit.describe({ resourceId: listId, before: { listId, ...entry } });
+    this.audit.describe({ before: { listId, ...entry } });
   }
 
   // --- Apoio ---
