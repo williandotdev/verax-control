@@ -28,6 +28,9 @@ Escuta em 127.0.0.1, numa porta livre, e grava o número em <pasta>/port. Tudo f
   claim.json>` (sem ele, 401), anexa o corpo a enrollment/reports.log (uma linha por pedido) e responde 204.
   enrollment/fail-claim e enrollment/fail-report: códigos HTTP a responder antes de aceitar, um por pedido (o 429
   com Retry-After: 1).
+- imds-region: a região que o metadata da EC2 responde (tests/aws-install-test.sh), no IMDSv2: PUT /latest/api/token
+  (com o cabeçalho do prazo; sem ele, 400) entrega o token, e GET /latest/meta-data/placement/region só responde com
+  ele (sem, 401, como na EC2 com HttpTokens=required). Sem o arquivo, o PUT responde 404 (a máquina não é uma EC2).
 
 O servidor de metadados exige `Metadata-Flavor: Google` (sem ele, 403, como o de verdade), e o Secret Manager, o token
 que o servidor de metadados entregou (sem ele, 401). O corpo do addVersion precisa ser exatamente
@@ -43,6 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 TOKEN = "ya29.token-ficticio-do-teste-0123456789"
+IMDS_SESSION = "sessao-do-metadata-de-teste"
 STATE = Path(sys.argv[1])
 GUEST_ATTRIBUTE = re.compile(r"^/computeMetadata/v1/instance/guest-attributes/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$")
 RELEASE_FILE = re.compile(r"^/(releases/download|objects)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$")
@@ -98,6 +102,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply(404, "Not Found", "text/plain")
             return
+        # O metadata da EC2 (IMDSv2): só com o token do PUT.
+        if self.path.startswith("/latest/"):
+            authorized = self.headers.get("X-aws-ec2-metadata-token") == IMDS_SESSION
+            log(f"IMDS GET {self.path} token={authorized}")
+            region = STATE / "imds-region"
+            if not authorized:
+                self.reply(401, "Unauthorized", "text/plain")
+            elif self.path == "/latest/meta-data/placement/region" and region.is_file():
+                self.reply_bytes(200, region.read_bytes(), "text/plain")
+            else:
+                self.reply(404, "Not Found", "text/plain")
+            return
         if flavor != "Google":
             self.reply(403, "Missing Metadata-Flavor:Google header.", "text/plain")
             return
@@ -144,6 +160,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, "Not Found", "text/plain")
 
     def do_PUT(self):
+        if self.path == "/latest/api/token":
+            ttl = self.headers.get("X-aws-ec2-metadata-token-ttl-seconds")
+            log(f"IMDS PUT {self.path} ttl={ttl}")
+            if not (STATE / "imds-region").is_file():
+                self.reply(404, "Not Found", "text/plain")
+            elif not ttl:
+                self.reply(400, "Bad Request", "text/plain")
+            else:
+                self.reply(200, IMDS_SESSION, "text/plain")
+            return
         self.guest_attribute("PUT")
 
     def do_DELETE(self):

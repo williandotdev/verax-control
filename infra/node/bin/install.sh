@@ -11,7 +11,9 @@
 # --release  a versão do release do GitHub de onde o pacote veio (a instalação sem operador). Vai para o images.env como
 #            NODE_RELEASE, ao lado do commit (NODE_VERSION). O deploy.sh não passa: sem ela, o images.env é o de sempre.
 # Na VM própria do cliente (NODE_PLATFORM=vm no node.conf), quem chama é o bin/verax-install.sh, que já instalou o
-# Docker (Debian 12 ou Ubuntu 22.04/24.04): sem guarda do metadata, sem atualizador da frota e sem Secret Manager.
+# Docker (Debian 12 ou Ubuntu 22.04/24.04): sem guarda do metadata, sem atualizador da frota e sem Secret Manager. No nó
+# na AWS (NODE_PLATFORM=aws, a EC2 da Verax), também o verax-install.sh (--aws, com a configuração do SSM): o mesmo da
+# VM própria, com a guarda do metadata da EC2 (só o worker o alcança) no lugar da dela.
 set -euo pipefail
 umask 077
 
@@ -105,24 +107,45 @@ if [[ ${NODE_MODE:-dedicated} == cell ]]; then
     exit 2
   fi
 fi
-# VM própria do cliente (NODE_PLATFORM=vm; sem a linha, gcp): o nó fora da GCP, instalado pelo bin/verax-install.sh.
-# Sem projeto, cofres do Secret Manager nem bucket (o cofre e os backups ficam na VM), as imagens só do GHCR (públicas,
-# sem credencial) e nada da célula nem dos agentes (pedem porta de entrada; a VM só tem saída). A fonte gcp lê o Pub/Sub
-# com a chave da conta de serviço de leitura, do cofre de credenciais. O start.sh confere de novo. Os nós da GCP não
-# mudam.
-[[ ${NODE_PLATFORM:-gcp} =~ ^(gcp|vm)$ ]] ||
-  { echo 'NODE_PLATFORM inválido em /etc/verax/node.conf: use gcp ou vm.' >&2; exit 2; }
-vm=false
-if [[ ${NODE_PLATFORM:-gcp} == vm ]]; then
-  vm=true
+# Fora da GCP (sem a linha, gcp): a VM própria do cliente (NODE_PLATFORM=vm) e o nó na AWS (NODE_PLATFORM=aws, a EC2 da
+# Verax), os dois instalados pelo bin/verax-install.sh. Sem projeto, cofres do Secret Manager nem bucket da GCP (o cofre
+# e os backups ficam na VM), as imagens só do GHCR (públicas, sem credencial) e nada da célula nem dos agentes (pedem
+# porta de entrada; a VM só tem saída). A fonte gcp lê o Pub/Sub com a chave da conta de serviço de leitura, do cofre de
+# credenciais. O start.sh confere de novo. Os nós da GCP não mudam.
+[[ ${NODE_PLATFORM:-gcp} =~ ^(gcp|vm|aws)$ ]] ||
+  { echo 'NODE_PLATFORM inválido em /etc/verax/node.conf: use gcp, vm ou aws.' >&2; exit 2; }
+outside_gcp=false
+aws=false
+if [[ ${NODE_PLATFORM:-gcp} != gcp ]]; then
+  outside_gcp=true
+  if [[ $NODE_PLATFORM == aws ]]; then aws=true; fi
   if $cell || [[ ${WAZUH_AGENTS:-false} == true ]]; then
-    echo 'NODE_PLATFORM=vm não aceita NODE_MODE=cell nem WAZUH_AGENTS=true.' >&2
+    echo "NODE_PLATFORM=$NODE_PLATFORM não aceita NODE_MODE=cell nem WAZUH_AGENTS=true." >&2
     exit 2
   fi
   [[ ${IMAGES_REPOSITORY:-} == ghcr.io/* ]] ||
-    { echo 'NODE_PLATFORM=vm: IMAGES_REPOSITORY tem de ser o do GHCR (ghcr.io/...).' >&2; exit 2; }
+    { echo "NODE_PLATFORM=$NODE_PLATFORM: IMAGES_REPOSITORY tem de ser o do GHCR (ghcr.io/...)." >&2; exit 2; }
 fi
-if $vm; then
+# Nó na AWS: o ExternalId do nó e o papel da instância, os dois valores da confiança do papel de leitura de cada cliente,
+# nos formatos da API (packages/shared/src/aws-reader.ts); a região da EC2 (o AWS CLI do backup.sh a usa); e, opcional,
+# o bucket de backups do S3, com o AWS CLI no host (o verax-install.sh o instala). Nenhum é segredo.
+if $aws; then
+  [[ ${AWS_READER_EXTERNAL_ID:-} =~ ^[A-Za-z0-9][A-Za-z0-9-]{15,63}$ ]] ||
+    { echo 'AWS_READER_EXTERNAL_ID ausente ou inválido em /etc/verax/node.conf: o ExternalId do nó, de 16 a 64 letras, números e hífen.' >&2; exit 2; }
+  [[ ${AWS_NODE_ROLE_ARN:-} =~ ^arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40}$ ]] ||
+    { echo 'AWS_NODE_ROLE_ARN ausente ou inválido em /etc/verax/node.conf: o papel da instância, arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>.' >&2; exit 2; }
+  [[ ${AWS_NODE_REGION:-} =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] ||
+    { echo 'AWS_NODE_REGION ausente ou inválido em /etc/verax/node.conf: a região da EC2 (ex.: us-east-1).' >&2; exit 2; }
+  if [[ -n ${BACKUP_BUCKET:-} ]]; then
+    if [[ ! $BACKUP_BUCKET =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ || $BACKUP_BUCKET == *..* ]]; then
+      echo 'BACKUP_BUCKET inválido em /etc/verax/node.conf: o nome de um bucket do S3 (3 a 63 minúsculas, números, ponto e hífen).' >&2
+      exit 2
+    fi
+    command -v aws >/dev/null || [[ -x /snap/bin/aws ]] ||
+      { echo 'BACKUP_BUCKET pede o AWS CLI no host (o verax-install.sh o instala): instale o pacote awscli.' >&2; exit 2; }
+  fi
+fi
+if $outside_gcp; then
   required=(IMAGES_REPOSITORY WEB_ORIGIN API_ORIGIN MAIL_FROM SYNC_SOURCES)
 else
   required=(VERAX_GCP_PROJECT VERAX_SECRET_PREFIX IMAGES_REPOSITORY WEB_ORIGIN API_ORIGIN MAIL_FROM SYNC_SOURCES BACKUP_BUCKET)
@@ -150,10 +173,10 @@ fi
 # Projeto do nó e prefixo dos cofres: o start.sh monta com eles o tópico do sink de projeto de cliente que o painel
 # mostra (GCP_SINK_TOPIC_PREFIX), e a API só o aceita no formato do Terraform do nó. As regras são as do módulo
 # (project_id e name_prefix em infra/gcp/modules/node/variables.tf) e a do deploy.sh; um teste da API confere as três.
-# No modo vm, não existem.
-$vm || [[ $VERAX_GCP_PROJECT =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] ||
+# Fora da GCP, não existem.
+$outside_gcp || [[ $VERAX_GCP_PROJECT =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] ||
   { echo 'VERAX_GCP_PROJECT inválido em /etc/verax/node.conf: use o ID do projeto (6 a 30 caracteres, minúsculas, números e hífen).' >&2; exit 2; }
-$vm || [[ $VERAX_SECRET_PREFIX =~ ^[a-z][a-z0-9-]{3,18}$ ]] ||
+$outside_gcp || [[ $VERAX_SECRET_PREFIX =~ ^[a-z][a-z0-9-]{3,18}$ ]] ||
   { echo 'VERAX_SECRET_PREFIX inválido em /etc/verax/node.conf: use o name_prefix do Terraform do nó (4 a 19 caracteres: minúsculas, números e hífen, começando com letra).' >&2; exit 2; }
 # IP de saída do nó (o IP fixo do Cloud NAT), que o papel de leitura da AWS do cliente libera: um ou mais IPv4 com /32,
 # separados por vírgula. Opcional (o nó da Verax não tem); quando presente, o formato é conferido aqui.
@@ -238,7 +261,14 @@ shopt -s nullglob
 release_keys=("$here"/keys/release-*.pem)
 shopt -u nullglob
 if ((${#release_keys[@]} > 0)); then install -m 0644 "${release_keys[@]}" /opt/verax/keys/; fi
-if $vm; then
+if $aws; then
+  # Nó na AWS: a guarda do metadata da EC2 (só o worker alcança a credencial do papel da instância) no lugar da dos nós
+  # da GCP, e sem o atualizador da frota (atualizar é rodar o instalador da versão nova com --atualizar). O verax-node é
+  # o de systemd/aws, que exige essa guarda; o backup é o mesmo (local e, com BACKUP_BUCKET, no S3, no backup.sh).
+  install -m 0750 "$here/bin/aws-metadata-guard.sh" /opt/verax/bin/
+  install -m 0644 "$here/systemd/aws/verax-node.service" "$here/systemd/aws/verax-aws-metadata-guard.service" \
+    "$here/systemd/verax-backup.service" "$here/systemd/verax-backup.timer" /etc/systemd/system/
+elif $outside_gcp; then
   # Modo vm: a guarda do metadata da VM própria (todos os contêineres sem o metadata da nuvem) no lugar da dos nós da
   # GCP, e sem o atualizador da frota (atualizar é rodar o instalador da versão nova com --atualizar). O verax-node é o
   # de systemd/vm, que exige essa guarda; o backup é o mesmo (local, no backup.sh).
@@ -266,8 +296,9 @@ if $standard; then
   find /opt/verax/wazuh -type f -exec chmod 0644 {} +
   install -m 0750 "$here/bin/wazuh-apply.sh" "$here/bin/wazuh-alerts-cleanup.sh" "$here/bin/aws-token.sh" \
     "$here/bin/wazuh-progress.sh" /opt/verax/bin/
-  # Todas as unidades do Wazuh. No modo vm, o verax-aws-token renova as sessões da chave de leitura de cada conta AWS
-  # (no lugar do token do Google; o aws-token.sh escolhe pelo NODE_PLATFORM).
+  # Todas as unidades do Wazuh. Fora da GCP, o verax-aws-token renova as sessões de 1 hora de cada conta AWS (no lugar
+  # do token do Google): na VM própria, da chave de leitura; no nó na AWS, do papel de leitura pelo papel da instância.
+  # O aws-token.sh escolhe pelo NODE_PLATFORM.
   install -m 0644 "$here"/systemd/wazuh/*.service "$here"/systemd/wazuh/*.timer "$here"/systemd/wazuh/*.path \
     /etc/systemd/system/
   # O verax-node passa a querer (Wants) o verax-wazuh: o restart do nó o sobe de novo mesmo quando ele tinha falhado.
@@ -369,9 +400,9 @@ fi
 # acrescenta versões nesse segredo (secretVersionAdder) e lê as dele (secretAccessor). A versão 1 decide: sem ela
 # (NOT_FOUND), o cofre nunca teve chave e uma nasce agora; com ela (ativa, desativada ou destruída), nada muda, porque
 # trocar a chave é uma versão nova feita de propósito.
-# No modo vm não há Secret Manager: a chave nasce no cofre local (/etc/verax/vault/credentials-key, 0600 de root), só
-# quando o arquivo ainda não existe; depois, nada muda.
-if $vm && [[ ${CREDENTIALS_VAULT:-false} == true ]]; then
+# Fora da GCP (vm e aws) não há Secret Manager: a chave nasce no cofre local (/etc/verax/vault/credentials-key, 0600 de
+# root), só quando o arquivo ainda não existe; depois, nada muda.
+if $outside_gcp && [[ ${CREDENTIALS_VAULT:-false} == true ]]; then
   echo '== Chave do cofre de credenciais (só na primeira vez)'
   install -d -m 0700 /etc/verax/vault
   if [[ -e /etc/verax/vault/credentials-key ]]; then
@@ -422,8 +453,11 @@ chmod 0640 /etc/verax/images.env
 echo '== Serviços e backup diário'
 systemctl daemon-reload
 # A guarda do metadata passa a ser exigida pelo Docker (RequiredBy) e roda antes dele a cada boot; agora, com o Docker
-# já no ar, ela só entra em vigor (o restart do verax-node a exige). No modo vm, a guarda é a da VM própria.
-if $vm; then
+# já no ar, ela só entra em vigor (o restart do verax-node a exige). No modo vm, a guarda é a da VM própria; no nó na
+# AWS, a da EC2.
+if $aws; then
+  systemctl enable verax-aws-metadata-guard.service verax-node.service verax-backup.timer >/dev/null
+elif $outside_gcp; then
   systemctl enable verax-vm-metadata-guard.service verax-node.service verax-backup.timer >/dev/null
 else
   systemctl enable verax-metadata-guard.service verax-node.service verax-backup.timer >/dev/null
@@ -437,12 +471,12 @@ elif [[ -f /etc/systemd/system/verax-customer-bootstrap.service ]]; then
 fi
 systemctl restart verax-node.service
 systemctl start verax-backup.timer
-# O atualizador: sem pedido nos metadados da VM (o nó da Verax, a homologação), ele sai sem fazer nada. No modo vm,
+# O atualizador: sem pedido nos metadados da VM (o nó da Verax, a homologação), ele sai sem fazer nada. Fora da GCP,
 # não existe.
-if ! $vm; then systemctl enable --now verax-update.timer >/dev/null; fi
+if ! $outside_gcp; then systemctl enable --now verax-update.timer >/dev/null; fi
 # Standard: o restart do verax-node sobe o verax-wazuh junto (o Wants do drop-in, mesmo se ele tinha falhado); o
 # `start` espera o Wazuh ficar saudável (nada acontece a mais se já estiver subindo).
-# O token do Google (no modo vm, as sessões da chave de leitura da AWS) renovado a cada 10 min, a configuração do
+# O token do Google (fora da GCP, as sessões de 1 hora de cada conta AWS) renovado a cada 10 min, a configuração do
 # manager refeita quando o worker grava uma geração nova das contas AWS (e a cada 15 min) e os marcadores da leitura da
 # AWS exportados para o worker a cada 5 min: os três não fazem nada enquanto o Wazuh não estiver no ar. O nó que já
 # estava instalado ganha o timer novo aqui, na atualização (o update.sh roda este script).

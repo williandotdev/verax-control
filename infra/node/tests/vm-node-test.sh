@@ -255,7 +255,7 @@ run install || fail "a segunda instalação falhou: $(cat "$state/out")"
 [[ $(sha256sum "$key") == "$before" ]] || fail "a segunda instalação trocou a chave"
 grep -q 'O cofre local já tem chave' "$state/out" || fail "a segunda instalação não disse que a chave existe"
 
-for line in NODE_MODE=cell WAZUH_AGENTS=true IMAGES_REPOSITORY=us-docker.pkg.dev/projeto/repo NODE_PLATFORM=aws; do
+for line in NODE_MODE=cell WAZUH_AGENTS=true IMAGES_REPOSITORY=us-docker.pkg.dev/projeto/repo NODE_PLATFORM=azure; do
   scenario="install.sh recusa ($line)"
   new_node "$line"
   if run install; then fail "instalou"; fi

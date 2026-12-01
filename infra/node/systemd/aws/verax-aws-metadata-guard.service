@@ -1,0 +1,21 @@
+# Guarda do servidor de metadados da EC2 no nó na AWS (NODE_PLATFORM=aws; infra/node/bin/aws-metadata-guard.sh), antes de
+# o Docker subir: só o worker alcança o metadata da instância (a credencial do papel da instância). As regras do
+# iptables não sobrevivem a um reboot, e sem elas o Docker recriaria os contêineres com `restart` com rota para o
+# metadata até o verax-node rodar. O Docker exige a guarda (RequiredBy): sem ela, nenhum contêiner sobe. Pelo mesmo
+# Requires, um `systemctl stop` ou `restart` desta unidade pararia o Docker e o nó junto: ela recusa os dois e só entra
+# como dependência do Docker, no boot ou no restart do verax-node. Para reaplicar as regras, `systemctl restart
+# verax-node`: o `start.sh up` roda o script de novo. Os nós da GCP usam o verax-metadata-guard.service, e a VM própria,
+# o verax-vm-metadata-guard.service, não esta.
+[Unit]
+Description=Verax Control - guarda do metadata da EC2 antes do Docker (no na AWS)
+Before=docker.service
+RefuseManualStart=yes
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/verax/bin/aws-metadata-guard.sh
+
+[Install]
+RequiredBy=docker.service
