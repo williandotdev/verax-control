@@ -60,7 +60,8 @@ terraform output -json certificate_validation_records
 
 2. No Cloudflare (zona `veraxsistemas.com.br`), crie o registro da saída: tipo `CNAME`, o `name` (o Cloudflare aceita o
    nome completo) e o `value`, **sem proxy** (nuvem cinza). Ele fica para sempre: é por ele que o ACM renova o
-   certificado.
+   certificado. Se a zona tiver registros CAA, um deles precisa autorizar a Amazon (`0 issue "amazon.com"`), ou o ACM
+   não emite.
 3. O resto:
 
 ```bash
