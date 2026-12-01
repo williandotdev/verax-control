@@ -5,8 +5,8 @@ name: Versão do nó
 #    do workflow `Imagens do nó`, na main, nesse commit, num executor do GitHub (as mesmas opções do deploy.sh);
 # 2. monta o pacote do nó do commit (scripts/node-release.sh, igual byte a byte em qualquer máquina) e o manifesto:
 #    commit, digests do Verax no GHCR, imagens de terceiros pelo digest dos compose e SHA-256 do pacote;
-# 3. só então pede o token da GCP e assina o manifesto com a chave de release no Cloud KMS; a assinatura só vale se
-#    fechar com as chaves do próprio pacote e com as da main (infra/node/keys);
+# 3. só então pede o token do GitHub, troca pelo papel de assinatura na AWS e assina o manifesto com a chave de release
+#    no KMS da AWS; a assinatura só vale se fechar com as chaves do próprio pacote e com as da main (infra/node/keys);
 # 4. cria a tag `node-v<versão>` no commit e o release com o pacote, o instalador da VM própria do cliente
 #    (`verax-install.sh`, com o SHA-256 no manifesto), o bundle do painel, o manifesto e a assinatura.
 # O bundle do painel (o build único do apps/web, `panel-<commit>.tar.gz`) é montado num job à parte, sem identidade e
@@ -16,9 +16,10 @@ name: Versão do nó
 # gh. Roteiro: docs/runbooks/versao-no.md.
 #
 # Divisão de poderes: o job `assinar` roda no environment `release` (aprovação obrigatória, só a main) e é o único que
-# fala com o KMS, por uma federação de identidade que só aceita este arquivo, na main, por disparo manual
-# (infra/gcp/envs/release); ele não escreve no repositório. O job `publicar` cria a tag e o release e não tem
-# identidade na GCP. O nó da Verax continua com o deploy.sh (Artifact Registry e gh attestation verify).
+# fala com o KMS, por uma federação de identidade que só aceita este arquivo, na main, no environment `release`, deste
+# repositório e deste dono pelos IDs (infra/aws/envs/release); ele não escreve no repositório. O job `publicar` cria a
+# tag e o release e não tem identidade na AWS. A política da chave nega a assinatura a qualquer outro, inclusive a quem
+# administra a conta.
 
 on:
   workflow_dispatch:
@@ -44,7 +45,7 @@ jobs:
     name: Montar o bundle do painel (build único)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Só leitura, sem environment, sem token da GCP e sem atestação: o build roda o código das dependências do painel
+    # Só leitura, sem environment, sem token da AWS e sem atestação: o build roda o código das dependências do painel
     # num executor que não assina nada. O job `assinar` confere o SHA-256 do que sai daqui.
     permissions:
       contents: read
@@ -97,7 +98,9 @@ jobs:
           name: painel
           path: ${{ runner.temp }}/painel/panel-${{ inputs.commit }}.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          # O job `assinar` espera a aprovação do environment `release`, que pode levar dias: com 1 dia, o bundle expirava
+          # antes da aprovação e a versão falhava ("Artifact not found"). O SHA-256 dele é conferido de novo no `assinar`.
+          retention-days: 7
 
   assinar:
     name: Conferir as imagens, montar o pacote e assinar o manifesto
@@ -107,7 +110,7 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write # federação com a GCP (assinatura no KMS) e certificado do Sigstore da atestação do pacote
+      id-token: write # federação com a AWS (assinatura no KMS) e certificado do Sigstore da atestação do pacote
       attestations: write # atestação do pacote; também lê as das imagens (gh attestation verify)
     outputs:
       tag: ${{ steps.input.outputs.tag }}
@@ -118,18 +121,18 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           VERSION: ${{ inputs.version }}
-          WIF_PROVIDER: ${{ vars.GCP_RELEASE_WIF_PROVIDER }}
-          SIGNER: ${{ vars.GCP_RELEASE_SA }}
-          KEY_VERSION: ${{ vars.RELEASE_KMS_KEY_VERSION }}
+          ROLE_ARN: ${{ vars.RELEASE_AWS_ROLE_ARN }}
+          KEY_ARN: ${{ vars.RELEASE_AWS_KEY_ARN }}
         run: |
           set -euo pipefail
           [[ $GITHUB_REF == refs/heads/main ]] || { echo "::error::Dispare a partir da main (veio de $GITHUB_REF)."; exit 1; }
           [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo '::error::commit: 40 caracteres hexadecimais.'; exit 1; }
           [[ $VERSION =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]] ||
             { echo '::error::version: X.Y.Z (só números).'; exit 1; }
-          for name in WIF_PROVIDER SIGNER KEY_VERSION; do
-            [[ -n ${!name} ]] || { echo "::error::Falta $name no environment release (docs/runbooks/versao-no.md)."; exit 1; }
-          done
+          [[ $ROLE_ARN =~ ^arn:aws:iam::[0-9]{12}:role/verax/verax-release-signer$ ]] ||
+            { echo '::error::Falta RELEASE_AWS_ROLE_ARN (o papel verax-release-signer) no environment release (docs/runbooks/versao-no.md).'; exit 1; }
+          [[ $KEY_ARN =~ ^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$ ]] ||
+            { echo '::error::Falta RELEASE_AWS_KEY_ARN (o ARN da chave de release) no environment release (docs/runbooks/versao-no.md).'; exit 1; }
           echo "tag=node-v$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,26 +221,27 @@ jobs:
             --panel "$dist/panel-$COMMIT.tar.gz" --installer "$dist/verax-install.sh" > "$dist/manifest.json"
           tar -xzf "$dist/verax-node.tar.gz" -C "$RUNNER_TEMP/pacote"
           cat "$dist/manifest.json"
-      # O token só existe daqui em diante, depois das atestações conferidas, e vale 5 minutos.
-      - name: Login na GCP (sem chave; só assina)
-        id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.GCP_RELEASE_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_RELEASE_SA }}
-          token_format: access_token
-          access_token_lifetime: 300s
-          create_credentials_file: false
-      - name: Assinar no Cloud KMS e conferir a assinatura
+      # O token do GitHub só é pedido daqui em diante, depois das atestações conferidas.
+      - name: Assinar no KMS da AWS (sem chave) e conferir a assinatura
         id: sign
         env:
-          KEY_VERSION: ${{ vars.RELEASE_KMS_KEY_VERSION }}
-          GOOGLE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          ROLE_ARN: ${{ vars.RELEASE_AWS_ROLE_ARN }}
+          KEY_ARN: ${{ vars.RELEASE_AWS_KEY_ARN }}
         run: |
           set -euo pipefail
           dist=$RUNNER_TEMP/dist
+          # O token OIDC do GitHub (audience do STS) fica num arquivo só deste passo, e o AWS CLI o troca sozinho pelo papel
+          # de assinatura (AssumeRoleWithWebIdentity; o papel só assina, e só o digest): nenhuma credencial em argumento,
+          # nem no ambiente dos outros passos. O pedido do token vai com o cabeçalho lido de um descritor.
+          token_file=$(mktemp "$RUNNER_TEMP/oidc.XXXXXX")
+          trap 'rm -f "$token_file"' EXIT
+          curl -fsS --proto '=https' --max-time 30 --retry 3 --retry-all-errors \
+            -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er '.value | strings' >"$token_file"
+          export AWS_ROLE_ARN=$ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE=$token_file AWS_REGION=us-east-1
+          export AWS_ROLE_SESSION_NAME="versao-no-$GITHUB_RUN_ID"
           # Grava a assinatura só se ela fechar com o verificador e as chaves do próprio pacote.
-          bash scripts/node-release.sh sign --key-version "$KEY_VERSION" --manifest "$dist/manifest.json" \
+          bash scripts/node-release.sh sign --key "$KEY_ARN" --manifest "$dist/manifest.json" \
             --out "$dist/manifest.json.sig" --node-package-dir "$RUNNER_TEMP/pacote/verax-node"
           # E com as chaves da main: um nó confia nas chaves que já tem, nunca nas do pacote novo.
           bash infra/node/bin/verify-release.sh "$dist/manifest.json" "$dist/manifest.json.sig"

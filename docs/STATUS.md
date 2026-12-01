@@ -8127,3 +8127,72 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   Windows uma vez, 0xC0000409, e passou ao repetir, como no `main`). Painel: Detecções e casos.
 - **Riscos:** num nó de antes, o painel novo com `?tipo=vulnerabilidade` e os casos desligados recebe a lista vazia (o nó de
   antes filtra pelo caso); com os casos em medição, funciona.
+
+## Assinatura das versões do nó no KMS da AWS ⚠️ altera `infra/`, `.github/` e IAM (saída da GCP, 30/11/2026)
+
+- **Por quê:** a conta de faturamento da GCP ficou inadimplente, e o Cloud KMS passou a recusar a assinatura da
+  `node-v1.7.0` (`curl: (22) ... 400`, "Billing is disabled"). Sem assinatura, nenhuma versão chega a um nó.
+- **O que mudou:**
+  - `infra/aws/envs/release` (novo, conta Verax Plataforma, já aplicado): a chave `alias/verax-release-node-manifest`
+    (ECC_NIST_P256, SIGN_VERIFY, `prevent_destroy`, 30 dias de espera), o provedor OIDC do GitHub e o papel
+    `/verax/verax-release-signer`, que só assina o digest em ECDSA_SHA_256. O papel só aceita o token com o audience do
+    STS, o subject imutável, os IDs do dono e do repositório, o environment `release`, a `main` e o arquivo
+    `versao-no.yml`. A política da chave nega a assinatura a qualquer outro, inclusive ao administrador da conta
+    (conferido: `explicit deny in a resource-based policy`).
+  - `infra/node/keys/release-node-manifest-aws-v1.pem` (nova pública) e a cópia em
+    `apps/control-plane/src/provisioning/release-keys.ts`. A pública do Cloud KMS fica: os nós instalados até a
+    `node-v1.6.0` só confiam nela.
+  - `scripts/node-release.sh sign --key <ARN>`: `aws kms sign` (MessageType DIGEST), com as credenciais do ambiente; só
+    grava a assinatura se a resposta vier da chave pedida, em ECDSA_SHA_256, e fechar com as chaves do pacote.
+  - `versao-no.yml`: o passo de assinatura pede o token OIDC do GitHub, e o AWS CLI troca sozinho pelo papel
+    (`AWS_ROLE_ARN` + `AWS_WEB_IDENTITY_TOKEN_FILE`), sem credencial em argumento nem nos outros passos; sai o
+    `google-github-actions/auth`. O bundle do painel passa a ficar 7 dias (era 1): a aprovação do `release` levou mais de
+    um dia e a `node-v1.7.0` falhou com `Artifact not found`.
+  - `iac.yml`: `infra/aws` na formatação, na validação, nos testes do Terraform e num tflint com as regras da AWS.
+- **Environment `release` no GitHub:** variáveis `RELEASE_AWS_ROLE_ARN` e `RELEASE_AWS_KEY_ARN` (saída
+  `github_environment`); as três da GCP saem depois da primeira versão assinada na AWS.
+- **Testes:** `terraform test` do `infra/aws/envs/release` (6 cenários, provider simulado); `checkov` (41 aprovadas, 4
+  exceções com motivo no código); `tflint`; `scripts/test-node-release.sh` num Ubuntu 24.04 (o KMS simulado assina com
+  uma chave de teste: chave errada, outro algoritmo, chave fora do pacote, lixo e recusa não gravam a assinatura, e a
+  credencial não aparece nos argumentos); `release-manifest.test.ts` do plano de controle (16); `actionlint` nos dois
+  workflows.
+- **Riscos:** o primeiro disparo do `Versão do nó` é o teste real da federação; se o token não fechar com as condições do
+  papel, o job para em `o KMS da AWS recusou a assinatura`, antes de qualquer tag.
+
+## Nós dos clientes na AWS: rede, chave, backups e a VM do nó ⚠️ altera `infra/`, `.github/` e IAM (30/11/2026)
+
+- **Por quê:** a saída da GCP. O nó de cada cliente passa para uma VM na conta Verax Servidores (us-east-1).
+- **O que mudou (`infra/aws`, já aplicado):**
+  - `envs/nodes`: a VPC só de saída (duas sub-redes públicas sem IP automático, sem NAT, o grupo padrão sem regras e o
+    registro do tráfego por 1 ano, cifrado), a chave `alias/verax-nodes` com rotação, o bucket dos backups do banco (35
+    dias, só TLS, KMS) e o snapshot diário dos discos pelo DLM (7 dias).
+  - `modules/node`: a VM (Debian 12 oficial, `t3.large`, gp3 de 60 GB cifrado, só IMDSv2 com salto 2, protegida contra
+    exclusão), o IP fixo, o grupo sem entrada (saída só para HTTPS, HTTP, o túnel do Cloudflare, SMTP e NTP) e o papel
+    `/verax/nodes/verax-node-<slug>`, que só entra no papel de leitura do cliente com o ExternalId do nó, só lê o próprio
+    prefixo no Parameter Store e só grava o próprio backup. O SSM Agent entra no primeiro boot com a assinatura conferida
+    pela chave pública fixada (impressão digital da documentação da AWS).
+  - `modules/private-bucket`: o bucket privado padrão (copiado do desenho do MVP).
+  - `iac.yml`: o ambiente na validação e nos testes, o módulo nos testes e o script do SSM Agent no shellcheck.
+- **Conferido na VM criada:** o SSM Agent on-line (3.3.5828), o swap cifrado de 2 GB, `vm.max_map_count` 262144, a saída
+  pela internet com o IP fixo, 2 vCPU e 8 GB. O script do SSM Agent também foi rodado num Debian 12 contra o pacote real
+  (assinatura conferida) e contra um pacote adulterado (recusado).
+- **Testes:** `terraform test` do módulo (4) e do ambiente (5), `checkov` (196 aprovadas, 10 exceções com motivo),
+  `tflint`, `shellcheck`. Re-plan sem diferença depois do `apply`.
+- **Decisões minhas:** `t3.large` (x86_64) e não Graviton, porque as imagens do nó ainda são só x86_64; o IP público
+  fica fora do `associate_public_ip_address` (o provider recriaria a VM depois da associação do IP fixo).
+- **Riscos:** a chave pública do SSM Agent vence em 25/11/2027 (trocar antes); o modo ilimitado de CPU da t3 cobra o
+  uso acima da linha de base, dentro do orçamento da conta.
+
+## glob 14.0.6 e cross-spawn 7.1.2 (GHSA-qxr8-q827-836c e GHSA-ghv9-86vm-4v8m, 30/11 e 1/12/2026)
+
+- **Por quê:** o OSV-Scanner passou a reprovar todos os PRs pelo GHSA-qxr8-q827-836c no `glob` 14.0.3, que entra pelo
+  override `glob@10.5.0` (o caminho do `@google-cloud/firestore` do plano de controle, que nunca roda).
+- **O que mudou:** o override vai para a 14.0.6 (a correção, da mesma linha). Ela pede o `minimatch` ^11.0.5, que traz
+  um pacote novo, `@isaacs/nonrecursive-glob-match` 1.1.0 (do mesmo autor do `glob` e do `minimatch`): **aprovado pelo
+  responsável em 30/11/2026**. O `minimatch` desse caminho sobe de 11.0.4 para 11.0.9; os outros continuam no override
+  `minimatch@<11.0.1`.
+- **`cross-spawn` 7.0.6 → 7.1.2 (1/12/2026):** o GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (injeção de comando no Windows,
+  crítico) reprovava o OSV-Scanner, o Trivy do repositório e o Trivy da imagem da API. Só o lockfile muda (todos os
+  pais aceitam a linha 7); as dependências da 7.1.2 são as mesmas da 7.0.6, sem pacote novo, e a versão passou da
+  quarentena de 24 h.
+- **Testes:** `pnpm install --frozen-lockfile` com a quarentena de 24 h.

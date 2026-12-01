@@ -1,0 +1,41 @@
+#cloud-config
+# Primeiro boot da VM do nó. Grava o script de preparação (swap cifrado e kernel, o mesmo do nó na GCP), que roda a cada
+# boot por uma unidade do systemd, e instala o SSM Agent com a assinatura conferida. A instalação do nó em si é feita
+# depois, pelo Run Command (docs/runbooks/no-na-aws.md): nenhum segredo passa pelos dados de usuário da VM.
+write_files:
+  - path: /usr/local/sbin/verax-boot.sh
+    owner: root:root
+    permissions: '0700'
+    encoding: b64
+    content: ${boot_script}
+  - path: /usr/local/sbin/verax-ssm-agent.sh
+    owner: root:root
+    permissions: '0700'
+    encoding: b64
+    content: ${ssm_agent_script}
+  - path: /usr/local/share/verax/ssm-agent.asc
+    owner: root:root
+    permissions: '0644'
+    encoding: b64
+    content: ${ssm_agent_key}
+  - path: /etc/systemd/system/verax-boot.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Verax: prepara a VM do no a cada boot (swap cifrado e kernel)
+      Wants=network-online.target
+      After=network-online.target
+      Before=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/verax-boot.sh
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, verax-boot.service]
+  - [/usr/local/sbin/verax-ssm-agent.sh, ${region}]
