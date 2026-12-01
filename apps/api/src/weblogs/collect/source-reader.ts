@@ -8,6 +8,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { COLLECTING_TENANT } from '../../tenants/tenant-status.js';
 import { objectHash } from '../../usage/aws-volume.js';
 import { UsageMeter } from '../../usage/usage-meter.js';
+import type { DetectionDraft } from '../detections.js';
 import type { EvaluateResult, WebLogEngine } from '../engine.js';
 import { MINUTE_MS, SLOT_MS } from '../limits.js';
 import { settleWebLogGaps, settleWebLogObject, type WebLogObjectStatus } from '../store/web-object-ledger.js';
@@ -19,7 +20,13 @@ import { mergeSuppressed } from './engine-state.js';
 import { ObjectRejected, readAlbObject, type ObjectRead, type ReadLimits } from './object-reader.js';
 import type { RunBudget } from './run-budget.js';
 import { type AlbAction, AlbCallError, albFailureOf, isArchived, isFatal, isGone } from './s3-errors.js';
-import { type EngineContext, isPersisted, markPersisted, type SourceMemory } from './source-memory.js';
+import {
+  countOnce,
+  type EngineContext,
+  isPersisted,
+  markPersisted,
+  type SourceMemory,
+} from './source-memory.js';
 
 /**
  * A leitura de um balanceador numa passagem: lista, lê, avalia, grava e registra.
@@ -99,6 +106,8 @@ export interface ReadCounts {
   excepted: number;
   /** Achados que abririam, com o balanceador só observando. */
   observed: number;
+  /** Detecções novas das regras por cliente (gravadas ou, observando, só contadas na regra). */
+  detections: number;
   throttled: number;
 }
 
@@ -122,6 +131,7 @@ export const emptyCounts = (): ReadCounts => ({
   findings: 0,
   excepted: 0,
   observed: 0,
+  detections: 0,
   throttled: 0,
 });
 
@@ -483,6 +493,7 @@ export class SourceReader {
     }
     if (mode === 'alert') await this.persist(result);
     else this.counts.observed += memory.observation.record(result.drafts);
+    await this.persistDetections(result.detections);
     const settled = this.unsettled;
     this.unsettled = [];
     this.batch = { lines: 0, bytes: 0 };
@@ -501,6 +512,45 @@ export class SourceReader {
       markPersisted(memory, draft);
       if (outcome !== 'duplicate') this.counts.findings += 1;
       if (outcome === 'excepted') this.counts.excepted += 1;
+    }
+  }
+
+  /**
+   * As detecções das regras por cliente: gravadas só com o balanceador e a regra alertando (a observação de qualquer um
+   * dos dois só conta), sempre somadas uma vez na contagem da regra, que a equipe da Verax olha antes de deixar alertar.
+   * A contagem não entra na observação do balanceador (ela só conhece as regras do motor).
+   */
+  private async persistDetections(detections: readonly DetectionDraft[]): Promise<void> {
+    if (detections.length === 0) return;
+    const { memory, exceptions, mode, tenantId } = this.source;
+    const seen = new Map<string, { count: number; lastAt: Date }>();
+    for (const { draft, ruleId, alerting } of detections) {
+      if (countOnce(memory, draft)) {
+        const lastAt = new Date(draft.evidence.lastSeenAt);
+        const held = seen.get(ruleId);
+        seen.set(ruleId, {
+          count: (held?.count ?? 0) + 1,
+          lastAt: held !== undefined && held.lastAt > lastAt ? held.lastAt : lastAt,
+        });
+        this.counts.detections += 1;
+      }
+      if (mode !== 'alert' || !alerting || isPersisted(memory, draft)) continue;
+      this.signal.throwIfAborted();
+      const now = this.deps.now();
+      const exception = matchingException(draft, exceptions, now);
+      const outcome = await this.deps.store.persist(draft, exception, now, this.authorize);
+      markPersisted(memory, draft);
+      if (outcome !== 'duplicate') this.counts.findings += 1;
+      if (outcome === 'excepted') this.counts.excepted += 1;
+    }
+    const db = this.deps.prisma.forTenant(tenantId);
+    for (const [id, { count, lastAt }] of seen) {
+      // A regra apagada no meio não é recriada: as duas atualizações não acham nada.
+      await db.detectionRule.updateMany({ where: { id }, data: { matchCount: { increment: count } } });
+      await db.detectionRule.updateMany({
+        where: { id, OR: [{ lastMatchAt: null }, { lastMatchAt: { lt: lastAt } }] },
+        data: { lastMatchAt: lastAt },
+      });
     }
   }
 

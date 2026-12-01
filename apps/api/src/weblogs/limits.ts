@@ -44,6 +44,8 @@ export interface WebLimits {
   maxAnswered: number;
   /** Clientes por dia no resumo. */
   maxDayClients: number;
+  /** Células das regras por cliente (uma regra e uma chave num slot), somados todos os slots (`detections.ts`). */
+  maxDetectionCells: number;
 }
 
 export const DEFAULT_LIMITS: WebLimits = {
@@ -61,6 +63,8 @@ export const DEFAULT_LIMITS: WebLimits = {
   maxDetails: 2_000,
   maxAnswered: 500,
   maxDayClients: 2_000,
+  // Cerca de 250 bytes por célula, com as amostras.
+  maxDetectionCells: 20_000,
 };
 
 /** Os tetos divididos entre as fontes do nó (só os que somam memória de verdade). */
@@ -76,5 +80,6 @@ export function divideLimits(limits: WebLimits, sources: number): WebLimits {
     maxSeries: share(limits.maxSeries, 250),
     maxEvictedCells: share(limits.maxEvictedCells, 16_384),
     maxDetails: share(limits.maxDetails, 200),
+    maxDetectionCells: share(limits.maxDetectionCells, 1_000),
   };
 }

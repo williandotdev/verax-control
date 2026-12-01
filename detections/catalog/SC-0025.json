@@ -1,0 +1,18 @@
+{
+  "id": "SC-0025",
+  "title": "Injeção de SQL e XSS contra a aplicação",
+  "goal": "Detectar tentativas de injeção contra a aplicação: erro de sintaxe SQL e coluna desconhecida vazando no log da aplicação (sinal de que o texto de quem ataca chegou ao banco), e injeção de SQL ou XSS barrada pelo WAF da AWS, por uma regra de grupo da AWS ou do próprio cliente, isolada ou repetida pelo mesmo IP.",
+  "logSources": ["cloudwatch_logs", "waf"],
+  "rules": ["100500", "100501", "100510", "100511", "100512"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": ["T1190"]
+  },
+  "severity": "critical",
+  "expectedResponse": "No erro de SQL no log, localizar a rota e o parâmetro que o provocaram e corrigir a montagem da consulta (parâmetros, nunca concatenação); conferir no log do banco se alguma consulta trouxe dado. Na injeção barrada, conferir se a mesma origem teve pedidos que passaram e bloquear o IP enquanto durar a rajada.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": false,
+  "evidence": []
+}

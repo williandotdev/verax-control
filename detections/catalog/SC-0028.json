@@ -1,0 +1,29 @@
+{
+  "id": "SC-0028",
+  "title": "Endereço de uma lista de IOCs do cliente",
+  "goal": "Detectar a volta de um endereço já ligado a um incidente do cliente (as listas de IOCs que a equipe da Verax mantém): no tráfego do balanceador, em qualquer requisição, e como origem de um alerta de qualquer outra fonte.",
+  "logSources": [
+    "alb",
+    "cloudtrail",
+    "guardduty",
+    "waf",
+    "vpc_flow",
+    "cloudwatch_logs",
+    "gcp_audit",
+    "cloudflare_audit",
+    "cloudflare_waf",
+    "wazuh_agent"
+  ],
+  "rules": ["990601", "990602"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": []
+  },
+  "severity": "critical",
+  "expectedResponse": "Tratar como a continuação do incidente que pôs o endereço na lista: ver o que ele fez desta vez, bloquear a origem e conferir se houve acesso com sucesso. Tirar da lista o endereço que deixou de ser do atacante.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

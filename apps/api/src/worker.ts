@@ -10,6 +10,7 @@ import { type AwsConnectionChecker, UnavailableAwsConnectionChecker } from './aw
 import type { AwsReaderCredentials } from './aws/web-identity.js';
 import { WAZUH_CONFIG_INTERVAL_MS, WazuhConfig } from './aws/wazuh-config.js';
 import type { WazuhStallProbe } from './aws/wazuh-source-health.js';
+import { IocWatch } from './detection-rules/ioc-findings.js';
 import { caseNoticeSetup, type CaseNoticeSetup } from './cases/case-notice-setup.js';
 import { caseTasks } from './cases/case-tasks.js';
 import { casesOperable } from './cases/cases-mode.js';
@@ -292,7 +293,13 @@ async function main(): Promise<void> {
     const scopedExceptions = casesOperable(config.CASES_MODE)
       ? new ScopedExceptionSource(prisma, { logger })
       : undefined;
-    const ingest = { notices: alertNotices, ...(scopedExceptions !== undefined && { scopedExceptions }) };
+    // Regras por cliente: o endereço de origem de todo alerta gravado é procurado nas listas de IOCs do cliente (990602).
+    const iocs = new IocWatch(prisma, { logger });
+    const ingest = {
+      notices: alertNotices,
+      iocs,
+      ...(scopedExceptions !== undefined && { scopedExceptions }),
+    };
     tasks = config.SYNC_SOURCES.flatMap((source): ScheduledTask[] => {
       if (source === 'wazuh') {
         const indexerConfig = loadIndexerConfig();

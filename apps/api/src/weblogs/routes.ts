@@ -111,3 +111,45 @@ export class RouteTable {
     return null;
   }
 }
+
+/**
+ * O caminho com curingas das regras por cliente (`@verax/shared`, `isDetectionRouteGlob`), compilado: o que vem antes do
+ * `**` e o que vem depois (sem `**`, só o começo). Cada literal passa pela mesma normalização do caminho da linha, como
+ * nas rotas declaradas.
+ */
+export interface RouteGlob {
+  head: readonly string[];
+  /** Null sem `**`: o caminho tem exatamente os segmentos de `head`. */
+  tail: readonly string[] | null;
+}
+
+/**
+ * Compila um caminho já conferido pelo contrato. `*` vale um segmento inteiro, como nas rotas declaradas (`RouteTable`,
+ * que continuam só com ele: nada muda para elas); `**`, nenhum ou mais segmentos.
+ */
+export function compileRouteGlob(path: string): RouteGlob {
+  const segments = (path === '/' ? [] : path.slice(1).split('/')).map((segment) =>
+    segment === '*' || segment === '**' ? segment : (normalizePath(segment).segments[0] ?? segment),
+  );
+  const at = segments.indexOf('**');
+  return at < 0
+    ? { head: segments, tail: null }
+    : { head: segments.slice(0, at), tail: segments.slice(at + 1) };
+}
+
+const sameSegment = (pattern: string, segment: string | undefined): boolean =>
+  segment !== undefined && (pattern === '*' || pattern === segment);
+
+/** Os segmentos normalizados (`path.ts`) casam com o caminho compilado. */
+export function matchesRouteGlob(glob: RouteGlob, segments: readonly string[]): boolean {
+  const { head, tail } = glob;
+  if (tail === null) {
+    return segments.length === head.length && head.every((pattern, i) => sameSegment(pattern, segments[i]));
+  }
+  if (segments.length < head.length + tail.length) return false;
+  const offset = segments.length - tail.length;
+  return (
+    head.every((pattern, i) => sameSegment(pattern, segments[i])) &&
+    tail.every((pattern, i) => sameSegment(pattern, segments[offset + i]))
+  );
+}

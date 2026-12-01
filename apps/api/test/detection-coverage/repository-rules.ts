@@ -20,6 +20,8 @@ import {
 } from './rule-fingerprints.js';
 import { GCP_RULES } from '../../src/gcp/gcp-rules.js';
 import { WEB_RULES } from '../../src/weblogs/rules.js';
+import { DETECTION_RULE_LEVEL_MAX } from '@verax/shared';
+import { IOC_FINDING_SOURCES, TENANT_RULES } from '../../src/detection-rules/tenant-rules.js';
 
 /**
  * O inventário das regras de detecção do repositório (Cobertura de detecção, UC-1): o que o catálogo
@@ -42,6 +44,11 @@ export interface RepositoryRule {
   origin: RuleOrigin;
   /** A fonte do achado (`logSource`). */
   source: FindingSource;
+  /**
+   * Só na regra cujo achado leva a fonte de outro (990602, o endereço de IOC num alerta): todas as fontes que ele pode
+   * ter. Sem a lista, só `source`.
+   */
+  sources?: readonly FindingSource[];
   /** O nível, quando o código o fixa (as regras do ALB e dos provedores têm o nível dado na hora). */
   level?: number;
   /** Pode virar achado: nível igual ou acima do mínimo do sync (as regras XML) ou regra que o código grava. */
@@ -84,6 +91,17 @@ const WORKER_MODULES = {
   awsApi: 'apps/api/src/aws/findings/finding-rules.ts',
 } as const;
 
+/**
+ * As regras por cliente (990600 a 990602): o detector é do código, e a configuração é dado do banco. A fingerprint sai dos
+ * módulos que contam e montam o achado; o nível é o maior que a regra do cliente pode ter (12), e o MITRE é o dela (nada
+ * fixo no código).
+ */
+const TENANT_RULE_MODULES = [
+  'apps/api/src/detection-rules/tenant-rules.ts',
+  'apps/api/src/weblogs/detections.ts',
+  'apps/api/src/detection-rules/ioc-findings.ts',
+];
+
 /** Os módulos que montam o achado do GuardDuty pela API: a regra do Wazuh, a severidade e o MITRE pelo tipo. */
 const GUARDDUTY_MODULES = ['apps/api/src/aws/findings/finding-keys.ts', 'apps/api/src/alerts/aws-mitre.ts'];
 
@@ -111,6 +129,9 @@ export function repositoryRules(): Map<string, RepositoryRule> {
   const xmlFingerprints = xmlRuleFingerprints(files, image);
   const xmlSource = (file: string, id: string): FindingSource => {
     if (file === 'verax_aws_flow_rules.xml') return 'vpc_flow';
+    // Os logs das aplicações chegam pelo CloudWatch Logs; a injeção barrada, pelo bucket do WAF.
+    if (file === 'verax_app_rules.xml') return 'cloudwatch_logs';
+    if (file === 'verax_aws_waf_rules.xml') return 'waf';
     return id === '80443' ? 'waf' : 'cloudtrail';
   };
   for (const { file, rule } of files.flatMap((item) =>
@@ -223,5 +244,22 @@ export function repositoryRules(): Map<string, RepositoryRule> {
   const awsApiSource = (id: string): FindingSource =>
     id.startsWith('99050') ? 'security_hub' : id.startsWith('99051') ? 'inspector' : 'access_analyzer';
   worker(WORKER_MODULES.awsApi, 'provider', awsApiSource, Object.values(AWS_FINDING_RULES));
+
+  // As regras por cliente: o endereço de IOC num alerta leva a fonte do alerta (`IOC_FINDING_SOURCES`).
+  const tenantModules = moduleClosure(TENANT_RULE_MODULES, readRepoFile);
+  for (const [id, rule] of Object.entries(TENANT_RULES)) {
+    const meta = { id, title: rule.title, level: DETECTION_RULE_LEVEL_MAX };
+    add({
+      id,
+      origin: 'worker',
+      source: 'alb',
+      ...(id === '990602' && { source: IOC_FINDING_SOURCES[0], sources: IOC_FINDING_SOURCES }),
+      level: DETECTION_RULE_LEVEL_MAX,
+      findable: true,
+      tactics: [],
+      techniques: [],
+      fingerprint: workerRuleFingerprint(meta, tenantModules),
+    });
+  }
   return rules;
 }

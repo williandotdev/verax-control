@@ -169,6 +169,10 @@ model Tenant {
   webEngineStates          WebEngineState[]
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
+  /// Regras de detecção por cliente e as listas delas.
+  detectionRules           DetectionRule[]
+  detectionLists           DetectionList[]
+  detectionListEntries     DetectionListEntry[]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -2193,4 +2197,79 @@ model WebTrafficHour {
 
   @@id([tenantId, sourceId, hourStart, country, clientClass])
   @@index([tenantId, hourStart])
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Regras de detecção por cliente (`src/detection-rules`): os detectores são do produto, e o que é de cada cliente (a
+// rota, o limite, os endereços de uma lista de IOCs) é dado, cadastrado pela equipe da Verax e relido pelo worker a cada
+// passagem. Nenhuma expressão regular do cliente. As chaves estrangeiras levam o cliente, e todas são em cascata.
+// ---------------------------------------------------------------------------------------------------
+
+/// Uma regra do cliente. O tipo (`kind`, CHECK) decide o formato da configuração (`spec`), conferida por schema na API e
+/// no worker (`@verax/shared`, `DETECTION_RULE_SPEC_SCHEMAS`). Em `alert`, a regra ainda só observa até `observeUntil`.
+model DetectionRule {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @db.Uuid
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// `route_rate` ou `ioc_match` (CHECK).
+  kind         String    @db.VarChar(32)
+  name         String    @db.VarChar(80)
+  spec         Json
+  /// O nível do Wazuh, de 5 a 12 (CHECK): a severidade do achado.
+  level        Int       @db.SmallInt
+  /// A técnica do MITRE ATT&CK (`T1499` ou `T1499.002`, CHECK); null: sem técnica.
+  mitre        String?   @db.VarChar(9)
+  /// `observe` ou `alert` (CHECK).
+  mode         String    @default("alert") @db.VarChar(16)
+  observeUntil DateTime? @db.Timestamptz(3)
+  enabled      Boolean   @default(true)
+  /// As detecções que o worker viu (aproximado: um reinício pode contar a mesma de novo) e a última.
+  matchCount   Int       @default(0)
+  lastMatchAt  DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  createdBy    String?   @db.VarChar(64)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  updatedBy    String?   @db.VarChar(64)
+
+  @@index([tenantId])
+}
+
+/// Uma lista de valores literais do cliente: endereços e faixas (`ip_cidr`), impressões JA4, domínios ou textos (CHECK).
+/// A finalidade diz quem a usa: `ioc` acusa (`ioc_match`), `allow` deixa de contar (`route_rate`).
+model DetectionList {
+  id          String               @id @default(uuid(7)) @db.Uuid
+  tenantId    String               @db.Uuid
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String               @db.VarChar(80)
+  kind        String               @db.VarChar(16)
+  purpose     String               @db.VarChar(16)
+  description String?              @db.VarChar(200)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  createdBy   String?              @db.VarChar(64)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
+  updatedBy   String?              @db.VarChar(64)
+  entries     DetectionListEntry[]
+
+  /// O alvo da chave composta dos valores.
+  @@unique([id, tenantId])
+  @@index([tenantId])
+}
+
+/// Um valor de uma lista, na forma normalizada pelo tipo dela (`normalizeDetectionValue`): o mesmo valor escrito de dois
+/// jeitos é um só. Vencido (`expiresAt`), não vale mais, e fica até ser tirado.
+model DetectionListEntry {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  tenantId  String        @db.Uuid
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  listId    String        @db.Uuid
+  /// Chave estrangeira composta (lista e cliente): o banco recusa o valor de um cliente na lista de outro.
+  list      DetectionList @relation(fields: [listId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  value     String        @db.VarChar(256)
+  note      String?       @db.VarChar(120)
+  expiresAt DateTime?     @db.Timestamptz(3)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  createdBy String?       @db.VarChar(64)
+
+  @@unique([tenantId, listId, value])
+  @@index([listId, tenantId])
 }

@@ -1,0 +1,18 @@
+{
+  "id": "SC-0026",
+  "title": "Aplicação instável: rejeições não tratadas e Redis sem memória",
+  "goal": "Detectar a aplicação que começa a falhar, muitas vezes por causa de um ataque de negação de serviço ou de entradas maliciosas: rajada de rejeições de promessa não tratadas no Node.js e o Redis recusando escrita por falta de memória, nos logs lidos do CloudWatch Logs.",
+  "logSources": ["cloudwatch_logs"],
+  "rules": ["100503", "100504"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": []
+  },
+  "severity": "high",
+  "expectedResponse": "Conferir a disponibilidade da aplicação e a memória do Redis. Cruzar o horário com o tráfego do balanceador (rotas pesadas, picos de um mesmo endereço) e com os bloqueios do WAF; se houver ataque, limitar a rota afetada.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": false,
+  "evidence": []
+}

@@ -1,5 +1,6 @@
 import { type AlbLine, parseAlbLine } from './alb/alb-line.js';
 import type { ClientClass, ClientClassifier } from './client-class.js';
+import type { DetectionSlot } from './detections.js';
 import { methodOf, type WebMethod } from './evidence.js';
 import { EvictedLedger, isSampled, MIN_LEDGER_CELLS } from './evicted.js';
 import { IntSet, type KeyedHash } from './hash.js';
@@ -14,9 +15,33 @@ import {
   classifyUserAgent,
   sampleUserAgent,
   UA_FAMILIES,
+  type UaFamily,
   type UaInfo,
   WORDLIST_TOOLS,
 } from './user-agent.js';
+
+/** Uma linha contada, como as regras por cliente a veem (`detections.ts`): já lida, com o cliente e o caminho normalizado. */
+export interface ObservedLine {
+  line: AlbLine;
+  ref: ClientRef;
+  /** O método do dicionário (`OTHER` fora dele). */
+  method: WebMethod;
+  /** Os segmentos normalizados (`path.ts`); null sem caminho. */
+  segments: readonly string[] | null;
+  /** O caminho mascarado, só se alguém pedir (é a parte cara); null sem caminho. */
+  masked: () => string | null;
+  family: UaFamily;
+  familyBit: number;
+  objectKey: string;
+}
+
+/** Quem mais olha cada linha contada, e solta o que guardou quando o slot sai da memória. */
+export interface LineObserver {
+  /** Tem o que contar: sem regra nenhuma, a linha nem é montada para ele. */
+  readonly active: boolean;
+  see(slot: Slot, input: ObservedLine): void;
+  release(slot: Slot): void;
+}
 
 /**
  * Contagem por slot de 5 minutos, com teto de memória em tudo que o atacante pode multiplicar.
@@ -263,6 +288,8 @@ export class Slot {
   closed = false;
   /** Saiu das janelas de 15 minutos. */
   trimmed = false;
+  /** O que as regras por cliente contaram neste slot (`detections.ts`); null se nada. */
+  detections: DetectionSlot | null = null;
 
   constructor(index: number, late: boolean) {
     this.index = index;
@@ -337,6 +364,8 @@ export class WebTally {
   private evictedCells = 0;
   /** Trocas de classe já feitas. */
   private generation = 0;
+  /** As regras por cliente (`detections.ts`); null sem elas. */
+  private readonly observer: LineObserver | null;
 
   constructor(options: {
     loadBalancer: string;
@@ -346,6 +375,7 @@ export class WebTally {
     classifier: ClientClassifier;
     /** A tabela de países do tráfego; sem ela, todo país é desconhecido. */
     countries?: CountryLookup | null;
+    observer?: LineObserver | null;
   }) {
     this.loadBalancer = options.loadBalancer;
     this.hash = options.hash;
@@ -353,6 +383,7 @@ export class WebTally {
     this.routes = options.routes;
     this.classifier = options.classifier;
     this.countries = options.countries ?? null;
+    this.observer = options.observer ?? null;
   }
 
   /**
@@ -496,6 +527,20 @@ export class WebTally {
       traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, flagged, line.timeMs);
     }
     if (countOnly) return 'counted';
+
+    // As regras por cliente contam a linha antes do teto de registros deste motor: elas têm o teto próprio.
+    if (this.observer?.active === true) {
+      this.observer.see(slot, {
+        line,
+        ref,
+        method: methodOf(line.method),
+        segments: info === null ? null : info.path.segments,
+        masked: () => (info === null ? null : this.maskedOf(info)),
+        family: agent.info.family,
+        familyBit: agent.bit,
+        objectKey,
+      });
+    }
 
     const entry = held ?? this.entryOf(slot, ref);
     this.counters.lines += 1;
@@ -1315,6 +1360,7 @@ export class WebTally {
       this.loginCells -= route.cells.size;
       this.forgetLedger(route);
     }
+    this.observer?.release(slot);
     (slot.late ? this.late : this.slots).delete(slot.index);
   }
 }

@@ -17,6 +17,7 @@ import {
   syncWindowStart,
 } from './sync-query.js';
 import type { AlertNotices } from '../notifications/finding-notices.js';
+import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import type { ScopedExceptionSource } from './scoped-exception-match.js';
 import { type AwsSource, parseWazuhAlert, type WazuhAwsAlert } from './wazuh-alert.js';
 
@@ -41,6 +42,8 @@ export interface AlertSyncOptions {
   notices?: AlertNotices;
   /** As exceções amplas (casos, PR-9), só com `CASES_MODE=on`. */
   scopedExceptions?: ScopedExceptionSource;
+  /** As listas de IOCs das regras por cliente (990602), repassadas ao `FindingStore`. */
+  iocs?: IocWatch;
 }
 
 export interface SyncReport {

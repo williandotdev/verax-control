@@ -1,0 +1,231 @@
+import { createHash } from 'node:crypto';
+import {
+  DETECTION_RULE_SPEC_SCHEMAS,
+  DETECTION_RULES_LIMIT,
+  DETECTION_LIST_ENTRIES_LIMIT,
+  DETECTION_LISTS_LIMIT,
+  type DetectionRateKey,
+  type DetectionRuleKind,
+  type DetectionRuleMode,
+  detectionSpecLists,
+  detectionUaFamilies,
+  type IocMatchSpec,
+  isDetectionRuleObserving,
+  type RouteRateSpec,
+} from '@verax/shared';
+import type { PrismaService } from '../common/prisma/prisma.service.js';
+import { compileRouteGlob, type RouteGlob } from '../weblogs/routes.js';
+import { IpIndex } from './ip-index.js';
+
+/**
+ * As regras de um cliente como o worker as usa: lidas do banco a cada passagem (a mudança pelo painel vale na seguinte, sem
+ * reiniciar), conferidas pelo schema do tipo (a linha fora do formato fica de fora, em vez de parar a coleta) e compiladas
+ * (a rota em segmentos, os filtros em conjuntos, as listas num índice de redes).
+ */
+
+interface CompiledRule {
+  /** O id da regra do cliente (`DetectionRule.id`). */
+  id: string;
+  name: string;
+  level: number;
+  technique: string | null;
+  /** Fora da observação: o achado é gravado. Observando, só conta. */
+  alerting: boolean;
+}
+
+export interface CompiledRouteRate extends CompiledRule {
+  sourceId: string | null;
+  host: string | null;
+  /** O caminho como foi cadastrado (vai para a evidência). */
+  path: string;
+  glob: RouteGlob;
+  methods: ReadonlySet<string> | null;
+  /** As centenas do status (2 a 5). */
+  statusClasses: ReadonlySet<number> | null;
+  families: ReadonlySet<string> | null;
+  key: DetectionRateKey;
+  threshold: number;
+  windowMinutes: number;
+  /** As listas de isenção: o endereço delas não conta. */
+  allow: IpIndex | null;
+  /**
+   * O que muda a contagem: a rota, o host e os filtros. O limite, a janela e as isenções não entram (as contagens por
+   * minuto servem a qualquer limite): mudar um deles não zera o que já foi contado.
+   */
+  signature: string;
+}
+
+export interface CompiledIoc extends CompiledRule {
+  index: IpIndex;
+  albTraffic: boolean;
+  findings: boolean;
+}
+
+/** As regras de um cliente, de todos os balanceadores. */
+export interface TenantDetections {
+  routeRates: CompiledRouteRate[];
+  iocs: CompiledIoc[];
+}
+
+/** O que vale para um balanceador: os limites dele (ou de todos) e as listas de IOCs procuradas no tráfego. */
+export interface EngineDetections {
+  routeRates: readonly CompiledRouteRate[];
+  iocs: readonly CompiledIoc[];
+}
+
+export const NO_DETECTIONS: TenantDetections = { routeRates: [], iocs: [] };
+
+export function detectionsForSource(all: TenantDetections, sourceId: string): EngineDetections {
+  return {
+    routeRates: all.routeRates.filter((rule) => rule.sourceId === null || rule.sourceId === sourceId),
+    iocs: all.iocs.filter((rule) => rule.albTraffic),
+  };
+}
+
+/** A linha do banco, só com o que a compilação usa. */
+export interface DetectionRuleRow {
+  id: string;
+  kind: string;
+  name: string;
+  spec: unknown;
+  level: number;
+  mitre: string | null;
+  mode: string;
+  observeUntil: Date | null;
+}
+
+const sha = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
+
+/** Compila as regras já lidas, com os valores em vigor de cada lista. A regra que cita lista que não serve sai inteira. */
+export function compileDetections(
+  rows: readonly DetectionRuleRow[],
+  lists: ReadonlyMap<string, { kind: string; purpose: string; values: readonly string[] }>,
+  now: Date,
+): TenantDetections {
+  const out: TenantDetections = { routeRates: [], iocs: [] };
+  for (const row of rows) {
+    if (row.kind !== 'route_rate' && row.kind !== 'ioc_match') continue;
+    const kind: DetectionRuleKind = row.kind;
+    const parsed = DETECTION_RULE_SPEC_SCHEMAS[kind].safeParse(row.spec);
+    if (!parsed.success) continue;
+    const needed = detectionSpecLists(kind, parsed.data);
+    const usable = needed.every((need) => {
+      const list = lists.get(need.id);
+      return list !== undefined && list.kind === need.kind && list.purpose === need.purpose;
+    });
+    if (!usable) continue;
+    const index = (ids: readonly string[]): IpIndex | null => {
+      if (ids.length === 0) return null;
+      const built = new IpIndex();
+      for (const id of ids) for (const value of lists.get(id)?.values ?? []) built.add(value);
+      return built;
+    };
+    const base: CompiledRule = {
+      id: row.id,
+      name: row.name,
+      level: row.level,
+      technique: row.mitre,
+      alerting: !isDetectionRuleObserving(
+        { mode: row.mode as DetectionRuleMode, observeUntil: row.observeUntil },
+        now,
+      ),
+    };
+    if (kind === 'route_rate') {
+      const spec = parsed.data as RouteRateSpec;
+      out.routeRates.push({
+        ...base,
+        sourceId: spec.sourceId,
+        host: spec.host,
+        path: spec.path,
+        glob: compileRouteGlob(spec.path),
+        methods: spec.methods.length === 0 ? null : new Set(spec.methods),
+        statusClasses:
+          spec.statusClasses.length === 0
+            ? null
+            : new Set(spec.statusClasses.map((value) => Number(value.charAt(0)))),
+        families: spec.userAgents.length === 0 ? null : new Set(detectionUaFamilies(spec.userAgents)),
+        key: spec.key,
+        threshold: spec.threshold,
+        windowMinutes: spec.windowMinutes,
+        allow: index(spec.allowListIds),
+        signature: sha([
+          row.id,
+          spec.path,
+          spec.host,
+          spec.methods,
+          spec.statusClasses,
+          spec.userAgents,
+          spec.key,
+          spec.sourceId,
+        ]),
+      });
+      continue;
+    }
+    const spec = parsed.data as IocMatchSpec;
+    out.iocs.push({
+      ...base,
+      index: index(spec.listIds) ?? new IpIndex(),
+      albTraffic: spec.albTraffic,
+      findings: spec.findings,
+    });
+  }
+  return out;
+}
+
+/**
+ * As regras ligadas de um cliente, com os valores em vigor das listas que elas citam (os vencidos ficam de fora), lidas
+ * no escopo dele. Os tetos do cadastro valem também aqui: uma linha a mais, gravada à mão, não passa.
+ */
+export async function loadTenantDetections(
+  prisma: PrismaService,
+  tenantId: string,
+  now: Date,
+): Promise<TenantDetections> {
+  const db = prisma.forTenant(tenantId);
+  const rows = await db.detectionRule.findMany({
+    where: { enabled: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: DETECTION_RULES_LIMIT,
+    select: {
+      id: true,
+      kind: true,
+      name: true,
+      spec: true,
+      level: true,
+      mitre: true,
+      mode: true,
+      observeUntil: true,
+    },
+  });
+  if (rows.length === 0) return NO_DETECTIONS;
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const kind = row.kind as DetectionRuleKind;
+    const schema = DETECTION_RULE_SPEC_SCHEMAS[kind] as
+      (typeof DETECTION_RULE_SPEC_SCHEMAS)[DetectionRuleKind] | undefined;
+    const parsed = schema?.safeParse(row.spec);
+    if (parsed?.success === true) for (const need of detectionSpecLists(kind, parsed.data)) ids.add(need.id);
+  }
+  const lists = new Map<string, { kind: string; purpose: string; values: string[] }>();
+  if (ids.size > 0) {
+    const found = await db.detectionList.findMany({
+      where: { id: { in: [...ids] } },
+      take: DETECTION_LISTS_LIMIT,
+      select: { id: true, kind: true, purpose: true },
+    });
+    for (const list of found) lists.set(list.id, { kind: list.kind, purpose: list.purpose, values: [] });
+    if (lists.size > 0) {
+      const entries = await db.detectionListEntry.findMany({
+        where: {
+          listId: { in: [...lists.keys()] },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        take: DETECTION_LISTS_LIMIT * DETECTION_LIST_ENTRIES_LIMIT,
+        select: { listId: true, value: true },
+      });
+      for (const entry of entries) lists.get(entry.listId)?.values.push(entry.value);
+    }
+  }
+  return compileDetections(rows, lists, now);
+}

@@ -9,6 +9,7 @@ import type {
   Prisma,
   UnownedReason as DbUnownedReason,
 } from '../generated/prisma/client.js';
+import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import { AlertNotices } from '../notifications/finding-notices.js';
 import type { ActiveException } from './exception-match.js';
 import type { FindingDraft } from './finding-draft.js';
@@ -160,13 +161,22 @@ export interface FindingStoreOptions {
    * recorrência nova do GuardDuty): o alerta que já existe nunca é marcado por elas.
    */
   scopedExceptions?: ScopedExceptionSource;
+  /**
+   * As listas de IOCs das regras por cliente (`detection-rules/ioc-findings.ts`): depois de gravar o alerta, o endereço de
+   * origem dele é procurado nelas, e o que casa vira o achado 990602. Sem elas, o de sempre.
+   */
+  iocs?: IocWatch;
 }
 
-/** As opções do `FindingStore` que um coletor repassa: só as exceções amplas, quando existem. */
+/** As opções do `FindingStore` que um coletor repassa: as exceções amplas e as listas de IOCs, quando existem. */
 export function storeOptions(options: {
   scopedExceptions?: ScopedExceptionSource | undefined;
+  iocs?: IocWatch | undefined;
 }): FindingStoreOptions {
-  return options.scopedExceptions === undefined ? {} : { scopedExceptions: options.scopedExceptions };
+  return {
+    ...(options.scopedExceptions !== undefined && { scopedExceptions: options.scopedExceptions }),
+    ...(options.iocs !== undefined && { iocs: options.iocs }),
+  };
 }
 
 export class FindingStore {
@@ -189,8 +199,30 @@ export class FindingStore {
    *
    * `authorize` (só deles) confere, na mesma transação e antes de qualquer gravação, se a fonte ainda pode ser lida, e lança
    * se não pode: nada é gravado. Sem ele, as consultas são as de sempre.
+   *
+   * Depois, com as listas de IOCs (`iocs`), o endereço de origem do alerta é procurado nelas, gravado ou não (a releitura do
+   * alerta refaz o que uma falha deixou para trás): o que casa vira o achado 990602, na chave dele, com a mesma gravação.
    */
   async persist(
+    draft: FindingDraft,
+    exception: ActiveException | null,
+    now: Date,
+    authorize?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<PersistOutcome> {
+    const outcome = await this.persistOne(draft, exception, now, authorize);
+    const iocs = this.options.iocs;
+    if (iocs !== undefined && draft.sourceIp !== null) {
+      const companions = await iocs.companions(draft, now);
+      for (const companion of companions) {
+        // Observando, só a contagem da regra.
+        if (companion.alerting) await this.persistOne(companion.draft, companion.exception, now);
+      }
+      await iocs.count(draft.tenantId, companions);
+    }
+    return outcome;
+  }
+
+  private async persistOne(
     draft: FindingDraft,
     exception: ActiveException | null,
     now: Date,
