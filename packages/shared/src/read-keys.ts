@@ -119,8 +119,8 @@ export const AWS_READER_LOG_GROUP_ACTIONS = [
   'logs:GetLogEvents',
 ] as const;
 /**
- * A saúde da operação (`LerSaudeDaOperacao`, `ReadRuntimeHealth`, modelo 4): só metadados, em toda a conta (o IAM não
- * restringe estas ações por recurso). Nunca o `ecs:DescribeTaskDefinition`, que traz as variáveis de ambiente.
+ * A saúde da operação (`LerSaudeDaOperacao`, `ReadRuntimeHealth`, modelo 4): só metadados, em toda a conta (parte destas
+ * ações só aceita o `*`). Nunca o `ecs:DescribeTaskDefinition`, que traz as variáveis de ambiente.
  */
 export const AWS_READER_RUNTIME_ACTIONS = [
   'cloudwatch:GetMetricData',

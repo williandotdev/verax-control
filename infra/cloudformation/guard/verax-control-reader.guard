@@ -216,7 +216,7 @@ rule leitura_so_le {
 
 # O conteúdo (objetos, listagem de bucket, Decrypt, eventos de log e achados) só existe nas declarações condicionais,
 # que dependem de o cliente autorizar, informar ou pedir a fonte (a ação em texto ou em lista). Fora das declarações
-# das três autorizações (cada uma conferida inteira, na regra dela, abaixo), nenhum recurso, em texto ou em lista, é "*",
+# das autorizações (cada uma conferida inteira, na regra dela, abaixo), nenhum recurso, em texto ou em lista, é "*",
 # um curinga de bucket (antes da primeira /) ou um curinga de chave (qualquer * num ARN do KMS), e nenhuma lê evento de
 # log ou achado; o Decrypt só vale pelo S3, em todas.
 rule conteudo_so_nos_recursos_informados {
@@ -397,7 +397,7 @@ rule grupos_de_log_so_com_a_etiqueta {
     }
 }
 
-# A saúde da operação (modelo 4): só estas leituras de metadados, em "*" (o IAM não as restringe por recurso), sem
+# A saúde da operação (modelo 4): só estas leituras de metadados, em "*" (parte delas só aceita o "*"), sem
 # condição, e nenhuma delas fora desta declaração (valeria com a autorização desligada). A definição das tarefas do ECS
 # (ecs:DescribeTaskDefinition, que traz as variáveis de ambiente) não está em declaração nenhuma, nem por curinga: as
 # ações do IAM não distinguem maiúsculas.

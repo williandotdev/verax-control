@@ -790,7 +790,7 @@ export const AWS_CREDENTIAL_MODES = ['role', 'access_key'] as const;
 export type AwsCredentialMode = (typeof AWS_CREDENTIAL_MODES)[number];
 
 /**
- * As autorizações que o cliente escolhe no painel (as três do papel; a descoberta vale sempre e não entra): sem
+ * As autorizações que o cliente escolhe no painel (as do papel; a descoberta vale sempre e não entra): sem
  * repetição, em qualquer ordem. A lista vazia é uma escolha (só a descoberta).
  */
 const chosenCapabilitiesSchema = z

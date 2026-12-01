@@ -388,7 +388,7 @@ Resources:
 
           # --- Saúde da operação (ReadRuntimeHealth) ---
 
-          # Só metadados, sem conteúdo de log nem dado; o IAM não restringe estas ações por recurso. Fora o
+          # Só metadados, sem conteúdo de log nem dado, em toda a conta (parte destas ações só aceita o '*'). Fora o
           # ecs:DescribeTaskDefinition, que traz as variáveis de ambiente.
           - !If
             - ReadsRuntimeHealth

@@ -226,12 +226,12 @@ balanceador fora de serviço, um evento de falha num cache ou num banco), o pape
 - **balanceadores:** `elasticloadbalancing:DescribeTargetGroups` e `elasticloadbalancing:DescribeTargetHealth`;
 - **RDS:** `rds:DescribeEvents` (falhas, manutenções e reinícios dos bancos).
 
-O IAM não restringe essas leituras por recurso: elas valem em toda a conta. O papel **não lê** conteúdo de log nem
-dado de banco ou de cache, **não lê a definição das tarefas do ECS** (`ecs:DescribeTaskDefinition`, onde ficam as
-variáveis de ambiente) e não muda nada (escalar, parar tarefa, registrar destino). Um cuidado: o `ecs:DescribeTasks`
-mostra as variáveis que alguém passou a uma tarefa na hora de iniciá-la (_overrides_ do `RunTask`), quando há; segredo
-fica no Secrets Manager ou no Parameter Store, que o papel não lê. O `GetMetricData` é cobrado pela AWS por métrica
-pedida (seção "Custos na sua conta").
+Essas leituras valem em toda a conta (`Resource: "*"`): parte delas só aceita o `*` no IAM, e os clusters, os serviços e
+os caches mudam com o tempo. O papel **não lê** conteúdo de log nem dado de banco ou de cache, **não lê a definição das
+tarefas do ECS** (`ecs:DescribeTaskDefinition`, onde ficam as variáveis de ambiente) e não muda nada (escalar, parar
+tarefa, registrar destino). Um cuidado: o `ecs:DescribeTasks` mostra as variáveis que alguém passou a uma tarefa na hora
+de iniciá-la (_overrides_ do `RunTask`), quando há; segredo fica no Secrets Manager ou no Parameter Store, que o papel
+não lê. O `GetMetricData` é cobrado pela AWS por métrica pedida (seção "Custos na sua conta").
 
 ### Buckets adicionais, fora do padrão AWSLogs (`LogBucketArns`)
 

@@ -1836,9 +1836,9 @@
     rules:
       waf_e_guardduty_intocados: FAIL
 
-# --- As três autorizações do cliente (modelo 2) ---
+# --- As autorizações do cliente (modelo 2; a saúde da operação, no modelo 4) ---
 
-- name: as três autorizações como interruptores, sem nenhuma declaração delas (o mínimo que passa)
+- name: as autorizações como interruptores, sem nenhuma declaração delas (o mínimo que passa)
   input:
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }

@@ -421,7 +421,7 @@ ANY_RESOURCE = (
     "arn:aws:s3:::bucket-qualquer/x",
     f"arn:aws:kms:sa-east-1:{ACCOUNT}:key/x",
 )
-# As declarações das três autorizações, como o template as escreve: o recurso e a condição exatos de cada uma.
+# As declarações das autorizações, como o template as escreve: o recurso e a condição exatos de cada uma.
 OWN_LOGS = "AWSLogs/${AWS::AccountId}/*"
 ORGANIZATION_LOGS = "AWSLogs/o-*/${AWS::AccountId}/*"
 ANY_BUCKET = {"Fn::Sub": "arn:${AWS::Partition}:s3:::*"}
@@ -1123,7 +1123,7 @@ def log_group(name="/aws/lambda/pedidos", region="sa-east-1", account=ACCOUNT):
 
 
 def combinations():
-    """As oito combinações das três autorizações."""
+    """As dezesseis combinações das quatro autorizações."""
     for values in itertools.product(("true", "false"), repeat=len(CAPABILITIES)):
         yield dict(zip(CAPABILITIES, values))
 
@@ -1142,8 +1142,7 @@ class ReaderTemplateTest(unittest.TestCase):
         cls.parameters = cls.template["Parameters"]
 
     def stack(self, **values):
-        """A pilha do exemplo: o nó, os três buckets adicionais com a chave e as três autorizações (ligadas por
-        padrão)."""
+        """A pilha do exemplo: o nó, os três buckets adicionais com a chave e as autorizações (ligadas por padrão)."""
         return Stack(self.template, **{**EXAMPLE, **values})
 
     def legacy(self, **values):
@@ -1670,7 +1669,7 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertEqual({s["Effect"] for s in stack.policy_document("GuardrailsPolicy")["Statement"]}, {"Deny"})
 
     def test_without_any_authorization_nothing_of_content_is_readable(self):
-        # Só o nó, com as três autorizações desligadas: nenhum objeto, nenhuma listagem de bucket, nenhum Decrypt,
+        # Só o nó, com as autorizações desligadas: nenhum objeto, nenhuma listagem de bucket, nenhum Decrypt,
         # nenhum evento de log e nenhum achado. A descoberta e a postura continuam.
         stack = self.node_only(**ALL_OFF)
         for action in sorted(CONTENT_ACTIONS):
