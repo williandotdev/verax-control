@@ -76,7 +76,7 @@ run "papel_do_no" {
       EntrarNoPapelDeLeituraDoCliente = "sts:AssumeRole arn:aws:iam::*:role/verax/verax-control-reader"
       LerAConfiguracaoDoNo            = "ssm:GetParameter,ssm:GetParameters,ssm:GetParametersByPath arn:aws:ssm:us-east-1:111111111111:parameter/verax/nodes/cliente-a,arn:aws:ssm:us-east-1:111111111111:parameter/verax/nodes/cliente-a/*"
       GravarOBackupDoBanco            = "s3:PutObject arn:aws:s3:::verax-node-backups-111111111111/cliente-a/*"
-      CifrarOBackupPeloS3             = "kms:GenerateDataKey arn:aws:kms:us-east-1:111111111111:key/00000000-0000-4000-8000-000000000000"
+      CifrarOBackupPeloS3             = "kms:Decrypt,kms:GenerateDataKey arn:aws:kms:us-east-1:111111111111:key/00000000-0000-4000-8000-000000000000"
     })
     error_message = "O nó só entra no papel de leitura do cliente, só lê a própria configuração, só grava o próprio backup e só cifra pelo S3."
   }

@@ -102,11 +102,12 @@ data "aws_iam_policy_document" "node" {
     resources = ["arn:aws:s3:::${var.backup_bucket}/${local.backup_prefix}*"]
   }
 
-  # A cifra do backup (SSE-KMS do bucket), só pelo S3.
+  # A cifra do backup (SSE-KMS do bucket), só pelo S3. O Decrypt é o do envio em partes (um dump acima de 8 MB): o S3
+  # decifra a chave de dados de cada parte para fechar o objeto.
   statement {
     sid       = "CifrarOBackupPeloS3"
     effect    = "Allow"
-    actions   = ["kms:GenerateDataKey"]
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
     resources = [var.kms_key_arn]
 
     condition {
