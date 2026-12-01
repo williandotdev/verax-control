@@ -72,6 +72,15 @@ describe('chaves de leitura da VM própria do cliente', () => {
     expect(credentialKindFor('cloudflare', 'gcp')).toBe('cloudflare_api_token');
   });
 
+  it('no nó na AWS, a AWS é lida sem chave (o papel) e a GCP com a chave da conta de serviço, como na VM própria', () => {
+    expect(credentialKindAllowed('aws_access_key', 'aws')).toBe(false);
+    expect(credentialKindAllowed('gcp_service_account_key', 'aws')).toBe(true);
+    expect(credentialKindAllowed('cloudflare_api_token', 'aws')).toBe(true);
+    expect(credentialKindFor('aws', 'aws')).toBeNull();
+    expect(credentialKindFor('gcp', 'aws')).toBe('gcp_service_account_key');
+    expect(credentialKindFor('cloudflare', 'aws')).toBe('cloudflare_api_token');
+  });
+
   it('aceita a chave de longo prazo de um usuário IAM', () => {
     const input = { kind: 'aws_access_key', accessKeyId: awsKeyId(), secretAccessKey: awsSecret() };
     expect(cloudCredentialInputSchema.parse(input)).toEqual(input);

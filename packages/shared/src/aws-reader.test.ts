@@ -62,6 +62,48 @@ describe('papel de leitura sem chave (PR-V3)', () => {
     expect(isWebIdentityAudience(AWS_READER_AUDIENCE)).toBe(true);
   });
 
+  it('nó na AWS: o ExternalId do nó, de 16 a 64 letras, números e hífen, começando por letra ou número', () => {
+    for (const value of [
+      'verax-cliente-demo-a-2026',
+      'A'.repeat(16),
+      `a${'-'.repeat(63)}`,
+      '0123456789abcdef',
+    ]) {
+      expect(isReaderExternalId(value), value).toBe(true);
+    }
+    for (const value of [
+      'abcdefghijklmno',
+      '-verax-cliente-demo-a',
+      'verax_cliente_demo_a_2026',
+      'verax cliente demo a 2026',
+      `a${'b'.repeat(64)}`,
+      'verax-cliente-demo-a\n2026',
+      '',
+    ]) {
+      expect(isReaderExternalId(value), value).toBe(false);
+    }
+  });
+
+  it('nó na AWS: o papel da instância, sempre em /verax/nodes/ e com o nome verax-node-<nome>', () => {
+    expect(isNodeRoleArn('arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a')).toBe(true);
+    expect(isNodeRoleArn(`arn:aws:iam::222222222222:role/verax/nodes/verax-node-${'a'.repeat(40)}`)).toBe(
+      true,
+    );
+    for (const value of [
+      'arn:aws:iam::111111111111:role/verax-node-cliente-demo-a',
+      'arn:aws:iam::111111111111:role/verax/verax-node-cliente-demo-a',
+      'arn:aws:iam::111111111111:role/verax/nodes/outro-papel',
+      'arn:aws:iam::111111111111:role/verax/nodes/verax-node-Cliente',
+      `arn:aws:iam::111111111111:role/verax/nodes/verax-node-${'a'.repeat(41)}`,
+      'arn:aws:iam::11111111111:role/verax/nodes/verax-node-a',
+      'arn:aws:sts::111111111111:assumed-role/verax-node-a/i-0123456789abcdef0',
+      'arn:aws:iam::111111111111:user/verax/nodes/verax-node-a',
+      'arn:aws:iam::111111111111:role/verax/nodes/verax-node-a/x',
+    ]) {
+      expect(isNodeRoleArn(value), value).toBe(false);
+    }
+  });
+
   it.each([
     'https://control.veraxsistemas.com.br/aws-reader',
     'https://aws.verax.example',

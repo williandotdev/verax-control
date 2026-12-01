@@ -174,6 +174,11 @@ jobs:
         # O mesmo molde, para o modo vm: todos os contêineres sem o metadata da nuvem (169.254.169.254 e fd00:ec2::254),
         # sem exceção de origem (só o DNS na porta 53), idempotente e numa transação só.
         run: sudo unshare -n bash infra/node/tests/vm-metadata-guard-test.sh
+      - name: Guarda do metadata da EC2 do nó na AWS (num espaço de nomes de rede próprio, IPv4 e IPv6)
+        # O molde dos nós da GCP, para o nó na AWS (NODE_PLATFORM=aws): só o IP fixo do worker alcança 169.254.169.254, e
+        # só no TCP 80 (a credencial do papel da instância); o IPv6 do metadata fechado para todos; sem a exceção do DNS;
+        # idempotente, numa transação só, e a troca a partir da guarda da VM própria (a mesma cadeia).
+        run: sudo unshare -n bash infra/node/tests/aws-metadata-guard-test.sh
       - name: Script de boot do módulo do nó (shellcheck nos dois perfis e cenários com comandos simulados)
         # O script como a VM o recebe (o modelo com o perfil trocado) e os cenários de tests/startup-test.sh: nó novo,
         # disco do script antigo, rede fora do ar (e de volta no meio das tentativas), trava do apt, disco sem espaço e
@@ -260,6 +265,16 @@ jobs:
         run: |
           bash infra/node/tests/vm-install-test.sh
           bash infra/node/tests/vm-node-test.sh
+      - name: Nó na AWS (NODE_PLATFORM=aws; o instalador com o SSM, o metadata e o release simulados, e o pacote)
+        # Cenários de tests/aws-install-test.sh (o verax-install.sh --aws montado pelo node-release.sh: o SSM Parameter
+        # Store pelo AWS CLI simulado, a região pelo IMDSv2 falso, o node.conf byte a byte, o cofre local, o AWS CLI pelo
+        # apt ou pelo snap, parâmetros hostis, a versão do SSM, o --atualizar e o prefixo) e de tests/aws-node-test.sh (o
+        # install.sh, o start.sh e o backup.sh no nó na AWS: a guarda da EC2, o ExternalId e o papel da instância na API e
+        # no worker, sem a sincronização, as senhas do primeiro acesso em arquivos só de root e o backup no S3). Roda sem
+        # root e sem tocar na máquina.
+        run: |
+          bash infra/node/tests/aws-install-test.sh
+          bash infra/node/tests/aws-node-test.sh
       - name: Compose válida nos dois perfis (os arquivos de ambiente que o start.sh monta na VM, nem mais nem menos)
         # lean: só o compose.yaml (o nó da Verax). standard: mais o compose.wazuh.yaml. Com o cofre de credenciais,
         # nos dois, mais o compose.vault.yaml (o start.sh o soma em toda chamada). Os arquivos de /run/verax são os

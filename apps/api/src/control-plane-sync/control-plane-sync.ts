@@ -12,9 +12,9 @@ import {
   NODE_SYNC_REQUEST_MAX_BYTES,
   NODE_SYNC_SOURCE_CODES,
   NODE_SYNC_USER_CODES,
-  type NodePlatform,
   type NodeSyncCapability,
   type NodeSyncCredentialReport,
+  type NodeSyncPlatform,
   type NodeSyncRequest,
   type NodeSyncResponse,
   type NodeSyncSourceCode,
@@ -172,7 +172,8 @@ export interface ControlPlaneSyncReport {
 
 export interface ControlPlaneSyncOptions {
   config: ControlPlaneSyncConfig;
-  platform: NodePlatform;
+  /** Só as plataformas que sincronizam (`NODE_SYNC_PLATFORMS`): o nó na AWS não tem a tarefa. */
+  platform: NodeSyncPlatform;
   /** As chaves do cofre (null: o nó sem o cofre, que informa `vaultKey: null` e recusa as credenciais). */
   keyring: VaultKeyring | null;
   /** O ID da conta de serviço (nó da GCP), os IPs de saída e o audience da AWS, que o nó informa e as contas mostram. */

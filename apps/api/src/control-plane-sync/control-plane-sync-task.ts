@@ -56,16 +56,17 @@ export function announcesCloudflareOauth(
 
 /**
  * A tarefa `control-plane-sync` do worker, ou null com a sincronização desligada (`CONTROL_PLANE_SYNC`, que a
- * configuração recusa na célula). No nó da GCP, o token do Google vem do metadata (`fetchNodeSyncToken`; o módulo, com
- * o SDK do STS, só é carregado aqui); na VM própria, a chave do nó já lida pela configuração. As credenciais do console
- * são conferidas na origem com as mesmas conferências do painel.
+ * configuração recusa na célula e no nó na AWS). No nó da GCP, o token do Google vem do metadata (`fetchNodeSyncToken`;
+ * o módulo, com o SDK do STS, só é carregado aqui); na VM própria, a chave do nó já lida pela configuração. As
+ * credenciais do console são conferidas na origem com as mesmas conferências do painel.
  */
 export async function controlPlaneSyncTask(
   config: ControlPlaneSyncEnv,
   deps: ControlPlaneSyncTaskDeps,
 ): Promise<ScheduledTask | null> {
   const sync = config.controlPlaneSync;
-  if (sync === null) return null;
+  const platform = config.NODE_PLATFORM;
+  if (sync === null || platform === 'aws') return null;
   let idToken = deps.idToken;
   if (idToken === undefined && sync.credential.kind === 'gcp_identity') {
     const { fetchNodeSyncToken } = await import('../aws/web-identity.js');
@@ -73,7 +74,7 @@ export async function controlPlaneSyncTask(
   }
   const task = new ControlPlaneSync(deps.prisma, {
     config: sync,
-    platform: config.NODE_PLATFORM,
+    platform,
     keyring: config.credentialsKeyring,
     node: {
       egressIps: config.NODE_EGRESS_IPS ?? [],

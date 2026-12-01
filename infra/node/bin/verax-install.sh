@@ -1,7 +1,7 @@
 #!/bin/bash
-# Instalador do Verax Control na VM própria do cliente (NODE_PLATFORM=vm; docs/runbooks/instalacao-no-cliente.md). Vai
-# como asset do release `node-vX.Y.Z`, com o SHA-256 no manifesto assinado (campo `installer`), e o console mostra o
-# comando:
+# Instalador do Verax Control na VM própria do cliente (NODE_PLATFORM=vm; docs/runbooks/instalacao-no-cliente.md) e no
+# nó na AWS (NODE_PLATFORM=aws, a EC2 da Verax; docs/runbooks/no-na-aws.md). Vai como asset do release `node-vX.Y.Z`,
+# com o SHA-256 no manifesto assinado (campo `installer`), e o console mostra o comando:
 #   curl -fsSLo verax-install.sh https://github.com/williandotdev/verax-control/releases/download/<release>/verax-install.sh \
 #     && echo "<sha256 do instalador>  verax-install.sh" | sha256sum -c - \
 #     && sudo bash verax-install.sh --codigo <código de uso único>
@@ -9,7 +9,18 @@
 #   verax-install.sh --codigo <código>   instala o nó (ou reinstala, com um código novo gerado no console)
 #   verax-install.sh --atualizar         leva a instalação desta VM à versão deste instalador (com backup antes) e
 #                                        conclui um registro que tenha ficado pela metade
+#   verax-install.sh --aws <prefixo>     o nó na AWS: instala (ou reinstala) com a configuração do SSM Parameter Store
+#                                        no prefixo (`config/*` e `secret/*`), sem o plano de controle
+#   verax-install.sh --aws <prefixo> --atualizar
+#                                        leva o nó na AWS à versão deste instalador, que tem de ser a do parâmetro
+#                                        `config/release` do SSM (só com --atualizar, o prefixo é o do node.conf)
 #   --plano-de-controle <url>            outro plano de controle (só para testes)
+#
+# No nó na AWS, no lugar do registro (passos 5, 8 e 9 abaixo): o AWS CLI (o pacote awscli do apt e, sem ele, o snap),
+# a região (AWS_REGION ou o metadata da instância, IMDSv2) e os parâmetros do prefixo, decifrados, num arquivo do tmpfs;
+# cada um conferido como o registro da VM própria, e mais o ExternalId do nó e o papel da instância. As senhas do
+# primeiro acesso ficam nos arquivos só de root do start.sh, e a saída diz onde estão (nunca o conteúdo: ela pode ir
+# para o log do SSM).
 #
 # A instalação, nesta ordem:
 #  1. confere o host: Debian 12 ou Ubuntu 22.04/24.04, x86_64, root e o mínimo do porte P (o menor);
@@ -60,6 +71,11 @@ run_base=/run
 os_release=/etc/os-release
 meminfo=/proc/meminfo
 sysctl_dir=/etc/sysctl.d
+# O nó na AWS: o metadata da EC2 (a região), o comando do AWS CLI, o do snap e a pasta dos comandos do snap.
+imds_url=http://169.254.169.254
+aws_cmd=aws
+snap_cmd=snap
+snap_bin=/snap/bin
 # Esperas, em segundos: entre tentativas de rede, entre consultas ao systemd e os prazos de cada serviço (acima do
 # TimeoutStartSec de cada um) e do túnel.
 retry_pause=5
@@ -104,15 +120,37 @@ re_third_party='^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)
 re_conf_line='^[A-Z][A-Z0-9_]*=[A-Za-z0-9@._+:/,-]*$'
 # Texto não vazio só de ASCII visível, pelos códigos dos caracteres (a regra do boot-install.sh).
 jq_visible='(type == "string" and length > 0 and all(explode[]; . >= 32 and . < 127))'
+# O nó na AWS: o prefixo dos parâmetros do SSM (de 1 a 8 segmentos de letras, números, `_`, `.` e `-`), a região, o
+# ExternalId do nó e o papel da instância (as expressões da API, packages/shared/src/aws-reader.ts), o bucket de
+# backups do S3 e os IPs de saída (IPv4 com /32, de 1 a 4, como o NodeEgressIps da pilha).
+re_ssm_prefix='^(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}){1,8}$'
+re_aws_region='^[a-z]{2}(-[a-z]+)+-[0-9]$'
+re_external_id='^[A-Za-z0-9][A-Za-z0-9-]{15,63}$'
+re_node_role_arn='^arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40}$'
+re_bucket='^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+re_octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+re_egress_ip="$re_octet(\\.$re_octet){3}/32"
+re_egress_ips="^$re_egress_ip(,$re_egress_ip){0,3}\$"
+# Os parâmetros que o nó na AWS lê no prefixo (docs/runbooks/no-na-aws.md): `config/<nome>` (String) e
+# `secret/<nome>` (SecureString). Qualquer outro nome para a instalação: um erro de digitação não passa em silêncio.
+ssm_config_names=(release tenant-name admin-email support-email web-origin api-origin external-id role-arn plan
+  plan-max-cloud-accounts plan-max-users plan-monthly-gib plan-history-days size node-profile sync-sources egress-ips
+  mail-from smtp-host smtp-port smtp-user turnstile-site-key backup-bucket backup-retention-days)
+ssm_secret_names=(cloudflare-tunnel-token smtp-password turnstile-secret-key)
 
 mode='' enrollment_code='' work='' node_key='' report_errors=false error_reported=false
 os_id='' os_version='' os_codename='' host_cpus=0 host_memory_mb=0 host_disk_gb=0
 manifest_file='' rel_commit='' rel_api_digest='' rel_migrate_digest='' images_repository='' package_dir=''
+# O nó na AWS: o prefixo do SSM, o AWS CLI, a região e o perfil do nó (o da VM própria é sempre standard), e o que o
+# check_ssm conferiu para o write_ssm_config.
+ssm_prefix='' aws_bin='' aws_region='' node_profile=standard aws_mode=false
+aws_head=() aws_lines=() tunnel_token='' admin_email='' support_email='' smtp_on=false turnstile=false
 
 log() { echo "verax-install: $*"; }
 
 usage() {
-  echo 'Uso: sudo bash verax-install.sh --codigo <código> | --atualizar [--plano-de-controle <url>]' >&2
+  echo 'Uso: sudo bash verax-install.sh --codigo <código> | --atualizar | --aws <prefixo do SSM> [--atualizar]' \
+    '[--plano-de-controle <url>]' >&2
   exit 2
 }
 
@@ -584,6 +622,294 @@ apply_claim() { # <arquivo do node.conf>
   log "Registro aceito: cliente $slug, porte $size."
 }
 
+# --- Nó na AWS (NODE_PLATFORM=aws): a configuração do SSM Parameter Store ----------------------------------------------
+
+# O AWS CLI do host: o nó na AWS lê o SSM com ele, e o backup.sh envia ao S3. Sem ele, o pacote awscli do apt (o Debian
+# 12 traz o AWS CLI v2) e, se o apt não o tiver, o snap, quando a máquina tem o snap.
+ensure_aws_cli() {
+  if aws_bin=$(command -v "$aws_cmd"); then return 0; fi
+  log 'Instalando o AWS CLI (apt, pacote awscli).'
+  if apt_install awscli && aws_bin=$(command -v "$aws_cmd"); then return 0; fi
+  if ! command -v "$snap_cmd" >/dev/null; then
+    fail aws_cli_missing 'o apt não instalou o AWS CLI (pacote awscli), e esta máquina não tem o snap: instale o AWS CLI v2 e rode de novo.'
+  fi
+  log 'O apt não instalou o AWS CLI: instalando pelo snap (snap install aws-cli --classic).'
+  "$snap_cmd" install aws-cli --classic >"$work/snap.out" 2>&1 ||
+    fail aws_cli_install_failed "o snap não instalou o AWS CLI: $(tail -c 300 "$work/snap.out")"
+  [[ -x $snap_bin/$aws_cmd ]] || fail aws_cli_install_failed "o AWS CLI não apareceu em $snap_bin depois do snap."
+  aws_bin=$snap_bin/$aws_cmd
+}
+
+# A região da EC2: a do AWS_REGION do ambiente de quem roda ou, sem ela, a do metadata da instância (IMDSv2: o token
+# primeiro, por PUT, válido por 1 minuto e só num arquivo da pasta de trabalho, nunca num argumento de comando).
+read_aws_region() {
+  if [[ -n ${AWS_REGION:-} ]]; then
+    aws_region=$AWS_REGION
+  else
+    aws_region=''
+    if curl -sS --fail --max-time 5 --retry 2 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+      -o "$work/imds-token" "$imds_url/latest/api/token" 2>/dev/null; then
+      { printf 'X-aws-ec2-metadata-token: '; cat "$work/imds-token"; printf '\n'; } >"$work/imds-header"
+      aws_region=$(curl -sS --fail --max-time 5 --retry 2 -H "@$work/imds-header" \
+        "$imds_url/latest/meta-data/placement/region" 2>/dev/null) || aws_region=''
+    fi
+    rm -f "$work/imds-token" "$work/imds-header"
+  fi
+  [[ $aws_region =~ $re_aws_region ]] ||
+    fail aws_region_unknown 'a região da EC2 não veio (o metadata da instância com IMDSv2, ou AWS_REGION=<região> no ambiente).'
+}
+
+# Os parâmetros do prefixo, decifrados, num arquivo da pasta de trabalho (tmpfs, 0600): nunca na saída, que pode ir para
+# o log do SSM ou do terminal. Do erro, só o que o AWS CLI diz (o nome do recurso e a permissão, nunca um valor). Cada
+# nome tem de ser um dos conhecidos, no tipo dele: `config/*` String e `secret/*` SecureString (um segredo guardado em
+# texto puro no SSM para a instalação).
+read_ssm() {
+  local name type known item
+  log "Lendo a configuração do nó no SSM Parameter Store ($ssm_prefix, $aws_region)."
+  if ! AWS_PAGER='' "$aws_bin" ssm get-parameters-by-path --path "$ssm_prefix" --recursive --with-decryption \
+    --region "$aws_region" --output json >"$work/ssm.json" 2>"$work/ssm.err"; then
+    fail ssm_read_failed "o SSM não entregou os parâmetros de $ssm_prefix (o papel da instância lê esse prefixo e decifra com a chave KMS dele?): $(head -c 300 "$work/ssm.err")"
+  fi
+  jq -e --arg prefix "$ssm_prefix/" '.Parameters | type == "array" and length >= 1 and length <= 64
+    and all(.[]; (.Name | type == "string" and startswith($prefix)) and (.Type | type == "string")
+      and (.Value | type == "string"))' "$work/ssm.json" >/dev/null 2>&1 ||
+    fail ssm_invalid "o SSM não devolveu parâmetros em $ssm_prefix, ou a resposta está fora do formato."
+  while IFS=$'\t' read -r name type; do
+    [[ $name =~ ^(config|secret)/[a-z0-9-]{1,64}$ ]] || fail ssm_invalid "um parâmetro em $ssm_prefix tem um nome fora do padrão (config/<nome> ou secret/<nome>)."
+    known=false
+    if [[ $name == config/* ]]; then
+      for item in "${ssm_config_names[@]}"; do [[ $name != "config/$item" ]] || known=true; done
+      [[ $type == String ]] || fail ssm_invalid "o parâmetro $ssm_prefix/$name tem de ser String."
+    else
+      for item in "${ssm_secret_names[@]}"; do [[ $name != "secret/$item" ]] || known=true; done
+      [[ $type == SecureString ]] || fail ssm_invalid "o parâmetro $ssm_prefix/$name tem de ser SecureString (é segredo)."
+    fi
+    $known || fail ssm_invalid "parâmetro desconhecido em $ssm_prefix: $name."
+  done < <(jq -r --arg prefix "$ssm_prefix/" '.Parameters[] | [(.Name | ltrimstr($prefix)), .Type] | @tsv' \
+    "$work/ssm.json")
+}
+
+# O parâmetro existe? (`config/<nome>` ou `secret/<nome>`)
+ssm_has() { # <nome>
+  jq -e --arg name "$ssm_prefix/$1" 'any(.Parameters[]; .Name == $name)' "$work/ssm.json" >/dev/null 2>&1
+}
+
+# O valor do parâmetro, só ASCII visível; vazio se faltar ou estiver fora (o formato de cada um é conferido depois).
+ssm_value() { # <nome>
+  jq -er --arg name "$ssm_prefix/$1" "[.Parameters[] | select(.Name == \$name) | .Value][0] | select($jq_visible)" \
+    "$work/ssm.json" 2>/dev/null || echo ''
+}
+
+# Um texto livre do parâmetro (o nome do cliente, a senha da caixa de envio) direto do jq para o arquivo, de uma vez.
+write_from_ssm() { # <nome> <arquivo>
+  jq -j --arg name "$ssm_prefix/$1" '[.Parameters[] | select(.Name == $name) | .Value][0]' "$work/ssm.json" >"$2.tmp"
+  chmod 0600 "$2.tmp"
+  mv -f "$2.tmp" "$2"
+}
+
+# Um segredo para um arquivo de ambiente entre aspas simples (o write_env do start.sh): ASCII visível, sem aspa, até
+# 256 caracteres. Conferido pelo jq, sem o valor passar pelo shell.
+ssm_secret_ok() { # <nome>
+  jq -e --arg name "$ssm_prefix/$1" '[.Parameters[] | select(.Name == $name) | .Value][0]
+    | type == "string" and length >= 1 and length <= 256 and all(explode[]; . >= 32 and . < 127 and . != 39)' \
+    "$work/ssm.json" >/dev/null 2>&1
+}
+
+# A configuração inteira, conferida antes de qualquer arquivo (as regras do registro da VM própria, apply_claim, e as do
+# nó na AWS): fora do formato, para sem gravar nada. Os segredos ficam no arquivo da pasta de trabalho até
+# write_ssm_config; o token do túnel, numa variável (o printf do write_vault é interno do bash). Preenche `aws_head` e
+# `aws_lines` (as linhas do node.conf, antes e depois do IMAGES_REPOSITORY, que vem do manifesto) e as escolhas da
+# instalação.
+check_ssm() {
+  local release size value name sources feed mail_from smtp_host smtp_port smtp_user smtp=false
+  local web_origin api_origin external_id node_role_arn plan
+  local -a sources_list=()
+  local -A seen=()
+  release=$(ssm_value config/release)
+  if [[ $release != "$installer_release" ]]; then
+    [[ $release =~ $re_release ]] || release='?'
+    fail release_mismatch "o SSM pede a versão $release ($ssm_prefix/config/release), e este instalador é a $installer_release: use o instalador dessa versão, ou grave a versão nova no parâmetro."
+  fi
+  web_origin=$(ssm_value config/web-origin)
+  api_origin=$(ssm_value config/api-origin)
+  if [[ ! $api_origin =~ $re_origin || ! $web_origin =~ $re_origin || $api_origin == "$web_origin" ]] ||
+    ((${#api_origin} > 261 || ${#web_origin} > 261)); then
+    fail ssm_invalid 'config/web-origin ou config/api-origin fora do formato (as origens https do painel e da API, diferentes).'
+  fi
+  admin_email=$(ssm_value config/admin-email)
+  support_email=$(ssm_value config/support-email)
+  for value in "$admin_email" "$support_email"; do
+    if [[ ! $value =~ $re_mail || $value == .* || $value == *..* ]] || ((${#value} > 254)); then
+      fail ssm_invalid 'config/admin-email ou config/support-email fora do formato.'
+    fi
+  done
+  [[ ${admin_email,,} != "${support_email,,}" ]] || fail ssm_invalid 'config/admin-email e config/support-email são iguais.'
+  # O nome do cliente: texto livre (com acento), de 1 a 120 caracteres e até 254 bytes, sem caractere de controle.
+  jq -e --arg name "$ssm_prefix/config/tenant-name" '[.Parameters[] | select(.Name == $name) | .Value][0]
+    | type == "string" and length >= 1 and length <= 120 and utf8bytelength <= 254
+    and all(explode[]; . >= 32 and . != 127)' "$work/ssm.json" >/dev/null 2>&1 ||
+    fail ssm_invalid 'config/tenant-name fora do formato (de 1 a 120 caracteres, sem quebra de linha).'
+  external_id=$(ssm_value config/external-id)
+  [[ $external_id =~ $re_external_id ]] ||
+    fail ssm_invalid 'config/external-id fora do formato (o ExternalId do nó: de 16 a 64 letras, números e hífen).'
+  node_role_arn=$(ssm_value config/role-arn)
+  [[ $node_role_arn =~ $re_node_role_arn ]] ||
+    fail ssm_invalid 'config/role-arn fora do formato (arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>).'
+  tunnel_token=$(ssm_value secret/cloudflare-tunnel-token)
+  [[ $tunnel_token =~ $re_tunnel_token ]] || fail ssm_invalid 'secret/cloudflare-tunnel-token fora do formato.'
+
+  # O perfil (standard, com o Wazuh, por padrão) e, no standard, o porte da EC2 (P por padrão).
+  node_profile=standard
+  if ssm_has config/node-profile; then
+    node_profile=$(ssm_value config/node-profile)
+    [[ $node_profile =~ ^(standard|lean)$ ]] || fail ssm_invalid 'config/node-profile fora do formato (standard ou lean).'
+  fi
+  size=P
+  if ssm_has config/size; then
+    size=$(ssm_value config/size)
+    [[ $size =~ ^[PMG]$ ]] || fail ssm_invalid 'config/size fora do formato (P, M ou G).'
+  fi
+  if [[ $node_profile == standard ]]; then fits "$size" || fail host_below_size "$(size_message "$size")"; fi
+
+  # As fontes do worker: as três (a AWS pelo Wazuh, o Cloudflare e a GCP) no standard; sem o Wazuh, no lean.
+  sources=wazuh,cloudflare,gcp
+  if [[ $node_profile == lean ]]; then sources=cloudflare,gcp; fi
+  if ssm_has config/sync-sources; then
+    sources=$(ssm_value config/sync-sources)
+    [[ $sources =~ ^(wazuh|cloudflare|gcp)(,(wazuh|cloudflare|gcp)){0,2}$ ]] ||
+      fail ssm_invalid 'config/sync-sources fora do formato (wazuh, cloudflare e gcp, separados por vírgula).'
+    IFS=, read -r -a sources_list <<<"$sources"
+    for feed in "${sources_list[@]}"; do
+      [[ -z ${seen[$feed]+x} ]] || fail ssm_invalid "config/sync-sources repete $feed."
+      seen[$feed]=1
+    done
+    [[ $node_profile == standard || ,$sources, != *,wazuh,* ]] ||
+      fail ssm_invalid 'config/sync-sources: a fonte wazuh só existe no perfil standard.'
+  fi
+
+  # O plano (essencial, profissional ou enterprise; o interno é só o nó da Verax) e os ajustes, obrigatórios no
+  # enterprise.
+  value=$(ssm_value config/plan)
+  [[ $value =~ ^(essencial|profissional|enterprise)$ ]] ||
+    fail ssm_invalid 'config/plan fora do formato (essencial, profissional ou enterprise).'
+  plan=$value
+  local plan_lines=("PLAN=$plan")
+  for name in max-cloud-accounts max-users monthly-gib history-days; do
+    if ! ssm_has "config/plan-$name"; then
+      [[ $plan != enterprise ]] || fail ssm_invalid "o plano enterprise precisa de config/plan-$name."
+      continue
+    fi
+    value=$(ssm_value "config/plan-$name")
+    [[ $value =~ $re_limit ]] || fail ssm_invalid "config/plan-$name fora do formato."
+    name=${name//-/_}
+    plan_lines+=("PLAN_${name^^}=$value")
+  done
+
+  # O e-mail do nó: o servidor, a porta, o usuário e a senha, os quatro ou nenhum, e o remetente com eles. Sem o e-mail
+  # do nó, MAIL_TRANSPORT=none, e o remetente (que o nó exige, mas não usa sem SMTP) é um endereço do host do painel.
+  mail_from=nao-responda@${web_origin#https://}
+  smtp_host=$(ssm_value config/smtp-host)
+  smtp_port=$(ssm_value config/smtp-port)
+  smtp_user=$(ssm_value config/smtp-user)
+  if ssm_has config/smtp-host || ssm_has config/smtp-port || ssm_has config/smtp-user || ssm_has secret/smtp-password; then
+    smtp=true
+    if ! ssm_secret_ok secret/smtp-password || ! ssm_has config/mail-from || [[ ! $smtp_host =~ $re_smtp_host ]] ||
+      [[ ! $smtp_port =~ $re_smtp_port || ! $smtp_user =~ $re_smtp_user ]] ||
+      ((${#smtp_host} > 253 || 10#$smtp_port > 65535)); then
+      fail ssm_invalid 'config/smtp-host, config/smtp-port, config/smtp-user, config/mail-from e secret/smtp-password vão juntos e no formato.'
+    fi
+  fi
+  if ssm_has config/mail-from; then mail_from=$(ssm_value config/mail-from); fi
+  if [[ ! $mail_from =~ $re_mail || $mail_from == .* || $mail_from == *..* ]] || ((${#mail_from} > 254)); then
+    fail ssm_invalid 'config/mail-from fora do formato.'
+  fi
+
+  # As linhas do node.conf, na ordem: a plataforma e a confiança do papel de leitura (aws_head), e depois do
+  # IMAGES_REPOSITORY, os endereços, o e-mail, as fontes e o plano, o perfil e o que é opcional (aws_lines).
+  aws_head=(NODE_PLATFORM=aws "AWS_SSM_PREFIX=$ssm_prefix" "AWS_NODE_REGION=$aws_region"
+    "AWS_READER_EXTERNAL_ID=$external_id" "AWS_NODE_ROLE_ARN=$node_role_arn")
+  aws_lines=("WEB_ORIGIN=$web_origin" "API_ORIGIN=$api_origin")
+  if $smtp; then
+    aws_lines+=(MAIL_TRANSPORT=smtp "MAIL_FROM=$mail_from" "SMTP_HOST=$smtp_host" "SMTP_PORT=$smtp_port"
+      "SMTP_USER=$smtp_user")
+  else
+    aws_lines+=(MAIL_TRANSPORT=none "MAIL_FROM=$mail_from")
+  fi
+  aws_lines+=("SYNC_SOURCES=$sources" "${plan_lines[@]}" "NODE_PROFILE=$node_profile")
+  if ssm_has config/egress-ips; then
+    value=$(ssm_value config/egress-ips)
+    [[ $value =~ $re_egress_ips ]] || fail ssm_invalid 'config/egress-ips fora do formato (de 1 a 4 IPv4 com /32, separados por vírgula).'
+    aws_lines+=("NODE_EGRESS_IPS=$value")
+  fi
+  # O Turnstile: a chave do site (pública) e a secreta andam juntas.
+  turnstile=false
+  if ssm_has config/turnstile-site-key || ssm_has secret/turnstile-secret-key; then
+    value=$(ssm_value config/turnstile-site-key)
+    if [[ ! $value =~ ^[0-9]x[0-9A-Za-z_-]{20,40}$ ]] || ! ssm_secret_ok secret/turnstile-secret-key; then
+      fail ssm_invalid 'config/turnstile-site-key e secret/turnstile-secret-key vão juntos e no formato.'
+    fi
+    turnstile=true
+    aws_lines+=("TURNSTILE_SITE_KEY=$value")
+  fi
+  # O bucket de backups do S3 (opcional; sem ele, o backup fica só na EC2) e a retenção local (padrão 7 dias).
+  if ssm_has config/backup-bucket; then
+    value=$(ssm_value config/backup-bucket)
+    [[ $value =~ $re_bucket && $value != *..* ]] || fail ssm_invalid 'config/backup-bucket fora do formato (o nome de um bucket do S3).'
+    aws_lines+=("BACKUP_BUCKET=$value")
+  fi
+  if ssm_has config/backup-retention-days; then
+    value=$(ssm_value config/backup-retention-days)
+    if [[ ! $value =~ ^[1-9][0-9]{0,2}$ ]] || ((value > 365)); then
+      fail ssm_invalid 'config/backup-retention-days fora do formato (de 1 a 365).'
+    fi
+    aws_lines+=("BACKUP_RETENTION_DAYS=$value")
+  fi
+  aws_lines+=(CREDENTIALS_VAULT=true WAZUH_AGENTS=false CUSTOMER_MODE=true)
+  smtp_on=$smtp
+  if [[ $node_profile == standard ]]; then
+    log "Configuração do SSM aceita: perfil standard, porte $size."
+  else
+    log 'Configuração do SSM aceita: perfil lean.'
+  fi
+}
+
+# Grava o cofre local, as entradas do primeiro acesso e o node.conf (em <arquivo>), com o que o check_ssm conferiu.
+write_ssm_config() { # <arquivo do node.conf>
+  local line
+  write_vault cloudflare-tunnel-token "$tunnel_token"
+  if $smtp_on; then write_from_ssm secret/smtp-password "$vault_dir/smtp-password"; else rm -f "$vault_dir/smtp-password"; fi
+  if $turnstile; then
+    write_from_ssm secret/turnstile-secret-key "$vault_dir/turnstile-secret-key"
+  else
+    rm -f "$vault_dir/turnstile-secret-key"
+  fi
+  # As entradas do primeiro acesso (o start.sh as lê como lia dos metadados da VM, com os mesmos nomes).
+  install -d -m 0700 "$customer_inputs"
+  write_from_ssm config/tenant-name "$customer_inputs/verax-tenant-name"
+  printf '%s' "$admin_email" >"$customer_inputs/verax-admin-email"
+  printf '%s' "$support_email" >"$customer_inputs/verax-support-email"
+  {
+    echo "# Escrito pelo verax-install.sh a partir do SSM Parameter Store ($ssm_prefix), na versão $installer_release."
+    echo '# Os segredos ficam no cofre local (/etc/verax/vault). Atualizar: sudo bash verax-install.sh --atualizar'
+  } >"$1"
+  for line in "${aws_head[@]}" "IMAGES_REPOSITORY=$images_repository" "${aws_lines[@]}"; do
+    [[ $line =~ $re_conf_line ]] || fail ssm_invalid "uma linha do node.conf saiu fora do formato (${line%%=*})."
+    printf '%s\n' "$line" >>"$1"
+  done
+}
+
+# No nó na AWS não há plano de controle para receber as senhas temporárias do primeiro acesso: elas ficam nos arquivos
+# só de root que o start.sh grava, e a saída diz só onde estão, nunca o conteúdo (ela pode ir para o log do SSM).
+report_aws_passwords() {
+  local name
+  for name in admin-bootstrap support-bootstrap; do
+    if [[ -f $enrollment/$name.json ]]; then
+      log "Senha temporária ($name) em $enrollment/$name.json (só root): leia com" \
+        "sudo jq -r .password $enrollment/$name.json, entregue por um canal seguro e apague com sudo shred -u $enrollment/$name.json."
+    fi
+  done
+}
+
 # --- Nó --------------------------------------------------------------------------------------------------------------
 
 unit_state() { systemctl show -p ActiveState --value "$1" 2>/dev/null || echo unknown; }
@@ -629,7 +955,10 @@ run_install() { # [argumentos extras do install.sh]
 wait_node() {
   log 'Esperando o nó, o Wazuh, o primeiro acesso e o túnel.'
   wait_unit verax-node.service "$node_timeout" || fail node_start_failed 'o verax-node não subiu.'
-  wait_unit verax-wazuh.service "$wazuh_timeout" || fail wazuh_start_failed 'o verax-wazuh não subiu.'
+  # O Wazuh só existe no perfil standard (o nó na AWS pode ser lean).
+  if [[ $node_profile == standard ]]; then
+    wait_unit verax-wazuh.service "$wazuh_timeout" || fail wazuh_start_failed 'o verax-wazuh não subiu.'
+  fi
   wait_unit verax-customer-bootstrap.service "$customer_timeout" ||
     fail customer_bootstrap_failed 'o primeiro acesso (verax-customer-bootstrap) falhou.'
   wait_tunnel || fail tunnel_unreachable 'o túnel do Cloudflare não conectou (a VM alcança o Cloudflare nas portas 443 e 7844?).'
@@ -747,20 +1076,94 @@ update_node() {
   read_host
   ensure_tools
   if ((order > 0)); then
-    write_trust
-    fetch_release
-    [[ $(conf_value "$etc_dir/node.conf" IMAGES_REPOSITORY) == "$images_repository" ]] ||
-      fail install_state_invalid 'o IMAGES_REPOSITORY do node.conf não é o do manifesto.'
-    log 'Backup do banco antes da atualização.'
-    "$opt_dir/bin/backup.sh" >"$work/backup.out" 2>&1 ||
-      fail backup_failed "o backup do banco falhou; nada foi mudado: $(tail -c 300 "$work/backup.out")"
-    run_install
-    wait_node
-    log "Atualizado de $installed para $installer_release."
+    upgrade_release "$installed"
   else
     log "A VM já está em $installer_release."
   fi
   finish_enrollment
+}
+
+# A versão deste instalador sobre a instalação desta máquina: o release conferido, o backup do banco antes e o install.sh
+# sem --config (o node.conf fica como está).
+upgrade_release() { # <versão instalada>
+  write_trust
+  fetch_release
+  [[ $(conf_value "$etc_dir/node.conf" IMAGES_REPOSITORY) == "$images_repository" ]] ||
+    fail install_state_invalid 'o IMAGES_REPOSITORY do node.conf não é o do manifesto.'
+  log 'Backup do banco antes da atualização.'
+  "$opt_dir/bin/backup.sh" >"$work/backup.out" 2>&1 ||
+    fail backup_failed "o backup do banco falhou; nada foi mudado: $(tail -c 300 "$work/backup.out")"
+  run_install
+  wait_node
+  log "Atualizado de $1 para $installer_release."
+}
+
+# O nó na AWS: a configuração do SSM no lugar do registro, sem o plano de controle. Reinstalar (de novo com --aws) relê
+# o SSM e reescreve o node.conf, o cofre local e as entradas do primeiro acesso; as contas que já existem ficam como
+# estão (o primeiro acesso não gera senha nova sem pedido). Uma máquina que já é outro nó, ou o nó de outro prefixo, não
+# é tocada.
+install_aws_node() {
+  local conf=$work/node.conf installed_prefix
+  if [[ -f $etc_dir/node.conf ]]; then
+    [[ $(conf_value "$etc_dir/node.conf" NODE_PLATFORM) == aws ]] ||
+      fail not_aws_install "esta máquina já tem um nó do Verax Control que não é o nó na AWS ($etc_dir/node.conf)."
+    installed_prefix=$(conf_value "$etc_dir/node.conf" AWS_SSM_PREFIX)
+    [[ $installed_prefix == "$ssm_prefix" ]] ||
+      fail ssm_prefix_mismatch "este nó foi instalado com outro prefixo do SSM (${installed_prefix:-?}): confira o prefixo do cliente."
+  fi
+  read_host
+  ensure_tools
+  ensure_aws_cli
+  read_aws_region
+  read_ssm
+  check_ssm
+  ensure_docker
+  tune_kernel
+  write_trust
+  fetch_release
+  write_ssm_config "$conf"
+  run_install --config "$conf"
+  wait_node
+  report_aws_passwords
+  log "Pronto: o Verax Control está no ar nesta EC2 ($installer_release)."
+}
+
+# O nó na AWS para a versão deste instalador, que tem de ser a do parâmetro `config/release` do SSM (a fonte da versão de
+# cada nó): o node.conf e o cofre não mudam (para mudar a configuração, reinstale com --aws). O prefixo é o do node.conf.
+update_aws_node() {
+  local installed order installed_prefix release
+  [[ -f $etc_dir/node.conf && $(conf_value "$etc_dir/node.conf" NODE_PLATFORM) == aws ]] ||
+    fail not_aws_install 'esta máquina não tem o nó na AWS instalado por este instalador: use --aws <prefixo>.'
+  installed_prefix=$(conf_value "$etc_dir/node.conf" AWS_SSM_PREFIX)
+  [[ $installed_prefix =~ $re_ssm_prefix ]] ||
+    fail install_state_invalid "o $etc_dir/node.conf não traz o prefixo do SSM (AWS_SSM_PREFIX)."
+  if [[ -z $ssm_prefix ]]; then ssm_prefix=$installed_prefix; fi
+  [[ $ssm_prefix == "$installed_prefix" ]] ||
+    fail ssm_prefix_mismatch "este nó foi instalado com outro prefixo do SSM ($installed_prefix)."
+  node_profile=$(conf_value "$etc_dir/node.conf" NODE_PROFILE)
+  [[ $node_profile =~ ^(standard|lean)$ ]] || node_profile=standard
+  installed=$(conf_value "$etc_dir/images.env" NODE_RELEASE)
+  [[ $installed =~ $re_release ]] || fail install_state_invalid "o $etc_dir/images.env não traz a versão instalada."
+  order=$(compare_releases "$installer_release" "$installed")
+  if ((order < 0)); then
+    fail downgrade_refused "a EC2 está em $installed, mais nova que este instalador ($installer_release)."
+  fi
+  read_host
+  ensure_tools
+  ensure_aws_cli
+  read_aws_region
+  read_ssm
+  release=$(ssm_value config/release)
+  if [[ $release != "$installer_release" ]]; then
+    [[ $release =~ $re_release ]] || release='?'
+    fail release_mismatch "o SSM pede a versão $release ($ssm_prefix/config/release), e este instalador é a $installer_release: grave a versão nova no parâmetro antes de atualizar."
+  fi
+  if ((order > 0)); then
+    upgrade_release "$installed"
+  else
+    log "A EC2 já está em $installer_release."
+  fi
+  report_aws_passwords
 }
 
 main() {
@@ -779,6 +1182,13 @@ main() {
         mode=update
         shift
         ;;
+      --aws)
+        (($# >= 2)) || usage
+        if $aws_mode; then usage; fi
+        aws_mode=true
+        ssm_prefix=$2
+        shift 2
+        ;;
       --plano-de-controle)
         (($# >= 2)) || usage
         control_plane=$2
@@ -787,6 +1197,16 @@ main() {
       *) usage ;;
     esac
   done
+  if $aws_mode; then
+    # O nó na AWS não usa código de registro. O prefixo, no formato do SSM, fora dos nomes que a AWS reserva.
+    [[ $mode != install ]] || usage
+    if [[ ! $ssm_prefix =~ $re_ssm_prefix || ${ssm_prefix,,} == /aws* || ${ssm_prefix,,} == /ssm* ]] ||
+      ((${#ssm_prefix} > 200)); then
+      echo 'Prefixo do SSM inválido: use /<segmento>[/<segmento>...] (ex.: /verax/nodes/cliente-demo-a).' >&2
+      exit 2
+    fi
+    if [[ -z $mode ]]; then mode=aws-install; else mode=aws-update; fi
+  fi
   [[ -n $mode ]] || usage
   if [[ $mode == install && ! $enrollment_code =~ $re_secret_token ]]; then
     echo 'O código tem 43 caracteres (letras, números, - e _): copie o comando do console de novo.' >&2
@@ -804,7 +1224,15 @@ main() {
   work=$(mktemp -d "$run_base/verax-install.XXXXXX")
   trap on_exit EXIT
 
-  if [[ $mode == install ]]; then install_node; else update_node; fi
+  case $mode in
+    install) install_node ;;
+    aws-install) install_aws_node ;;
+    aws-update) update_aws_node ;;
+    *)
+      # Só --atualizar: o nó na AWS se atualiza pelo prefixo do node.conf.
+      if [[ $(conf_value "$etc_dir/node.conf" NODE_PLATFORM) == aws ]]; then update_aws_node; else update_node; fi
+      ;;
+  esac
 }
 
 main "$@"
