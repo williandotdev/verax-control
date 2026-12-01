@@ -49,7 +49,7 @@ export function AppLayout() {
 
   if (!me) return null;
 
-  const groups = visibleNavigation(me.permissions);
+  const groups = visibleNavigation(me.permissions, me.role);
   const canSwitch = me.permissions.includes('session:switch_tenant');
   const signOutButton = (
     <Button

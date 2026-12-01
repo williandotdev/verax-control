@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { NAVIGATION, visibleNavigation } from './navigation';
 
 const groupsOf = (role: (typeof ROLES)[number]) =>
-  visibleNavigation(permissionsOf(role)).map((group) => [group.label, group.items.map((item) => item.label)]);
+  visibleNavigation(permissionsOf(role), role).map((group) => [
+    group.label,
+    group.items.map((item) => item.label),
+  ]);
 
 describe('menu (R-09)', () => {
   it('três grupos curtos no lugar de "Administração", com os mesmos endereços', () => {
     expect(NAVIGATION.map((group) => group.label)).toEqual(['Operação', 'Fontes e regras', 'Conta', 'Verax']);
-    for (const group of visibleNavigation(permissionsOf('admin_verax'))) {
+    for (const group of visibleNavigation(permissionsOf('admin_verax'), 'admin_verax')) {
       expect(group.items.length).toBeLessThanOrEqual(4);
     }
     const addresses = NAVIGATION.flatMap((group) => group.items.map((item) => item.to)).sort();
@@ -25,6 +28,7 @@ describe('menu (R-09)', () => {
         '/cadastros/excecoes',
         '/cadastros/plano',
         '/cadastros/protecao',
+        '/cadastros/regras',
         '/cadastros/usuarios',
         '/postura',
       ].sort(),
@@ -37,5 +41,17 @@ describe('menu (R-09)', () => {
     }
     expect(groupsOf('admin_verax').at(-1)).toEqual(['Verax', ['Clientes', 'Alertas sem dono']]);
     expect(groupsOf('leitura').map(([label]) => label)).not.toContain('Verax');
+  });
+
+  it('as regras de detecção do cliente só aparecem para quem administra', () => {
+    for (const role of ROLES) {
+      const labels = groupsOf(role).flatMap(([, items]) => items);
+      expect(labels.includes('Regras de detecção'), role).toBe(
+        role === 'admin_verax' || role === 'admin_cliente',
+      );
+    }
+    // Sem o papel, a entrada não aparece (a tela não tem permissão própria).
+    const withoutRole = visibleNavigation(permissionsOf('admin_cliente')).flatMap((group) => group.items);
+    expect(withoutRole.map((item) => item.label)).not.toContain('Regras de detecção');
   });
 });
