@@ -8212,6 +8212,57 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Riscos:** o primeiro disparo do `Versão do nó` é o teste real da federação; se o token não fechar com as condições do
   papel, o job para em `o KMS da AWS recusou a assinatura`, antes de qualquer tag.
 
+## Painel na AWS: S3 e CloudFront ⚠️ altera `infra/`, `.github/` e a configuração do lint (saída da GCP, 01/12/2026)
+
+- **Por quê:** o painel de cada cliente está no Firebase Hosting, num projeto da GCP com o faturamento suspenso, que
+  pode sair do ar a qualquer momento; e as versões novas do nó pedem um painel mais novo. O painel passa a sair da conta
+  Verax Plataforma (us-east-1), com os mesmos cabeçalhos e a mesma CSP por cliente. Roteiro:
+  `docs/runbooks/painel-na-aws.md`.
+- **O que mudou:**
+  - `infra/aws/envs/panel` (novo, ainda não aplicado): bucket privado `verax-panel-<conta>` com uma pasta por cliente
+    (`sites/<cliente>/`), lido só pela distribuição (OAC com sigv4 e `AWS:SourceArn`, só em `sites/`), com bloqueio de
+    acesso público, ACL desligada, versões por 30 dias, SSE-S3 e só TLS; certificado curinga
+    `*.control.veraxsistemas.com.br` no ACM, validado por DNS no Cloudflare (à mão); distribuição só HTTPS, TLSv1.2_2021,
+    SNI, GET/HEAD, HTTP/3, IPv6 e PriceClass_All, com o cache que respeita o `Cache-Control` do arquivo e não passa
+    cookie, cabeçalho nem query string ao S3.
+  - Duas funções da CloudFront (cloudfront-js-2.0, só ES 5.1): a viewer-request tira o cliente do `Host` com a regra do
+    subdomínio do painel (404 para qualquer outro endereço), manda as rotas para o `index.html` e prefixa
+    `/sites/<cliente>`, com o caminho de arquivo conferido (nunca sai da pasta do cliente); a viewer-response põe os
+    cabeçalhos do `firebaseHostingConfig` com a CSP da API do cliente, na linha `HEADER_RULES` gerada por
+    `scripts/panel-cloudfront-function.mjs` a partir do `dist-hosting.json` do build único.
+  - `scripts/panel-deploy-s3.mjs`: publica o `panel-<commit>.tar.gz` da versão (SHA-256 do manifesto) ou um `dist/` na
+    pasta do cliente pelo AWS CLI (nenhuma dependência nova): Content-Type pela extensão, `Cache-Control` pelas regras da
+    configuração, SHA-256 de cada arquivo conferido pelo S3, `index.html` por último, apaga o que não é da versão e
+    invalida os arquivos sem hash. Antes de enviar, confere que a função no ar tem os cabeçalhos do bundle. `--dry-run`
+    só mostra o plano.
+  - Testes: `apps/web/src/hosting-cloudfront.test.ts` (a linha `HEADER_RULES` byte a byte igual aos `headers` de
+    `firebaseHostingConfig`, a reescrita única e o domínio dos painéis); `scripts/panel-cloudfront-function.test.mjs` (as
+    funções num contexto isolado do Node: o cliente de cada `Host` igual ao de `tenantFromHostname`, com 3.000 endereços
+    sorteados, caminhos que tentam sair da pasta, os cabeçalhos e o cache, a sintaxe ES 5.1 pelo parser do TypeScript);
+    `scripts/panel-deploy-s3.test.mjs` (argumentos, o tar do bundle, o plano e o `--dry-run`). `pnpm test:scripts` roda
+    os dois no `pnpm test`.
+  - `iac.yml`: o ambiente na validação e no `terraform test`. ESLint: as funções como script, sem globais; os
+    `scripts/*.test.mjs` com a mesma exceção de arquivo dos outros testes. Prettier: sem vírgula depois do último
+    argumento nas funções. Comentário do HSTS em `apps/web/src/hosting.ts`; aviso no `docs/runbooks/painel.md`.
+- **Testes:** `terraform test` do `infra/aws/envs/panel` (8 cenários, provider simulado), `terraform validate`, `fmt`,
+  `tflint` (sem achados), `checkov` em `infra/aws` (77 aprovadas, 0 falhas, 15 exceções; as 11 novas com o motivo no
+  código), lock do provider conferido com `terraform providers lock` nas três plataformas; `pnpm test:scripts` (40, mais
+  1 pulado no Windows por falta de permissão para criar link); vitest de `hosting-cloudfront.test.ts` e `hosting.test.ts`;
+  ESLint, Prettier, `tsc` do painel e `actionlint`. Como no `security.yml`: Trivy em `infra/aws` (sem achado HIGH ou
+  CRITICAL; duas exceções novas com o motivo no código, AWS-0011 e AWS-0132, as mesmas do checkov) e Semgrep nos
+  arquivos novos (0 achados).
+- **Teste manual:** o roteiro, na ordem: certificado, registro de validação no Cloudflare, `apply`, deploy de um cliente
+  com `--dry-run` e depois de verdade, `curl --connect-to` na CloudFront antes do DNS, e a troca do `CNAME`.
+- **Riscos e sugestões:**
+  - As funções só rodam de verdade no runtime da CloudFront depois do `apply`: o `curl --connect-to` antes da virada do
+    DNS é a primeira conferência real (ou `aws cloudfront test-function` com um evento).
+  - A viewer-response é uma só para todos os painéis: uma mudança de CSP vale para todos no `apply`, e o deploy recusa o
+    bundle de uma versão com outros cabeçalhos. Cabeçalhos por cliente pediriam o KeyValueStore da CloudFront.
+  - A CloudFront não roda a viewer-response quando o S3 responde 400 ou mais (arquivo que não existe: 403 sem os
+    cabeçalhos de segurança, sem conteúdo do painel).
+  - O provisionamento e a frota (cp-worker) ainda publicam no Firebase; a demonstração (`control.veraxsistemas.com.br`)
+    também continua lá, fora do certificado curinga.
+
 ## Nós dos clientes na AWS: rede, chave, backups e a VM do nó ⚠️ altera `infra/`, `.github/` e IAM (30/11/2026)
 
 - **Por quê:** a saída da GCP. O nó de cada cliente passa para uma VM na conta Verax Servidores (us-east-1).

@@ -2,5 +2,11 @@
   "singleQuote": true,
   "trailingComma": "all",
   "printWidth": 110,
-  "endOfLine": "lf"
+  "endOfLine": "lf",
+  "overrides": [
+    {
+      "files": "infra/aws/envs/panel/functions/*.js",
+      "options": { "trailingComma": "es5" }
+    }
+  ]
 }
