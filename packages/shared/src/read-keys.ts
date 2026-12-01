@@ -24,8 +24,8 @@ import { GCP_SINK_LOG_FILTER } from './cloud-accounts.js';
  *   Muda só o que é do papel: a autoinspeção é no próprio usuário (`iam:GetUser` no lugar do `iam:GetRole`: as
  *   etiquetas do modelo e do que foi autorizado ficam no usuário), e a chave KMS dos buckets cadastrados é qualquer
  *   uma da conta, mas só pelo S3 (o cadastro não tem as chaves). O IP de saída da VM, quando o nó o informa, entra na
- *   negação de fora dele. A descoberta vale sempre, e as três autorizações do cliente (`AWS_READER_CAPABILITIES`)
- *   somam, cada uma, as mesmas declarações que somam ao papel.
+ *   negação de fora dele. A descoberta vale sempre, e as autorizações do cliente (`AWS_READER_CAPABILITIES`) somam,
+ *   cada uma, as mesmas declarações que somam ao papel.
  * - **GCP:** o cliente cria no projeto dele o tópico, a assinatura e o sink (o mesmo filtro do gerenciado), e uma conta
  *   de serviço com `roles/pubsub.subscriber` só na assinatura. O nó lê a assinatura com a chave dessa conta. Nada no
  *   projeto do nó (não há projeto do nó na VM própria).
@@ -44,15 +44,7 @@ export function awsReaderUserArn(accountId: string): string {
   return `arn:aws:iam::${accountId}:user${AWS_READER_USER_PATH}${AWS_READER_IAM_NAME}`;
 }
 
-/** As ações de leitura do papel (`ValidarFontes` e `PosturaEAtivos` do template), as mesmas no usuário. */
-export const AWS_READER_SOURCE_ACTIONS = [
-  'cloudtrail:DescribeTrails',
-  'cloudtrail:GetTrailStatus',
-  'guardduty:ListDetectors',
-  'guardduty:GetDetector',
-  'guardduty:ListPublishingDestinations',
-  'guardduty:DescribePublishingDestination',
-] as const;
+/** Ativos e Postura (`PosturaEAtivos` do template), as mesmas no usuário. */
 export const AWS_READER_POSTURE_ACTIONS = [
   'iam:GetAccountSummary',
   'iam:GetAccountPasswordPolicy',
@@ -71,10 +63,15 @@ export const AWS_READER_POSTURE_ACTIONS = [
   's3:GetBucketPublicAccessBlock',
   's3:GetAccountPublicAccessBlock',
 ] as const;
-/** A descoberta das fontes (`DescobrirFontes` do template, modelo 2): só configuração, em toda a conta. */
+/**
+ * A descoberta das fontes (`DescobrirFontes` do template, modelo 2): só configuração, em toda a conta. Desde o modelo 4,
+ * com a conferência da trilha e do export do GuardDuty (a antiga `ValidarFontes`), na ordem do template.
+ */
 export const AWS_READER_DISCOVERY_ACTIONS = [
   'access-analyzer:ListAnalyzers',
+  'cloudtrail:DescribeTrails',
   'cloudtrail:GetEventSelectors',
+  'cloudtrail:GetTrailStatus',
   'config:DescribeConfigurationRecorders',
   'config:DescribeConfigurationRecorderStatus',
   'config:DescribeDeliveryChannels',
@@ -82,6 +79,10 @@ export const AWS_READER_DISCOVERY_ACTIONS = [
   'ec2:DescribeVpcs',
   'elasticloadbalancing:DescribeLoadBalancers',
   'elasticloadbalancing:DescribeLoadBalancerAttributes',
+  'guardduty:DescribePublishingDestination',
+  'guardduty:GetDetector',
+  'guardduty:ListDetectors',
+  'guardduty:ListPublishingDestinations',
   'inspector2:BatchGetAccountStatus',
   'logs:DescribeLogGroups',
   'logs:ListTagsForResource',
@@ -117,22 +118,38 @@ export const AWS_READER_LOG_GROUP_ACTIONS = [
   'logs:FilterLogEvents',
   'logs:GetLogEvents',
 ] as const;
+/**
+ * A saúde da operação (`LerSaudeDaOperacao`, `ReadRuntimeHealth`, modelo 4): só metadados, em toda a conta (o IAM não
+ * restringe estas ações por recurso). Nunca o `ecs:DescribeTaskDefinition`, que traz as variáveis de ambiente.
+ */
+export const AWS_READER_RUNTIME_ACTIONS = [
+  'cloudwatch:GetMetricData',
+  'cloudwatch:ListMetrics',
+  'ecs:DescribeClusters',
+  'ecs:DescribeServices',
+  'ecs:DescribeTasks',
+  'ecs:ListClusters',
+  'ecs:ListServices',
+  'ecs:ListTasks',
+  'elasticache:DescribeCacheClusters',
+  'elasticache:DescribeEvents',
+  'elasticache:DescribeReplicationGroups',
+  'elasticloadbalancing:DescribeTargetGroups',
+  'elasticloadbalancing:DescribeTargetHealth',
+  'rds:DescribeEvents',
+] as const;
 
 /**
- * As ações que cada capacidade dá ao papel de leitura (modelo 2), como o template as escreve: o que a descoberta e as
- * sondas de permissão esperam poder chamar com cada uma ligada. A descoberta inclui a conferência das fontes e a
- * postura do modelo 1.
+ * As ações que cada capacidade dá ao papel de leitura, como o template as escreve: o que a descoberta e as sondas de
+ * permissão esperam poder chamar com cada uma ligada. A descoberta inclui a conferência das fontes e a postura do
+ * modelo 1.
  */
 export const AWS_READER_CAPABILITY_ACTIONS = {
-  discovery: [
-    ...AWS_READER_SELF_ACTIONS,
-    ...AWS_READER_SOURCE_ACTIONS,
-    ...AWS_READER_POSTURE_ACTIONS,
-    ...AWS_READER_DISCOVERY_ACTIONS,
-  ],
+  discovery: [...AWS_READER_SELF_ACTIONS, ...AWS_READER_POSTURE_ACTIONS, ...AWS_READER_DISCOVERY_ACTIONS],
   'service-logs': AWS_READER_SERVICE_LOG_ACTIONS,
   findings: AWS_READER_FINDINGS_ACTIONS,
   'log-groups': AWS_READER_LOG_GROUP_ACTIONS,
+  runtime: AWS_READER_RUNTIME_ACTIONS,
 } as const satisfies Record<AwsReaderCapability, readonly string[]>;
 
 /** As negações do papel (`NuncaAlterarLogs` e `NuncaAmpliarOProprioAcesso`), as mesmas no usuário. */
@@ -269,14 +286,14 @@ export interface AwsReaderUserValues {
   buckets: readonly string[];
   /** Os IPs de saída da VM (`NODE_EGRESS_IPS`), com /32; vazio quando o nó não informa. */
   egressIps: readonly string[];
-  /** As autorizações dadas; sem o campo, as três (o padrão do template). A descoberta vale sempre. */
+  /** As autorizações dadas; sem o campo, todas (o padrão do template). A descoberta vale sempre. */
   capabilities?: readonly AwsReaderCapability[];
 }
 
 /** Só o S3 em nome de quem pede: a condição de todo `kms:Decrypt` da leitura. */
 const DECRYPT_ONLY_VIA_S3 = { StringLike: { 'kms:ViaService': 's3.*.amazonaws.com' } } as const;
 
-/** A autorização está dada? Sem a lista, as três estão (o padrão do template). */
+/** A autorização está dada? Sem a lista, todas estão (o padrão do template). */
 function grants(values: Pick<AwsReaderUserValues, 'capabilities'>, capability: AwsReaderCapability): boolean {
   return values.capabilities === undefined || values.capabilities.includes(capability);
 }
@@ -336,7 +353,6 @@ export function awsReaderUserPolicy(values: AwsReaderUserValues): IamPolicy {
       Action: [...AWS_READER_USER_SELF_ACTIONS],
       Resource: awsReaderUserArn(values.accountId),
     },
-    { Sid: 'ValidarFontes', Effect: 'Allow', Resource: '*', Action: [...AWS_READER_SOURCE_ACTIONS] },
     { Sid: 'PosturaEAtivos', Effect: 'Allow', Resource: '*', Action: [...AWS_READER_POSTURE_ACTIONS] },
     { Sid: 'DescobrirFontes', Effect: 'Allow', Resource: '*', Action: [...AWS_READER_DISCOVERY_ACTIONS] },
   ];
@@ -359,12 +375,21 @@ export function awsReaderUserPolicy(values: AwsReaderUserValues): IamPolicy {
       Condition: { StringEquals: { [`aws:ResourceTag/${AWS_LOG_GROUP_TAG.key}`]: AWS_LOG_GROUP_TAG.value } },
     });
   }
+  if (grants(values, 'runtime')) {
+    statements.push({
+      Sid: 'LerSaudeDaOperacao',
+      Effect: 'Allow',
+      Resource: '*',
+      Action: [...AWS_READER_RUNTIME_ACTIONS],
+    });
+  }
   if (arns.length > 0) {
+    // A região dos buckets (o GetBucketLocation) vem da descoberta, em todo bucket.
     statements.push(
       {
         Sid: 'ListarBucketsDeLog',
         Effect: 'Allow',
-        Action: ['s3:ListBucket', 's3:GetBucketLocation'],
+        Action: 's3:ListBucket',
         Resource: arns,
       },
       {
@@ -449,7 +474,7 @@ function awsReaderUserTags(capabilities: readonly AwsReaderCapability[] | undefi
 
 /**
  * Os comandos da CLI para criar o usuário, as duas políticas (dos arquivos que o painel mostra), o limite de
- * permissões, as etiquetas (o modelo e as autorizações dadas; sem a lista, as três) e a chave de acesso. O ID da conta
+ * permissões, as etiquetas (o modelo e as autorizações dadas; sem a lista, todas) e a chave de acesso. O ID da conta
  * chega já validado (12 dígitos).
  */
 export function awsReaderUserCommands(
