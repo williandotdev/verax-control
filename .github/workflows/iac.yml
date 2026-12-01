@@ -59,7 +59,8 @@ jobs:
           mkdir -p "$TF_PLUGIN_CACHE_DIR"
           for root in infra/terraform/bootstrap infra/terraform/envs/staging infra/terraform/envs/production \
             infra/gcp/envs/verax infra/gcp/envs/homolog-sp infra/gcp/envs/celula infra/gcp/envs/control-plane infra/gcp/envs/release \
-            infra/gcp/envs/nodes-platform infra/gcp/envs/tenant infra/gcp/envs/cell-tenant             infra/aws/envs/release; do
+            infra/gcp/envs/nodes-platform infra/gcp/envs/tenant infra/gcp/envs/cell-tenant \
+            infra/aws/envs/release infra/aws/envs/nodes; do
             echo "::group::${root}"
             terraform -chdir="$root" init -backend=false -lockfile=readonly
             terraform -chdir="$root" validate
@@ -109,6 +110,12 @@ jobs:
           # workflow (e a ele, só o digest), e o token do GitHub aceito só do repositório e do dono pelos IDs, do
           # environment de assinatura, da main e do arquivo do workflow.
           terraform -chdir=infra/aws/envs/release test
+          # Nós na AWS: o papel de cada nó só entra no papel de leitura do cliente com o ExternalId dele, só lê a própria
+          # configuração e só grava o próprio backup; a VM sem porta de entrada, só IMDSv2 (salto 2), disco cifrado e
+          # protegido; a rede só de saída e registrada; o snapshot diário; dois nós nunca com o mesmo ExternalId.
+          terraform -chdir=infra/aws/modules/node init -backend=false -lockfile=readonly
+          terraform -chdir=infra/aws/modules/node test
+          terraform -chdir=infra/aws/envs/nodes test
           # Os segredos do plano de controle e os dos nós nascem vazios: nenhuma versão de segredo (regional ou não) passa
           # pelo Terraform, nem pelo estado de um tenant. Só a declaração do recurso conta; um comentário que cite o nome
           # não dispara.
@@ -150,7 +157,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh
+        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh infra/aws/modules/node/ssm-agent.sh
       - name: Versão do nó (verificador do host, pacote, manifesto e assinatura com o KMS simulado)
         # Chaves descartáveis geradas no teste (nenhuma privada no repositório). O verificador recusa manifesto
         # adulterado ou cortado, chave errada e assinatura cortada, sem gh e sem rede; o pacote sai igual byte a byte do
