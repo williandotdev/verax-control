@@ -8,6 +8,7 @@ import { createAuthHandlers } from './auth-handlers';
 import { createExceptionOpenAlertHandlers } from './exception-open-alerts';
 import { type CloudflareOauthScenario, createCloudflareOauthHandlers } from './cloudflare-oauth';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
+import { createDetectionRulesHandlers } from './detection-rules-handlers';
 import { demoTower } from './fixtures';
 import { demoFindings } from './findings-fixtures';
 import { createFindingHandlers } from './findings-handlers';
@@ -150,6 +151,7 @@ export function createHandlers(state: MockState) {
     ...createAgentsHandlers(state),
     ...createPlanHandlers(state, admin),
     ...createWebTrafficHandlers(state),
+    ...createDetectionRulesHandlers(state),
     http.get(url('/v1/me'), () =>
       state.me
         ? HttpResponse.json(state.me)
