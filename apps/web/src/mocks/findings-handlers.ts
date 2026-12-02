@@ -113,6 +113,9 @@ export function createFindingHandlers(
       if ('error' in scope) return scope.error;
       const anchor = scope.findings.find((candidate) => candidate.id === params['id']);
       if (!anchor) return problem(404, 'Alerta não encontrado');
+      // A vulnerabilidade não sugere nem é sugerida (#231), como na API.
+      const isVulnerability = (finding: FindingDetail) => keyOf(finding).queue === 'vulnerability';
+      if (isVulnerability(anchor)) return HttpResponse.json({ items: [] });
       const keys = new Set(correlationKeysOf(anchor));
       const at = Date.parse(anchor.occurredAt);
       const window = RELATED_FINDINGS_WINDOW_MINUTES * 60_000;
@@ -121,6 +124,7 @@ export function createFindingHandlers(
           (candidate) =>
             candidate.id !== anchor.id &&
             candidate.incidentId === null &&
+            !isVulnerability(candidate) &&
             (candidate.status === 'new' || candidate.status === 'investigating') &&
             Math.abs(Date.parse(candidate.occurredAt) - at) <= window &&
             correlationKeysOf(candidate).some((key) => keys.has(key)),

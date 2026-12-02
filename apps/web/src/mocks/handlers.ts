@@ -7,6 +7,7 @@ import { createAuditHandlers } from './audit-handlers';
 import { createAuthHandlers } from './auth-handlers';
 import { createExceptionOpenAlertHandlers } from './exception-open-alerts';
 import { type CloudflareOauthScenario, createCloudflareOauthHandlers } from './cloudflare-oauth';
+import { keyOf } from './case-store';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
 import { createDetectionRulesHandlers } from './detection-rules-handlers';
 import { demoTower } from './fixtures';
@@ -115,9 +116,12 @@ export function createHandlers(state: MockState) {
       openIncidents: bySeverity,
       openIncidentIds: new Set(open.map((incident) => incident.id)),
       unassignedIncidents: open.filter((incident) => incident.assignee === null).length,
+      // A vulnerabilidade fica fora da contagem e do semáforo, como na API (#231).
       untriagedFindings: (findings.get(tenantId) ?? []).filter(
         (finding) =>
-          (finding.severity === 'critical' || finding.severity === 'high') && finding.status === 'new',
+          (finding.severity === 'critical' || finding.severity === 'high') &&
+          finding.status === 'new' &&
+          keyOf(finding).queue !== 'vulnerability',
       ).length,
     };
   };
@@ -226,5 +230,15 @@ export function createHandlers(state: MockState) {
       state.me = null;
       return HttpResponse.json({ success: true });
     }),
+    // Por último, o pedido à API que nenhum handler respondeu (uma tela nova sem mock). Ele segue adiante como sempre (na
+    // demonstração não há API, e a tela mostra o erro); o aviso no console é o que `e2e/mock-coverage.mock.spec.ts` junta.
+    // O MSW não avisa sozinho: o primeiro handler (`/v1/*`, a senha temporária) casa com todos os pedidos.
+    http.all(url('/v1/*'), ({ request }) => {
+      console.warn(`${MOCK_UNHANDLED_PREFIX} ${request.method} ${new URL(request.url).pathname}`);
+      return undefined;
+    }),
   ];
 }
+
+/** O começo do aviso de pedido à API sem handler no mock (o teste de navegador procura por ele). */
+export const MOCK_UNHANDLED_PREFIX = '[verax-mock] sem handler:';

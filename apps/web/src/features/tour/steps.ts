@@ -1,4 +1,4 @@
-import type { Permission } from '@verax/shared';
+import type { Permission, Role } from '@verax/shared';
 
 /** Um passo do tour guiado da demonstração. */
 export interface TourStep {
@@ -14,13 +14,16 @@ export interface TourStep {
   target?: readonly string[];
   /** Só entra no tour de quem tem a permissão: para os outros, a tela ou o elemento nem existem. */
   permission?: Permission;
+  /** Só para estes papéis, como a entrada do menu que tem `roles` (a tela das regras de detecção). */
+  roles?: readonly Role[];
   /** Link de saída, aberto em outra aba. */
   link?: { href: string; label: string };
   /**
-   * Passo que mostra um exemplo: o primeiro incidente ou alerta do cliente da sessão, buscado na hora (o admin da
-   * Verax pode ter trocado de cliente). Sem nenhum, o passo fica na lista (`path`).
+   * Passo que mostra um exemplo: o primeiro incidente ou alerta do cliente da sessão, ou a primeira conta AWS dele (na
+   * aba "Ataques web"), buscado na hora (o admin da Verax pode ter trocado de cliente). Sem nenhum, o passo fica na lista
+   * (`path`).
    */
-  example?: 'incident' | 'finding';
+  example?: 'incident' | 'finding' | 'aws-account';
 }
 
 /** Endereço do site da Verax, para o convite do fim do tour. */
@@ -85,8 +88,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
     path: '/?visao=vulnerabilidades',
     target: [inMain('deteccoes-lista'), inMain('deteccoes-visao')],
     permission: 'findings:read',
-    title: 'Vulnerabilidades por pacote',
-    body: 'As vulnerabilidades do Inspector e dos agentes têm a própria fila, agrupada por pacote, recurso ou conta. Atualizou o openssl em todo lugar? Trate o grupo inteiro de uma vez; os críticos só entram se você incluir.',
+    title: 'Vulnerabilidades: risco, não alerta',
+    body: 'As CVEs do Inspector e dos agentes são risco mapeado, não ataque: ficam fora dos alertas, dos incidentes e do semáforo, numa fila própria por pacote, recurso ou conta. Atualizou o openssl em todo lugar? Trate o grupo inteiro de uma vez.',
   },
   {
     id: 'deteccoes-lista',
@@ -171,20 +174,54 @@ export const TOUR_STEPS: readonly TourStep[] = [
     body: 'Toda conta nasce com uma senha temporária, mostrada uma única vez a quem criou. No primeiro acesso, a pessoa troca a senha e cadastra o MFA, obrigatório para entrar no painel.',
   },
   {
-    id: 'contas-cloud',
+    id: 'fontes',
     path: '/cadastros/contas',
-    target: [inMain('tabela')],
+    target: [inMain('fontes-abas'), inMain('tabela')],
     permission: 'cloud_accounts:read',
-    title: 'Contas cloud',
-    body: 'Contas AWS, projetos da GCP e contas do Cloudflare monitorados. Na AWS, o botão Conectar com AWS cria um papel de leitura sem chave, e você autoriza as fontes de log que o Verax encontra; na GCP, o comando do sink; no Cloudflare, o token só de leitura, cifrado no cofre do nó. O Verax só lê.',
+    title: 'Fontes',
+    body: 'Tudo o que o Verax lê, em abas: as contas cloud (AWS, GCP e Cloudflare) e os agentes dos servidores. Na AWS, "Conectar com AWS" cria um papel de leitura sem chave, e você autoriza as fontes de log que o Verax encontra. O Verax só lê.',
   },
   {
-    id: 'protecao-excecoes',
+    id: 'ataques-web',
+    path: '/cadastros/contas',
+    example: 'aws-account',
+    target: ['#aws-ataques-web'],
+    permission: 'cloud_accounts:read',
+    title: 'Ataques web pelo log do ALB',
+    body: 'Na conta AWS, a aba "Ataques web" lê o log de acesso dos balanceadores autorizados: varredura, força bruta e acesso depois de muitas falhas. Cada balanceador observa antes de alertar, e você declara as rotas sensíveis e as fontes confiáveis.',
+  },
+  {
+    id: 'protecao',
     path: '/cadastros/protecao',
     target: [inMain('tabela')],
     permission: 'protected_resources:read',
-    title: 'Lista de proteção e exceções',
-    body: 'Aqui ficam as contas, identidades e recursos críticos do cliente: um incidente que envolva um deles ganha 15 pontos na nota de risco. Em Exceções, no mesmo menu, ficam os comportamentos esperados, criados ali ou na validação de um alerta.',
+    title: 'Lista de proteção',
+    body: 'Aqui ficam as contas, identidades e recursos críticos do cliente: um incidente que envolva um deles ganha 15 pontos na nota de risco.',
+  },
+  {
+    id: 'excecoes',
+    path: '/cadastros/excecoes',
+    target: [inMain('tabela')],
+    permission: 'alert_exceptions:read',
+    title: 'Exceções',
+    body: 'Os comportamentos esperados, criados aqui ou na validação de um alerta ("É esperado"). Criar a exceção já resolve os alertas em aberto que ela cobre, fora os que estão num incidente.',
+  },
+  {
+    id: 'regras',
+    path: '/cadastros/regras',
+    target: [inMain('tabela')],
+    permission: 'cloud_accounts:read',
+    roles: ['admin_verax', 'admin_cliente'],
+    title: 'Regras de detecção do cliente',
+    body: 'Os limites por rota (o login, o checkout) e as listas de IOCs ajustados ao cliente. A equipe da Verax cadastra; os administradores do cliente veem o que está valendo. Toda regra nova observa por 24 horas antes de alertar.',
+  },
+  {
+    id: 'plano',
+    path: '/cadastros/plano',
+    target: ['main [aria-labelledby="plano-atual"]'],
+    permission: 'plan:read',
+    title: 'Plano e uso',
+    body: 'O plano do ambiente e quanto dele já está em uso: contas, usuários, volume de logs e histórico. Passar do volume não para a coleta nem descarta log; para ampliar, fale com a Verax.',
   },
   {
     id: 'tema',
@@ -200,10 +237,14 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
-/** O percurso de quem tem estas permissões. */
+/** O percurso de quem tem estas permissões e este papel. */
 export function tourStepsFor(
-  permissions: readonly Permission[],
+  { permissions, role }: { permissions: readonly Permission[]; role: Role },
   steps: readonly TourStep[] = TOUR_STEPS,
 ): TourStep[] {
-  return steps.filter((step) => !step.permission || permissions.includes(step.permission));
+  return steps.filter(
+    (step) =>
+      (!step.permission || permissions.includes(step.permission)) &&
+      (!step.roles || step.roles.includes(role)),
+  );
 }
