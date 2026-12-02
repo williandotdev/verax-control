@@ -43,21 +43,21 @@ export const TOUR_STEPS: readonly TourStep[] = [
     path: '/',
     target: [tour('deteccoes-situacao')],
     title: 'Detecções: está tudo bem?',
-    body: 'A tela de entrada. A situação agora: o radar das últimas 24 horas em destaque e, numa linha, o que pede atenção (incidente crítico ou alto aberto, postura baixa ou coleta parada). Recolha o resumo para a lista subir; a escolha fica salva.',
+    body: 'A tela de entrada. Em cima, o mais grave agora; logo abaixo, a coleta, a nota de postura, as decisões pendentes e o radar das últimas 24 horas. No computador, o resumo fica numa coluna ao lado da lista; "Recolher" deixa só as contagens numa linha e a lista ocupa a largura toda.',
   },
   {
     id: 'deteccoes-decisoes',
     path: '/',
     target: [tour('deteccoes-decisoes'), tour('deteccoes-situacao')],
     title: 'O que decidir agora',
-    body: 'Cada linha é uma decisão esperando alguém: incidentes sem responsável, casos com alerta alto ou crítico para validar e, para a equipe da Verax, alertas de contas não cadastradas. O botão filtra a lista. Ao lado, a saúde da coleta abre o detalhe de cada fonte.',
+    body: 'Cada cartão é uma decisão esperando alguém, com atalho para a lista já filtrada: incidentes sem responsável, casos e vulnerabilidades com alerta alto ou crítico, alertas fora dos casos e, para a Verax, alertas de contas não cadastradas. O botão da coleta, acima, abre a saúde de cada fonte.',
   },
   {
     id: 'deteccoes-radar',
     path: '/',
     target: [tour('deteccoes-radar'), tour('deteccoes-situacao')],
     title: 'Radar das últimas 24 horas',
-    body: 'Cada ponto é um caso de detecção: o ângulo é a origem (AWS, GCP, Cloudflare ou agentes), a distância do centro é a idade, a forma é a severidade e o tamanho, quantos alertas ele reúne. Passe o mouse, use as setas do teclado ou abra a tabela; Enter abre o caso.',
+    body: 'Cada ponto é um caso de detecção: o canto é a origem (AWS, GCP, Cloudflare ou agentes), a distância do centro é a idade, a forma e a cor, a severidade, e o tamanho, quantos alertas reúne; o anel marca incidente aberto. Passe o mouse, use as setas ou "Ver em tabela"; Enter abre o caso.',
   },
   {
     id: 'deteccoes-origens',
@@ -65,7 +65,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('deteccoes-origens')],
     permission: 'tower:read',
     title: 'De onde vêm as requisições',
-    body: 'Um ponto por país, no tamanho do volume, pelos logs de acesso do load balancer da AWS. A onda é quem teve requisição nos últimos minutos; o vermelho, país com muitas suspeitas (sondagem, ferramenta de ataque ou falha de login). Só existe para quem autoriza a leitura; recolha para a lista subir.',
+    body: 'No topo, um ponto por país, no tamanho do volume, pelos logs de acesso do load balancer da AWS, em 24 horas, 7 ou 30 dias. A onda é requisição recente; o vermelho, país com muitas suspeitas. Ao lado, as principais origens. Só aparece para quem autoriza a leitura; "Recolher" traz a lista para cima.',
   },
   {
     id: 'seletor-cliente',
@@ -81,7 +81,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('deteccoes-lista'), inMain('deteccoes-visao')],
     permission: 'findings:read',
     title: 'Casos: os alertas já agrupados',
-    body: 'Alertas com a mesma origem e o mesmo alvo ficam num caso só, do mais grave ao menos grave. Marque as caixas para tratar vários de uma vez (legítimo, resolvido, promover a incidente), com motivo e 24 horas para desfazer.',
+    body: 'Na visão Casos, alertas com a mesma origem e o mesmo alvo ficam num caso só, por prioridade, na fila de detecção ou de postura. Marque as caixas para tratar vários de uma vez (legítimo, resolvido, promover a incidente), com motivo; em "Operações recentes", dá para desfazer por 24 horas.',
   },
   {
     id: 'vulnerabilidades',
@@ -89,7 +89,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('deteccoes-lista'), inMain('deteccoes-visao')],
     permission: 'findings:read',
     title: 'Vulnerabilidades: risco, não alerta',
-    body: 'As CVEs do Inspector e dos agentes são risco mapeado, não ataque: ficam fora dos alertas, dos incidentes e do semáforo, numa fila própria por pacote, recurso ou conta. Atualizou o openssl em todo lugar? Trate o grupo inteiro de uma vez.',
+    body: 'As CVEs do Inspector e dos agentes são risco mapeado, não ataque: ficam fora dos alertas e dos incidentes, numa visão própria, agrupada por pacote, recurso ou conta. Atualizou o openssl em todo lugar? "Tratar" resolve o grupo inteiro de uma vez.',
   },
   {
     id: 'deteccoes-lista',
@@ -97,7 +97,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('deteccoes-lista'), inMain('filtros')],
     permission: 'incidents:read',
     title: 'Alerta, validação, incidente',
-    body: 'Cada evento suspeito vira um alerta para validar: pode ser falso positivo. Quando a ameaça é real, quem opera promove o alerta a incidente, com nota de risco e responsável. Troque para "Incidentes" para ver só os confirmados.',
+    body: 'Na visão Alertas, cada evento suspeito numa linha, para validar: pode ser falso positivo. Quando a ameaça é real, quem opera promove o alerta a incidente, com nota de risco e responsável; a coluna Incidente mostra o que falta validar. Troque para "Incidentes" para ver só os confirmados.',
   },
   {
     id: 'deteccoes-filtros',
@@ -105,7 +105,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('filtros')],
     permission: 'findings:read',
     title: 'Um filtro para tudo',
-    body: 'Busque por usuário, IP ou recurso e filtre por período (inclusive datas escolhidas), severidade, status, fonte, conta e tática ou técnica do MITRE. O endereço guarda os filtros, e "Exportar CSV" leva a lista filtrada.',
+    body: 'Busque por título, usuário, IP, recurso ou conta e filtre por período (inclusive datas escolhidas), severidade e status; em "Mais filtros", fonte, conta e tática ou técnica do MITRE. O endereço guarda os filtros, e "Exportar CSV", no alto da tela, leva a lista filtrada.',
   },
   {
     id: 'incidente',
@@ -114,7 +114,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('incidente-resumo')],
     permission: 'incidents:read',
     title: 'Detalhe do incidente',
-    body: 'O detalhe abre ao lado da lista: a severidade, o status e a nota de risco, o resumo em português com o primeiro passo, o responsável, os alertas confirmados (com "Remover do incidente") e os ativos envolvidos.',
+    body: 'O detalhe abre na coluna ao lado da lista, no lugar do resumo: a severidade e a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados (com "Remover do incidente") e os ativos envolvidos. O X volta ao resumo.',
   },
   {
     id: 'alerta-validacao',
@@ -131,7 +131,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('deteccoes-analise')],
     permission: 'reports:read',
     title: 'Análise: MITRE ATT&CK',
-    body: 'As 14 táticas do MITRE ATT&CK, com alertas e incidentes no período. Clique numa tática para filtrar a lista; as tabelas exportam em CSV. As análises ficam em abas ao lado de "Lista".',
+    body: 'Ao lado de "Lista", as análises do período: Resumo, MITRE ATT&CK, Regras, Entidades e Resposta a incidentes. No MITRE, as 14 táticas, com os casos, os alertas e os incidentes de cada uma; clique numa tática para filtrar a lista. As tabelas exportam em CSV.',
   },
   {
     id: 'postura',
@@ -222,6 +222,14 @@ export const TOUR_STEPS: readonly TourStep[] = [
     permission: 'plan:read',
     title: 'Plano e uso',
     body: 'O plano do ambiente e quanto dele já está em uso: contas, usuários, volume de logs e histórico. Passar do volume não para a coleta nem descarta log; para ampliar, fale com a Verax.',
+  },
+  {
+    id: 'escalonamento',
+    path: '/cadastros/escalonamento',
+    target: ['main [aria-labelledby="contato-situacao"]'],
+    permission: 'escalation_contact:read',
+    title: 'Contato de escalonamento',
+    body: 'Quem a Verax e a sua equipe acionam num incidente grave. O endereço só recebe os avisos críticos depois de confirmar pelo link do e-mail, sem detalhes do incidente, e pode deixar de receber pelo link de qualquer aviso.',
   },
   {
     id: 'tema',

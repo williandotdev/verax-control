@@ -22,12 +22,12 @@ describe('percurso do tour', () => {
   });
 
   // A tela Detecções (16/11/2026) tem 9 passos, com os casos; com Fontes, Ataques web, Exceções, Regras e Plano
-  // (02/12/2026), o admin da Verax vê 25.
-  it.each(ROLES)('%s: de 12 a 25 passos, só por telas que o papel abre', (role) => {
+  // (02/12/2026) e Escalonamento, o admin da Verax vê 26.
+  it.each(ROLES)('%s: de 12 a 26 passos, só por telas que o papel abre', (role) => {
     const { permissions } = access(role);
     const steps = tourStepsFor(access(role));
     expect(steps.length).toBeGreaterThanOrEqual(12);
-    expect(steps.length).toBeLessThanOrEqual(25);
+    expect(steps.length).toBeLessThanOrEqual(26);
     for (const step of steps.filter((candidate) => candidate.path)) {
       const item = routeItem(step.path ?? '');
       expect(item, step.id).toBeDefined();

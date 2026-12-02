@@ -98,8 +98,8 @@ test.describe('tour guiado (modo mock)', () => {
 
   // Do início ao fim, sem passo quebrado: cada alvo existe na tela real (nenhum cartão cai no centro sem destaque).
   for (const [role, steps] of [
-    ['admin_verax', 25],
-    ['admin_cliente', 23],
+    ['admin_verax', 26],
+    ['admin_cliente', 24],
   ] as const) {
     test(`${role}: cada um dos ${steps} passos destaca o alvo na tela dele, sem <style> injetado`, async ({
       page,
@@ -201,16 +201,16 @@ test.describe('tour guiado (modo mock)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     await launcher.click();
-    expect(await currentStep(page)).toEqual([1, 25]);
+    expect(await currentStep(page)).toEqual([1, 26]);
     await card(page).getByRole('button', { name: 'Próximo' }).click();
-    expect(await currentStep(page)).toEqual([2, 25]);
+    expect(await currentStep(page)).toEqual([2, 26]);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(launcher).toBeFocused();
 
     // Retoma de onde parou.
     await launcher.click();
-    expect(await currentStep(page)).toEqual([2, 25]);
+    expect(await currentStep(page)).toEqual([2, 26]);
     await card(page).getByRole('button', { name: 'Pular' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
