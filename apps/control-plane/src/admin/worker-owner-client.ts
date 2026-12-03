@@ -53,9 +53,18 @@ export class HttpWorkerOwnerClient implements WorkerOwnerClient {
     private readonly workerUrl: string,
     private readonly idTokens: IdTokenSource,
     private readonly fetchFn: typeof fetch = fetch,
+    /**
+     * Na AWS (`CP_PLATFORM=aws`) o cp-worker é alcançado pela rede interna do Docker (`http://cp-worker:8080`), que o
+     * schema da configuração já conferiu; o token interno assinado continua indo em toda chamada.
+     */
+    allowInternalHttp = false,
   ) {
     const url = new URL(workerUrl);
-    if (url.protocol !== 'https:' && url.hostname !== '127.0.0.1')
+    if (
+      url.protocol !== 'https:' &&
+      url.hostname !== '127.0.0.1' &&
+      !(allowInternalHttp && url.protocol === 'http:')
+    )
       throw new TypeError('WORKER_URL precisa ser https');
   }
 

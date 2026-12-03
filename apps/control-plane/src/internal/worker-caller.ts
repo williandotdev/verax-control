@@ -11,7 +11,8 @@ import type { Request } from 'express';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
-import { IdentityTokenVerifier, selectValidatedCredential } from './identity-token.js';
+import { selectValidatedCredential } from './identity-token.js';
+import { INTERNAL_IDENTITIES, WORKER_TOKEN_VERIFIER, type WorkerTokenVerifier } from './internal-token.js';
 
 /**
  * Quem pode chamar cada rota interna do cp-worker (plano §2.1 e §2.5). O ingresso do serviço já exige um token de
@@ -55,7 +56,7 @@ export function ownerActorOf(
   if (caller === undefined) return undefined;
   const owners = new Set((config.OWNER_PRINCIPALS ?? []).map((email) => email.toLowerCase()));
   if (owners.has(caller)) return `owner:${caller}`;
-  const consoleAccount = config.ADMIN_SA_EMAIL?.toLowerCase();
+  const consoleAccount = callerIdentities(config).admin?.toLowerCase();
   if (consoleAccount === undefined || caller !== consoleAccount || actor === undefined) return undefined;
   const who = actor.toLowerCase();
   return owners.has(who) ? `owner:${who}` : undefined;
@@ -67,20 +68,52 @@ const WORKER_CALLERS_KEY = 'verax:workerCallers';
 export const WorkerCallers = (...groups: WorkerCallerGroup[]): ReturnType<typeof SetMetadata> =>
   SetMetadata(WORKER_CALLERS_KEY, groups);
 
+/**
+ * As identidades de quem chama o cp-worker, por papel. Na GCP, as contas de serviço da configuração (o Terraform as
+ * deriva); fora dela (`CP_PLATFORM=aws`), as identidades fixas dos tokens internos (`internal-token.ts`): a do
+ * cp-worker faz o papel das tasks e do Scheduler (a fila de passos e o relógio rodam no próprio worker), e não há
+ * célula com assinatura push.
+ */
+export function callerIdentities(config: AppConfig): {
+  worker: string | undefined;
+  scheduler: string | undefined;
+  public: string | undefined;
+  admin: string | undefined;
+  cellPush: readonly string[];
+} {
+  if (config.CP_PLATFORM === 'aws') {
+    return {
+      worker: INTERNAL_IDENTITIES.worker,
+      scheduler: undefined,
+      public: INTERNAL_IDENTITIES.public,
+      admin: INTERNAL_IDENTITIES.admin,
+      cellPush: [],
+    };
+  }
+  return {
+    worker: config.WORKER_SA_EMAIL,
+    scheduler: config.SCHEDULER_SA_EMAIL,
+    public: config.PUBLIC_SA_EMAIL,
+    admin: config.ADMIN_SA_EMAIL,
+    cellPush: config.CELL_PUSH_SA_EMAILS ?? [],
+  };
+}
+
 /** Os e-mails aceitos para um grupo, em minúsculas (vazio quando a configuração não os tem: a rota recusa tudo). */
 export function allowedCallers(config: AppConfig, groups: readonly WorkerCallerGroup[]): Set<string> {
+  const identities = callerIdentities(config);
   const emails: (string | undefined)[] = [];
   for (const group of groups) {
     if (group === 'tasks') {
-      emails.push(config.WORKER_SA_EMAIL, config.SCHEDULER_SA_EMAIL, ...(config.OWNER_PRINCIPALS ?? []));
+      emails.push(identities.worker, identities.scheduler, ...(config.OWNER_PRINCIPALS ?? []));
     } else if (group === 'owner') {
       emails.push(...(config.OWNER_PRINCIPALS ?? []));
     } else if (group === 'console') {
-      emails.push(config.ADMIN_SA_EMAIL);
+      emails.push(identities.admin);
     } else if (group === 'cell-push') {
-      emails.push(...(config.CELL_PUSH_SA_EMAILS ?? []));
+      emails.push(...identities.cellPush);
     } else {
-      emails.push(config.PUBLIC_SA_EMAIL);
+      emails.push(identities.public);
     }
   }
   return new Set(emails.filter((email) => email !== undefined).map((email) => email.toLowerCase()));
@@ -97,7 +130,7 @@ export class WorkerCallerGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-    private readonly verifier: IdentityTokenVerifier,
+    @Inject(WORKER_TOKEN_VERIFIER) private readonly verifier: WorkerTokenVerifier,
     @InjectPinoLogger(WorkerCallerGuard.name) private readonly logger: PinoLogger,
   ) {}
 

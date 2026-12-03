@@ -10,6 +10,7 @@ import {
   WorkerEnrollmentGateway,
 } from './enrollment-gateway.js';
 import { ENROLLMENT_RATE_LIMITS_PROVIDER, NodeEnrollmentController } from './node-enrollment.controller.js';
+import { workerTokenSource } from '../internal/internal-token.js';
 
 export interface NodeEnrollmentModuleOptions {
   /** Só nos testes: o caminho até o registro sem HTTP (em produção, o cp-worker em `WORKER_URL`). */
@@ -36,7 +37,10 @@ export class NodeEnrollmentModule {
             if (options.enrollmentGateway !== undefined) return options.enrollmentGateway;
             return config.WORKER_URL === undefined
               ? new UnconfiguredEnrollmentGateway()
-              : new WorkerEnrollmentGateway(config.WORKER_URL, new MetadataIdTokenSource(clock));
+              : new WorkerEnrollmentGateway(
+                  config.WORKER_URL,
+                  workerTokenSource(config, clock, () => new MetadataIdTokenSource(clock)),
+                );
           },
           inject: [APP_CONFIG, CLOCK],
         },

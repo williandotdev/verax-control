@@ -111,5 +111,9 @@ describe('cliente do console para as operações do responsável no cp-worker (C
     expect(
       () => new HttpWorkerOwnerClient('http://worker.example', { get: () => Promise.resolve('t') }),
     ).toThrow(TypeError);
+    // Na AWS, o cp-worker pela rede interna do Docker: http aceito só com a opção.
+    const token = { get: () => Promise.resolve('t') };
+    expect(() => new HttpWorkerOwnerClient('http://cp-worker:8080', token, fetch, true)).not.toThrow();
+    expect(() => new HttpWorkerOwnerClient('ftp://cp-worker:8080', token, fetch, true)).toThrow(TypeError);
   });
 });
