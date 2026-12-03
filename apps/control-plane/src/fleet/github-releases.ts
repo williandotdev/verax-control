@@ -16,7 +16,11 @@ export class GithubReleases {
     private readonly repository: string,
     private readonly fetchFn: typeof fetch = fetch,
   ) {
-    if (!GITHUB_REPOSITORY_PATTERN.test(repository)) throw new TypeError('repositório do GitHub inválido');
+    // O repositório vem da configuração (FLEET_GITHUB_REPOSITORY), com tamanho limitado antes da expressão, que é linear.
+    // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
+    if (repository.length > 201 || !GITHUB_REPOSITORY_PATTERN.test(repository)) {
+      throw new TypeError('repositório do GitHub inválido');
+    }
   }
 
   /**

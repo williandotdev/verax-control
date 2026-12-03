@@ -103,6 +103,8 @@ export function signRequest(
   ].join('\n');
   const scope = `${day}/${region}/${service}/aws4_request`;
   const toSign = [ALGORITHM, amzDate, scope, sha256Hex(canonical)].join('\n');
+  // A chave de assinatura derivada do segredo das credenciais temporárias (o algoritmo do SigV4), não um segredo fixo.
+  // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret
   const key = hmac(
     hmac(hmac(hmac(`AWS4${credentials.secretAccessKey}`, day), region), service),
     'aws4_request',
