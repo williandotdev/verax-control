@@ -12,6 +12,7 @@ import {
 } from './reveal-gateway.js';
 import { STATUS_RATE_LIMITS_PROVIDER, StatusController } from './status.controller.js';
 import { StatusService } from './status.service.js';
+import { workerTokenSource } from '../internal/internal-token.js';
 
 export interface StatusModuleOptions {
   /** Só nos testes: o caminho até a revelação sem HTTP (em produção, o cp-worker em `WORKER_URL`). */
@@ -39,7 +40,10 @@ export class StatusModule {
             if (options.revealGateway !== undefined) return options.revealGateway;
             return config.WORKER_URL === undefined
               ? new UnconfiguredRevealGateway()
-              : new WorkerRevealGateway(config.WORKER_URL, new MetadataIdTokenSource(clock));
+              : new WorkerRevealGateway(
+                  config.WORKER_URL,
+                  workerTokenSource(config, clock, () => new MetadataIdTokenSource(clock)),
+                );
           },
           inject: [APP_CONFIG, CLOCK],
         },

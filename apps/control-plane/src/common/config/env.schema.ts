@@ -7,6 +7,7 @@ import {
 } from '@verax/shared';
 import { z } from 'zod';
 import { cloudflareOauthRedirectUri } from '../../cloudflare-oauth/redirect-uri.js';
+import { parseEd25519PrivateKey, parseEd25519PublicKey } from '../../internal/internal-token.js';
 
 const logLevels = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
 
@@ -24,6 +25,15 @@ export function isRole(value: unknown): value is Role {
 export function otherRoles(role: Role): Role[] {
   return ROLES.filter((candidate) => candidate !== role);
 }
+
+/**
+ * Onde o plano de controle roda: `gcp` (Cloud Run, Firestore, Cloud Tasks, Secret Manager e tokens do Google; o
+ * padrão) ou `aws` (desde 02/12/2026, a saída da GCP: os três papéis em contêineres no mesmo servidor, o estado no
+ * PostgreSQL de `DATABASE_URL`, a fila de passos e o relógio no próprio cp-worker, os segredos do console no ambiente e
+ * os tokens internos assinados com Ed25519, `internal/internal-token.ts`).
+ */
+export const CP_PLATFORMS = ['gcp', 'aws'] as const;
+export type CpPlatform = (typeof CP_PLATFORMS)[number];
 
 /** `true`/`false` com padrão. O `.default()` vem antes do `.transform()`: depois dele, o padrão sairia sem converter. */
 const boolean = (fallback: 'true' | 'false') =>
@@ -291,6 +301,23 @@ const envShape = {
   // O Cloud Run define PORT (8080 por padrão); o valor precisa bater com a porta do contêiner.
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 
+  // Plataforma (ver `CP_PLATFORMS`). Na AWS: o banco (`DATABASE_URL`, os três papéis), a chave privada do token
+  // interno de cada papel (`INTERNAL_TOKEN_PRIVATE_KEY`, uma por contêiner) e, só no cp-worker, as três chaves
+  // públicas que ele aceita. Os segredos do console (ADMIN_TOTP_KEY, ADMIN_SSO_SIGNING_KEY e
+  // ADMIN_TURNSTILE_SECRET_KEY) vêm do ambiente do cp-admin, no lugar dos cofres do Secret Manager.
+  CP_PLATFORM: z.enum(CP_PLATFORMS, { error: 'deve ser gcp ou aws' }).default('gcp'),
+  DATABASE_URL: z
+    .string()
+    .regex(/^postgres(ql)?:\/\/\S+$/, { error: 'deve ser uma URL postgresql://' })
+    .optional(),
+  INTERNAL_TOKEN_PRIVATE_KEY: z.string().min(40).max(4096).optional(),
+  INTERNAL_PUBLIC_KEY_PUBLIC: z.string().min(40).max(4096).optional(),
+  INTERNAL_PUBLIC_KEY_ADMIN: z.string().min(40).max(4096).optional(),
+  INTERNAL_PUBLIC_KEY_WORKER: z.string().min(40).max(4096).optional(),
+  ADMIN_TOTP_KEY: z.string().min(1).max(4096).optional(),
+  ADMIN_SSO_SIGNING_KEY: z.string().min(1).max(8192).optional(),
+  ADMIN_TURNSTILE_SECRET_KEY: z.string().min(1).max(4096).optional(),
+
   // IP do cliente (limites por IP, logs). O Cloud Run acrescenta ao X-Forwarded-For o IP de quem se conectou a
   // ele, e esse acréscimo ninguém forja. O IP do cliente é o primeiro endereço não confiável, de trás para a
   // frente (`req.ip` do Express, com a regra de `common/http/client-ip.ts`):
@@ -357,7 +384,8 @@ const envShape = {
   // {WORKER_SA_EMAIL, SCHEDULER_SA_EMAIL} ∪ OWNER_PRINCIPALS; quem enfileira no Cloud Tasks (CP-04 e CP-07) usa
   // WORKER_SA_EMAIL como conta do token (o cp-public e o cp-worker só têm `actAs` na cp-invoker). Tudo isso o
   // Terraform deriva; o responsável não define nenhuma delas em `service_env`.
-  WORKER_URL: httpsUrl.optional(),
+  // Na AWS o cp-worker fica na rede interna dos contêineres (`http://cp-worker:8080`): lá o http é aceito.
+  WORKER_URL: z.url({ protocol: /^https?$/, error: 'deve ser uma URL http(s) válida' }).optional(),
   WORKER_SA_EMAIL: serviceAccountEmail.optional(),
   SCHEDULER_SA_EMAIL: serviceAccountEmail.optional(),
   OWNER_PRINCIPALS: list(email).optional(),
@@ -534,10 +562,13 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
         'SMTP_HOST_NODES',
         'SMTP_USER_NODES',
         'CELL_PUSH_SA_EMAILS',
+        'INTERNAL_PUBLIC_KEY_PUBLIC',
+        'INTERNAL_PUBLIC_KEY_ADMIN',
+        'INTERNAL_PUBLIC_KEY_WORKER',
       ],
     },
     admin: {
-      secrets: [],
+      secrets: ['ADMIN_TOTP_KEY', 'ADMIN_SSO_SIGNING_KEY', 'ADMIN_TURNSTILE_SECRET_KEY'],
       settings: [
         'ADMIN_SECRETS_PROJECT_ID',
         'SSO_ISSUER',
@@ -565,6 +596,7 @@ export const ADMIN_FORBIDDEN_SECRETS = ['STRIPE_SECRET_KEY'] as const satisfies 
  */
 export const envSchema = z.object(envShape).superRefine((env, ctx) => {
   const production = env.NODE_ENV === 'production';
+  checkPlatform(env, ctx);
   if (production && env.TRUST_PROXY_HOPS === 0) {
     ctx.addIssue({
       code: 'custom',
@@ -648,7 +680,11 @@ export const envSchema = z.object(envShape).superRefine((env, ctx) => {
       }
     }
     // Sem o projeto dos cofres do login e a lista de responsáveis, o console não confere quem entra: não sobe.
-    for (const key of ['ADMIN_SECRETS_PROJECT_ID', 'OWNER_PRINCIPALS'] as const) {
+    const adminRequired =
+      env.CP_PLATFORM === 'aws'
+        ? (['OWNER_PRINCIPALS'] as const)
+        : (['ADMIN_SECRETS_PROJECT_ID', 'OWNER_PRINCIPALS'] as const);
+    for (const key of adminRequired) {
       if (env[key] === undefined) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'obrigatória com ROLE=admin' });
       }
@@ -710,3 +746,75 @@ export const envSchema = z.object(envShape).superRefine((env, ctx) => {
 });
 
 export type Env = z.infer<typeof envSchema>;
+
+type ParsedEnv = z.infer<z.ZodObject<typeof envShape>>;
+
+/**
+ * As regras de cada plataforma. Na GCP, o `WORKER_URL` é https (o Cloud Run) e nada da AWS é aceito. Na AWS: o banco,
+ * a URL do cp-worker e a chave do token interno em todos os papéis, as três chaves públicas no cp-worker, e nada que
+ * só exista na GCP (provisionamento, Firestore, Cloud Tasks).
+ */
+function checkPlatform(env: ParsedEnv, ctx: z.RefinementCtx): void {
+  const issue = (key: EnvKey, message: string): void => {
+    ctx.addIssue({ code: 'custom', path: [key], message });
+  };
+  if (env.CP_PLATFORM === 'gcp') {
+    if (env.WORKER_URL !== undefined && !env.WORKER_URL.startsWith('https:')) {
+      issue('WORKER_URL', 'deve ser https com CP_PLATFORM=gcp');
+    }
+    for (const key of [
+      'DATABASE_URL',
+      'INTERNAL_TOKEN_PRIVATE_KEY',
+      'INTERNAL_PUBLIC_KEY_PUBLIC',
+      'INTERNAL_PUBLIC_KEY_ADMIN',
+      'INTERNAL_PUBLIC_KEY_WORKER',
+      'ADMIN_TOTP_KEY',
+      'ADMIN_SSO_SIGNING_KEY',
+      'ADMIN_TURNSTILE_SECRET_KEY',
+    ] as const) {
+      if (env[key] !== undefined) issue(key, 'só com CP_PLATFORM=aws');
+    }
+    return;
+  }
+  for (const key of ['DATABASE_URL', 'WORKER_URL', 'INTERNAL_TOKEN_PRIVATE_KEY'] as const) {
+    if (env[key] === undefined) issue(key, 'obrigatória com CP_PLATFORM=aws');
+  }
+  if (env.PROVISIONING_ENABLED)
+    issue('PROVISIONING_ENABLED', 'o provisionamento da GCP não existe com CP_PLATFORM=aws');
+  for (const key of ['FIRESTORE_EMULATOR_HOST', 'TASKS_PROJECT_ID'] as const) {
+    if (env[key] !== undefined) issue(key, 'não se aplica com CP_PLATFORM=aws');
+  }
+  // A Stripe foi descontinuada (02/12/2026): na AWS não há checkout nem webhook.
+  for (const key of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'] as const) {
+    if (env[key] !== undefined) issue(key, 'a Stripe foi descontinuada; não se aplica com CP_PLATFORM=aws');
+  }
+  const privateKey = env.INTERNAL_TOKEN_PRIVATE_KEY;
+  if (privateKey !== undefined) {
+    try {
+      parseEd25519PrivateKey(privateKey);
+    } catch {
+      issue(
+        'INTERNAL_TOKEN_PRIVATE_KEY',
+        'deve ser uma chave privada Ed25519 (PKCS #8 em DER base64 ou PEM)',
+      );
+    }
+  }
+  if (env.ROLE === 'worker') {
+    for (const key of [
+      'INTERNAL_PUBLIC_KEY_PUBLIC',
+      'INTERNAL_PUBLIC_KEY_ADMIN',
+      'INTERNAL_PUBLIC_KEY_WORKER',
+    ] as const) {
+      const value = env[key];
+      if (value === undefined) {
+        issue(key, 'obrigatória no papel worker com CP_PLATFORM=aws');
+        continue;
+      }
+      try {
+        parseEd25519PublicKey(value);
+      } catch {
+        issue(key, 'deve ser uma chave pública Ed25519 (SPKI em DER base64 ou PEM)');
+      }
+    }
+  }
+}

@@ -6,7 +6,10 @@ import { AppModule } from './app.module.js';
 import { APP_CREATE_OPTIONS, configureApp } from './app.setup.js';
 import { ConfigValidationError, loadConfig } from './common/config/load-config.js';
 import { loadEnvFileForLocalDevelopment } from './common/config/load-env-file.js';
+import type { DocumentStore } from './firestore/document-store.js';
 import { createFirestore, FirestoreDocumentStore } from './firestore/firestore-document-store.js';
+import { createPostgresPool, PostgresDocumentStore } from './firestore/postgres-document-store.js';
+import { ensureStepQueueSchema } from './queue/postgres-step-queue.js';
 
 async function bootstrap(): Promise<void> {
   loadEnvFileForLocalDevelopment();
@@ -25,9 +28,23 @@ async function bootstrap(): Promise<void> {
     throw error;
   }
 
+  // O estado: o Firestore na GCP; na AWS, o PostgreSQL de DATABASE_URL, com as tabelas criadas na partida
+  // (idempotente: o documento, a fila de passos e o relógio).
+  let documentStore: DocumentStore;
+  let postgres;
+  if (config.CP_PLATFORM === 'aws' && config.DATABASE_URL !== undefined) {
+    postgres = createPostgresPool(config.DATABASE_URL);
+    const store = new PostgresDocumentStore(postgres);
+    await store.ensureSchema();
+    await ensureStepQueueSchema(postgres);
+    documentStore = store;
+  } else {
+    documentStore = new FirestoreDocumentStore(createFirestore(config));
+  }
+
   // Os logs do boot ficam retidos até o pino assumir, para que tudo saia pelo logger com redaction.
   const app = await NestFactory.create<NestExpressApplication>(
-    AppModule.register(config, { documentStore: new FirestoreDocumentStore(createFirestore(config)) }),
+    AppModule.register(config, { documentStore, postgres }),
     APP_CREATE_OPTIONS,
   );
   configureApp(app, config);

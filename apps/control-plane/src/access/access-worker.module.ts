@@ -17,6 +17,11 @@ import {
   IdentityTokenVerifier,
 } from '../internal/identity-token.js';
 import { InternalAccessController, OwnerRevealController } from '../internal/internal-access.controller.js';
+import {
+  internalVerifierFor,
+  WORKER_TOKEN_VERIFIER,
+  type WorkerTokenVerifier,
+} from '../internal/internal-token.js';
 import { InternalStepsController } from '../internal/internal-steps.controller.js';
 import { STEP_HANDLERS, type StepHandler } from '../internal/step-handler.js';
 import { WorkerCallerGuard } from '../internal/worker-caller.js';
@@ -109,7 +114,8 @@ export class AccessWorkerModule {
           provide: BOOTSTRAP_SECRETS,
           useFactory: (config: AppConfig): BootstrapSecrets =>
             options.bootstrapSecrets ??
-            (config.NODES_PROJECT_ID === undefined
+            // Na AWS não há o projeto dos nós da GCP: a senha inicial não sai de cofre nenhum (provisionamento desligado).
+            (config.NODES_PROJECT_ID === undefined || config.CP_PLATFORM === 'aws'
               ? new UnconfiguredBootstrapSecrets()
               : new SecretManagerBootstrapSecrets(config.NODES_PROJECT_ID)),
           inject: [APP_CONFIG],
@@ -154,6 +160,17 @@ export class AccessWorkerModule {
           provide: IdentityTokenVerifier,
           useFactory: (keys: IdTokenKeySource, clock: Clock) => new IdentityTokenVerifier(keys, clock),
           inject: [ID_TOKEN_KEY_SOURCE, CLOCK],
+        },
+        {
+          // A credencial das rotas internas: o token do Google na GCP, o token interno (Ed25519) na AWS.
+          provide: WORKER_TOKEN_VERIFIER,
+          useFactory: (
+            config: AppConfig,
+            clock: Clock,
+            google: IdentityTokenVerifier,
+          ): WorkerTokenVerifier =>
+            config.CP_PLATFORM === 'aws' ? internalVerifierFor(config, clock) : google,
+          inject: [APP_CONFIG, CLOCK, IdentityTokenVerifier],
         },
         WorkerCallerGuard,
         ...NODE_SYNC_WORKER_PROVIDERS,

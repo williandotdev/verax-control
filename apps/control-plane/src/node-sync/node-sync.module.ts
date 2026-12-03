@@ -13,6 +13,7 @@ import {
 } from './node-sync-gateway.js';
 import { NODE_SYNC_RATE_LIMITS_PROVIDER, NodeSyncController } from './node-sync.controller.js';
 import { NodeSyncService } from './node-sync.service.js';
+import { workerTokenSource } from '../internal/internal-token.js';
 
 export interface NodeSyncModuleOptions {
   /** Só nos testes: o caminho até a sincronização sem HTTP (em produção, o cp-worker em `WORKER_URL`). */
@@ -38,7 +39,10 @@ export class NodeSyncModule {
             if (options.nodeSyncGateway !== undefined) return options.nodeSyncGateway;
             return config.WORKER_URL === undefined
               ? new UnconfiguredNodeSyncGateway()
-              : new WorkerNodeSyncGateway(config.WORKER_URL, new MetadataIdTokenSource(clock));
+              : new WorkerNodeSyncGateway(
+                  config.WORKER_URL,
+                  workerTokenSource(config, clock, () => new MetadataIdTokenSource(clock)),
+                );
           },
           inject: [APP_CONFIG, CLOCK],
         },

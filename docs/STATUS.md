@@ -8399,3 +8399,40 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** `terraform test` do `envs/demo` (provider simulado); `scripts/demo-cloudfront-function.test.mjs` (rotas,
   arquivos, caminhos estranhos e outros endereços); `apps/web/src/hosting-demo-aws.test.ts` (o `headers.json` igual aos
   cabeçalhos do build); a demonstração publicada à mão e conferida pela CloudFront (cabeçalhos, rotas, cache e o tour).
+
+## Plano de controle na AWS, sem a GCP (`CP_PLATFORM=aws`) ⚠️ altera `.github/` (02/12/2026)
+
+- **Por quê:** com o faturamento da GCP parado, o Cloud Run do plano de controle não sobe (`billing is disabled`), e os
+  cofres do Secret Manager ficaram inacessíveis. O plano de controle passa a rodar na conta Verax Plataforma da AWS
+  (`infra/aws/envs/control-plane`): os três papéis em contêineres no mesmo servidor, atrás do Caddy, com o PostgreSQL ao
+  lado. Tudo atrás de `CP_PLATFORM` (padrão `gcp`, sem mudança nenhuma no caminho antigo).
+- **Estado:** `PostgresDocumentStore` (`firestore/postgres-document-store.ts`), a mesma fronteira do Firestore numa
+  tabela `cp_documents (collection, id, data jsonb)`. Consulta lê a coleção e filtra em JS com a lógica do dublê
+  (`evaluateQuery`, extraída do `MemoryDocumentStore`); transação `SERIALIZABLE` com até 5 repetições em 40001/40P01;
+  `Date` guardado como `{"$date": ISO}` e chave começada por `$` escapada. Os mesmos contratos do dublê e do emulador
+  rodam contra o Postgres do CI (`test/postgres-document-store.test.ts`). As tabelas nascem na partida, pela conexão,
+  sob uma trava consultiva (os três papéis sobem juntos).
+- **Fila e relógio:** `PostgresStepQueue` (`cp_step_tasks`, o id do Cloud Tasks por fila, o nome volta a valer uma hora
+  depois de a task terminar) e o `StepTaskDispatcher` no cp-worker, que entrega pelo mesmo `POST
+/internal/steps/<passo>` com o recuo do `tasks.tf` (30 s a 10 min, 8 tentativas, 2 por vez, prazo de 15 min) e chama
+  `POST /internal/tick` uma vez por hora cheia (`cp_schedule`).
+- **Autenticação interna:** no lugar do token do Google, um JWT Ed25519 de 5 minutos assinado pela chave do próprio
+  papel (`internal/internal-token.ts`); o cp-worker conhece só as três chaves públicas e confere a assinatura com a da
+  identidade declarada. A separação por grupo (`worker-caller.ts`) é a mesma: o cp-public só onde valia a conta do
+  cp-public, o cp-admin só onde valia a do console, e o cp-worker (fila e relógio) onde valiam as tasks e o Scheduler.
+- **Console:** os cofres (`ADMIN_TOTP_KEY`, `ADMIN_SSO_SIGNING_KEY`, `ADMIN_TURNSTILE_SECRET_KEY`) vêm do ambiente do
+  cp-admin. Os segredos antigos ficaram presos no Secret Manager: a chave do TOTP é nova, então as contas dos
+  responsáveis são recadastradas (`cadastro-responsavel --novo --substituir`, que agora roda dentro do contêiner com
+  `--operador`).
+- **Stripe:** descontinuada. Na AWS, o cp-public não registra checkout nem webhook, e `STRIPE_*` é recusada. O código fica
+  para uma remoção futura.
+- **Fora da AWS por ora:** provisionamento da GCP (recusado com `CP_PLATFORM=aws`), a senha inicial do Secret Manager, o
+  canal push das células, a frota (VMs e Firebase) e o token do nó gerenciado da GCP (o `node_key` da VM do cliente
+  continua). As partes do `tick` que falam com a GCP falham sozinhas, cada uma no log, sem parar as outras.
+- **Importação:** `cli/importar-firestore.ts` grava a exportação REST do Firestore no Postgres (idempotente, só contagens
+  no terminal).
+- **Imagem:** `.github/workflows/imagem-plano-controle.yml` publica `ghcr.io/<repo>/control-plane:<commit>` com a
+  atestação de origem, no desenho do `imagens.yml` (build sem permissão, publicação no environment `imagens`).
+- **Testes:** contratos no Postgres (`TEST_DATABASE_URL`), fila e relógio no Postgres, token interno, configuração da
+  AWS e importação; os três papéis subidos localmente contra o Postgres com a exportação real importada (textos legais,
+  `client-config`, `tick` aceito só com o token do cp-worker, 403 com os outros dois).
