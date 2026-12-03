@@ -45,6 +45,7 @@ const PAGES: [string, string | RegExp][] = [
   ['/cadastros/agentes?sistema=windows', 'Agentes'],
   ['/cadastros/protecao', 'Lista de proteção'],
   ['/cadastros/excecoes', 'Exceções'],
+  ['/cadastros/regras', 'Regras de detecção do cliente'],
   ['/cadastros/plano', 'Plano e uso'],
   ['/cadastros/escalonamento', 'Contato de escalonamento'],
   ['/auditoria', 'Auditoria'],
