@@ -28,9 +28,10 @@ export interface DemoTourProps {
 export default function DemoTour({ steps = TOUR_STEPS, targetTimeoutMs = TARGET_TIMEOUT_MS }: DemoTourProps) {
   const { data: me } = useMe();
   const permissions = me?.permissions;
+  const role = me?.role;
   const visible = useMemo(
-    () => (permissions ? tourStepsFor(permissions, steps) : null),
-    [permissions, steps],
+    () => (permissions && role ? tourStepsFor({ permissions, role }, steps) : null),
+    [permissions, role, steps],
   );
   // As telas carregam sob demanda (E-13): o tour passa por várias, e o prazo de cada alvo não pode correr enquanto a
   // tela ainda baixa. Carrega todas antes do primeiro passo; uma falha não segura o tour (o alvo cai no centro).

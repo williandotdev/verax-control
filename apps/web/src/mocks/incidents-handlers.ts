@@ -23,6 +23,7 @@ import {
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
+import { keyOf } from './case-store';
 import { DEMO_INCIDENTS } from './findings-fixtures';
 import type { MockState } from './handlers';
 import { demoPeriodRefusal, demoRangeRefusal } from './plan-handlers';
@@ -331,7 +332,11 @@ export function createIncidentHandlers(
           ? []
           : tenantFindings
               .filter(
-                (finding) => finding.incidentId === null && findingMatchesFilters(finding, filters, now),
+                // A vulnerabilidade é risco mapeado, não alerta: a API a deixa sempre de fora (#231).
+                (finding) =>
+                  finding.incidentId === null &&
+                  keyOf(finding).queue !== 'vulnerability' &&
+                  findingMatchesFilters(finding, filters, now),
               )
               .map((finding) => ({ kind: 'finding' as const, finding: summaryOf(finding) }))),
       ];
