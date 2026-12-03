@@ -39,6 +39,10 @@ services:
     environment:
       ROLE: worker
       PORT: '8080'
+    # As credenciais temporárias da frota (fleet-credentials.sh), só leitura e só neste contêiner. A variável
+    # FLEET_AWS_CREDENTIALS_FILE=/run/verax-fleet/credentials vem do SSM (/verax-cp/worker/).
+    volumes:
+      - /var/lib/verax-cp/fleet:/run/verax-fleet:ro
 
   cp-public:
     <<: *plano

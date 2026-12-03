@@ -7,6 +7,7 @@ import { formatDateTime } from '@/lib/format';
 import {
   EXCLUSION_LABELS,
   hostStateLabel,
+  NODE_KIND_LABELS,
   RELEASE_STATUS_LABELS,
   ROLLOUT_STATE_LABELS,
   WAVE_LABELS,
@@ -33,9 +34,9 @@ export function FleetPage() {
       <header className="max-w-3xl space-y-1">
         <h1 className="text-2xl font-semibold">Versões</h1>
         <p className="text-sm text-muted-foreground">
-          Cada nó (a célula e os dedicados) aplica a versão pedida no próprio host, com backup e volta
-          automática, em ondas: a célula da Verax primeiro. O painel de cada destino é publicado só depois do
-          nó dele, na mesma versão.
+          Cada nó aplica a versão pedida no próprio host, com backup antes, em ondas: a Verax primeiro, depois
+          a Demonstração (o build de demonstração da versão) e os clientes. O painel de cada destino é
+          publicado só depois do nó dele, na mesma versão.
         </p>
       </header>
 
@@ -158,7 +159,7 @@ export function FleetPage() {
                     <th scope="row" className={`${TD} text-left font-medium`}>
                       {node.label}
                       <span className="block text-xs font-normal text-muted-foreground">
-                        {node.kind === 'cell' ? 'Célula' : 'Dedicado'}
+                        {NODE_KIND_LABELS[node.kind]}
                       </span>
                     </th>
                     <td className={TD}>{WAVE_LABELS[node.wave] ?? node.wave}</td>

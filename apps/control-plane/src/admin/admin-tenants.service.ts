@@ -576,7 +576,16 @@ export class AdminTenantsService {
         'cliente fora do formato na lista do console',
       );
     }
-    return { tenants: tenants.map(listItemOf), unreadable: unreadable.length, limit: TENANT_LIST_LIMIT };
+    const redirects = new Set(this.config.SSO_REDIRECT_URIS ?? []);
+    const items = tenants.map((tenant) => {
+      const item = listItemOf(tenant);
+      // "Entrar" só para o cliente cujo retorno da entrada única o console aceita (a lista exata do SSO_REDIRECT_URIS).
+      const api = `https://${this.config.API_DOMAIN_PREFIX}${tenant.slug}.${this.config.CLOUDFLARE_ZONE_NAME}`;
+      return redirects.has(`${api}/v1/auth/sso/callback`)
+        ? { ...item, ssoStartUrl: `${api}/v1/auth/sso/start` }
+        : item;
+    });
+    return { tenants: items, unreadable: unreadable.length, limit: TENANT_LIST_LIMIT };
   }
 
   async detail(tenantId: string): Promise<TenantDetail> {

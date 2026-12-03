@@ -32,6 +32,15 @@ export function otherRoles(role: Role): Role[] {
  * PostgreSQL de `DATABASE_URL`, a fila de passos e o relógio no próprio cp-worker, os segredos do console no ambiente e
  * os tokens internos assinados com Ed25519, `internal/internal-token.ts`).
  */
+/** Nome de um bucket do S3 (a regra da AWS, sem `..`). */
+const awsBucket = z
+  .string()
+  .regex(/^(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, { error: 'nome de bucket do S3 inválido' });
+/** Id de uma distribuição da CloudFront. */
+const cloudfrontId = z
+  .string()
+  .regex(/^[A-Z0-9]{8,32}$/, { error: 'id de distribuição da CloudFront inválido' });
+
 export const CP_PLATFORMS = ['gcp', 'aws'] as const;
 export type CpPlatform = (typeof CP_PLATFORMS)[number];
 
@@ -317,6 +326,40 @@ const envShape = {
   ADMIN_TOTP_KEY: z.string().min(1).max(4096).optional(),
   ADMIN_SSO_SIGNING_KEY: z.string().min(1).max(8192).optional(),
   ADMIN_TURNSTILE_SECRET_KEY: z.string().min(1).max(4096).optional(),
+  // A frota na AWS (só o cp-worker, `fleet/aws-fleet-cloud.ts`): o arquivo das credenciais temporárias dos papéis da
+  // frota que o host renova (`infra/aws/envs/control-plane`, `fleet-credentials.sh`), o bucket, a distribuição e a
+  // função viewer-response dos painéis (`infra/aws/envs/panel`), a demonstração (`infra/aws/envs/demo`; sem o bucket
+  // e a distribuição, ela fica fora da frota), o documento do SSM que atualiza um nó (`infra/aws/envs/nodes`), o
+  // repositório dos releases e o slug do nó da própria Verax (a canária). Sem o arquivo e o bucket dos painéis, a
+  // frota fica desligada (`fleet_unconfigured`), como sem RELEASE_BUCKET na GCP.
+  FLEET_AWS_CREDENTIALS_FILE: z
+    .string()
+    .regex(/^\/[A-Za-z0-9._/-]{1,200}$/, { error: 'deve ser um caminho absoluto' })
+    .optional(),
+  FLEET_PANEL_BUCKET: awsBucket.optional(),
+  FLEET_PANEL_DISTRIBUTION: cloudfrontId.optional(),
+  FLEET_PANEL_FUNCTION: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .default('verax-panel-viewer-response'),
+  FLEET_DEMO_BUCKET: awsBucket.optional(),
+  FLEET_DEMO_DISTRIBUTION: cloudfrontId.optional(),
+  FLEET_DEMO_ORIGIN: z
+    .string()
+    .refine(isHttpsOrigin, { error: 'deve ser só a origem https da demonstração' })
+    .default('https://control.veraxsistemas.com.br'),
+  FLEET_UPDATE_DOCUMENT: z
+    .string()
+    .regex(/^[A-Za-z0-9_.-]{3,128}$/)
+    .default('verax-node-update'),
+  FLEET_GITHUB_REPOSITORY: z
+    .string()
+    .regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/)
+    .default('williandotdev/verax-control'),
+  FLEET_VERAX_SLUG: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{1,14}[a-z0-9]$/)
+    .default('verax'),
 
   // IP do cliente (limites por IP, logs). O Cloud Run acrescenta ao X-Forwarded-For o IP de quem se conectou a
   // ele, e esse acréscimo ninguém forja. O IP do cliente é o primeiro endereço não confiável, de trás para a
@@ -565,6 +608,11 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
         'INTERNAL_PUBLIC_KEY_PUBLIC',
         'INTERNAL_PUBLIC_KEY_ADMIN',
         'INTERNAL_PUBLIC_KEY_WORKER',
+        'FLEET_AWS_CREDENTIALS_FILE',
+        'FLEET_PANEL_BUCKET',
+        'FLEET_PANEL_DISTRIBUTION',
+        'FLEET_DEMO_BUCKET',
+        'FLEET_DEMO_DISTRIBUTION',
       ],
     },
     admin: {
@@ -771,10 +819,25 @@ function checkPlatform(env: ParsedEnv, ctx: z.RefinementCtx): void {
       'ADMIN_TOTP_KEY',
       'ADMIN_SSO_SIGNING_KEY',
       'ADMIN_TURNSTILE_SECRET_KEY',
+      'FLEET_AWS_CREDENTIALS_FILE',
+      'FLEET_PANEL_BUCKET',
+      'FLEET_PANEL_DISTRIBUTION',
+      'FLEET_DEMO_BUCKET',
+      'FLEET_DEMO_DISTRIBUTION',
     ] as const) {
       if (env[key] !== undefined) issue(key, 'só com CP_PLATFORM=aws');
     }
     return;
+  }
+  // A frota na AWS: o arquivo das credenciais e o bucket e a distribuição dos painéis andam juntos; a demonstração,
+  // o bucket e a distribuição dela.
+  const fleet = ['FLEET_AWS_CREDENTIALS_FILE', 'FLEET_PANEL_BUCKET', 'FLEET_PANEL_DISTRIBUTION'] as const;
+  if (fleet.some((key) => env[key] !== undefined)) {
+    for (const key of fleet)
+      if (env[key] === undefined) issue(key, `obrigatória junto com ${fleet.join(', ')}`);
+  }
+  if ((env.FLEET_DEMO_BUCKET === undefined) !== (env.FLEET_DEMO_DISTRIBUTION === undefined)) {
+    issue('FLEET_DEMO_BUCKET', 'FLEET_DEMO_BUCKET e FLEET_DEMO_DISTRIBUTION vão juntas');
   }
   for (const key of ['DATABASE_URL', 'WORKER_URL', 'INTERNAL_TOKEN_PRIVATE_KEY'] as const) {
     if (env[key] === undefined) issue(key, 'obrigatória com CP_PLATFORM=aws');

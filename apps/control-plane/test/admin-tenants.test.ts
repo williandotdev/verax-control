@@ -188,6 +188,9 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
         ADMIN_SECRETS_PROJECT_ID: 'projeto-exemplo',
         OWNER_PRINCIPALS: OWNER,
         WORKER_URL,
+        // A entrada única: o retorno de um cliente só na lista (o "Entrar" aparece só nele).
+        SSO_ISSUER: 'https://admin.example.com',
+        SSO_REDIRECT_URIS: 'https://api-cliente-entrar.veraxsistemas.com.br/v1/auth/sso/callback',
       },
     });
     await admin.listen(0, '127.0.0.1');
@@ -281,7 +284,7 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
 
   describe('cadastro e linha do tempo', () => {
     it('o console cria o cliente e o worker o põe em provisioning, com o token da conta do cp-admin e o responsável no corpo', async () => {
-      const body = directRequest();
+      const body = directRequest({ slug: 'cliente-entrar' });
       const response = await send('/v1/admin/tenants', body).expect(201);
       const result = response.body as DirectTenantCreated;
       expect(result).toMatchObject({
@@ -316,6 +319,10 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
       expect(list.tenants.map((item) => [item.id, item.billingMode, item.state, item.step])).toEqual([
         [result.id, 'contract', 'provisioning', 'preflight'],
       ]);
+      // O retorno deste cliente está no SSO_REDIRECT_URIS: o console mostra "Entrar" (o início no nó dele).
+      expect(list.tenants[0]?.ssoStartUrl).toBe(
+        'https://api-cliente-entrar.veraxsistemas.com.br/v1/auth/sso/start',
+      );
       const detail = (await read(`/v1/admin/tenants/${result.id}`).expect(200)).body as TenantDetail;
       expect(detail).toMatchObject({
         slug: body['slug'],

@@ -4,10 +4,10 @@ import { z } from 'zod';
 
 /**
  * Entrada única no SIEM da Verax pelo console do responsável (decisão de 15/11/2026; `docs/ARQUITETURA.md`, "Entrada
- * única"). Só onde a equipe da Verax entra: na célula (`NODE_MODE=cell`), no endereço da equipe
- * (`api-<CELL_STAFF_SLUG>`); e no nó dedicado da própria Verax (`NODE_MODE=dedicated` com `PLAN=interno`, decisão de
- * 16/11/2026), o nó inteiro. Nunca num nó dedicado de cliente (qualquer outro plano). O console (`cp-admin`) é o
- * provedor de identidade, e a API só confere o que ele assinou.
+ * única"): na célula (`NODE_MODE=cell`), no endereço da equipe (`api-<CELL_STAFF_SLUG>`); no nó dedicado da própria
+ * Verax (`PLAN=interno`, decisão de 16/11/2026), o nó inteiro; e, desde 02/12/2026, também no nó dedicado de um
+ * cliente, como a conta de suporte da Verax daquele nó (`./sso-site.ts`), com a auditoria visível ao cliente. Sem as
+ * variáveis, não existe. O console (`cp-admin`) é o provedor de identidade, e a API só confere o que ele assinou.
  *
  * A chave pública do console fica FIXADA aqui (`SSO_PUBLIC_KEY`, o `x` da chave Ed25519, 32 bytes em base64url), e
  * nunca é baixada: um console falso, um DNS desviado ou um JWKS trocado não fazem a API aceitar outra chave. Nada aqui é
@@ -99,11 +99,11 @@ interface SsoEnv {
 }
 
 /**
- * Onde a entrada única pode existir: na célula, ou no nó dedicado da Verax (`PLAN=interno` escrito no ambiente, como o
- * `start.sh` o escreve; o padrão `interno` de fora de produção não conta). Num nó dedicado de cliente, nunca.
+ * Onde a entrada única pode existir: na célula e em qualquer nó dedicado (o da Verax e, desde 02/12/2026, o de um
+ * cliente: o responsável entra com a conta de suporte da Verax daquele nó). Só falta onde não há variável.
  */
 export function ssoAllowed(env: Pick<SsoEnv, 'NODE_MODE' | 'PLAN'>): boolean {
-  return env.NODE_MODE === 'cell' || (env.NODE_MODE === 'dedicated' && env.PLAN === 'interno');
+  return env.NODE_MODE === 'cell' || env.NODE_MODE === 'dedicated';
 }
 
 /**
@@ -115,8 +115,8 @@ export function staffCustomerViewAllowed(env: Pick<SsoEnv, 'NODE_MODE' | 'PLAN'>
 }
 
 /**
- * As três juntas ou nenhuma, só na célula ou no nó da Verax; o login só pela entrada única exige a entrada única; a
- * visão de cliente da equipe, só no nó dedicado da Verax e com a entrada única.
+ * As três juntas ou nenhuma; o login só pela entrada única exige a entrada única; a visão de cliente da equipe, só no nó
+ * dedicado da Verax e com a entrada única.
  */
 export function checkSsoEnv(env: SsoEnv, ctx: z.RefinementCtx): void {
   const present = SSO_KEYS.filter((key) => env[key] !== undefined);
@@ -132,7 +132,7 @@ export function checkSsoEnv(env: SsoEnv, ctx: z.RefinementCtx): void {
       ctx.addIssue({
         code: 'custom',
         path: [key],
-        message: 'só existe com NODE_MODE=cell ou no nó dedicado da Verax (PLAN=interno)',
+        message: 'só existe com NODE_MODE=cell ou dedicated',
       });
     }
   }

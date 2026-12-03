@@ -15,6 +15,11 @@
 #     de controle lê (`apps/control-plane/src/provisioning/panel-bundle.ts`: só arquivos e pastas, o `index.html` na raiz
 #     de `dist/`).
 #
+#   node-release.sh demo <commit> <pasta dist> <dist-hosting.json> <saída demo-<commit>.tar.gz>
+#     O build de demonstração da versão (`pnpm --filter @verax/web build:demo`, a "API" simulada no navegador), no mesmo
+#     formato do bundle do painel, mas de um site só: a configuração sem o marcador `{tenant}`. A frota na AWS o publica
+#     na Demonstração (control.veraxsistemas.com.br) junto com a versão (decisão de 02/12/2026).
+#
 #   node-release.sh installer <commit> <release node-vX.Y.Z> <saída verax-install.sh>
 #     O instalador da VM própria do cliente (infra/node/bin/verax-install.sh) daquele commit, com a versão, o
 #     verificador do manifesto (bin/verify-release.sh) e as chaves públicas de release (infra/node/keys) do mesmo commit
@@ -22,13 +27,14 @@
 #
 #   node-release.sh manifest --commit <c> --release node-vX.Y.Z --api-digest sha256:… --migrate-digest sha256:…
 #                            --package <verax-node.tar.gz> --repository <dono/repo> [--panel <panel-<commit>.tar.gz>]
-#                            [--installer <verax-install.sh>]
+#                            [--installer <verax-install.sh>] [--demo <demo-<commit>.tar.gz>]
 #     O manifest.json na saída padrão: o commit, a versão, o SHA-256 do pacote, as imagens do Verax no GHCR pelo digest
 #     e as imagens de terceiros exatamente como os compose do próprio pacote as fixam (pelo digest). As de terceiros
 #     (Wazuh, PostgreSQL, cloudflared) não são copiadas pela Verax: o nó as baixa da origem. Uma imagem de terceiro sem
 #     digest no compose, ou uma imagem por variável que não seja a da API ou das migrations, para tudo. Com --panel, o
 #     campo `panel` (o endereço do bundle no release e o SHA-256 dele), sem o qual a versão não vai para a frota. Com
 #     --installer, o campo `installer` (o nome do asset e o SHA-256 dele), que o console mostra no comando de instalação.
+#     Com --demo, o campo `demo` (o endereço do build de demonstração no release e o SHA-256 dele).
 #
 #   node-release.sh sign --key <arn:aws:kms:<região>:<conta>:key/<id>> --manifest <arquivo> --out <arquivo.sig>
 #                        --node-package-dir <pasta verax-node extraída do pacote>
@@ -82,17 +88,23 @@ package() { # <commit> <saída.tar.gz>
   mv "$work/package.tar.gz" "$out"
 }
 
-panel() { # <commit> <pasta dist> <dist-hosting.json> <saída.tar.gz>
-  (($# == 4)) || usage
-  local commit=$1 dist=$2 config=$3 out=$4 epoch
+panel() { # <commit> <pasta dist> <dist-hosting.json> <saída.tar.gz> [panel|demo]
+  (($# == 4 || $# == 5)) || usage
+  local commit=$1 dist=$2 config=$3 out=$4 kind=${5:-panel} epoch
+  [[ $kind == panel || $kind == demo ]] || usage
   [[ $commit =~ $commit_re ]] || die "commit inválido: $commit"
-  [[ ${out##*/} == "panel-$commit.tar.gz" ]] || die "o bundle se chama panel-$commit.tar.gz (veio ${out##*/})."
-  [[ -f $dist/index.html ]] || die "o build do painel não tem $dist/index.html."
-  [[ -f $config ]] || die "falta a configuração do build único: $config"
-  # A configuração-modelo do build único: a CSP de cada site sai dela trocando o marcador pelo cliente do site.
+  [[ ${out##*/} == "$kind-$commit.tar.gz" ]] || die "o bundle se chama $kind-$commit.tar.gz (veio ${out##*/})."
+  [[ -f $dist/index.html ]] || die "o build não tem $dist/index.html."
+  [[ -f $config ]] || die "falta a configuração do build: $config"
   jq -e '(.headers | type == "array" and length > 0) and (.rewrites | type == "array")' "$config" >/dev/null 2>&1 ||
     die "$config não é a configuração do Firebase Hosting (headers e rewrites)."
-  grep -qF '{tenant}' "$config" || die "$config não é do build único (falta o marcador {tenant} na API)."
+  if [[ $kind == panel ]]; then
+    # A configuração-modelo do build único: a CSP de cada site sai dela trocando o marcador pelo cliente do site.
+    grep -qF '{tenant}' "$config" || die "$config não é do build único (falta o marcador {tenant} na API)."
+  else
+    # A demonstração é um site só: a configuração já é a dela, sem marcador.
+    ! grep -qF '{tenant}' "$config" || die "$config é do build único do painel, não o da demonstração."
+  fi
   # Só arquivos e pastas: link, dispositivo e afins o plano de controle recusaria.
   if [[ -n $(find "$dist" ! -type f ! -type d -print -quit) ]]; then
     die 'o build do painel tem algo que não é arquivo nem pasta.'
@@ -148,7 +160,7 @@ installer() { # <commit> <release> <saída verax-install.sh>
 
 manifest() {
   local commit='' release='' api_digest='' migrate_digest='' package_file='' repository='' panel_file=''
-  local installer_file=''
+  local installer_file='' demo_file=''
   while (($#)); do
     (($# >= 2)) || usage
     case $1 in
@@ -160,6 +172,7 @@ manifest() {
       --repository) repository=$2 ;;
       --panel) panel_file=$2 ;;
       --installer) installer_file=$2 ;;
+      --demo) demo_file=$2 ;;
       *) usage ;;
     esac
     shift 2
@@ -172,6 +185,10 @@ manifest() {
   if [[ -n $panel_file ]]; then
     [[ -f $panel_file ]] || die "bundle do painel não encontrado: $panel_file"
     [[ ${panel_file##*/} == "panel-$commit.tar.gz" ]] || die "o bundle do painel deste commit é panel-$commit.tar.gz."
+  fi
+  if [[ -n $demo_file ]]; then
+    [[ -f $demo_file ]] || die "build de demonstração não encontrado: $demo_file"
+    [[ ${demo_file##*/} == "demo-$commit.tar.gz" ]] || die "o build de demonstração deste commit é demo-$commit.tar.gz."
   fi
   if [[ -n $installer_file ]]; then
     [[ -f $installer_file ]] || die "instalador não encontrado: $installer_file"
@@ -202,12 +219,16 @@ manifest() {
   done
   ((${#third[@]} > 0)) || die 'nenhuma imagem de terceiro nos compose do pacote.'
 
-  local repo_lower=${repository,,} panel_url='' panel_sha='' installer_sha=''
+  local repo_lower=${repository,,} panel_url='' panel_sha='' installer_sha='' demo_url='' demo_sha=''
   if [[ -n $panel_file ]]; then
     panel_url="https://github.com/$repository/releases/download/$release/panel-$commit.tar.gz"
     panel_sha=$(sha256sum "$panel_file" | cut -d' ' -f1)
   fi
   if [[ -n $installer_file ]]; then installer_sha=$(sha256sum "$installer_file" | cut -d' ' -f1); fi
+  if [[ -n $demo_file ]]; then
+    demo_url="https://github.com/$repository/releases/download/$release/demo-$commit.tar.gz"
+    demo_sha=$(sha256sum "$demo_file" | cut -d' ' -f1)
+  fi
   printf '%s\n' "${third[@]}" | sort -u | jq -R . | jq -s \
     --arg commit "$commit" \
     --arg release "$release" \
@@ -220,6 +241,8 @@ manifest() {
     --arg panel_url "$panel_url" \
     --arg panel_sha "$panel_sha" \
     --arg installer_sha "$installer_sha" \
+    --arg demo_url "$demo_url" \
+    --arg demo_sha "$demo_sha" \
     '{
       schema: 1,
       kind: "verax-node-release",
@@ -231,7 +254,8 @@ manifest() {
       thirdPartyImages: .,
       notes: $notes
     } + (if $panel_url == "" then {} else {panel: {url: $panel_url, sha256: $panel_sha}} end)
-      + (if $installer_sha == "" then {} else {installer: {name: "verax-install.sh", sha256: $installer_sha}} end)'
+      + (if $installer_sha == "" then {} else {installer: {name: "verax-install.sh", sha256: $installer_sha}} end)
+      + (if $demo_url == "" then {} else {demo: {url: $demo_url, sha256: $demo_sha}} end)'
 }
 
 sign() {
@@ -280,7 +304,8 @@ shift
 case $command in
   package) package "$@" ;;
   installer) installer "$@" ;;
-  panel) panel "$@" ;;
+  panel) (($# == 4)) || usage; panel "$@" panel ;;
+  demo) (($# == 4)) || usage; panel "$@" demo ;;
   manifest) manifest "$@" ;;
   sign) sign "$@" ;;
   *) usage ;;

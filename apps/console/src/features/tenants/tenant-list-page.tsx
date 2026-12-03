@@ -84,6 +84,19 @@ export function TenantListPage() {
                       {tenant.plan === undefined ? 'modelo anterior' : PLAN_LABELS[tenant.plan]} · porte{' '}
                       {tenant.size}
                     </span>
+                    {tenant.ssoStartUrl !== undefined && (
+                      // A entrada única no painel do cliente: o nó dele começa o login e volta aqui para o MFA do
+                      // console; quem entra é o suporte da Verax daquele nó, e o cliente vê o acesso na auditoria.
+                      <a
+                        href={tenant.ssoStartUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-block text-xs font-normal text-primary underline-offset-2 hover:underline"
+                        aria-label={`Entrar no painel de ${tenant.companyName} como o suporte da Verax`}
+                      >
+                        Entrar
+                      </a>
+                    )}
                   </th>
                   <td className="px-3 py-2">
                     <TenantStateBadge state={tenant.state} />

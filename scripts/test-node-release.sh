@@ -179,6 +179,24 @@ jq -e 'has("panel") | not' "$work/manifest.json" >/dev/null || fail 'o manifesto
 cp "$panel_file" "$work/outro-nome.tar.gz"
 expect_fail "panel-$commit.tar.gz" release manifest "${manifest_args[@]}" --panel "$work/outro-nome.tar.gz"
 
+scenario='build de demonstração: um site só, no mesmo formato, e o campo demo no manifesto'
+mkdir -p "$work/demo-web/dist" "$work/demo-out"
+printf '<!doctype html><title>Demo</title>' >"$work/demo-web/dist/index.html"
+printf '{"headers":[{"glob":"**","headers":{"Content-Security-Policy":"connect-src https://control.veraxsistemas.com.br"}}],"rewrites":[{"glob":"**","path":"/index.html"}]}'   >"$work/demo-web/dist-hosting.json"
+demo_file=$work/demo-out/demo-$commit.tar.gz
+release demo "$commit" "$work/demo-web/dist" "$work/demo-web/dist-hosting.json" "$demo_file"
+[[ $(tar -tzf "$demo_file" | tr '
+' ' ') == 'dist/ dist/index.html dist-hosting.json ' ]] ||
+  fail "conteúdo do build de demonstração: $(tar -tzf "$demo_file" | tr '
+' ' ')"
+expect_fail 'não o da demonstração' release demo "$commit" "$work/web-a/dist" "$work/web-a/dist-hosting.json"   "$work/demo-out/demo-$commit.tar.gz"
+expect_fail 'falta o marcador {tenant}' release panel "$commit" "$work/demo-web/dist" "$work/demo-web/dist-hosting.json"   "$work/demo-out/panel-$commit.tar.gz"
+release manifest "${manifest_args[@]}" --panel "$panel_file" --demo "$demo_file" >"$work/manifest-demo.json"
+jq -e --arg sha "$(sha256sum "$demo_file" | cut -d' ' -f1)" --arg commit "$commit" '
+  .demo == {url: ("https://github.com/williandotdev/verax-control/releases/download/node-v1.2.3/demo-" + $commit + ".tar.gz"), sha256: $sha}
+' "$work/manifest-demo.json" >/dev/null || fail "campo demo: $(jq -c .demo "$work/manifest-demo.json")"
+jq -e 'has("demo") | not' "$work/manifest-painel.json" >/dev/null || fail 'o manifesto sem --demo ganhou o campo demo'
+
 scenario='instalador da VM própria: a versão, o verificador e as chaves do commit embutidos, igual byte a byte'
 mkdir -p "$work/inst-a" "$work/inst-b"
 (umask 022 && release installer "$commit" node-v1.2.3 "$work/inst-a/verax-install.sh")

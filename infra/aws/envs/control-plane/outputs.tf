@@ -17,3 +17,8 @@ output "backup_bucket" {
   description = "Bucket dos dumps diários do banco."
   value       = aws_s3_bucket.backups.bucket
 }
+
+output "fleet_role_arn" {
+  description = "Papel da frota (o host o assume e grava a credencial para o cp-worker); vazio sem frota."
+  value       = try(aws_iam_role.fleet[0].arn, "")
+}

@@ -777,11 +777,14 @@ describe('cp-admin: login próprio do console (senha + TOTP)', () => {
         [`owner:${OWNER}`, 'admin.login'],
         [`owner:${OWNER}`, 'admin.logout'],
       ]);
+      // Os ids de requisição (UUID aleatório) saem no log: um código de 6 dígitos pode aparecer por acaso dentro de um
+      // deles. Para o código, só conta o valor isolado (sem dígito ou letra hexadecimal colado dos lados).
       const text = capture.text;
+      const isolated = [...text.matchAll(/(?<![0-9a-f])[0-9]{6}(?![0-9a-f])/g)].map((match) => match[0]);
+      expect(isolated, code).not.toContain(code);
       for (const secret of [
         owner.password,
         owner.secret,
-        code,
         id,
         secrets.totp ?? '',
         ...owner.recoveryCodes,

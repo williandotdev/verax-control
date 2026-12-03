@@ -19,8 +19,8 @@ import { exchangeCode, type SsoFetch } from './token-exchange.js';
  * ARQUITETURA.md`, "Entrada única"). Um plugin do Better Auth, para a sessão aberta no fim ser a mesma de sempre (o
  * cookie, o hook de criação da sessão com as regras da célula, o limite de 30 min sem uso e de 12 h, o CSRF das
  * escritas): nada de sessão própria. Só com a entrada única configurada, na célula, no endereço da equipe
- * (`api-<CELL_STAFF_SLUG>`), ou no nó dedicado da Verax (`PLAN=interno`), o nó inteiro (`./sso-site.ts`); em
- * qualquer outro caso, as duas rotas respondem 404 (o `AuthController` e, de novo, aqui).
+ * (`api-<CELL_STAFF_SLUG>`), ou num nó dedicado, o nó inteiro (`./sso-site.ts`; no de um cliente, como a conta de
+ * suporte da Verax do nó); em qualquer outro caso, as duas rotas respondem 404 (o `AuthController` e, de novo, aqui).
  *
  * - `GET /v1/auth/sso/start`: gera o `state`, o `nonce` e o verificador do PKCE (32 bytes aleatórios cada), grava os três
  *   no banco presos ao SHA-256 de um cookie de pré-login (`__Host-verax-sso`, 10 min, `HttpOnly`, `SameSite=Strict`) e
@@ -236,18 +236,28 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             throw new SsoRefused('replayed_token', email);
           }
 
-          // Só o `admin_verax` que já existe, da equipe, ativo e com a conta pronta; nada é criado.
-          const user = await prisma.user.findUnique({
-            where: { email },
-            select: {
-              id: true,
-              role: true,
-              tenantId: true,
-              status: true,
-              mustChangePassword: true,
-              twoFactorEnabled: true,
-            },
-          });
+          // Só o `admin_verax` que já existe, da equipe, ativo e com a conta pronta; nada é criado. No nó dedicado de um
+          // cliente, sem um `admin_verax` com o e-mail do responsável, a conta de suporte da Verax do nó (a única
+          // `admin_verax` sem cliente e ativa): o responsável entra como o suporte, e a auditoria registra quem foi.
+          const select = {
+            id: true,
+            role: true,
+            tenantId: true,
+            status: true,
+            mustChangePassword: true,
+            twoFactorEnabled: true,
+          } as const;
+          let user = await prisma.user.findUnique({ where: { email }, select });
+          let viaSupport = false;
+          if (staff.supportAccount && (user === null || user.role !== 'admin_verax')) {
+            const support = await prisma.user.findMany({
+              where: { role: 'admin_verax', tenantId: null, status: 'active' },
+              select,
+              take: 2,
+            });
+            user = support.length === 1 ? (support[0] ?? null) : null;
+            viaSupport = user !== null;
+          }
           if (
             user === null ||
             user.role !== 'admin_verax' ||
@@ -272,6 +282,8 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             resourceId: email,
             outcome: 'success',
             statusCode: 200,
+            // No nó de um cliente, a trilha (que o administrador do cliente vê) diz que foi a Verax e quem.
+            ...(viaSupport ? { after: { via: 'console_verax', account: 'suporte_verax', email } } : {}),
             ...metadata,
           });
         } catch (error) {

@@ -462,7 +462,9 @@ for filter in '[]' '. + [{Name: "/verax/nodes/cliente-demo-a/config/desconhecido
   'map(if .Name | endswith("/config/egress-ips") then .Value = "203.0.113.10/24" else . end)' \
   '. + [{Name: "/verax/nodes/cliente-demo-a/config/sync-sources", Type: "String", Value: "wazuh,wazuh"}]' \
   '. + [{Name: "/verax/nodes/cliente-demo-a/config/node-profile", Type: "String", Value: "lean"}, {Name: "/verax/nodes/cliente-demo-a/config/sync-sources", Type: "String", Value: "wazuh,gcp"}]' \
-  '. + [{Name: "/verax/nodes/cliente-demo-a/config/size", Type: "String", Value: "XL"}]'; do
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/size", Type: "String", Value: "XL"}]' \
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com"}]' \
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com/$(touch pwned)"}, {Name: "/verax/nodes/cliente-demo-a/config/sso-public-key", Type: "String", Value: "Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0"}]'; do
   scenario="SSM fora do contrato: ${filter:0:90}"
   new_root
   ssm_response "$filter"
@@ -542,6 +544,24 @@ scenario='--aws --atualizar na mesma versão: nada muda'
 run_installer --aws "$prefix" --atualizar || fail "o --atualizar falhou: $(cat "$root/out")"
 grep -q "A EC2 já está em $tag" "$root/out" || fail "sem a mensagem: $(cat "$root/out")"
 [[ $(installs) == 2 ]] || fail "reinstalou na mesma versão"
+
+scenario='--atualizar com a entrada única nova no SSM: só as linhas SSO_ mudam, e o nó reinicia'
+# Uma chave pública no formato (43 caracteres em base64url), sem valor real.
+sso_key=$(printf 'Ab0_%.0s' {1..10})Ab0
+ssm_response ". + [{Name: \"$prefix/config/sso-issuer\", Type: \"String\", Value: \"https://admin.example.com\"}, {Name: \"$prefix/config/sso-public-key\", Type: \"String\", Value: \"$sso_key\"}]"
+conf_before=$(cat "$root/etc/verax/node.conf")
+: >"$root/systemctl.log"
+run_installer --atualizar || fail "o --atualizar falhou: $(cat "$root/out")"
+[[ $(cat "$root/etc/verax/node.conf") == "$conf_before
+SSO_ISSUER=https://admin.example.com
+SSO_CLIENT_ID=verax-siem
+SSO_PUBLIC_KEY=$sso_key" ]] || fail "node.conf: $(cat "$root/etc/verax/node.conf")"
+grep -q 'systemctl restart verax-node.service' "$root/systemctl.log" || fail "não reiniciou: $(cat "$root/systemctl.log")"
+[[ $(installs) == 2 ]] || fail "reinstalou na mesma versão"
+scenario='--atualizar sem a entrada única no SSM: as linhas SSO_ saem'
+ssm_response
+run_installer --atualizar || fail "o --atualizar falhou: $(cat "$root/out")"
+[[ $(cat "$root/etc/verax/node.conf") == "$conf_before" ]] || fail "node.conf: $(cat "$root/etc/verax/node.conf")"
 
 scenario='--atualizar com o SSM pedindo outra versão: recusado, nada muda'
 sed -i 's/^NODE_RELEASE=.*/NODE_RELEASE=node-v1.2.2/' "$root/etc/verax/images.env"

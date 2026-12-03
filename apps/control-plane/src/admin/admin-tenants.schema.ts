@@ -209,6 +209,11 @@ export interface TenantListItem {
   step?: string;
   /** O código da falha, só em `provisioning_failed`. */
   lastErrorCode?: string;
+  /**
+   * A entrada única no painel do cliente pelo console ("Entrar"; decisão de 02/12/2026): o início do login no nó do
+   * cliente (`/v1/auth/sso/start` da API dele), só quando o retorno dele está na lista `SSO_REDIRECT_URIS`.
+   */
+  ssoStartUrl?: string;
   createdAt: Date;
 }
 

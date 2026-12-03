@@ -35,7 +35,10 @@ export const IN_FLIGHT_STATES: ReadonlySet<NodeState> = new Set(['updating', 'ch
 /** Os estados que encerram o passo (o `failed` encerra até o responsável retomar). */
 export const SETTLED_STATES: ReadonlySet<NodeState> = new Set(['done', 'skipped', 'reverted']);
 
-/** As ondas: 0, a célula da Verax (a canária); 1, as outras células; 2, os nós dedicados, em lotes. */
+/**
+ * As ondas: 0, a célula da Verax (a canária); 1, as outras células; 2, os nós dedicados, em lotes. Na AWS
+ * (`CP_PLATFORM=aws`, decisão de 02/12/2026): 0, o nó da própria Verax; 1, a Demonstração; 2, os nós dos clientes.
+ */
 export const WAVES = [0, 1, 2] as const;
 export type Wave = (typeof WAVES)[number];
 
@@ -54,8 +57,19 @@ export const MAX_NODE_PANELS = 300;
 
 /** `HH:MM-HH:MM` no horário de Brasília, a regra do atualizador do host (`infra/node/bin/update.sh`). */
 export const UPDATE_WINDOW_PATTERN = /^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/;
-/** A chave de um nó na rodada: `cell-<célula>` ou `tenant-<id do cliente>`. */
-export const NODE_KEY_PATTERN = /^(cell-[a-z][a-z0-9-]{1,30}[a-z0-9]|tenant-[0-9A-HJKMNP-TV-Z]{26})$/;
+/**
+ * A chave de um nó na rodada: `cell-<célula>` ou `tenant-<id do cliente>` (GCP); `aws-<slug do nó>` (a EC2 da conta
+ * Servidores) ou `demo` (a Demonstração, sem nó) na AWS.
+ */
+export const NODE_KEY_PATTERN =
+  /^(cell-[a-z][a-z0-9-]{1,30}[a-z0-9]|tenant-[0-9A-HJKMNP-TV-Z]{26}|aws-[a-z][a-z0-9-]{1,14}[a-z0-9]|demo)$/;
+
+/** Os tipos de destino: célula e nó dedicado (os dois na GCP ou o dedicado na AWS) e a Demonstração. */
+export const NODE_KINDS = ['cell', 'dedicated', 'demo'] as const;
+export type NodeKind = (typeof NODE_KINDS)[number];
+
+/** O subdomínio de um cliente (o mesmo do painel e da API), como o `TenantStore` o grava. */
+export const SLUG_PATTERN = /^[a-z][a-z0-9-]{1,14}[a-z0-9]$/;
 
 const releaseSchema = z.string().regex(NODE_RELEASE_PATTERN);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -68,19 +82,38 @@ export const rolloutReleaseSchema = z.strictObject({
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   packageSha256: sha256,
   panel: z.strictObject({ object: z.string().max(200), sha256 }),
+  /** O build de demonstração da versão (`demo-<commit>.tar.gz`), quando o release o traz (a partir da 1.8.0). */
+  demo: z.strictObject({ object: z.string().max(200), sha256 }).optional(),
+  /** O SHA-256 do `verax-install.sh` da versão: o nó na AWS se atualiza com ele. */
+  installerSha256: sha256.optional(),
 });
 export type RolloutRelease = z.infer<typeof rolloutReleaseSchema>;
 
-/** Um site do painel que anda com o nó. */
-export const panelTargetSchema = z.strictObject({
+/** Um site do painel que anda com o nó, no Firebase Hosting (GCP). */
+export const gcpPanelTargetSchema = z.strictObject({
   project: gcpProject,
   siteId: z.string().regex(/^[a-z0-9-]{6,63}$/),
-  slug: z.string().regex(/^[a-z][a-z0-9-]{1,14}[a-z0-9]$/),
+  slug: z.string().regex(SLUG_PATTERN),
 });
+export type GcpPanelTarget = z.infer<typeof gcpPanelTargetSchema>;
+
+/** Um site do painel na AWS: a pasta `sites/<slug>/` do bucket dos painéis, atrás da CloudFront `*.control`. */
+export const awsPanelTargetSchema = z.strictObject({
+  platform: z.literal('aws'),
+  slug: z.string().regex(SLUG_PATTERN),
+});
+export type AwsPanelTarget = z.infer<typeof awsPanelTargetSchema>;
+
+export const panelTargetSchema = z.union([gcpPanelTargetSchema, awsPanelTargetSchema]);
 export type PanelTarget = z.infer<typeof panelTargetSchema>;
 
-/** A VM do nó. */
-export const nodeTargetSchema = z.strictObject({
+/** O identificador de um site nos logs e no console: o site do Firebase ou `aws:<slug>`. */
+export function panelSiteKey(site: PanelTarget): string {
+  return 'platform' in site ? `aws:${site.slug}` : site.siteId;
+}
+
+/** A VM do nó na GCP. */
+export const gcpNodeTargetSchema = z.strictObject({
   project: gcpProject,
   zone: z.string().regex(/^[a-z]+-[a-z]+[0-9]-[a-z]$/),
   instance: z
@@ -88,7 +121,31 @@ export const nodeTargetSchema = z.strictObject({
     .regex(/^[a-z][a-z0-9-]{0,62}$/)
     .refine((value) => !value.endsWith('-')),
 });
+export type GcpNodeTarget = z.infer<typeof gcpNodeTargetSchema>;
+
+/**
+ * A EC2 do nó na AWS (conta Servidores, `infra/aws/envs/nodes`): o slug (a etiqueta `verax-node` da instância e o
+ * prefixo `/verax/nodes/<slug>` do SSM) e o id da instância.
+ */
+export const awsNodeTargetSchema = z.strictObject({
+  platform: z.literal('aws'),
+  slug: z.string().regex(SLUG_PATTERN),
+  instanceId: z.string().regex(/^i-[0-9a-f]{8,17}$/),
+});
+export type AwsNodeTarget = z.infer<typeof awsNodeTargetSchema>;
+
+/** A Demonstração (control.veraxsistemas.com.br): sem nó; "atualizar" é publicar o build de demonstração da versão. */
+export const demoTargetSchema = z.strictObject({ platform: z.literal('demo') });
+export type DemoTarget = z.infer<typeof demoTargetSchema>;
+
+export const nodeTargetSchema = z.union([gcpNodeTargetSchema, awsNodeTargetSchema, demoTargetSchema]);
 export type NodeTarget = z.infer<typeof nodeTargetSchema>;
+
+/** O que o console mostra como "instância" de um destino: a VM, a EC2 ou `demonstração`. */
+export function targetInstanceOf(target: NodeTarget): string {
+  if (!('platform' in target)) return target.instance;
+  return target.platform === 'aws' ? target.instanceId : 'demonstracao';
+}
 
 /**
  * O que o passo do nó está fazendo: a atualização da rodada, ou a volta para a versão de antes (pedida pelo
@@ -139,11 +196,11 @@ export interface RolloutRecord extends Rollout {
 
 /** Documento `rollouts/{id}/nodes/{chave}`. */
 export const rolloutNodeSchema = z.strictObject({
-  kind: z.enum(['cell', 'dedicated']),
+  kind: z.enum(NODE_KINDS),
   wave: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   /** A ordem dentro da onda. */
   order: z.number().int().min(0),
-  /** O que o console mostra: o id da célula ou o subdomínio do cliente. */
+  /** O que o console mostra: o id da célula, o subdomínio do cliente, `Verax` ou `Demonstração`. */
   label: z.string().max(64),
   tenantId: z.string().regex(ULID_PATTERN).optional(),
   cellId: z.string().max(32).optional(),

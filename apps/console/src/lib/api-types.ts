@@ -450,6 +450,8 @@ export interface TenantListItem {
   size: SizeId;
   step?: string;
   lastErrorCode?: string;
+  /** A entrada única no painel do cliente ("Entrar"): só quando o console aceita o retorno dele. */
+  ssoStartUrl?: string;
   createdAt: string;
 }
 

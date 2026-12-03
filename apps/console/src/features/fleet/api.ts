@@ -12,9 +12,16 @@ export interface ReleaseEntry {
   status: ReleaseStatus;
 }
 
-export type NodeKind = 'cell' | 'dedicated';
+/** Célula e nó dedicado (na GCP ou, o dedicado, na AWS) e a Demonstração (sem nó: o build de demonstração). */
+export type NodeKind = 'cell' | 'dedicated' | 'demo';
 export type ExclusionReason =
-  'cell_closed' | 'cell_without_node' | 'cell_without_address' | 'tenant_stopped' | 'tenant_without_node';
+  | 'cell_closed'
+  | 'cell_without_node'
+  | 'cell_without_address'
+  | 'tenant_stopped'
+  | 'tenant_without_node'
+  | 'node_not_running'
+  | 'demo_unconfigured';
 export interface ExcludedNode {
   key: string;
   label: string;

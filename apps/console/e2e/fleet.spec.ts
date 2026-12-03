@@ -54,7 +54,7 @@ for (const theme of THEMES) {
       await page.keyboard.press('Enter');
       await expect(page.getByRole('button', { name: 'Abortar' })).toHaveCount(0);
       await page.goto('/versoes/promover/node-v1.3.0');
-      await expect(page.getByRole('heading', { name: /Onda 0: célula da Verax/ })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /Onda 0: Verax \(canária\)/ })).toBeVisible();
       await page.getByLabel(/Digite a versão/).fill('node-v1.3.0');
       await expect(page.getByRole('button', { name: 'Promover para a frota' })).toBeEnabled();
       await audit(page, testInfo, `promover-${theme}`);

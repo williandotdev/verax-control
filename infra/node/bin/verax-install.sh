@@ -135,7 +135,8 @@ re_egress_ips="^$re_egress_ip(,$re_egress_ip){0,3}\$"
 # `secret/<nome>` (SecureString). Qualquer outro nome para a instalação: um erro de digitação não passa em silêncio.
 ssm_config_names=(release tenant-name admin-email support-email web-origin api-origin external-id role-arn plan
   plan-max-cloud-accounts plan-max-users plan-monthly-gib plan-history-days size node-profile sync-sources egress-ips
-  mail-from smtp-host smtp-port smtp-user turnstile-site-key backup-bucket backup-retention-days)
+  mail-from smtp-host smtp-port smtp-user turnstile-site-key backup-bucket backup-retention-days sso-issuer
+  sso-public-key)
 ssm_secret_names=(cloudflare-tunnel-token smtp-password turnstile-secret-key)
 
 mode='' enrollment_code='' work='' node_key='' report_errors=false error_reported=false
@@ -145,6 +146,9 @@ manifest_file='' rel_commit='' rel_api_digest='' rel_migrate_digest='' images_re
 # check_ssm conferiu para o write_ssm_config.
 ssm_prefix='' aws_bin='' aws_region='' node_profile=standard aws_mode=false
 aws_head=() aws_lines=() tunnel_token='' admin_email='' support_email='' smtp_on=false turnstile=false
+# A entrada única pelo console (config/sso-issuer e config/sso-public-key), as linhas do node.conf que read_sso_lines
+# montou a partir do SSM (vazio sem elas).
+sso_lines=()
 
 log() { echo "verax-install: $*"; }
 
@@ -841,6 +845,8 @@ check_ssm() {
     [[ $value =~ $re_egress_ips ]] || fail ssm_invalid 'config/egress-ips fora do formato (de 1 a 4 IPv4 com /32, separados por vírgula).'
     aws_lines+=("NODE_EGRESS_IPS=$value")
   fi
+  read_sso_lines
+  aws_lines+=("${sso_lines[@]}")
   # O Turnstile: a chave do site (pública) e a secreta andam juntas.
   turnstile=false
   if ssm_has config/turnstile-site-key || ssm_has secret/turnstile-secret-key; then
@@ -871,6 +877,44 @@ check_ssm() {
   else
     log 'Configuração do SSM aceita: perfil lean.'
   fi
+}
+
+# A entrada única pelo console (decisão de 02/12/2026: o responsável entra em qualquer cliente com o usuário e o MFA do
+# console, como a conta de suporte da Verax do nó): a origem do console e a chave PÚBLICA dele (o `x` do JWKS), as duas
+# juntas. Monta `sso_lines` (vazio sem os dois parâmetros); a API confere tudo de novo.
+read_sso_lines() {
+  local issuer key
+  sso_lines=()
+  ssm_has config/sso-issuer || ssm_has config/sso-public-key || return 0
+  issuer=$(ssm_value config/sso-issuer)
+  key=$(ssm_value config/sso-public-key)
+  if [[ ! $issuer =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ || ! $key =~ ^[A-Za-z0-9_-]{43}$ ]] ||
+    ((${#issuer} > 200)); then
+    fail ssm_invalid 'config/sso-issuer e config/sso-public-key vão juntos e no formato (a origem https do console e a chave pública dele, 43 caracteres em base64url).'
+  fi
+  sso_lines=("SSO_ISSUER=$issuer" SSO_CLIENT_ID=verax-siem "SSO_PUBLIC_KEY=$key")
+}
+
+# Na atualização do nó na AWS, a entrada única segue o SSM (é a única linha do node.conf que muda sem reinstalar: a
+# chave do console pode ser trocada). Devolve 0 se o node.conf mudou.
+sync_sso_conf() {
+  local current wanted line tmp
+  read_sso_lines
+  current=$(grep -E '^SSO_(ISSUER|CLIENT_ID|PUBLIC_KEY)=' "$etc_dir/node.conf" || true)
+  wanted=''
+  if ((${#sso_lines[@]} > 0)); then wanted=$(printf '%s\n' "${sso_lines[@]}"); fi
+  [[ $current != "$wanted" ]] || return 1
+  for line in "${sso_lines[@]}"; do
+    [[ $line =~ $re_conf_line ]] || fail ssm_invalid "uma linha do node.conf saiu fora do formato (${line%%=*})."
+  done
+  tmp=$(mktemp "$etc_dir/.node.conf.XXXXXX")
+  { grep -vE '^SSO_(ISSUER|CLIENT_ID|PUBLIC_KEY)=' "$etc_dir/node.conf" || true; } >"$tmp"
+  if ((${#sso_lines[@]} > 0)); then printf '%s\n' "${sso_lines[@]}" >>"$tmp"; fi
+  chmod --reference="$etc_dir/node.conf" "$tmp"
+  chown --reference="$etc_dir/node.conf" "$tmp"
+  mv "$tmp" "$etc_dir/node.conf"
+  log 'A entrada única pelo console mudou no SSM: node.conf atualizado.'
+  return 0
 }
 
 # Grava o cofre local, as entradas do primeiro acesso e o node.conf (em <arquivo>), com o que o check_ssm conferiu.
@@ -1131,7 +1175,7 @@ install_aws_node() {
 # O nó na AWS para a versão deste instalador, que tem de ser a do parâmetro `config/release` do SSM (a fonte da versão de
 # cada nó): o node.conf e o cofre não mudam (para mudar a configuração, reinstale com --aws). O prefixo é o do node.conf.
 update_aws_node() {
-  local installed order installed_prefix release
+  local installed order installed_prefix release sso_changed
   [[ -f $etc_dir/node.conf && $(conf_value "$etc_dir/node.conf" NODE_PLATFORM) == aws ]] ||
     fail not_aws_install 'esta máquina não tem o nó na AWS instalado por este instalador: use --aws <prefixo>.'
   installed_prefix=$(conf_value "$etc_dir/node.conf" AWS_SSM_PREFIX)
@@ -1158,10 +1202,17 @@ update_aws_node() {
     [[ $release =~ $re_release ]] || release='?'
     fail release_mismatch "o SSM pede a versão $release ($ssm_prefix/config/release), e este instalador é a $installer_release: grave a versão nova no parâmetro antes de atualizar."
   fi
+  sso_changed=false
+  if sync_sso_conf; then sso_changed=true; fi
   if ((order > 0)); then
     upgrade_release "$installed"
   else
     log "A EC2 já está em $installer_release."
+    if $sso_changed; then
+      log 'Reiniciando o nó para a entrada única nova valer.'
+      systemctl restart verax-node.service
+      wait_node
+    fi
   fi
   report_aws_passwords
 }

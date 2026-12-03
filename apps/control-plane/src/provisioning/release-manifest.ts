@@ -23,15 +23,12 @@ const MAX_SIGNATURE_BYTES = 72;
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 const commitSchema = z.string().regex(/^[0-9a-f]{40}$/);
 const PANEL_FILE_PATTERN = /^panel-[0-9a-f]{40}\.tar\.gz$/;
+const DEMO_FILE_PATTERN = /^demo-[0-9a-f]{40}\.tar\.gz$/;
 const GITHUB_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/;
 
 /** Dono ou repositório no GitHub: letras, números, `_`, `.` e `-`. */
 function isGithubName(segment: string): boolean {
   return GITHUB_NAME_PATTERN.test(segment);
-}
-
-function isPanelFile(file: string): boolean {
-  return PANEL_FILE_PATTERN.test(file);
 }
 
 /**
@@ -48,6 +45,10 @@ const manifestSchema = z.object({
   release: z.string().regex(NODE_RELEASE_PATTERN),
   package: z.object({ sha256: sha256Hex }),
   panel: panelSchema.optional(),
+  /** O build de demonstração (`demo-<commit>.tar.gz`, a partir da node-v1.8.0), no mesmo formato do `panel`. */
+  demo: panelSchema.optional(),
+  /** O instalador (`verax-install.sh`): o nó na AWS se atualiza com ele (`--aws ... --atualizar`). */
+  installer: z.object({ sha256: sha256Hex }).optional(),
 });
 
 /** O que o provisionamento guarda da versão (no documento da execução; nada de segredo). */
@@ -57,6 +58,10 @@ export interface ReleaseInfo {
   packageSha256: string;
   /** Ausente enquanto o CP-09 não publicar o bundle no manifesto: o `firebase.site` para com `panel_bundle_missing`. */
   panel?: { object: string; sha256: string };
+  /** O build de demonstração da versão (`<versão>/demo-<commit>.tar.gz`), quando o release o traz. */
+  demo?: { object: string; sha256: string };
+  /** O SHA-256 do `verax-install.sh` da versão, quando o release o traz. */
+  installerSha256?: string;
 }
 
 export type ReleaseManifestProblem = 'release_manifest_missing' | 'release_manifest_invalid';
@@ -96,16 +101,36 @@ export function parseReleaseManifest(manifest: Buffer, release: string): Release
   const parsed = manifestSchema.safeParse(raw);
   if (!parsed.success || parsed.data.release !== release)
     throw new ReleaseManifestError('release_manifest_invalid');
-  const { version: commit, package: pkg, panel } = parsed.data;
-  const info: ReleaseInfo = { release, commit, packageSha256: pkg.sha256 };
-  if (panel === undefined) return info;
-  const file = panelFileOf(panel.url, release, commit);
-  if (file === undefined) throw new ReleaseManifestError('release_manifest_invalid');
-  return { ...info, panel: { object: `${release}/${file}`, sha256: panel.sha256 } };
+  const { version: commit, package: pkg, panel, demo, installer } = parsed.data;
+  const info: ReleaseInfo = {
+    release,
+    commit,
+    packageSha256: pkg.sha256,
+    ...(installer === undefined ? {} : { installerSha256: installer.sha256 }),
+  };
+  if (panel !== undefined) {
+    const file = panelFileOf(panel.url, release, commit);
+    if (file === undefined) throw new ReleaseManifestError('release_manifest_invalid');
+    info.panel = { object: `${release}/${file}`, sha256: panel.sha256 };
+  }
+  if (demo !== undefined) {
+    const file = panelFileOf(demo.url, release, commit, 'demo');
+    if (file === undefined) throw new ReleaseManifestError('release_manifest_invalid');
+    info.demo = { object: `${release}/${file}`, sha256: demo.sha256 };
+  }
+  return info;
 }
 
-/** `panel-<commit>.tar.gz` do release desta versão no GitHub, ou `undefined` se a URL não for essa. */
-function panelFileOf(url: string, release: string, commit: string): string | undefined {
+/**
+ * `panel-<commit>.tar.gz` (ou `demo-<commit>.tar.gz`) do release desta versão no GitHub, ou `undefined` se a URL não
+ * for essa.
+ */
+function panelFileOf(
+  url: string,
+  release: string,
+  commit: string,
+  kind: 'panel' | 'demo' = 'panel',
+): string | undefined {
   const parsed = new URL(url);
   if (parsed.hostname !== 'github.com' || parsed.search !== '' || parsed.hash !== '') return undefined;
   // /<dono>/<repositório>/releases/download/<versão>/<arquivo>
@@ -121,7 +146,8 @@ function panelFileOf(url: string, release: string, commit: string): string | und
     tag === release &&
     extra.length === 0;
   if (!shape || file === undefined) return undefined;
-  return isPanelFile(file) && file === `panel-${commit}.tar.gz` ? file : undefined;
+  const pattern = kind === 'panel' ? PANEL_FILE_PATTERN : DEMO_FILE_PATTERN;
+  return pattern.test(file) && file === `${kind}-${commit}.tar.gz` ? file : undefined;
 }
 
 /** Baixa, confere a assinatura e lê o manifesto da versão no bucket de releases. */

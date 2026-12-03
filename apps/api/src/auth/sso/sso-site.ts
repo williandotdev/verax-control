@@ -2,16 +2,17 @@ import type { AppConfig } from '../../common/config/config.module.js';
 import { belongsToHost, type HostTenant } from '../host-tenant.js';
 
 /**
- * Onde a entrada única pelo console existe nesta requisição (`docs/ARQUITETURA.md`, "Entrada única"). Só onde a equipe
- * da Verax entra, e só com a entrada única configurada (`config.sso`):
+ * Onde a entrada única pelo console existe nesta requisição (`docs/ARQUITETURA.md`, "Entrada única"), só com a entrada
+ * única configurada (`config.sso`):
  * - na célula, no endereço da equipe (`api-<CELL_STAFF_SLUG>`): o pedido fica preso ao cliente da equipe, e a sessão,
  *   ao endereço, como qualquer outra sessão da célula;
- * - no nó dedicado da própria Verax (`PLAN=interno`; decisão de 16/11/2026): o nó inteiro é da equipe (um nó, um
- *   endereço, `API_ORIGIN`), sem cliente do endereço; o painel é o `WEB_ORIGIN`.
+ * - num nó dedicado (o da própria Verax, `PLAN=interno`, decisão de 16/11/2026; e o de um cliente, decisão de
+ *   02/12/2026): o nó inteiro (um nó, um endereço, `API_ORIGIN`), sem cliente do endereço; o painel é o `WEB_ORIGIN`.
+ *   No nó de um cliente, `supportAccount` diz que quem entra é a conta de suporte da Verax do nó (`admin_verax`, sem
+ *   cliente), nunca uma conta do cliente.
  *
- * Em qualquer outro caso (o endereço de um cliente da célula, um desconhecido, um nó dedicado de cliente ou a entrada
- * única sem configuração), `undefined`, e as rotas respondem 404. A configuração já recusa as variáveis num nó dedicado
- * de cliente; o `PLAN` é conferido de novo aqui, para um erro na configuração nunca abrir a entrada num nó de cliente.
+ * Em qualquer outro caso (o endereço de um cliente da célula, um desconhecido ou a entrada única sem configuração),
+ * `undefined`, e as rotas respondem 404.
  */
 export interface SsoSite {
   sso: NonNullable<AppConfig['sso']>;
@@ -21,6 +22,11 @@ export interface SsoSite {
   panelOrigin: string;
   /** Na célula, o endereço da equipe; `undefined` no nó dedicado. */
   host: HostTenant | undefined;
+  /**
+   * O nó dedicado de um cliente: o responsável do console entra com a conta de suporte da Verax do nó quando não há um
+   * `admin_verax` com o e-mail dele (`sso-plugin.ts`).
+   */
+  supportAccount: boolean;
 }
 
 export function ssoSiteOf(
@@ -30,11 +36,16 @@ export function ssoSiteOf(
   const sso = config.sso;
   if (sso === null) return undefined;
   if (config.cell === null) {
-    if (config.PLAN !== 'interno') return undefined;
-    return { sso, tenantId: null, panelOrigin: config.WEB_ORIGIN, host: undefined };
+    return {
+      sso,
+      tenantId: null,
+      panelOrigin: config.WEB_ORIGIN,
+      host: undefined,
+      supportAccount: config.PLAN !== 'interno',
+    };
   }
   if (host === undefined || !host.staff) return undefined;
-  return { sso, tenantId: host.tenantId, panelOrigin: host.panelOrigin, host };
+  return { sso, tenantId: host.tenantId, panelOrigin: host.panelOrigin, host, supportAccount: false };
 }
 
 /**

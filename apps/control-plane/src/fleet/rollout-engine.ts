@@ -1,5 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { AwsCredentialsUnavailableError } from '../aws/aws-api.js';
 import { CLOCK, type Clock } from '../common/clock.js';
 import { ApiError } from '../common/http/api-error.js';
 import type { StepContext, StepHandler, StepInput } from '../internal/step-handler.js';
@@ -7,13 +8,19 @@ import { CloudApiError } from '../provisioning/cloud-http.js';
 import type { PanelBundle } from '../provisioning/panel-bundle.js';
 import { definitiveCodeOf } from '../provisioning/provisioning-engine.js';
 import { STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
-import { type FleetCloud, MetadataConflictError, ReleaseWithoutPanelError } from './fleet-cloud.js';
+import {
+  type FleetCloud,
+  FleetTargetPlatformError,
+  MetadataConflictError,
+  ReleaseWithoutPanelError,
+} from './fleet-cloud.js';
 import { apiOriginOf } from './fleet-plan.js';
 import { FLEET_CLOUD, FLEET_SETTINGS, type FleetSettings } from './fleet-settings.js';
 import { FleetConflictError, FleetStore } from './fleet-store.js';
 import {
   IN_FLIGHT_STATES,
   type NodeOperation,
+  panelSiteKey,
   type RolloutNodeRecord,
   type RolloutRecord,
   SETTLED_STATES,
@@ -51,6 +58,8 @@ function retryLater(reason: string): never {
 /** O código definitivo de uma falha num nó, ou `undefined` se ela é repetível (a volta seguinte tenta de novo). */
 export function fleetFailureCode(error: unknown): string | undefined {
   if (error instanceof MetadataConflictError) return undefined;
+  if (error instanceof FleetTargetPlatformError) return 'target_platform_mismatch';
+  if (error instanceof AwsCredentialsUnavailableError) return 'aws_credentials_unavailable';
   if (error instanceof ReleaseWithoutPanelError) return 'panel_bundle_missing';
   if (error instanceof CloudApiError && error.retryable) return undefined;
   return definitiveCodeOf(error);
@@ -358,6 +367,9 @@ export class RolloutEngine {
           await cloud.requestRelease(node.target, {
             release: operation.release.release,
             packageSha256: operation.release.packageSha256,
+            ...(operation.release.installerSha256 === undefined
+              ? {}
+              : { installerSha256: operation.release.installerSha256 }),
             request,
             intent: operation.intent,
             // A janela vale para a rodada; a volta pedida pelo responsável não espera.
@@ -422,7 +434,7 @@ export class RolloutEngine {
                   event: 'rollout_panel_published',
                   rolloutId: rollout.id,
                   nodeKey: node.key,
-                  siteId: site.siteId,
+                  siteId: panelSiteKey(site),
                 },
                 'painel publicado na versão do nó',
               );

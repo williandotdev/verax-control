@@ -7,7 +7,14 @@ import {
 } from '../provisioning/panel-publish.js';
 import type { ProvisioningApis } from '../provisioning/provisioning-settings.js';
 import { readReleaseManifest } from '../provisioning/release-manifest.js';
-import type { NodeTarget, PanelTarget, RolloutRelease } from './fleet.schema.js';
+import type { FleetHosts, FleetPlan } from './fleet-plan.js';
+import type {
+  GcpNodeTarget,
+  GcpPanelTarget,
+  NodeTarget,
+  PanelTarget,
+  RolloutRelease,
+} from './fleet.schema.js';
 
 /**
  * As chaves do pedido de versão nos metadados da VM (o contrato com `infra/node/bin/update.sh`; o módulo `node` do
@@ -25,6 +32,8 @@ export const RELEASE_METADATA_KEYS = {
 export interface NodeReleaseRequest {
   release: string;
   packageSha256: string;
+  /** O SHA-256 do instalador da versão (o nó na AWS o confere antes de rodar). */
+  installerSha256?: string;
   request: string;
   intent: 'upgrade' | 'rollback';
   window?: string;
@@ -53,6 +62,29 @@ export interface FleetCloud {
   readRelease(release: string): Promise<RolloutRelease>;
   /** As versões no bucket de releases (as pastas `node-vX.Y.Z`). */
   listReleases(): Promise<string[]>;
+  /**
+   * O plano montado pela própria nuvem, no lugar do registro de células e clientes (na AWS: as EC2 com a etiqueta
+   * `verax-node` e a Demonstração). Sem ele, o plano sai do registro (`buildFleetPlan`).
+   */
+  discoverPlan?(hosts: FleetHosts): Promise<FleetPlan>;
+}
+
+/** Um destino que esta nuvem não atende (um nó da AWS numa rodada do Google, ou o contrário). */
+export class FleetTargetPlatformError extends Error {
+  constructor() {
+    super('destino de outra plataforma');
+    this.name = 'FleetTargetPlatformError';
+  }
+}
+
+function gcpNode(target: NodeTarget): GcpNodeTarget {
+  if ('platform' in target) throw new FleetTargetPlatformError();
+  return target;
+}
+
+function gcpSite(site: PanelTarget): GcpPanelTarget {
+  if ('platform' in site) throw new FleetTargetPlatformError();
+  return site;
 }
 
 /** A versão não tem o bundle do painel no manifesto: o painel não teria como andar junto. */
@@ -88,11 +120,13 @@ export class GoogleFleetCloud implements FleetCloud {
     private readonly releaseBucket: string,
   ) {}
 
-  guestAttributes(target: NodeTarget): Promise<Map<string, string>> {
+  guestAttributes(node: NodeTarget): Promise<Map<string, string>> {
+    const target = gcpNode(node);
     return this.apis.compute.guestAttributes(target.project, target.zone, target.instance);
   }
 
-  async requestRelease(target: NodeTarget, request: NodeReleaseRequest): Promise<void> {
+  async requestRelease(node: NodeTarget, request: NodeReleaseRequest): Promise<void> {
+    const target = gcpNode(node);
     for (let attempt = 1; attempt <= METADATA_ATTEMPTS; attempt += 1) {
       const current = await this.apis.compute.instanceMetadata(target.project, target.zone, target.instance);
       const outcome = await this.apis.compute.setInstanceMetadata(
@@ -118,11 +152,12 @@ export class GoogleFleetCloud implements FleetCloud {
   }
 
   async publishPanel(
-    site: PanelTarget,
+    target: PanelTarget,
     apiOrigin: string,
     release: RolloutRelease,
     bundle: () => Promise<PanelBundle>,
   ): Promise<boolean> {
+    const site = gcpSite(target);
     const result = await publishPanelRelease(
       this.apis.firebase,
       { siteId: site.siteId, slug: site.slug, apiOrigin },
@@ -133,7 +168,7 @@ export class GoogleFleetCloud implements FleetCloud {
   }
 
   async siteRelease(site: PanelTarget): Promise<string | undefined> {
-    return releaseOfLabels(await this.apis.firebase.latestReleaseLabels(site.siteId));
+    return releaseOfLabels(await this.apis.firebase.latestReleaseLabels(gcpSite(site).siteId));
   }
 
   async readRelease(release: string): Promise<RolloutRelease> {
