@@ -9,7 +9,9 @@ locals {
   # própria origem), sem o Cache-Control, que vai em cada arquivo pelo deploy. O teste
   # apps/web/src/hosting-demo-aws.test.ts confere este arquivo com o build: se a CSP mudar, o teste aponta.
   headers = jsondecode(file("${path.module}/headers.json"))
-  hsts    = regex("^max-age=([0-9]+)(; includeSubDomains)?$", local.headers["Strict-Transport-Security"])
+  # O HSTS vai escrito por extenso na política (o Checkov, CKV_AWS_259, só lê valor literal); a precondição da política
+  # para o plano se o build mudar o cabeçalho.
+  hsts = "max-age=63072000; includeSubDomains"
 
   github_owner   = split("/", var.github_repository)[0]
   github_name    = split("/", var.github_repository)[1]
@@ -231,8 +233,8 @@ resource "aws_cloudfront_response_headers_policy" "demo" {
     }
 
     strict_transport_security {
-      access_control_max_age_sec = tonumber(local.hsts[0])
-      include_subdomains         = local.hsts[1] != null
+      access_control_max_age_sec = 63072000
+      include_subdomains         = true
       preload                    = false
       override                   = true
     }
@@ -249,6 +251,13 @@ resource "aws_cloudfront_response_headers_policy" "demo" {
       header   = "Cross-Origin-Opener-Policy"
       value    = local.headers["Cross-Origin-Opener-Policy"]
       override = true
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = local.headers["Strict-Transport-Security"] == local.hsts
+      error_message = "O HSTS do headers.json mudou: atualize o strict_transport_security desta política e local.hsts."
     }
   }
 }
