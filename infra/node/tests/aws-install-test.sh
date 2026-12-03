@@ -462,7 +462,9 @@ for filter in '[]' '. + [{Name: "/verax/nodes/cliente-demo-a/config/desconhecido
   'map(if .Name | endswith("/config/egress-ips") then .Value = "203.0.113.10/24" else . end)' \
   '. + [{Name: "/verax/nodes/cliente-demo-a/config/sync-sources", Type: "String", Value: "wazuh,wazuh"}]' \
   '. + [{Name: "/verax/nodes/cliente-demo-a/config/node-profile", Type: "String", Value: "lean"}, {Name: "/verax/nodes/cliente-demo-a/config/sync-sources", Type: "String", Value: "wazuh,gcp"}]' \
-  '. + [{Name: "/verax/nodes/cliente-demo-a/config/size", Type: "String", Value: "XL"}]'   '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com"}]'   '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com/$(touch pwned)"}, {Name: "/verax/nodes/cliente-demo-a/config/sso-public-key", Type: "String", Value: "Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0"}]'; do
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/size", Type: "String", Value: "XL"}]' \
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com"}]' \
+  '. + [{Name: "/verax/nodes/cliente-demo-a/config/sso-issuer", Type: "String", Value: "https://admin.example.com/$(touch pwned)"}, {Name: "/verax/nodes/cliente-demo-a/config/sso-public-key", Type: "String", Value: "Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0_Ab0"}]'; do
   scenario="SSM fora do contrato: ${filter:0:90}"
   new_root
   ssm_response "$filter"
