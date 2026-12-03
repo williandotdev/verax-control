@@ -25,6 +25,7 @@ data "aws_ssm_parameter" "al2023" {
 
 # Uma imagem só (o mesmo apps/control-plane/Dockerfile); o papel de cada contêiner sai do ROLE.
 resource "aws_ecr_repository" "control_plane" {
+  #checkov:skip=CKV_AWS_136:AES256 (chave da AWS) basta: a imagem é o build do repositório público, sem segredo; uma chave própria do KMS só traria custo e política.
   name                 = "verax-control-plane/control-plane"
   image_tag_mutability = "IMMUTABLE"
 
@@ -52,6 +53,10 @@ resource "aws_ecr_lifecycle_policy" "control_plane" {
 # --- Backups do banco ---
 
 resource "aws_s3_bucket" "backups" {
+  #checkov:skip=CKV_AWS_18:Só a VM grava (um dump por dia) e só um operador lê; o CloudTrail registra a gestão do bucket.
+  #checkov:skip=CKV_AWS_144:O dump diário se complementa com o snapshot diário do disco (DLM); uma cópia em outra região é custo sem ganho para o volume do plano de controle.
+  #checkov:skip=CKV_AWS_145:SSE-S3 basta: só o papel da VM grava e só a conta lê; SSE-KMS acrescentaria a política da chave sem mudar quem tem acesso.
+  #checkov:skip=CKV2_AWS_62:Ninguém reage a evento do bucket: o backup.sh confere o próprio envio pelo sha256 gravado nos metadados.
   bucket = local.backup_bucket
 
   lifecycle {
@@ -74,6 +79,8 @@ resource "aws_s3_bucket_versioning" "backups" {
   }
 }
 
+# Exceção à regra AWS-0132 do Trivy (chave própria do KMS), pelo mesmo motivo do CKV_AWS_145 no bucket.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "backups" {
   bucket = aws_s3_bucket.backups.id
   rule {
@@ -105,6 +112,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
     }
     noncurrent_version_expiration {
       noncurrent_days = 30
+    }
+  }
+
+  # Um envio cortado no meio (a VM reiniciou durante o backup) não fica cobrando espaço.
+  rule {
+    id     = "aborta-envios-incompletos"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
     }
   }
 }
@@ -238,6 +257,7 @@ resource "aws_security_group" "vm" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "web" {
+  #checkov:skip=CKV_AWS_260:A porta 80 é do Caddy: o desafio HTTP-01 do Let's Encrypt e o redirecionamento para HTTPS; nada é servido em HTTP.
   for_each = { http = 80, https = 443 }
 
   security_group_id = aws_security_group.vm.id
@@ -250,6 +270,9 @@ resource "aws_vpc_security_group_ingress_rule" "web" {
 
 # Saída livre: o e-mail (SMTP), o Cloudflare (Turnstile, OAuth), as APIs dos nós; a VM baixa pacotes, a imagem e os
 # certificados.
+# Exceção à regra AWS-0104 do Trivy (saída para qualquer endereço): os destinos (SMTP, Cloudflare, APIs dos nós, ECR,
+# Let's Encrypt, pacotes) não têm faixa fixa de IP.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "all" {
   security_group_id = aws_security_group.vm.id
   description       = "Saida (APIs externas, SMTP, pacotes, ECR, Lets Encrypt)"
@@ -277,6 +300,7 @@ resource "aws_eip_association" "vm" {
 # --- VM ---
 
 resource "aws_instance" "vm" {
+  #checkov:skip=CKV_AWS_126:Monitoramento detalhado (1 min) pago sem consumidor, como no nó (modules/node): o plano se acompanha pelos próprios logs.
   ami                     = data.aws_ssm_parameter.al2023.value
   instance_type           = var.instance_type
   subnet_id               = data.aws_subnet.vm.id
