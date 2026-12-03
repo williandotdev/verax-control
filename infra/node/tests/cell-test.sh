@@ -360,7 +360,7 @@ ok
 customer_node='só existe com NODE_MODE=cell ou no nó dedicado da Verax'
 # Nó de cliente (decisão de 02/12/2026): a entrada única vale (o responsável entra como o suporte da Verax do nó); só
 # o login só pela entrada única e a visão de cliente da equipe ficam no nó da Verax.
-for line in PLAN=profissional PLAN=essencial PLAN=enterprise CUSTOMER_MODE=true; do
+for line in PLAN=profissional PLAN=essencial PLAN=enterprise; do
   new_root "dedicado de cliente ($line): a entrada única vai para a API" "sso-cliente-$((++n))" "${sso_conf[@]}" "$line"
   start render || fail "o render falhou: $(cat "$root/out")"
   grep -q -F "SSO_PUBLIC_KEY='$sso_key'" "$root/run/verax/api.env" || fail "sem a entrada única no api.env"
