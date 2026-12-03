@@ -128,6 +128,8 @@ export class AdminModule {
               : new HttpWorkerOwnerClient(
                   config.WORKER_URL,
                   workerTokenSource(config, clock, () => new GoogleAuthIdTokenSource()),
+                  fetch,
+                  config.CP_PLATFORM === 'aws',
                 )),
           inject: [APP_CONFIG, CLOCK],
         },
@@ -140,6 +142,8 @@ export class AdminModule {
               : new HttpWorkerFleetClient(
                   config.WORKER_URL,
                   workerTokenSource(config, clock, () => new GoogleAuthIdTokenSource()),
+                  fetch,
+                  config.CP_PLATFORM === 'aws',
                 )),
           inject: [APP_CONFIG, CLOCK],
         },
