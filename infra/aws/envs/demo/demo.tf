@@ -209,6 +209,7 @@ resource "aws_cloudfront_cache_policy" "demo" {
 
 # Os cabeçalhos que o Firebase Hosting punha (headers.json): a demonstração tem uma CSP só, então cabe numa policy fixa.
 resource "aws_cloudfront_response_headers_policy" "demo" {
+  #checkov:skip=CKV_AWS_259:O HSTS tem 2 anos e includeSubDomains, como no build; o preload (que a regra exige) inscreveria veraxsistemas.com.br inteiro na lista de pré-carga dos navegadores, uma decisão do domínio, não da demonstração.
   name    = "verax-demo"
   comment = "Verax Control - demonstracao: cabecalhos de seguranca do build"
 
