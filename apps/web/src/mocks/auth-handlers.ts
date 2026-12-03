@@ -66,7 +66,8 @@ const invalidCredentials = () =>
  * Rotas de autenticação simuladas. `mfa` decide o que o login devolve: com MFA, só um desafio; sem MFA,
  * uma sessão que só serve para cadastrar o MFA. A senha temporária abre a conta como nova (sem MFA), cuja sessão só
  * alcança a troca de senha. Quem entra é sempre o usuário do acesso de demonstração (`demoSessionMe`: o papel de
- * `verax.mock.role`, por padrão o admin_verax com o primeiro cliente), em qualquer um dos caminhos.
+ * `verax.mock.role`, por padrão DEFAULT_DEMO_ROLE, que é o admin do Cliente Demo Alfa na demonstração publicada e o
+ * admin_verax com o primeiro cliente no dev:mock), em qualquer um dos caminhos.
  */
 export function createAuthHandlers(state: MockState & { pendingCode?: boolean; mfa?: boolean }) {
   // Cada instância do mock tem as próprias senhas: a troca vale só para ela (cada teste e cada aba começam do zero).

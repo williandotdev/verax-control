@@ -27,9 +27,9 @@ RUN pnpm --filter @verax/shared build && pnpm --filter @verax/vault-envelope bui
 RUN pnpm --filter @verax/api deploy --prod --legacy --ignore-scripts /out
 
 FROM ${NODE_IMAGE} AS runtime
-# As correções de segurança do OpenSSL da Alpine que a imagem base ainda não traz (CVE-2026-124709, 3.5.9-r2): só
-# esses dois pacotes, do mesmo ramo da Alpine da imagem fixada.
-RUN apk upgrade --no-cache libcrypto3 libssl3 \
+# As correções de segurança da Alpine que a imagem base ainda não traz: o OpenSSL (CVE-2026-124709, 3.5.9-r2 ou mais
+# nova) e o BusyBox (CVE-2026-140044, 1.37.0-r32). Só esses pacotes, do mesmo ramo da Alpine da imagem fixada.
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
   /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /app
