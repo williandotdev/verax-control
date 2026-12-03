@@ -8,7 +8,13 @@ import {
 import type { ProvisioningApis } from '../provisioning/provisioning-settings.js';
 import { readReleaseManifest } from '../provisioning/release-manifest.js';
 import type { FleetHosts, FleetPlan } from './fleet-plan.js';
-import type { GcpNodeTarget, GcpPanelTarget, NodeTarget, PanelTarget, RolloutRelease } from './fleet.schema.js';
+import type {
+  GcpNodeTarget,
+  GcpPanelTarget,
+  NodeTarget,
+  PanelTarget,
+  RolloutRelease,
+} from './fleet.schema.js';
 
 /**
  * As chaves do pedido de versão nos metadados da VM (o contrato com `infra/node/bin/update.sh`; o módulo `node` do

@@ -31,15 +31,22 @@ export function fleetProviders(cloud?: FleetCloud): Provider[] {
     },
     {
       provide: FLEET_CLOUD,
-      useFactory: (config: AppConfig, settings: FleetSettings | null, apis: ProvisioningApis): FleetCloud | null =>
-        cloud ?? (settings === null ? null : createFleetCloud(config, settings, apis)),
+      useFactory: (
+        config: AppConfig,
+        settings: FleetSettings | null,
+        apis: ProvisioningApis,
+      ): FleetCloud | null => cloud ?? (settings === null ? null : createFleetCloud(config, settings, apis)),
       inject: [APP_CONFIG, FLEET_SETTINGS, PROVISIONING_APIS],
     },
   ];
 }
 
 /** A nuvem da frota da plataforma: as APIs do Google, ou as da AWS com os releases do GitHub. */
-function createFleetCloud(config: AppConfig, settings: FleetSettings, apis: ProvisioningApis): FleetCloud | null {
+function createFleetCloud(
+  config: AppConfig,
+  settings: FleetSettings,
+  apis: ProvisioningApis,
+): FleetCloud | null {
   if (config.CP_PLATFORM !== 'aws') return new GoogleFleetCloud(apis, settings.releaseBucket);
   const file = config.FLEET_AWS_CREDENTIALS_FILE;
   const panelBucket = config.FLEET_PANEL_BUCKET;
@@ -53,7 +60,9 @@ function createFleetCloud(config: AppConfig, settings: FleetSettings, apis: Prov
       panelDistribution,
       panelFunction: config.FLEET_PANEL_FUNCTION,
       ...(config.FLEET_DEMO_BUCKET === undefined ? {} : { demoBucket: config.FLEET_DEMO_BUCKET }),
-      ...(config.FLEET_DEMO_DISTRIBUTION === undefined ? {} : { demoDistribution: config.FLEET_DEMO_DISTRIBUTION }),
+      ...(config.FLEET_DEMO_DISTRIBUTION === undefined
+        ? {}
+        : { demoDistribution: config.FLEET_DEMO_DISTRIBUTION }),
       demoOrigin: config.FLEET_DEMO_ORIGIN,
       updateDocument: config.FLEET_UPDATE_DOCUMENT,
       veraxSlug: config.FLEET_VERAX_SLUG,

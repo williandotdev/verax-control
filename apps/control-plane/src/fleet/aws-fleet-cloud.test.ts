@@ -31,7 +31,10 @@ const SETTINGS: AwsFleetSettings = {
 
 /** O build de demonstração: a configuração sem o marcador (um site só). */
 function demoBundle(): Buffer {
-  const template = hostingTemplate().replace('https://api-{tenant}.veraxsistemas.com.br', SETTINGS.demoOrigin);
+  const template = hostingTemplate().replace(
+    'https://api-{tenant}.veraxsistemas.com.br',
+    SETTINGS.demoOrigin,
+  );
   return gzipSync(
     ustar([
       { path: './dist/index.html', content: '<!doctype html><title>Demo</title>' },
@@ -90,7 +93,11 @@ class FakeAws implements AwsApi {
         return Promise.resolve({
           CommandInvocations: this.commands
             .filter((command) => command.instance === input.InstanceId)
-            .map((command) => ({ Comment: command.comment, Status: command.status, RequestedDateTime: command.at })),
+            .map((command) => ({
+              Comment: command.comment,
+              Status: command.status,
+              RequestedDateTime: command.at,
+            })),
         });
       default:
         return Promise.reject(new Error(`inesperado: ${target}`));
@@ -101,7 +108,12 @@ class FakeAws implements AwsApi {
     bucket: string,
     key: string,
     body: Buffer,
-    headers: { contentType: string; cacheControl: string; sha256Base64: string; metadata?: Record<string, string> },
+    headers: {
+      contentType: string;
+      cacheControl: string;
+      sha256Base64: string;
+      metadata?: Record<string, string>;
+    },
   ): Promise<void> {
     this.calls.push(`put:${bucket}/${key}:${headers.cacheControl}`);
     this.objects.set(`${bucket}/${key}`, { body, metadata: headers.metadata ?? {} });
@@ -215,7 +227,12 @@ describe('frota na AWS', () => {
       new DefinitiveStepError('aws_rollback_unsupported'),
     );
     await expect(
-      cloud.requestRelease(target, { ...base, intent: 'upgrade', installerSha256: 'f'.repeat(64), window: '01:00-05:00' }),
+      cloud.requestRelease(target, {
+        ...base,
+        intent: 'upgrade',
+        installerSha256: 'f'.repeat(64),
+        window: '01:00-05:00',
+      }),
     ).rejects.toThrow(new DefinitiveStepError('aws_window_unsupported'));
     await expect(cloud.requestRelease(target, { ...base, intent: 'upgrade' })).rejects.toThrow(
       new DefinitiveStepError('release_without_installer'),
@@ -224,12 +241,15 @@ describe('frota na AWS', () => {
 
   it('publica a Demonstração da versão e a dá como atualizada', async () => {
     const { aws, cloud } = harness();
-    await cloud.requestRelease({ platform: 'demo' }, {
-      release: RELEASE,
-      packageSha256: 'a'.repeat(64),
-      request: 'R1-1',
-      intent: 'upgrade',
-    });
+    await cloud.requestRelease(
+      { platform: 'demo' },
+      {
+        release: RELEASE,
+        packageSha256: 'a'.repeat(64),
+        request: 'R1-1',
+        intent: 'upgrade',
+      },
+    );
     expect(aws.calls.filter((call) => call.startsWith('put:'))).toEqual([
       'put:verax-demo-451997581895/assets/demo-1.js:public, max-age=31536000, immutable',
       'put:verax-demo-451997581895/index.html:no-cache',
@@ -244,18 +264,24 @@ describe('frota na AWS', () => {
   it('para a Demonstração quando a versão não traz o build dela', async () => {
     const { cloud } = harness({ demo: false });
     await expect(
-      cloud.requestRelease({ platform: 'demo' }, {
-        release: RELEASE,
-        packageSha256: 'a'.repeat(64),
-        request: 'R1-1',
-        intent: 'upgrade',
-      }),
+      cloud.requestRelease(
+        { platform: 'demo' },
+        {
+          release: RELEASE,
+          packageSha256: 'a'.repeat(64),
+          request: 'R1-1',
+          intent: 'upgrade',
+        },
+      ),
     ).rejects.toThrow(new DefinitiveStepError('demo_bundle_missing'));
   });
 
   it('publica o painel do cliente na pasta dele, apaga o que sobrou e não repete a mesma versão', async () => {
     const { aws, cloud } = harness();
-    aws.objects.set('verax-panel-451997581895/sites/meubilhete/assets/velho.js', { body: Buffer.from('x'), metadata: {} });
+    aws.objects.set('verax-panel-451997581895/sites/meubilhete/assets/velho.js', {
+      body: Buffer.from('x'),
+      metadata: {},
+    });
     const release = await cloud.readRelease(RELEASE);
     const site = { platform: 'aws' as const, slug: 'meubilhete' };
     const origin = 'https://api-meubilhete.veraxsistemas.com.br';

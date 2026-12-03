@@ -13,7 +13,8 @@ export interface FleetSettings extends FleetHosts {
 export function resolveFleetSettings(config: AppConfig): FleetSettings | undefined {
   if (config.CP_PLATFORM === 'aws') {
     // Na AWS, as versões vêm do GitHub (`github-releases.ts`) e a frota liga com as credenciais e os painéis.
-    if (config.FLEET_AWS_CREDENTIALS_FILE === undefined || config.FLEET_PANEL_BUCKET === undefined) return undefined;
+    if (config.FLEET_AWS_CREDENTIALS_FILE === undefined || config.FLEET_PANEL_BUCKET === undefined)
+      return undefined;
     return {
       releaseBucket: '',
       apiDomainPrefix: config.API_DOMAIN_PREFIX,

@@ -67,3 +67,25 @@ variable "nodes" {
     error_message = "Cada nó tem o próprio ExternalId: dois nós com o mesmo valor entrariam no papel um do outro."
   }
 }
+
+variable "control_plane_account_id" {
+  description = "ID da conta Verax Plataforma (o plano de controle), cujo papel verax-cp-fleet assume o operador da frota (fleet.tf). Vazio: sem frota."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.control_plane_account_id == "" || can(regex("^[0-9]{12}$", var.control_plane_account_id))
+    error_message = "control_plane_account_id precisa ter 12 dígitos (ou ficar vazio)."
+  }
+}
+
+variable "github_repository" {
+  description = "O repositório dos releases do nó (dono/repositório), de onde o documento verax-node-update baixa o instalador."
+  type        = string
+  default     = "williandotdev/verax-control"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$", var.github_repository))
+    error_message = "Use dono/repositório."
+  }
+}

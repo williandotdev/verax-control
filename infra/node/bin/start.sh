@@ -536,12 +536,13 @@ node_mode() {
   local key
   case ${NODE_MODE:-dedicated} in
     dedicated)
-      # A entrada única pelo console é só da equipe da Verax: na célula, no endereço da equipe; no nó dedicado, só no
-      # nó da própria Verax (PLAN=interno, sem o CUSTOMER_MODE; decisão de 16/11/2026). Num nó de cliente (qualquer
-      # outro plano), a partida para, como antes. A visão de cliente da equipe (STAFF_CUSTOMER_VIEW), também.
-      for key in SSO_ISSUER SSO_CLIENT_ID SSO_PUBLIC_KEY STAFF_PASSWORD_LOGIN_DISABLED STAFF_CUSTOMER_VIEW; do
+      # A entrada única pelo console (SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY) vale em qualquer nó dedicado: no da
+      # própria Verax (decisão de 16/11/2026) e, desde 02/12/2026, no de um cliente, onde o responsável entra como a
+      # conta de suporte da Verax do nó (a API confere). O login só pela entrada única e a visão de cliente da equipe
+      # continuam só no nó da Verax (PLAN=interno, sem o CUSTOMER_MODE): num nó de cliente, a partida para.
+      for key in STAFF_PASSWORD_LOGIN_DISABLED STAFF_CUSTOMER_VIEW; do
         if [[ -n ${!key:-} ]] && [[ ${PLAN:-} != interno || ${CUSTOMER_MODE:-false} == true ]]; then
-          echo "$key só existe com NODE_MODE=cell ou no nó dedicado da Verax (PLAN=interno, sem CUSTOMER_MODE): a entrada única pelo console é só da equipe da Verax. Tire a linha de /etc/verax/node.conf." >&2
+          echo "$key só existe com NODE_MODE=cell ou no nó dedicado da Verax (PLAN=interno, sem CUSTOMER_MODE). Tire a linha de /etc/verax/node.conf." >&2
           return 1
         fi
       done

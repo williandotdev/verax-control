@@ -144,3 +144,37 @@ run "conta_invalida" {
 
   expect_failures = [var.account_id]
 }
+
+# A frota: sem a conta do plano de controle, só o documento (inofensivo, ninguém o roda); com ela, o operador, que só
+# grava o config/release e só roda o documento da frota nas EC2 com a etiqueta verax-node.
+run "frota_desligada_sem_a_conta_do_plano" {
+  command = plan
+
+  assert {
+    condition     = length(aws_iam_role.fleet_operator) == 0
+    error_message = "Sem control_plane_account_id, nenhum papel da frota."
+  }
+}
+
+run "frota_com_o_operador_minimo" {
+  command = plan
+
+  variables {
+    control_plane_account_id = "222222222222"
+  }
+
+  assert {
+    condition     = aws_iam_role.fleet_operator[0].name == "verax-fleet-operator" && aws_iam_role.fleet_operator[0].path == "/verax/"
+    error_message = "O operador da frota é verax-fleet-operator em /verax/ (o nome que o plano de controle assume)."
+  }
+
+  assert {
+    condition     = contains(jsondecode(aws_ssm_document.node_update.content).mainSteps[0].inputs.runCommand, "bash \"$work/verax-install.sh\" --atualizar")
+    error_message = "O documento roda o instalador da versão com --atualizar."
+  }
+
+  assert {
+    condition     = jsondecode(aws_ssm_document.node_update.content).parameters.installerSha256.allowedPattern == "^[0-9a-f]{64}$"
+    error_message = "O SHA-256 do instalador só aceita 64 hexadecimais (nada vai ao shell sem a regra)."
+  }
+}

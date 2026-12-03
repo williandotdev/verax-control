@@ -25,13 +25,20 @@ describe('assinatura das chamadas à AWS (SigV4)', () => {
 
   it('assina a credencial temporária e o hash do corpo', () => {
     const headers = signRequest(
-      { method: 'PUT', url: new URL('https://b.s3.us-east-1.amazonaws.com/sites/a/x.js'), headers: {}, body: Buffer.from('x') },
+      {
+        method: 'PUT',
+        url: new URL('https://b.s3.us-east-1.amazonaws.com/sites/a/x.js'),
+        headers: {},
+        body: Buffer.from('x'),
+      },
       { ...EXAMPLE, sessionToken: 'tok' },
       'us-east-1',
       's3',
       new Date('2026-12-03T00:00:00Z'),
     );
-    expect(headers.authorization).toContain('SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token');
+    expect(headers.authorization).toContain(
+      'SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token',
+    );
     expect(headers['x-amz-security-token']).toBe('tok');
     expect(headers.host).toBeUndefined();
   });

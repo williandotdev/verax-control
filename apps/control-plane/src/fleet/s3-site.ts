@@ -78,7 +78,8 @@ export function headerRulesOf(configText: string): HeaderRule[] {
   }
   if (!isRecord(config) || Object.keys(config).sort().join() !== 'headers,rewrites')
     throw new SiteConfigError('site_config_invalid');
-  if (JSON.stringify(config.rewrites) !== SPA_REWRITES) throw new SiteConfigError('site_rewrites_unsupported');
+  if (JSON.stringify(config.rewrites) !== SPA_REWRITES)
+    throw new SiteConfigError('site_rewrites_unsupported');
   const rules = config.headers;
   if (!Array.isArray(rules) || rules.length === 0) throw new SiteConfigError('site_config_invalid');
   for (const rule of rules as unknown[]) {
@@ -170,7 +171,11 @@ export function planSiteUpload(
 }
 
 /** As chaves sob o prefixo que não são desta versão (uma chave fora do prefixo é recusada). */
-export function staleSiteKeys(existing: readonly string[], uploads: readonly SiteUpload[], prefix: string): string[] {
+export function staleSiteKeys(
+  existing: readonly string[],
+  uploads: readonly SiteUpload[],
+  prefix: string,
+): string[] {
   const wanted = new Set(uploads.map((upload) => upload.key));
   return existing.filter((key) => {
     if (!key.startsWith(prefix)) throw new SiteConfigError('site_key_outside_prefix');

@@ -8415,3 +8415,42 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** contratos no Postgres (`TEST_DATABASE_URL`), fila e relógio no Postgres, token interno, configuração da
   AWS e importação; os três papéis subidos localmente contra o Postgres com a exportação real importada (textos legais,
   `client-config`, `tick` aceito só com o token do cp-worker, 403 com os outros dois).
+
+## Frota na AWS (Verax e Demonstração como clientes) e entrada única em qualquer cliente ⚠️ altera `.github/`, IAM e `infra/` (02/12/2026)
+
+- **Por quê:** decisões do responsável em 02/12/2026: no "Promover para a frota", o nó da própria Verax e a
+  Demonstração (control.veraxsistemas.com.br) contam como clientes; e ele entra no painel de qualquer cliente com o
+  usuário e o MFA do console (a entrada única, que antes só existia no nó da Verax e na célula). A frota da GCP (metadados
+  da VM e Firebase) não existe mais.
+- **Frota na AWS** (`fleet/aws-fleet-cloud.ts`, com `CP_PLATFORM=aws`): o plano sai das contas, não do registro de
+  células e clientes. As EC2 com a etiqueta `verax-node` (a API de etiquetas e o estado do agente do SSM): o nó `verax`
+  na onda 0 (canária), a Demonstração na onda 1 e os clientes na onda 2. Pedir a versão a um nó é gravar
+  `/verax/nodes/<slug>/config/release` e rodar o documento `verax-node-update` (`infra/aws/envs/nodes/fleet.tf`), que
+  baixa o `verax-install.sh` do release, confere o SHA-256 do manifesto assinado (que o plano já conferiu com as chaves do
+  repositório) e roda `--atualizar` (backup antes). O andamento é o do próprio comando (o comentário leva o pedido). A
+  Demonstração recebe o build de demonstração da versão (`demo-<commit>.tar.gz`, novo no release) no bucket dela. O
+  painel de cada nó vai para `sites/<slug>/` só se a função viewer-response no ar já tiver a CSP da versão
+  (`panel_function_outdated`, senão). Sem volta de versão nem janela na AWS (`aws_rollback_unsupported`,
+  `aws_window_unsupported`): o instalador recusa descer.
+- **Releases:** lidas do GitHub (`fleet/github-releases.ts`), no lugar do bucket da GCP; a confiança continua na
+  assinatura do manifesto e no SHA-256 de cada bundle. O manifesto ganha `demo` (`scripts/node-release.sh demo` e
+  `--demo`; `versao-no.yml` faz o build com `build:demo` e publica o asset) e o plano passa a ler o `installer`.
+- **Credenciais:** o cp-worker não alcança o metadata da EC2 (salto 1). O host assume `verax-cp-fleet`
+  (`infra/aws/envs/control-plane/fleet.tf`) e, com ele, `verax-fleet-operator` da conta Servidores, e grava as duas
+  credenciais temporárias num arquivo que só o contêiner do cp-worker monta, só leitura (`app/fleet-credentials.sh`, a
+  cada 20 minutos). As chamadas à AWS são assinadas no próprio plano (`aws/sigv4.ts`, conferida com o exemplo da AWS),
+  sem o SDK.
+- **Entrada única em qualquer cliente:** a API aceita `SSO_*` em qualquer nó dedicado (`common/config/sso.ts`,
+  `start.sh`). No nó de um cliente, quem entra é a conta de suporte da Verax do nó (a única `admin_verax` sem cliente,
+  ativa e com o MFA do painel), nunca uma conta do cliente, e a auditoria registra `via: console_verax` com o e-mail do
+  responsável. O login só pela entrada única e a visão de cliente da equipe continuam só no nó da Verax. No nó na AWS,
+  `config/sso-issuer` e `config/sso-public-key` no SSM viram as linhas `SSO_*` do node.conf, na instalação e no
+  `--atualizar` (a única linha que muda sem reinstalar). No console, cada cliente cujo retorno está no
+  `SSO_REDIRECT_URIS` ganha "Entrar".
+- **Testes:** `aws-fleet-cloud.test.ts` (plano, pedido e acompanhamento pelo SSM, Demonstração, painel, função
+  desatualizada, recusas), `sigv4.test.ts`, `admin-tenants.test.ts` ("Entrar"), `fleet.test.tsx` do console,
+  `sso-dedicated-customer-node.test.ts` (o suporte, nunca a conta do cliente, a auditoria, duas contas da Verax recusadas),
+  `load-config.test.ts`, `cell-test.sh`, `aws-install-test.sh` (as linhas `SSO_*` no `--atualizar`),
+  `test-node-release.sh` (o build de demonstração) e `terraform test` do `envs/nodes`.
+- **Fica para depois:** a remoção do código da Stripe (só desligada na AWS), a volta de versão no nó da AWS (restauração
+  do backup) e a janela de manutenção na AWS.

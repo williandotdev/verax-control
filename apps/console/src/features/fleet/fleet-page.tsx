@@ -34,9 +34,9 @@ export function FleetPage() {
       <header className="max-w-3xl space-y-1">
         <h1 className="text-2xl font-semibold">Versões</h1>
         <p className="text-sm text-muted-foreground">
-          Cada nó aplica a versão pedida no próprio host, com backup antes, em ondas: a Verax primeiro, depois a
-          Demonstração (o build de demonstração da versão) e os clientes. O painel de cada destino é publicado só
-          depois do nó dele, na mesma versão.
+          Cada nó aplica a versão pedida no próprio host, com backup antes, em ondas: a Verax primeiro, depois
+          a Demonstração (o build de demonstração da versão) e os clientes. O painel de cada destino é
+          publicado só depois do nó dele, na mesma versão.
         </p>
       </header>
 

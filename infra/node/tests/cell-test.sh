@@ -358,13 +358,16 @@ start render || fail "o render falhou: $(cat "$root/out")"
   fail "api.env inesperado: $(diff <(echo "$expected_sso_dedicated") "$root/run/verax/api.env" || true)"
 ok
 customer_node='só existe com NODE_MODE=cell ou no nó dedicado da Verax'
+# Nó de cliente (decisão de 02/12/2026): a entrada única vale (o responsável entra como o suporte da Verax do nó); só
+# o login só pela entrada única e a visão de cliente da equipe ficam no nó da Verax.
+for line in PLAN=profissional PLAN=essencial PLAN=enterprise -PLAN CUSTOMER_MODE=true; do
+  new_root "dedicado de cliente ($line): a entrada única vai para a API" "sso-cliente-$((++n))" "${sso_conf[@]}" "$line"
+  start render || fail "o render falhou: $(cat "$root/out")"
+  grep -q -F "SSO_PUBLIC_KEY='$sso_key'" "$root/run/verax/api.env" || fail "sem a entrada única no api.env"
+  grep -q SSO_ "$root/run/verax/worker.env" && fail "o worker recebeu a entrada única"
+  ok
+done
 dedicated_sso_refusals=(
-  # Nó de cliente: qualquer plano que não o interno, ou o modo cliente.
-  "PLAN=profissional|$customer_node"
-  "PLAN=essencial|$customer_node"
-  "PLAN=enterprise|$customer_node"
-  "-PLAN|$customer_node"
-  "CUSTOMER_MODE=true|$customer_node"
   # O nó da Verax: as mesmas regras da célula.
   "-SSO_PUBLIC_KEY|andam juntas"
   "-SSO_ISSUER|andam juntas"
@@ -384,7 +387,7 @@ done
 # Uma linha só, sem as outras: no nó de cliente, a recusa do plano; no da Verax, a das três juntas ou a do interruptor.
 lone_refusals=(
   "PLAN=profissional STAFF_PASSWORD_LOGIN_DISABLED=false|$customer_node"
-  "PLAN=profissional SSO_PUBLIC_KEY=$sso_key|$customer_node"
+  "PLAN=profissional SSO_PUBLIC_KEY=$sso_key|andam juntas"
   "PLAN=interno SSO_ISSUER=https://admin.exemplo.com.br|andam juntas"
   "PLAN=interno STAFF_PASSWORD_LOGIN_DISABLED=true|exige a entrada única"
   "PLAN=interno STAFF_CUSTOMER_VIEW=true|STAFF_CUSTOMER_VIEW=true exige a entrada única"

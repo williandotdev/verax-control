@@ -28,3 +28,21 @@ Cloud Run na saída da GCP (02/12/2026).
 
 `aws s3 cp s3://verax-cp-backups-<conta>/db/<data>/<arquivo>.dump -` para a VM e `pg_restore --clean -d verax_cp` no
 contêiner `db`, com a pilha do plano parada.
+
+## Frota (Promover para a frota) e entrada única em qualquer cliente
+
+1. `envs/nodes`: `apply -var-file=<tfvars privado> -var control_plane_account_id=<conta Plataforma>` cria o documento
+   `verax-node-update` e o papel `verax-fleet-operator`.
+2. Aqui: `apply -var account_id=<conta> -var servers_account_id=<conta Servidores> -var
+fleet_panel_distribution_id=<distribuição dos painéis> -var fleet_demo_distribution_id=<distribuição da demonstração>`
+   cria o papel `verax-cp-fleet` e a permissão do host de assumi-lo.
+3. SSM: `/verax-cp/fleet-servers-account` (a conta Servidores) e, no grupo do cp-worker,
+   `/verax-cp/worker/FLEET_AWS_CREDENTIALS_FILE=/run/verax-fleet/credentials`, `FLEET_PANEL_BUCKET`,
+   `FLEET_PANEL_DISTRIBUTION`, `FLEET_DEMO_BUCKET` e `FLEET_DEMO_DISTRIBUTION`.
+4. Na VM: copiar `app/` de novo, instalar e ligar `verax-cp-fleet-credentials.timer` (como o do backup) e rodar
+   `deploy.sh <tag>` (o cp-worker passa a montar `/var/lib/verax-cp/fleet`, só leitura).
+5. Entrada única: no SSM do cp-admin, `SSO_REDIRECT_URIS` com o retorno de cada nó
+   (`https://api-<slug>.veraxsistemas.com.br/v1/auth/sso/callback`, separados por vírgula); em cada nó na AWS,
+   `/verax/nodes/<slug>/config/sso-issuer` (`https://admin.veraxsistemas.com.br`) e `config/sso-public-key` (o `x` do
+   `https://admin.veraxsistemas.com.br/sso/jwks`); vale no próximo `--atualizar` do nó (a versão com esta mudança). A
+   conta de suporte da Verax de cada nó precisa ter feito o primeiro acesso (senha definitiva e MFA do painel).

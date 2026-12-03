@@ -33,9 +33,13 @@ export function otherRoles(role: Role): Role[] {
  * os tokens internos assinados com Ed25519, `internal/internal-token.ts`).
  */
 /** Nome de um bucket do S3 (a regra da AWS, sem `..`). */
-const awsBucket = z.string().regex(/^(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, { error: 'nome de bucket do S3 inválido' });
+const awsBucket = z
+  .string()
+  .regex(/^(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, { error: 'nome de bucket do S3 inválido' });
 /** Id de uma distribuição da CloudFront. */
-const cloudfrontId = z.string().regex(/^[A-Z0-9]{8,32}$/, { error: 'id de distribuição da CloudFront inválido' });
+const cloudfrontId = z
+  .string()
+  .regex(/^[A-Z0-9]{8,32}$/, { error: 'id de distribuição da CloudFront inválido' });
 
 export const CP_PLATFORMS = ['gcp', 'aws'] as const;
 export type CpPlatform = (typeof CP_PLATFORMS)[number];
@@ -829,7 +833,8 @@ function checkPlatform(env: ParsedEnv, ctx: z.RefinementCtx): void {
   // o bucket e a distribuição dela.
   const fleet = ['FLEET_AWS_CREDENTIALS_FILE', 'FLEET_PANEL_BUCKET', 'FLEET_PANEL_DISTRIBUTION'] as const;
   if (fleet.some((key) => env[key] !== undefined)) {
-    for (const key of fleet) if (env[key] === undefined) issue(key, `obrigatória junto com ${fleet.join(', ')}`);
+    for (const key of fleet)
+      if (env[key] === undefined) issue(key, `obrigatória junto com ${fleet.join(', ')}`);
   }
   if ((env.FLEET_DEMO_BUCKET === undefined) !== (env.FLEET_DEMO_DISTRIBUTION === undefined)) {
     issue('FLEET_DEMO_BUCKET', 'FLEET_DEMO_BUCKET e FLEET_DEMO_DISTRIBUTION vão juntas');

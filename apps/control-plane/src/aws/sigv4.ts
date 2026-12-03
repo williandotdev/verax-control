@@ -57,7 +57,10 @@ function canonicalQuery(url: URL): string {
 
 /** `20261203T030102Z` e `20261203`. */
 export function amzDates(now: Date): { amzDate: string; day: string } {
-  const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const amzDate = now
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}/, '');
   return { amzDate, day: amzDate.slice(0, 8) };
 }
 
@@ -77,14 +80,18 @@ export function signRequest(
   const { amzDate, day } = amzDates(now);
   const payloadHash = sha256Hex(request.body);
   const headers: Record<string, string> = {
-    ...Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value])),
+    ...Object.fromEntries(
+      Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]),
+    ),
     host: request.url.host,
     'x-amz-date': amzDate,
     ...(contentHashHeader ? { 'x-amz-content-sha256': payloadHash } : {}),
     ...(credentials.sessionToken === undefined ? {} : { 'x-amz-security-token': credentials.sessionToken }),
   };
   const names = Object.keys(headers).sort();
-  const canonicalHeaders = names.map((name) => `${name}:${(headers[name] ?? '').trim().replace(/\s+/g, ' ')}\n`);
+  const canonicalHeaders = names.map(
+    (name) => `${name}:${(headers[name] ?? '').trim().replace(/\s+/g, ' ')}\n`,
+  );
   const signedHeaders = names.join(';');
   const canonical = [
     request.method,
@@ -96,7 +103,10 @@ export function signRequest(
   ].join('\n');
   const scope = `${day}/${region}/${service}/aws4_request`;
   const toSign = [ALGORITHM, amzDate, scope, sha256Hex(canonical)].join('\n');
-  const key = hmac(hmac(hmac(hmac(`AWS4${credentials.secretAccessKey}`, day), region), service), 'aws4_request');
+  const key = hmac(
+    hmac(hmac(hmac(`AWS4${credentials.secretAccessKey}`, day), region), service),
+    'aws4_request',
+  );
   const signature = createHmac('sha256', key).update(toSign, 'utf8').digest('hex');
   const { host: _host, ...rest } = headers;
   return {

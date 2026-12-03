@@ -88,13 +88,20 @@ export function failureHint(code: string): string {
   if (code === 'aws_rollback_unsupported')
     return 'O nó na AWS não volta de versão pela frota: restaure o backup do nó (runbook do nó na AWS).';
   if (code === 'aws_window_unsupported') return 'Na AWS a atualização não espera janela: promova sem janela.';
-  if (code === 'release_without_installer') return 'A versão não traz o instalador: o nó na AWS não tem como se atualizar.';
-  if (code === 'demo_bundle_missing') return 'A versão não traz o build de demonstração (a partir da node-v1.8.0).';
+  if (code === 'release_without_installer')
+    return 'A versão não traz o instalador: o nó na AWS não tem como se atualizar.';
+  if (code === 'demo_bundle_missing')
+    return 'A versão não traz o build de demonstração (a partir da node-v1.8.0).';
   if (code === 'panel_function_outdated')
     return 'A CSP desta versão mudou: gere a função viewer-response e aplique o infra/aws/envs/panel antes.';
   if (code === 'aws_credentials_unavailable')
     return 'O cp-worker está sem a credencial da frota: confira o timer verax-cp-fleet-credentials na VM.';
-  if (code.startsWith('ssm_') || code.startsWith('s3_') || code.startsWith('cloudfront_') || code.startsWith('tagging_'))
+  if (
+    code.startsWith('ssm_') ||
+    code.startsWith('s3_') ||
+    code.startsWith('cloudfront_') ||
+    code.startsWith('tagging_')
+  )
     return 'A AWS recusou a chamada da frota (permissão dos papéis da frota?).';
   return 'Veja o código e o runbook.';
 }

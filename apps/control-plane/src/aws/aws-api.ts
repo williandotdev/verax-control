@@ -70,6 +70,7 @@ export class FileAwsCredentialSource implements AwsCredentialSource {
   async credentials(account: AwsAccount): Promise<AwsCredentials> {
     let text: string;
     try {
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- o caminho é o da configuração (FLEET_AWS_CREDENTIALS_FILE), conferido no schema
       text = await readFile(this.path, 'utf8');
     } catch {
       throw new AwsCredentialsUnavailableError(account);
@@ -88,7 +89,12 @@ export interface AwsApi {
     bucket: string,
     key: string,
     body: Buffer,
-    headers: { contentType: string; cacheControl: string; sha256Base64: string; metadata?: Record<string, string> },
+    headers: {
+      contentType: string;
+      cacheControl: string;
+      sha256Base64: string;
+      metadata?: Record<string, string>;
+    },
   ): Promise<void>;
   /** As chaves sob um prefixo (todas as páginas). */
   s3List(bucket: string, prefix: string): Promise<string[]>;
@@ -114,7 +120,8 @@ interface Call {
 }
 
 function codeOf(body: string): string | undefined {
-  const fromJson = /"__type"\s*:\s*"(?:[^"#]*#)?([^"]+)"/.exec(body)?.[1];
+  const type = /"__type"\s*:\s*"([^"]{1,200})"/.exec(body)?.[1];
+  const fromJson = type?.slice(type.lastIndexOf('#') + 1);
   const fromXml = /<Code>([^<]+)<\/Code>/.exec(body)?.[1];
   const code = fromJson ?? fromXml;
   return code !== undefined && CODE_PATTERN.test(code) ? code : undefined;
@@ -150,7 +157,8 @@ export class HttpAwsApi implements AwsApi {
       throw new CloudApiError(call.service, call.operation, 0);
     }
     const raw = Buffer.from(await response.arrayBuffer());
-    if (raw.length > MAX_RESPONSE_BYTES) throw new CloudApiError(call.service, call.operation, 502, 'too_large');
+    if (raw.length > MAX_RESPONSE_BYTES)
+      throw new CloudApiError(call.service, call.operation, 502, 'too_large');
     if (!response.ok && !(call.accept ?? []).includes(response.status)) {
       throw new CloudApiError(call.service, call.operation, response.status, codeOf(raw.toString('utf8')));
     }
@@ -193,7 +201,12 @@ export class HttpAwsApi implements AwsApi {
     bucket: string,
     key: string,
     body: Buffer,
-    headers: { contentType: string; cacheControl: string; sha256Base64: string; metadata?: Record<string, string> },
+    headers: {
+      contentType: string;
+      cacheControl: string;
+      sha256Base64: string;
+      metadata?: Record<string, string>;
+    },
   ): Promise<void> {
     await this.call({
       account: 'plataforma',
@@ -217,10 +230,10 @@ export class HttpAwsApi implements AwsApi {
 
   async s3List(bucket: string, prefix: string): Promise<string[]> {
     const keys: string[] = [];
-    let token: string | undefined;
+    let continuation: string | undefined;
     for (let page = 0; page < 50; page += 1) {
       const query = new URLSearchParams({ 'list-type': '2', prefix, 'max-keys': '1000' });
-      if (token !== undefined) query.set('continuation-token', token);
+      if (continuation !== undefined) query.set('continuation-token', continuation);
       const result = await this.call({
         account: 'plataforma',
         service: 's3',
@@ -233,9 +246,9 @@ export class HttpAwsApi implements AwsApi {
       for (const match of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) {
         if (match[1] !== undefined) keys.push(decodeXml(match[1]));
       }
-      token = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1];
-      if (token === undefined) return keys;
-      token = decodeXml(token);
+      const next = /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1];
+      if (next === undefined) return keys;
+      continuation = decodeXml(next);
     }
     throw new CloudApiError('s3', 'ListObjectsV2', 502, 'too_many_pages');
   }
@@ -269,7 +282,11 @@ export class HttpAwsApi implements AwsApi {
     return metadata;
   }
 
-  async cloudfrontInvalidate(distribution: string, paths: readonly string[], reference: string): Promise<void> {
+  async cloudfrontInvalidate(
+    distribution: string,
+    paths: readonly string[],
+    reference: string,
+  ): Promise<void> {
     const items = paths.map((path) => `<Path>${encodeXml(path)}</Path>`).join('');
     const body = `<?xml version="1.0" encoding="UTF-8"?><InvalidationBatch xmlns="http://cloudfront.amazonaws.com/doc/2020-05-31/"><Paths><Quantity>${paths.length}</Quantity><Items>${items}</Items></Paths><CallerReference>${encodeXml(reference)}</CallerReference></InvalidationBatch>`;
     await this.call({

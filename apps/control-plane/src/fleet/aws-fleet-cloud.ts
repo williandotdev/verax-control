@@ -1,11 +1,22 @@
 import type { AwsApi } from '../aws/aws-api.js';
 import { DefinitiveStepError } from '../provisioning/provisioning-engine.js';
-import { MAX_BUNDLE_BYTES, openPanelBundle, type PanelBundle, siteHostingConfig } from '../provisioning/panel-bundle.js';
+import {
+  MAX_BUNDLE_BYTES,
+  openPanelBundle,
+  type PanelBundle,
+  siteHostingConfig,
+} from '../provisioning/panel-bundle.js';
 import { memoizedBundle } from '../provisioning/panel-publish.js';
 import { readReleaseManifest } from '../provisioning/release-manifest.js';
 import type { FleetCloud, NodeReleaseRequest } from './fleet-cloud.js';
 import { ReleaseWithoutPanelError } from './fleet-cloud.js';
-import { apiOriginOf, type ExcludedNode, type FleetHosts, type FleetPlan, type PlannedNode } from './fleet-plan.js';
+import {
+  apiOriginOf,
+  type ExcludedNode,
+  type FleetHosts,
+  type FleetPlan,
+  type PlannedNode,
+} from './fleet-plan.js';
 import {
   type AwsNodeTarget,
   type NodeTarget,
@@ -139,7 +150,11 @@ export class AwsFleetCloud implements FleetCloud {
     const nodes: PlannedNode[] = [];
     const excluded: ExcludedNode[] = [];
     const sorted = [...found].sort((a, b) =>
-      a.slug === this.settings.veraxSlug ? -1 : b.slug === this.settings.veraxSlug ? 1 : a.slug.localeCompare(b.slug),
+      a.slug === this.settings.veraxSlug
+        ? -1
+        : b.slug === this.settings.veraxSlug
+          ? 1
+          : a.slug.localeCompare(b.slug),
     );
     let order = 0;
     for (const node of sorted) {
@@ -194,7 +209,8 @@ export class AwsFleetCloud implements FleetCloud {
     const online = new Set<string>();
     for (const item of asArray(result.InstanceInformationList)) {
       const record = asRecord(item);
-      if (record.PingStatus === 'Online' && typeof record.InstanceId === 'string') online.add(record.InstanceId);
+      if (record.PingStatus === 'Online' && typeof record.InstanceId === 'string')
+        online.add(record.InstanceId);
     }
     return online;
   }
@@ -252,10 +268,8 @@ export class AwsFleetCloud implements FleetCloud {
       const record = asRecord(item);
       const comment = typeof record.Comment === 'string' ? record.Comment : '';
       if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,79} node-v[0-9.]{5,16}$/.test(comment)) continue;
-      const requestedAt =
-        typeof record.RequestedDateTime === 'number'
-          ? record.RequestedDateTime
-          : Date.parse(String(record.RequestedDateTime ?? ''));
+      const raw = record.RequestedDateTime;
+      const requestedAt = typeof raw === 'number' ? raw : typeof raw === 'string' ? Date.parse(raw) : 0;
       list.push({ comment, status: typeof record.Status === 'string' ? record.Status : '', requestedAt });
     }
     return list.sort((a, b) => b.requestedAt - a.requestedAt);
@@ -323,7 +337,8 @@ export class AwsFleetCloud implements FleetCloud {
   private async publishDemo(request: NodeReleaseRequest): Promise<void> {
     const bucket = this.settings.demoBucket;
     const distribution = this.settings.demoDistribution;
-    if (bucket === undefined || distribution === undefined) throw new DefinitiveStepError('demo_unconfigured');
+    if (bucket === undefined || distribution === undefined)
+      throw new DefinitiveStepError('demo_unconfigured');
     const release = await this.readRelease(request.release);
     if (release.demo === undefined) throw new DefinitiveStepError('demo_bundle_missing');
     const archive = await this.releases.read('', release.demo.object, MAX_BUNDLE_BYTES);
@@ -365,17 +380,29 @@ export class AwsFleetCloud implements FleetCloud {
     siteHostingConfig(opened.template, site.slug, apiOrigin);
     const live = findHeaderRulesLine(await this.aws.cloudfrontFunctionCode(this.settings.panelFunction));
     if (live !== headerRulesLine(opened.template)) throw new DefinitiveStepError('panel_function_outdated');
-    await this.upload(this.settings.panelBucket, this.settings.panelDistribution, opened.files, opened.template, prefix, {
-      'verax-release': release.release,
-      'verax-panel': marker,
-    });
+    await this.upload(
+      this.settings.panelBucket,
+      this.settings.panelDistribution,
+      opened.files,
+      opened.template,
+      prefix,
+      {
+        'verax-release': release.release,
+        'verax-panel': marker,
+      },
+    );
     return true;
   }
 
   async siteRelease(site: PanelTarget): Promise<string | undefined> {
-    const metadata = await this.aws.s3Metadata(this.settings.panelBucket, `${this.sitePrefix(site)}${INDEX_KEY}`);
+    const metadata = await this.aws.s3Metadata(
+      this.settings.panelBucket,
+      `${this.sitePrefix(site)}${INDEX_KEY}`,
+    );
     const value = metadata?.['verax-release'];
-    return value !== undefined && /^node-v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/.test(value) ? value : undefined;
+    return value !== undefined && /^node-v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/.test(value)
+      ? value
+      : undefined;
   }
 
   /** Envia o site (o `index.html` por último, com os metadados da versão), apaga o que sobrou e invalida o cache. */
@@ -415,14 +442,22 @@ export class AwsFleetCloud implements FleetCloud {
       distribution,
       invalidationPathsFor(uploads, prefix),
       // A referência é única por envio: uma nova tentativa da mesma versão não reaproveita a invalidação anterior.
-      `${metadata['verax-request'] ?? metadata['verax-release'] ?? 'frota'}-${prefix || 'demo'}-${Date.now()}`.slice(0, 120),
+      `${metadata['verax-request'] ?? metadata['verax-release'] ?? 'frota'}-${prefix || 'demo'}-${Date.now()}`.slice(
+        0,
+        120,
+      ),
     );
   }
 
   // --- As versões ----------------------------------------------------------------------------------------------------
 
   async readRelease(release: string): Promise<RolloutRelease> {
-    const info = await readReleaseManifest(this.releases, '', release, ...(this.releaseKeys === undefined ? [] : [this.releaseKeys]));
+    const info = await readReleaseManifest(
+      this.releases,
+      '',
+      release,
+      ...(this.releaseKeys === undefined ? [] : [this.releaseKeys]),
+    );
     if (info.panel === undefined) throw new ReleaseWithoutPanelError();
     return {
       release: info.release,
