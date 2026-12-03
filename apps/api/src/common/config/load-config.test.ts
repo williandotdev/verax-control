@@ -506,7 +506,7 @@ describe('loadConfig', () => {
           'SSO_CLIENT_ID: obrigatória e não definida',
           'SSO_PUBLIC_KEY: obrigatória e não definida',
         ]);
-        expect(problemsOf({ ...validProductionEnv, ...ssoEnv })).toEqual([]);
+        expect(loadConfig({ ...validProductionEnv, ...ssoEnv }).sso).not.toBeNull();
       });
 
       describe('no nó dedicado: o da Verax (PLAN=interno, 16/11/2026) e o de um cliente (02/12/2026)', () => {
@@ -525,19 +525,18 @@ describe('loadConfig', () => {
 
         it('nó de cliente (qualquer outro plano): aceita (entra-se como o suporte da Verax do nó)', () => {
           for (const plan of ['essencial', 'profissional']) {
-            expect(problemsOf({ ...validProductionEnv, PLAN: plan, ...ssoEnv }), plan).toEqual([]);
             expect(loadConfig({ ...validProductionEnv, PLAN: plan, ...ssoEnv }).sso, plan).not.toBeNull();
           }
           expect(
-            problemsOf({ ...validProductionEnv, PLAN: 'enterprise', ...enterpriseOverrides, ...ssoEnv }),
-          ).toEqual([]);
+            loadConfig({ ...validProductionEnv, PLAN: 'enterprise', ...enterpriseOverrides, ...ssoEnv }).sso,
+          ).not.toBeNull();
           expect(problemsOf({ ...validProductionEnv, STAFF_PASSWORD_LOGIN_DISABLED: 'true' })).toEqual([
             'STAFF_PASSWORD_LOGIN_DISABLED: exige a entrada única configurada (SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY)',
           ]);
         });
 
         it('sem PLAN escrito também aceita', () => {
-          expect(problemsOf({ ...validEnv, ...ssoEnv })).toEqual([]);
+          expect(loadConfig({ ...validEnv, ...ssoEnv }).sso).not.toBeNull();
           expect(loadConfig({ ...validEnv, PLAN: 'interno', ...ssoEnv }).sso).not.toBeNull();
         });
 
