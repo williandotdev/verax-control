@@ -152,7 +152,9 @@ export const terminalAsk: Ask = async (question, { hidden }) => {
 
 /** Na AWS, o operador declarado (`--operador`), que tem de ser um dos responsáveis. */
 function awsOperator(operator: string | undefined, owners: readonly string[]): Promise<string> {
-  if (operator === undefined || !EMAIL_PATTERN.test(operator.trim())) {
+  // O e-mail tem no máximo 254 caracteres, e a expressão é linear (classes sem sobreposição em volta do `@`).
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
+  if (operator === undefined || operator.length > 254 || !EMAIL_PATTERN.test(operator.trim())) {
     return Promise.reject(
       new Error('Com CP_PLATFORM=aws, informe --operador=<e-mail> (um dos responsáveis)'),
     );
