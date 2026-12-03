@@ -323,10 +323,15 @@ function decodeXml(value: string): string {
     .replaceAll('&amp;', '&');
 }
 
+/** As entidades do XML para o corpo dos pedidos à API da CloudFront (texto de elemento, não HTML). */
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&apos;',
+};
+
 function encodeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+  return value.replace(/[&<>"']/g, (char) => XML_ENTITIES[char] ?? char);
 }
