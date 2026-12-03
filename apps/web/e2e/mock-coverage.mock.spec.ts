@@ -96,7 +96,9 @@ for (const [role, paths] of [
       .getByRole('button', { name: /^Abrir o caso:/ })
       .first()
       .click();
-    await expect(page.getByRole('button', { name: /^Alertas do caso|Voltar|Fechar/ }).first()).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /^(?:Alertas do caso|Voltar|Fechar)/ }).first(),
+    ).toBeVisible();
     await page.waitForLoadState('networkidle');
 
     expect([...unhandled].sort(), 'pedidos sem handler no mock').toEqual([]);
