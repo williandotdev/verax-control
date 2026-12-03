@@ -1,12 +1,12 @@
 name: Painel
 
-# Publica a demonstração comercial do painel (dados fictícios simulados no navegador, sem API) no Firebase Hosting do
-# projeto da Verax na GCP, a cada merge na `main` que mexa no painel. Os sites de produção (o SOC da própria Verax e
+# Publica a demonstração comercial do painel (dados fictícios simulados no navegador, sem API) na AWS (S3 e CloudFront
+# da conta Verax Plataforma, infra/aws/envs/demo), a cada merge na `main` que mexa no painel. Os sites de produção (o SOC da própria Verax e
 # cada cliente) não passam mais por aqui desde a atualização da frota (decisão de 16/11/2026): o painel de cada destino
 # anda junto com o nó dele, publicado pelo plano de controle a partir do bundle da versão (docs/runbooks/painel.md e
 # docs/ARQUITETURA.md, "Atualização da frota"). O site e o domínio da demonstração são públicos (não há cliente neles):
-# ficam aqui, e não num secret. Login na GCP sem chave (Workload Identity Federation): só jobs deste repositório no
-# environment `painel`, que só aceita a `main`.
+# ficam aqui, e não num secret. Login na AWS sem chave (OIDC do GitHub): o papel de envs/demo só aceita este workflow,
+# na `main`, no environment `painel`, e só grava no bucket da demonstração e invalida o cache da distribuição dela.
 
 on:
   push:
@@ -16,7 +16,8 @@ on:
       - 'packages/shared/**'
       - 'infra/cloudformation/verax-control-reader.yaml'
       - 'pnpm-lock.yaml'
-      - 'scripts/firebase-hosting-deploy.mjs'
+      - 'scripts/demo-deploy-s3.sh'
+      - 'infra/aws/envs/demo/headers.json'
       - 'scripts/scan-bundle.mjs'
       - '.github/workflows/painel.yml'
   workflow_dispatch:
@@ -29,12 +30,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DEMO_SITE: verax-control-demo
   DEMO_DOMAIN: control.veraxsistemas.com.br
 
 jobs:
   publicar:
-    name: Publicar a demonstração (Firebase Hosting)
+    name: Publicar a demonstração (AWS)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: painel
@@ -51,29 +51,31 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Login na GCP (sem chave)
-        id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - name: Build da demonstração
+        # A "API" é simulada no navegador, na própria origem do site.
+        run: VITE_API_URL="https://${DEMO_DOMAIN}" pnpm --filter @verax/web build:demo
+      - name: Login na AWS (sem chave)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
-          token_format: access_token
-          access_token_lifetime: 900s
+          role-to-assume: ${{ vars.AWS_DEMO_ROLE_ARN }}
+          role-session-name: verax-demo-${{ github.run_id }}
+          aws-region: us-east-1
       - name: Publicar a demonstração
         env:
-          GOOGLE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          DEMO_BUCKET: ${{ vars.AWS_DEMO_BUCKET }}
+          DEMO_DISTRIBUTION: ${{ vars.AWS_DEMO_DISTRIBUTION }}
+          DEMO_CLOUDFRONT: ${{ vars.AWS_DEMO_CLOUDFRONT_DOMAIN }}
         run: |
           set -euo pipefail
-          # A "API" é simulada no navegador, na própria origem do site.
-          VITE_API_URL="https://${DEMO_DOMAIN}" pnpm --filter @verax/web build:demo
-          node scripts/firebase-hosting-deploy.mjs "$DEMO_SITE" apps/web/dist apps/web/dist-hosting.json
-          # Conferência no endereço padrão do Firebase (o domínio próprio pode ainda não estar no DNS).
-          base="https://${DEMO_SITE}.web.app"
-          headers=$(curl -fsSI --retry 5 --retry-all-errors "${base}/")
+          scripts/demo-deploy-s3.sh apps/web/dist apps/web/dist-hosting.json "$DEMO_BUCKET" "$DEMO_DISTRIBUTION"
+          # Conferência pela CloudFront com o endereço da demonstração (o DNS pode ainda apontar para outro lugar).
+          base="https://${DEMO_DOMAIN}"
+          via=(--connect-to "${DEMO_DOMAIN}:443:${DEMO_CLOUDFRONT}:443")
+          headers=$(curl -fsSI --retry 5 --retry-all-errors "${via[@]}" "${base}/")
           grep -qi '^content-security-policy:' <<<"$headers"
           grep -qi '^strict-transport-security:' <<<"$headers"
           # index.html sempre revalidado; arquivos com hash em /assets com cache longo.
           grep -qi '^cache-control: no-cache' <<<"$headers"
-          asset=$(curl -fsS "${base}/" | grep -o '/assets/[A-Za-z0-9._-]*\.js' | head -1)
-          curl -fsSI "${base}${asset}" | grep -qi '^cache-control:.*immutable'
-          echo "${DEMO_SITE}: publicado e com os cabeçalhos de segurança"
+          asset=$(curl -fsS "${via[@]}" "${base}/" | grep -o '/assets/[A-Za-z0-9._-]*\.js' | head -1)
+          curl -fsSI "${via[@]}" "${base}${asset}" | grep -qi '^cache-control:.*immutable'
+          echo "Demonstração publicada e com os cabeçalhos de segurança"

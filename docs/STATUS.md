@@ -8379,6 +8379,27 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   antes (este arquivo, a main, o commit e o executor do GitHub).
 - **Testes:** `actionlint`; o primeiro push na main com este arquivo roda o workflow de verdade.
 
+## Demonstração do painel na AWS, sem o Firebase Hosting ⚠️ altera `infra/`, `.github/` e IAM (02/12/2026)
+
+- **Por quê:** com o faturamento da GCP parado, a API do Firebase Hosting foi desligada (`SERVICE_DISABLED`), e a
+  demonstração (`control.veraxsistemas.com.br`) não publicava mais: a tela de Regras de detecção e o tour novo ficavam
+  de fora.
+- **O que mudou:** `infra/aws/envs/demo` (conta Verax Plataforma, estado `demo/terraform.tfstate`, já aplicado): bucket
+  privado `verax-demo-<conta>` que só a distribuição lê (OAC e `AWS:SourceArn`), CloudFront só em
+  `control.veraxsistemas.com.br` com o certificado do ACM (o registro de validação é o mesmo do `*.control`), a função
+  viewer-request das rotas da aplicação (a mesma lista de extensões dos painéis) e uma response headers policy com os
+  cabeçalhos do build (`headers.json`: CSP, HSTS de dois anos, X-Frame-Options, Referrer-Policy, Permissions-Policy e
+  COOP). O papel `verax-demo-deployer` só grava e apaga no bucket e invalida o cache da distribuição, e só o
+  `painel.yml`, na main e no environment `painel`, o assume (OIDC do GitHub, o provedor criado em `envs/release`).
+- **Publicação:** `scripts/demo-deploy-s3.sh` confere os cabeçalhos do build com o `headers.json` antes de enviar (uma
+  CSP nova pede o `headers.json` novo e o `apply` do `envs/demo`), envia `/assets/` com cache de um ano, o resto com
+  `no-cache` e o `index.html` por último, apaga o que sobrou e invalida o cache. O `painel.yml` troca o login na GCP pelo
+  da AWS (variáveis `AWS_DEMO_ROLE_ARN`, `AWS_DEMO_BUCKET`, `AWS_DEMO_DISTRIBUTION` e `AWS_DEMO_CLOUDFRONT_DOMAIN` no
+  environment `painel`) e confere os cabeçalhos pela CloudFront com o endereço da demonstração.
+- **Testes:** `terraform test` do `envs/demo` (provider simulado); `scripts/demo-cloudfront-function.test.mjs` (rotas,
+  arquivos, caminhos estranhos e outros endereços); `apps/web/src/hosting-demo-aws.test.ts` (o `headers.json` igual aos
+  cabeçalhos do build); a demonstração publicada à mão e conferida pela CloudFront (cabeçalhos, rotas, cache e o tour).
+
 ## Plano de controle na AWS, sem a GCP (`CP_PLATFORM=aws`) ⚠️ altera `.github/` (02/12/2026)
 
 - **Por quê:** com o faturamento da GCP parado, o Cloud Run do plano de controle não sobe (`billing is disabled`), e os

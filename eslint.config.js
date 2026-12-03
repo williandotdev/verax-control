@@ -146,9 +146,9 @@ export default tseslint.config(
     },
   },
   {
-    // Funções da CloudFront dos painéis (infra/aws/envs/panel/functions): scripts do runtime cloudfront-js-2.0, sem
-    // módulos e sem globais do navegador ou do Node; a CloudFront chama o `handler` de cada uma.
-    files: ['infra/aws/envs/panel/functions/*.js'],
+    // Funções da CloudFront dos painéis e da demonstração (infra/aws/envs/{panel,demo}/functions): scripts do runtime
+    // cloudfront-js-2.0, sem módulos e sem globais do navegador ou do Node; a CloudFront chama o `handler` de cada uma.
+    files: ['infra/aws/envs/panel/functions/*.js', 'infra/aws/envs/demo/functions/*.js'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: {
       ...tseslint.configs.disableTypeChecked.languageOptions,
