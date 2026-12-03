@@ -60,7 +60,7 @@ jobs:
           for root in infra/terraform/bootstrap infra/terraform/envs/staging infra/terraform/envs/production \
             infra/gcp/envs/verax infra/gcp/envs/homolog-sp infra/gcp/envs/celula infra/gcp/envs/control-plane infra/gcp/envs/release \
             infra/gcp/envs/nodes-platform infra/gcp/envs/tenant infra/gcp/envs/cell-tenant \
-            infra/aws/envs/release infra/aws/envs/nodes infra/aws/envs/panel; do
+            infra/aws/envs/release infra/aws/envs/nodes infra/aws/envs/panel infra/aws/envs/control-plane; do
             echo "::group::${root}"
             terraform -chdir="$root" init -backend=false -lockfile=readonly
             terraform -chdir="$root" validate
@@ -161,7 +161,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh infra/aws/modules/node/ssm-agent.sh
+        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh infra/aws/modules/node/ssm-agent.sh infra/aws/envs/control-plane/user-data.sh infra/aws/envs/control-plane/app/*.sh
       - name: Versão do nó (verificador do host, pacote, manifesto e assinatura com o KMS simulado)
         # Chaves descartáveis geradas no teste (nenhuma privada no repositório). O verificador recusa manifesto
         # adulterado ou cortado, chave errada e assinatura cortada, sem gh e sem rede; o pacote sai igual byte a byte do

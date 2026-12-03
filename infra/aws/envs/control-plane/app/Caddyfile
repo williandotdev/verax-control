@@ -1,0 +1,20 @@
+# HTTPS automático (Let's Encrypt) para os dois nomes, que apontam para o IP fixo da VM (registros A, DNS only no
+# Cloudflare). O Caddy mantém o Host original e acrescenta X-Forwarded-For/Proto (um salto: TRUST_PROXY_HOPS=1). Os
+# cabeçalhos de segurança de cada resposta são os do próprio plano de controle (helmet); aqui só o HSTS e o Server.
+(seguranca) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		-Server
+	}
+}
+
+conta.veraxsistemas.com.br {
+	import seguranca
+	reverse_proxy cp-public:8080
+}
+
+admin.veraxsistemas.com.br {
+	import seguranca
+	reverse_proxy cp-admin:8080
+}

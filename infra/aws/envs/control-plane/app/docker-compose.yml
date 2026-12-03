@@ -1,0 +1,68 @@
+# Plano de controle na VM da AWS (/opt/verax-cp). As variáveis vêm dos arquivos .env.* que o deploy.sh grava a partir do
+# SSM (/verax-cp/<grupo>/<VARIÁVEL>); nenhum segredo fica neste arquivo. Só o Caddy publica portas: o cp-worker e o
+# Postgres ficam só na rede interna, e o cp-worker só aceita chamadas com a credencial interna de cada papel.
+name: verax-cp
+
+x-plano: &plano
+  image: ${IMAGE:?}
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: verax_cp
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+      POSTGRES_DB: verax_cp
+    volumes:
+      - /var/lib/verax-cp/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U verax_cp -d verax_cp']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  cp-worker:
+    <<: *plano
+    env_file: [.env.comum, .env.worker]
+    environment:
+      ROLE: worker
+      PORT: '8080'
+
+  cp-public:
+    <<: *plano
+    env_file: [.env.comum, .env.public]
+    environment:
+      ROLE: public
+      PORT: '8080'
+
+  cp-admin:
+    <<: *plano
+    env_file: [.env.comum, .env.admin]
+    environment:
+      ROLE: admin
+      PORT: '8080'
+
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/lib/verax-cp/caddy:/data
+    depends_on:
+      - cp-public
+      - cp-admin
