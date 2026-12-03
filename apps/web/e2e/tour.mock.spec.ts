@@ -86,40 +86,47 @@ test.describe('tour guiado (modo mock)', () => {
     const dialog = page.getByRole('dialog', { name: 'Detecções: está tudo bem?' });
     await expect(dialog).toBeVisible();
     // A analista do cliente não vê as telas da Verax nem as de administração: o tour dela é mais curto.
-    await expect(dialog.getByText('Passo 1 de 17')).toBeVisible();
+    await expect(dialog.getByText('Passo 1 de 19')).toBeVisible();
 
     const seen = await walkTour(page);
-    expect(seen).toEqual(Array.from({ length: 17 }, (_, index) => index + 1));
+    expect(seen).toEqual(Array.from({ length: 19 }, (_, index) => index + 1));
     expect(await page.evaluate((key) => window.localStorage.getItem(key), TOUR_STORAGE_KEY)).toBe(
       JSON.stringify({ seen: true, open: false, step: null }),
     );
     expect(errors).toEqual([]);
   });
 
-  test('admin da Verax: cada um dos 21 passos destaca o alvo na tela dele, sem <style> injetado', async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    const errors = collectErrors(page);
-    await page.goto('/');
-    const seen = await walkTour(page, async (step, total) => {
-      if (step < total) {
-        await expect(backdrop(page), `passo ${step}`).toHaveAttribute('data-spotlight', 'sim');
-        await expect(card(page), `passo ${step}`).not.toHaveAttribute('data-placement', 'center');
-      } else {
-        // O convite final fica no centro, sem destaque, com o link do site.
-        await expect(card(page)).toHaveAttribute('data-placement', 'center');
-        await expect(card(page).getByRole('link', { name: /^veraxsistemas\.com\.br/ })).toHaveAttribute(
-          'href',
-          'https://veraxsistemas.com.br',
-        );
-      }
-      // CSP de produção (style-src 'self'): nada de <style> na página além do CSS do próprio Vite em desenvolvimento.
-      await expect(page.locator('style:not([data-vite-dev-id])')).toHaveCount(0);
+  // Do início ao fim, sem passo quebrado: cada alvo existe na tela real (nenhum cartão cai no centro sem destaque).
+  for (const [role, steps] of [
+    ['admin_verax', 26],
+    ['admin_cliente', 24],
+  ] as const) {
+    test(`${role}: cada um dos ${steps} passos destaca o alvo na tela dele, sem <style> injetado`, async ({
+      page,
+    }) => {
+      test.setTimeout(180_000);
+      const errors = collectErrors(page);
+      await page.addInitScript((value) => window.localStorage.setItem('verax.mock.role', value), role);
+      await page.goto('/');
+      const seen = await walkTour(page, async (step, total) => {
+        if (step < total) {
+          await expect(backdrop(page), `passo ${step}`).toHaveAttribute('data-spotlight', 'sim');
+          await expect(card(page), `passo ${step}`).not.toHaveAttribute('data-placement', 'center');
+        } else {
+          // O convite final fica no centro, sem destaque, com o link do site.
+          await expect(card(page)).toHaveAttribute('data-placement', 'center');
+          await expect(card(page).getByRole('link', { name: /^veraxsistemas\.com\.br/ })).toHaveAttribute(
+            'href',
+            'https://veraxsistemas.com.br',
+          );
+        }
+        // CSP de produção (style-src 'self'): nada de <style> na página além do CSS do próprio Vite em desenvolvimento.
+        await expect(page.locator('style:not([data-vite-dev-id])')).toHaveCount(0);
+      });
+      expect(seen).toHaveLength(steps);
+      expect(errors).toEqual([]);
     });
-    expect(seen).toHaveLength(21);
-    expect(errors).toEqual([]);
-  });
+  }
 
   for (const theme of ['light', 'dark'] as const) {
     test(`acessibilidade do cartão no tema ${theme === 'light' ? 'claro' : 'escuro'}`, async ({ page }) => {
@@ -140,7 +147,7 @@ test.describe('tour guiado (modo mock)', () => {
   test('celular: nenhum passo faz a página rolar para o lado, e o cartão cabe na largura', async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto('/');
     await walkTour(page, async (step) => {
@@ -194,16 +201,16 @@ test.describe('tour guiado (modo mock)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     await launcher.click();
-    expect(await currentStep(page)).toEqual([1, 21]);
+    expect(await currentStep(page)).toEqual([1, 26]);
     await card(page).getByRole('button', { name: 'Próximo' }).click();
-    expect(await currentStep(page)).toEqual([2, 21]);
+    expect(await currentStep(page)).toEqual([2, 26]);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(launcher).toBeFocused();
 
     // Retoma de onde parou.
     await launcher.click();
-    expect(await currentStep(page)).toEqual([2, 21]);
+    expect(await currentStep(page)).toEqual([2, 26]);
     await card(page).getByRole('button', { name: 'Pular' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
