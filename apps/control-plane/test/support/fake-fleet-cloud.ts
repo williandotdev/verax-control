@@ -1,6 +1,7 @@
 import type { FleetCloud, NodeReleaseRequest } from '../../src/fleet/fleet-cloud.js';
 import { ReleaseWithoutPanelError } from '../../src/fleet/fleet-cloud.js';
 import type { NodeTarget, PanelTarget, RolloutRelease } from '../../src/fleet/fleet.schema.js';
+import { panelSiteKey, targetInstanceOf } from '../../src/fleet/fleet.schema.js';
 import type { PanelBundle } from '../../src/provisioning/panel-bundle.js';
 import { ReleaseManifestError } from '../../src/provisioning/release-manifest.js';
 
@@ -40,17 +41,17 @@ export class FakeFleetCloud implements FleetCloud {
   }
 
   async guestAttributes(target: NodeTarget): Promise<Map<string, string>> {
-    this.events.push(`attributes:${target.instance}`);
+    this.events.push(`attributes:${targetInstanceOf(target)}`);
     await Promise.resolve();
     this.fail('attributes');
-    return new Map(this.attributes.get(target.instance) ?? []);
+    return new Map(this.attributes.get(targetInstanceOf(target)) ?? []);
   }
 
   async requestRelease(target: NodeTarget, request: NodeReleaseRequest): Promise<void> {
-    this.events.push(`request:${target.instance}:${request.release}:${request.intent}`);
+    this.events.push(`request:${targetInstanceOf(target)}:${request.release}:${request.intent}`);
     await Promise.resolve();
     this.fail('request');
-    this.requests.set(target.instance, { ...request });
+    this.requests.set(targetInstanceOf(target), { ...request });
   }
 
   /** O host responde ao último pedido da VM (como o `update.sh` grava os guest attributes). */
@@ -92,16 +93,16 @@ export class FakeFleetCloud implements FleetCloud {
     release: RolloutRelease,
     bundle: () => Promise<PanelBundle>,
   ): Promise<boolean> {
-    this.events.push(`publish:${site.siteId}:${release.release}:${apiOrigin}`);
+    this.events.push(`publish:${panelSiteKey(site)}:${release.release}:${apiOrigin}`);
     this.fail('publish');
-    if (this.siteReleases.get(site.siteId) === release.release) return false;
+    if (this.siteReleases.get(panelSiteKey(site)) === release.release) return false;
     await bundle();
-    this.siteReleases.set(site.siteId, release.release);
+    this.siteReleases.set(panelSiteKey(site), release.release);
     return true;
   }
 
   siteRelease(site: PanelTarget): Promise<string | undefined> {
-    return Promise.resolve(this.siteReleases.get(site.siteId));
+    return Promise.resolve(this.siteReleases.get(panelSiteKey(site)));
   }
 
   readRelease(release: string): Promise<RolloutRelease> {

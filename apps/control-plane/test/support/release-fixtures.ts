@@ -39,6 +39,8 @@ export function manifestFor(
     commit?: string;
     packageSha256?: string;
     panel?: { url: string; sha256: string };
+    /** O build de demonstração (`demo` no manifesto, a partir da node-v1.8.0). */
+    demo?: { url: string; sha256: string };
     /** O instalador da VM do cliente (`installer` no manifesto); ausente, como nas versões de antes dele. */
     installerSha256?: string;
   } = {},
@@ -64,6 +66,7 @@ export function manifestFor(
         thirdPartyImages: [`postgres:18-alpine@sha256:${'3'.repeat(64)}`],
         notes: `https://github.com/${repository}/releases/tag/${release}`,
         ...(options.panel === undefined ? {} : { panel: options.panel }),
+        ...(options.demo === undefined ? {} : { demo: options.demo }),
         ...(options.installerSha256 === undefined
           ? {}
           : { installer: { name: 'verax-install.sh', sha256: options.installerSha256 } }),
@@ -76,6 +79,10 @@ export function manifestFor(
 
 export function panelUrl(release: string, commit = TEST_COMMIT): string {
   return `https://github.com/williandotdev/verax-control/releases/download/${release}/panel-${commit}.tar.gz`;
+}
+
+export function demoUrl(release: string, commit = TEST_COMMIT): string {
+  return `https://github.com/williandotdev/verax-control/releases/download/${release}/demo-${commit}.tar.gz`;
 }
 
 export interface TarEntry {

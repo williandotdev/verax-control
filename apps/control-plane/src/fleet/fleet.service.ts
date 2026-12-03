@@ -27,11 +27,13 @@ import {
   MAX_CONCURRENCY,
   MAX_FLEET_NODES,
   NODE_KEY_PATTERN,
+  type NodeKind,
   ROLLOUT_INTENTS,
   type Rollout,
   type RolloutNodeRecord,
   type RolloutRecord,
   type RolloutRelease,
+  targetInstanceOf,
   UPDATE_WINDOW_PATTERN,
 } from './fleet.schema.js';
 import { RolloutEngine } from './rollout-engine.js';
@@ -71,7 +73,7 @@ export type NodeAction = (typeof NODE_ACTIONS)[number];
 /** Um nó como a revisão o mostra. */
 export interface PlanView {
   key: string;
-  kind: 'cell' | 'dedicated';
+  kind: NodeKind;
   wave: number;
   label: string;
   instance: string;
@@ -89,7 +91,7 @@ export interface FleetPlanView {
 /** A versão de um nó e dos sites dele agora (o console, "Versões"). */
 export interface InventoryNode {
   key: string;
-  kind: 'cell' | 'dedicated';
+  kind: NodeKind;
   wave: number;
   label: string;
   version?: string;
@@ -116,7 +118,7 @@ function viewOf(node: PlannedNode): PlanView {
     kind: node.kind,
     wave: node.wave,
     label: node.label,
-    instance: node.target.instance,
+    instance: targetInstanceOf(node.target),
     panels: node.panels.map((panel) => panel.slug),
   };
 }
@@ -172,7 +174,8 @@ export class FleetService {
 
   /** O plano de agora: as células e os clientes com nó no ar, nas ondas. */
   async plan(): Promise<FleetPlan> {
-    const { settings } = this.configured();
+    const { cloud, settings } = this.configured();
+    if (cloud.discoverPlan !== undefined) return cloud.discoverPlan(settings);
     const states = [...RUNNING_TENANT_STATES, ...STOPPED_TENANT_STATES];
     const lists = await Promise.all(states.map((state) => this.tenants.listInState(state, { limit: 500 })));
     const tenants: TenantRecord[] = lists.flat();

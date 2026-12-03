@@ -25,7 +25,7 @@ describe('versões e frota', () => {
 
     const fleet = await screen.findByRole('table', { name: /Nós da frota/ });
     const cell = within(fleet).getByRole('row', { name: /sp1/ });
-    expect(cell).toHaveTextContent('Onda 0: célula da Verax (canária)');
+    expect(cell).toHaveTextContent('Onda 0: Verax (canária)');
     expect(cell).toHaveTextContent('node-v1.2.3');
     expect(cell).toHaveTextContent('verax: node-v1.2.3');
     expect(screen.getByText(/cliente-demo-e/).closest('li')).toHaveTextContent('Nó parado');
@@ -67,8 +67,8 @@ describe('versões e frota', () => {
     const releases = await screen.findByRole('table', { name: /Versões promovidas/ });
     await user.click(within(releases).getByRole('link', { name: 'Promover node-v1.3.0 para a frota' }));
 
-    expect(await screen.findByRole('heading', { name: /Onda 0: célula da Verax/ })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Onda 2: nós dedicados/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Onda 0: Verax/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Onda 2: nós dedicados dos clientes/ })).toBeInTheDocument();
     expect(screen.getByText(/painel: verax/)).toBeInTheDocument();
     expect(screen.getByText('cliente-demo-e', { exact: false }).closest('li')).toHaveTextContent('Nó parado');
 

@@ -51,6 +51,7 @@ jobs:
       contents: read
     outputs:
       sha256: ${{ steps.bundle.outputs.sha256 }}
+      demo_sha256: ${{ steps.demo.outputs.sha256 }}
     steps:
       - name: Conferir a entrada
         env:
@@ -93,10 +94,25 @@ jobs:
           bundle=$RUNNER_TEMP/painel/panel-$COMMIT.tar.gz
           bash scripts/node-release.sh panel "$COMMIT" apps/web/dist apps/web/dist-hosting.json "$bundle"
           echo "sha256=$(sha256sum "$bundle" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # O build de demonstração da mesma versão (a "API" simulada no navegador, na própria origem do site), que a frota
+      # na AWS publica na Demonstração junto com a versão. Vem depois do bundle do painel: o build reescreve a dist.
+      - name: Build e bundle da demonstração
+        id: demo
+        env:
+          COMMIT: ${{ inputs.commit }}
+          VITE_API_URL: https://control.veraxsistemas.com.br
+        run: |
+          set -euo pipefail
+          pnpm --filter @verax/web build:demo
+          bundle=$RUNNER_TEMP/painel/demo-$COMMIT.tar.gz
+          bash scripts/node-release.sh demo "$COMMIT" apps/web/dist apps/web/dist-hosting.json "$bundle"
+          echo "sha256=$(sha256sum "$bundle" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: painel
-          path: ${{ runner.temp }}/painel/panel-${{ inputs.commit }}.tar.gz
+          path: |
+            ${{ runner.temp }}/painel/panel-${{ inputs.commit }}.tar.gz
+            ${{ runner.temp }}/painel/demo-${{ inputs.commit }}.tar.gz
           if-no-files-found: error
           # O job `assinar` espera a aprovação do environment `release`, que pode levar dias: com 1 dia, o bundle expirava
           # antes da aprovação e a versão falhava ("Artifact not found"). O SHA-256 dele é conferido de novo no `assinar`.
@@ -198,10 +214,13 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           PANEL_SHA256: ${{ needs.painel.outputs.sha256 }}
+          DEMO_SHA256: ${{ needs.painel.outputs.demo_sha256 }}
         run: |
           set -euo pipefail
           [[ $PANEL_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo '::error::O job painel não devolveu o SHA-256.'; exit 1; }
+          [[ $DEMO_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo '::error::O job painel não devolveu o SHA-256 da demonstração.'; exit 1; }
           echo "$PANEL_SHA256  $RUNNER_TEMP/dist/panel-$COMMIT.tar.gz" | sha256sum --check --strict
+          echo "$DEMO_SHA256  $RUNNER_TEMP/dist/demo-$COMMIT.tar.gz" | sha256sum --check --strict
       - name: Pacote e manifesto
         env:
           COMMIT: ${{ inputs.commit }}
@@ -218,7 +237,8 @@ jobs:
           bash scripts/node-release.sh installer "$COMMIT" "$TAG" "$dist/verax-install.sh"
           bash scripts/node-release.sh manifest --commit "$COMMIT" --release "$TAG" --api-digest "$API_DIGEST" \
             --migrate-digest "$MIGRATE_DIGEST" --package "$dist/verax-node.tar.gz" --repository "$GITHUB_REPOSITORY" \
-            --panel "$dist/panel-$COMMIT.tar.gz" --installer "$dist/verax-install.sh" > "$dist/manifest.json"
+            --panel "$dist/panel-$COMMIT.tar.gz" --installer "$dist/verax-install.sh" \
+            --demo "$dist/demo-$COMMIT.tar.gz" > "$dist/manifest.json"
           tar -xzf "$dist/verax-node.tar.gz" -C "$RUNNER_TEMP/pacote"
           cat "$dist/manifest.json"
       # O token do GitHub só é pedido daqui em diante, depois das atestações conferidas.
@@ -245,7 +265,7 @@ jobs:
             --out "$dist/manifest.json.sig" --node-package-dir "$RUNNER_TEMP/pacote/verax-node"
           # E com as chaves da main: um nó confia nas chaves que já tem, nunca nas do pacote novo.
           bash infra/node/bin/verify-release.sh "$dist/manifest.json" "$dist/manifest.json.sig"
-          sums=$(cd "$dist" && sha256sum verax-node.tar.gz verax-install.sh panel-*.tar.gz manifest.json manifest.json.sig | base64 -w0)
+          sums=$(cd "$dist" && sha256sum verax-node.tar.gz verax-install.sh panel-*.tar.gz demo-*.tar.gz manifest.json manifest.json.sig | base64 -w0)
           echo "sums=$sums" >> "$GITHUB_OUTPUT"
       - name: Atestação de origem do pacote e do bundle do painel
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -254,6 +274,7 @@ jobs:
             ${{ runner.temp }}/dist/verax-node.tar.gz
             ${{ runner.temp }}/dist/verax-install.sh
             ${{ runner.temp }}/dist/panel-${{ inputs.commit }}.tar.gz
+            ${{ runner.temp }}/dist/demo-${{ inputs.commit }}.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: versao-no
@@ -261,6 +282,7 @@ jobs:
             ${{ runner.temp }}/dist/verax-node.tar.gz
             ${{ runner.temp }}/dist/verax-install.sh
             ${{ runner.temp }}/dist/panel-${{ inputs.commit }}.tar.gz
+            ${{ runner.temp }}/dist/demo-${{ inputs.commit }}.tar.gz
             ${{ runner.temp }}/dist/manifest.json
             ${{ runner.temp }}/dist/manifest.json.sig
           if-no-files-found: error
@@ -305,6 +327,7 @@ jobs:
             echo "- Pacote: \`verax-node.tar.gz\`, SHA-256 \`$(jq -r .package.sha256 manifest.json)\`"
             echo "- Instalador da VM própria do cliente: \`verax-install.sh\`, SHA-256 \`$(jq -r .installer.sha256 manifest.json)\`"
             echo "- Painel (build único, publicado em cada site junto com o nó dele): \`panel-$COMMIT.tar.gz\`, SHA-256 \`$(jq -r .panel.sha256 manifest.json)\`"
+            echo "- Demonstração (o build com a API simulada, publicado em control.veraxsistemas.com.br): \`demo-$COMMIT.tar.gz\`, SHA-256 \`$(jq -r .demo.sha256 manifest.json)\`"
             echo "- API: \`$(jq -r .images.api manifest.json)\`"
             echo "- Migrations: \`$(jq -r .images.migrate manifest.json)\`"
             echo "- Imagens de terceiros, baixadas da origem pelo digest (a Verax não as redistribui):"
@@ -319,5 +342,5 @@ jobs:
             echo "gh attestation verify oci://<imagem@digest do manifesto> --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/imagens.yml --source-ref refs/heads/main --source-digest $COMMIT --deny-self-hosted-runners"
             echo '```'
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" verax-node.tar.gz verax-install.sh "panel-$COMMIT.tar.gz" manifest.json manifest.json.sig --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" verax-node.tar.gz verax-install.sh "panel-$COMMIT.tar.gz" "demo-$COMMIT.tar.gz" manifest.json manifest.json.sig --repo "$GITHUB_REPOSITORY" \
             --verify-tag --latest=false --title "Nó $TAG" --notes-file "$RUNNER_TEMP/notes.md"

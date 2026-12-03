@@ -14,7 +14,7 @@ import { MemoryStepQueue } from '../queue/memory-step-queue.js';
 import { TenantStore } from '../tenants/tenant-store.js';
 import type { FleetSettings } from './fleet-settings.js';
 import { FleetStore, totalsOf } from './fleet-store.js';
-import type { Rollout, RolloutNodeRecord } from './fleet.schema.js';
+import { type Rollout, type RolloutNodeRecord, targetInstanceOf } from './fleet.schema.js';
 import { FleetService } from './fleet.service.js';
 import { FLEET_TICK_STEP, FLEET_WAITS, RolloutEngine, versionOfAttributes } from './rollout-engine.js';
 
@@ -154,7 +154,7 @@ describe('motor da frota (rodadas em ondas)', () => {
       const current = await nodeOf(id, key);
       if (current.state === state) return;
       if (hostOk && current.state === 'updating' && current.requestedAt !== undefined) {
-        cloud.host(current.target.instance, 'ok');
+        cloud.host(targetInstanceOf(current.target), 'ok');
       }
       await tick(id);
     }

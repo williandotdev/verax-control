@@ -8,8 +8,11 @@ import { FleetStore } from '../fleet/fleet-store.js';
 import {
   MAX_CONCURRENCY,
   NODE_KEY_PATTERN,
+  NODE_KINDS,
+  type NodeKind,
   type RolloutNodeRecord,
   type RolloutRecord,
+  targetInstanceOf,
   UPDATE_WINDOW_PATTERN,
 } from '../fleet/fleet.schema.js';
 import { EXCLUSION_REASONS } from '../fleet/fleet-plan.js';
@@ -37,7 +40,7 @@ export interface RolloutView {
 /** Um nó de uma rodada como o console o mostra (sem projeto nem zona: só o que o responsável decide). */
 export interface RolloutNodeView {
   key: string;
-  kind: 'cell' | 'dedicated';
+  kind: NodeKind;
   wave: number;
   label: string;
   instance: string;
@@ -79,7 +82,7 @@ function nodeView(node: RolloutNodeRecord): RolloutNodeView {
     kind: node.kind,
     wave: node.wave,
     label: node.label,
-    instance: node.target.instance,
+    instance: targetInstanceOf(node.target),
     state: node.state,
     ...(node.operation === undefined
       ? {}
@@ -105,7 +108,7 @@ const slug = z.string().max(32);
 const excludedSchema = z.object({
   key: nodeKey,
   label,
-  kind: z.enum(['cell', 'dedicated']),
+  kind: z.enum(NODE_KINDS),
   reason: z.enum(EXCLUSION_REASONS),
 });
 
@@ -125,7 +128,7 @@ const INVENTORY_SCHEMA = z.object({
     .array(
       z.object({
         key: nodeKey,
-        kind: z.enum(['cell', 'dedicated']),
+        kind: z.enum(NODE_KINDS),
         wave: z.number().int().min(0).max(2),
         label,
         version: z.string().max(64).optional(),
@@ -147,7 +150,7 @@ const PLAN_SCHEMA = z.object({
     .array(
       z.object({
         key: nodeKey,
-        kind: z.enum(['cell', 'dedicated']),
+        kind: z.enum(NODE_KINDS),
         wave: z.number().int().min(0).max(2),
         label,
         instance: z.string().max(64),

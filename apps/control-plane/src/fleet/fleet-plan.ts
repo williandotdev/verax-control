@@ -1,6 +1,6 @@
 import type { CellRecord } from '../cells/cell.schema.js';
 import { hostingOf, type TenantRecord, type TenantState } from '../tenants/tenant.schema.js';
-import type { NodeTarget, PanelTarget, Wave } from './fleet.schema.js';
+import type { GcpPanelTarget, NodeKind, NodeTarget, PanelTarget, Wave } from './fleet.schema.js';
 
 /**
  * Quem entra na frota e em que ordem (decisão de 16/11/2026): o registro dos clientes e das células, e não uma lista à
@@ -20,7 +20,7 @@ export const STOPPED_TENANT_STATES: readonly TenantState[] = ['suspended'];
 
 export interface PlannedNode {
   key: string;
-  kind: 'cell' | 'dedicated';
+  kind: NodeKind;
   wave: Wave;
   order: number;
   label: string;
@@ -37,13 +37,15 @@ export const EXCLUSION_REASONS = [
   'cell_without_address',
   'tenant_stopped',
   'tenant_without_node',
+  'node_not_running',
+  'demo_unconfigured',
 ] as const;
 export type ExclusionReason = (typeof EXCLUSION_REASONS)[number];
 
 export interface ExcludedNode {
   key: string;
   label: string;
-  kind: 'cell' | 'dedicated';
+  kind: NodeKind;
   reason: ExclusionReason;
 }
 
@@ -62,7 +64,7 @@ export function apiOriginOf(slug: string, hosts: FleetHosts): string {
   return `https://${hosts.apiDomainPrefix}${slug}.${hosts.zoneName}`;
 }
 
-function panelOf(tenant: TenantRecord): PanelTarget | undefined {
+function panelOf(tenant: TenantRecord): GcpPanelTarget | undefined {
   const project = tenant.resources?.firebaseProject;
   const siteId = tenant.resources?.siteId;
   return project === undefined || siteId === undefined ? undefined : { project, siteId, slug: tenant.slug };

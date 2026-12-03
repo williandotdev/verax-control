@@ -24,7 +24,12 @@ export type CloudService =
   | 'secretmanager'
   | 'iamcredentials'
   | 'pubsub'
-  | 'tenant';
+  | 'tenant'
+  | 'ssm'
+  | 's3'
+  | 'cloudfront'
+  | 'tagging'
+  | 'github';
 
 /** Token de acesso OAuth do Google da conta do serviço (no Cloud Run, a `cp-worker`, pelo servidor de metadados). */
 export interface AccessTokenSource {
