@@ -20,6 +20,13 @@ const ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456
 /** O mesmo tamanho dos ids automáticos do Firestore (`collection.doc().id`). */
 const ID_LENGTH = 20;
 
+/** Id aleatório no formato dos ids automáticos do Firestore (20 caracteres alfanuméricos). */
+export function randomDocumentId(): string {
+  // `randomInt` sorteia cada posição sem viés; `byte % 62` favoreceria os oito primeiros caracteres do alfabeto.
+  const chars = Array.from({ length: ID_LENGTH }, () => ID_ALPHABET.charAt(randomInt(ID_ALPHABET.length)));
+  return chars.join('');
+}
+
 /**
  * Cópia profunda no formato que o Firestore aceita: objetos simples, arrays, primitivos e `Date`; `undefined`
  * some (como com `ignoreUndefinedProperties`); qualquer outro objeto é recusado, como o SDK faria.
@@ -46,7 +53,7 @@ function clone(value: unknown, path = ''): unknown {
   return result;
 }
 
-function cloneDocument(data: DocumentData): DocumentData {
+export function cloneDocument(data: DocumentData): DocumentData {
   return clone(data) as DocumentData;
 }
 
@@ -190,10 +197,10 @@ function hasIndex(
 }
 
 /** O que o SDK recusa na montagem da consulta, mais o que o dublê não implementa. */
-function assertSupportedQuery(
+export function assertSupportedQuery(
   collection: string,
   query: DocumentQuery,
-  indexes: readonly CompositeIndex[],
+  indexes: readonly CompositeIndex[] | undefined,
 ): void {
   for (const clause of query.where ?? []) {
     if (clause.value === undefined) {
@@ -205,12 +212,45 @@ function assertSupportedQuery(
       );
     }
   }
+  // Sem lista de índices (o Postgres, que não os exige), só as recusas acima.
+  if (indexes === undefined) return;
   const required = requiredIndexFields(query);
   if (required === undefined) return;
   const group = collection.split('/').at(-1) ?? collection;
   const equalities = unique((query.where ?? []).filter((c) => c.op === '==').map((c) => c.field)).length;
   if (!hasIndex(indexes, group, required, equalities))
     throw new MissingCompositeIndexError(collection, required);
+}
+
+/**
+ * Executa a consulta sobre os documentos de uma coleção, como o Firestore: filtra, ordena (pelo campo e, no empate,
+ * pelo id) e limita. Os documentos voltam clonados. Usada pelo dublê e pelo `PostgresDocumentStore`, que lê a coleção
+ * inteira e consulta aqui (o volume do plano de controle é pequeno).
+ */
+export function evaluateQuery(
+  entries: Iterable<readonly [string, DocumentData]>,
+  query: DocumentQuery = {},
+): StoredDocument[] {
+  const where = query.where ?? [];
+  const orderBy = query.orderBy;
+  // Sem orderBy, o Firestore ordena pelo campo da desigualdade (se houver) e pelo id; com orderBy, por ele e
+  // pelo id, na mesma direção. Os empates saem iguais nos dois backends.
+  const direction = orderBy?.direction === 'desc' ? -1 : 1;
+  const sortField = orderBy?.field ?? where.find((clause) => RANGE_OPERATORS.has(clause.op))?.field;
+  let docs = [...entries]
+    .map(([id, data]) => ({ id, data }))
+    .filter(({ data }) => where.every((clause) => matches(data, clause)))
+    // Como no Firestore: sem o campo da ordenação, o documento fica fora.
+    .filter(({ data }) => orderBy === undefined || fieldValue(data, orderBy.field) !== undefined)
+    .sort((a, b) => {
+      const byField =
+        sortField === undefined
+          ? 0
+          : (compare(fieldValue(a.data, sortField), fieldValue(b.data, sortField)) ?? 0);
+      return (byField || compareIds(a.id, b.id)) * direction;
+    });
+  if (query.limit !== undefined) docs = docs.slice(0, query.limit);
+  return docs.map(({ id, data }) => ({ id, data: cloneDocument(data) }));
 }
 
 interface PendingWrite {
@@ -260,26 +300,7 @@ export class MemoryDocumentStore implements DocumentStore {
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    const where = query.where ?? [];
-    const orderBy = query.orderBy;
-    // Sem orderBy, o Firestore ordena pelo campo da desigualdade (se houver) e pelo id; com orderBy, por ele e
-    // pelo id, na mesma direção. Os empates saem iguais nos dois backends.
-    const direction = orderBy?.direction === 'desc' ? -1 : 1;
-    const sortField = orderBy?.field ?? where.find((clause) => RANGE_OPERATORS.has(clause.op))?.field;
-    let docs = [...(this.collections.get(collection)?.entries() ?? [])]
-      .map(([id, data]) => ({ id, data }))
-      .filter(({ data }) => where.every((clause) => matches(data, clause)))
-      // Como no Firestore: sem o campo da ordenação, o documento fica fora.
-      .filter(({ data }) => orderBy === undefined || fieldValue(data, orderBy.field) !== undefined)
-      .sort((a, b) => {
-        const byField =
-          sortField === undefined
-            ? 0
-            : (compare(fieldValue(a.data, sortField), fieldValue(b.data, sortField)) ?? 0);
-        return (byField || compareIds(a.id, b.id)) * direction;
-      });
-    if (query.limit !== undefined) docs = docs.slice(0, query.limit);
-    return Promise.resolve(docs.map(({ id, data }) => ({ id, data: cloneDocument(data) })));
+    return Promise.resolve(evaluateQuery(this.collections.get(collection)?.entries() ?? [], query));
   }
 
   runTransaction<T>(fn: (tx: DocumentTransaction) => Promise<T>): Promise<T> {
@@ -294,9 +315,7 @@ export class MemoryDocumentStore implements DocumentStore {
   }
 
   newId(): string {
-    // `randomInt` sorteia cada posição sem viés; `byte % 62` favoreceria os oito primeiros caracteres do alfabeto.
-    const chars = Array.from({ length: ID_LENGTH }, () => ID_ALPHABET.charAt(randomInt(ID_ALPHABET.length)));
-    return chars.join('');
+    return randomDocumentId();
   }
 
   /** Só para testes: apaga tudo. */

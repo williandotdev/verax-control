@@ -27,6 +27,7 @@ import { LegalModule } from './legal/legal.module.js';
 import { PricingModule } from './pricing/pricing.module.js';
 import type { StepQueue } from './queue/step-queue.js';
 import { StepQueueModule } from './queue/step-queue.module.js';
+import { StepTaskDispatcher } from './queue/step-dispatcher.js';
 import { StatusModule, type StatusModuleOptions } from './status/status.module.js';
 import type { StripeApiOptions } from './stripe/stripe-client.js';
 import { StripeModule } from './stripe/stripe.module.js';
@@ -34,8 +35,10 @@ import { TenantsModule } from './tenants/tenants.module.js';
 import { WebhookModule } from './webhook/webhook.module.js';
 
 export interface AppModuleOptions {
-  /** `FirestoreDocumentStore` em produção; o dublê em memória nos testes. */
+  /** `FirestoreDocumentStore` na GCP, `PostgresDocumentStore` na AWS; o dublê em memória nos testes. */
   documentStore: DocumentStore;
+  /** Na AWS: o pool do PostgreSQL do `documentStore`, para a fila de passos e o relógio. */
+  postgres?: unknown;
   clock?: Clock;
   logger?: LoggerParamsOptions;
   /** Só nos testes: o caminho do cp-public até a revelação sem HTTP (em produção, o cp-worker em `WORKER_URL`). */
@@ -76,16 +79,20 @@ export interface AppModuleOptions {
  * console do responsável (tabelas de preços e de custos, DRE, textos legais), com login próprio. Os outros papéis nem carregam o módulo, então a
  * rota não existe neles.
  */
-function modulesFor(role: Role, options: AppModuleOptions): NonNullable<ModuleMetadata['imports']> {
-  switch (role) {
+function modulesFor(config: AppConfig, options: AppModuleOptions): NonNullable<ModuleMetadata['imports']> {
+  switch (config.ROLE) {
     case 'public':
-      return [
-        StripeModule.forRoot({ stripeApi: options.stripeApi }),
-        PricingModule,
-        LegalModule,
-        CheckoutModule,
-        WebhookModule,
-      ];
+      // A Stripe foi descontinuada (02/12/2026): na AWS, sem checkout nem webhook (as rotas nem existem). O cliente da
+      // Stripe fica `null` (sem STRIPE_SECRET_KEY), para os provedores que ainda o recebem.
+      return config.CP_PLATFORM === 'aws'
+        ? [StripeModule.forRoot({ stripeApi: options.stripeApi }), PricingModule, LegalModule]
+        : [
+            StripeModule.forRoot({ stripeApi: options.stripeApi }),
+            PricingModule,
+            LegalModule,
+            CheckoutModule,
+            WebhookModule,
+          ];
     case 'worker':
       // O `tick` (CP-11) cancela na Stripe a assinatura de quem passou 30 dias suspenso sem pagar.
       return [StripeModule.forRoot({ stripeApi: options.stripeApi })];
@@ -141,15 +148,25 @@ export class AppModule {
       imports: [
         ConfigModule.forRoot(config),
         LoggerModule.forRoot(buildLoggerParams(config, options.logger)),
-        FirestoreModule.forRoot({ store: options.documentStore, clock: options.clock }),
+        FirestoreModule.forRoot({
+          store: options.documentStore,
+          clock: options.clock,
+          postgres: options.postgres,
+        }),
         StepQueueModule.forRoot({ stepQueue: options.stepQueue }),
         AuditModule,
         TenantsModule,
         HealthModule,
-        ...modulesFor(config.ROLE, options),
+        ...modulesFor(config, options),
         ...accessModulesFor(config.ROLE, options),
       ],
-      providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
+      providers: [
+        { provide: APP_FILTER, useClass: AllExceptionsFilter },
+        // Na AWS, o cp-worker entrega a própria fila de passos e roda o relógio (o Cloud Tasks e o Scheduler da GCP).
+        ...(config.CP_PLATFORM === 'aws' && config.ROLE === 'worker' && options.postgres !== undefined
+          ? [StepTaskDispatcher]
+          : []),
+      ],
     };
   }
 }

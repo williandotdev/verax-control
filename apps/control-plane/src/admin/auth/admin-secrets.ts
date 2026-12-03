@@ -101,3 +101,43 @@ export class SecretManagerAdminSecrets implements AdminSecretSource {
     }
   }
 }
+
+/**
+ * O PEM de uma chave privada vinda do ambiente em uma linha: o PEM com `\n` literais, ou o DER (PKCS #8) em base64,
+ * embrulhado aqui no PEM que o consumidor espera. Valor vazio, `undefined`.
+ */
+export function pemFromEnv(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (trimmed === undefined || trimmed === '') return undefined;
+  if (trimmed.startsWith('-----BEGIN')) return `${trimmed.replaceAll('\n', '\n')}\n`;
+  const body = Buffer.from(trimmed, 'base64').toString('base64');
+  const lines = body.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----\n`;
+}
+
+/**
+ * Os cofres do console fora da GCP (`CP_PLATFORM=aws`): os mesmos três valores, do ambiente do cp-admin
+ * (`ADMIN_TOTP_KEY`, `ADMIN_SSO_SIGNING_KEY` e `ADMIN_TURNSTILE_SECRET_KEY`, gravados no SSM e entregues pelo
+ * `env_file` do contêiner). Variável ausente é o cofre vazio, com o mesmo efeito do Secret Manager sem versão.
+ */
+export class EnvAdminSecrets implements AdminSecretSource {
+  constructor(
+    private readonly values: {
+      ADMIN_TOTP_KEY?: string | undefined;
+      ADMIN_SSO_SIGNING_KEY?: string | undefined;
+      ADMIN_TURNSTILE_SECRET_KEY?: string | undefined;
+    },
+  ) {}
+
+  totpKey(): Promise<string | undefined> {
+    return Promise.resolve(asText(this.values.ADMIN_TOTP_KEY));
+  }
+
+  ssoSigningKey(): Promise<string | undefined> {
+    return Promise.resolve(pemFromEnv(this.values.ADMIN_SSO_SIGNING_KEY));
+  }
+
+  turnstileSecretKey(): Promise<string | undefined> {
+    return Promise.resolve(asText(this.values.ADMIN_TURNSTILE_SECRET_KEY));
+  }
+}

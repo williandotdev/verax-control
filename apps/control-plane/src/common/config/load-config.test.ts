@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PROVISIONING_REQUIRED, PROVISIONING_WORKER_REQUIRED, ROLE_ONLY } from './env.schema.js';
 import { ConfigValidationError, loadConfig } from './load-config.js';
@@ -424,8 +425,13 @@ describe('loadConfig (CP-01)', () => {
     expect(secrets).toEqual(['CLOUDFLARE_API_TOKEN', 'COOKIE_KEY', 'SMTP_PASSWORD', 'STRIPE_WEBHOOK_SECRET']);
     // A chave da Stripe é lida pelos dois papéis: nunca pode entrar na lista de um só.
     expect(secrets).not.toContain('STRIPE_SECRET_KEY');
-    // O console (admin) não recebe segredo nenhum como variável: os cofres do login ele lê pela API.
-    expect(ROLE_ONLY.admin.secrets).toEqual([]);
+    // O console (admin) só recebe como variável os cofres do login fora da GCP (CP_PLATFORM=aws); na GCP, ele os lê
+    // pela API do Secret Manager, e as três são recusadas (só com CP_PLATFORM=aws).
+    expect(ROLE_ONLY.admin.secrets).toEqual([
+      'ADMIN_TOTP_KEY',
+      'ADMIN_SSO_SIGNING_KEY',
+      'ADMIN_TURNSTILE_SECRET_KEY',
+    ]);
   });
 
   describe('papel admin (console do responsável, com login próprio)', () => {
@@ -761,5 +767,98 @@ describe('loadConfig (CP-01)', () => {
       expect(message).toContain(name);
     }
     expect(message).not.toContain(secret);
+  });
+});
+
+describe('CP_PLATFORM=aws (o plano de controle fora da GCP)', () => {
+  const keyPair = generateKeyPairSync('ed25519');
+  const privateKey = keyPair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+  const publicKey = keyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const base = {
+    NODE_ENV: 'production',
+    CP_PLATFORM: 'aws',
+    DATABASE_URL: 'postgresql://cp:senha-de-teste@postgres:5432/cp',
+    WORKER_URL: 'http://cp-worker:8080',
+    INTERNAL_TOKEN_PRIVATE_KEY: privateKey,
+  };
+  const workerKeys = {
+    INTERNAL_PUBLIC_KEY_PUBLIC: publicKey,
+    INTERNAL_PUBLIC_KEY_ADMIN: publicKey,
+    INTERNAL_PUBLIC_KEY_WORKER: publicKey,
+  };
+
+  it('os três papéis sobem sem nada da GCP nem da Stripe', () => {
+    expect(loadConfig({ ...base, ROLE: 'public' }, () => undefined).CP_PLATFORM).toBe('aws');
+    expect(loadConfig({ ...base, ...workerKeys, ROLE: 'worker' }, () => undefined).WORKER_URL).toBe(
+      'http://cp-worker:8080',
+    );
+    const admin = loadConfig(
+      {
+        ...base,
+        ROLE: 'admin',
+        OWNER_PRINCIPALS: 'responsavel@verax.example',
+        ADMIN_TOTP_KEY: 'a'.repeat(44),
+      },
+      () => undefined,
+    );
+    expect(admin.ADMIN_SECRETS_PROJECT_ID).toBeUndefined();
+  });
+
+  it('exige o banco, a URL do worker, a chave interna e, no worker, as três chaves públicas', () => {
+    // A carga troca a mensagem de uma variável ausente por "obrigatória e não definida" (só o nome, nunca valor).
+    expect(problemsOf({ NODE_ENV: 'production', CP_PLATFORM: 'aws', ROLE: 'worker' })).toEqual([
+      'DATABASE_URL: obrigatória e não definida',
+      'WORKER_URL: obrigatória e não definida',
+      'INTERNAL_TOKEN_PRIVATE_KEY: obrigatória e não definida',
+      'INTERNAL_PUBLIC_KEY_PUBLIC: obrigatória e não definida',
+      'INTERNAL_PUBLIC_KEY_ADMIN: obrigatória e não definida',
+      'INTERNAL_PUBLIC_KEY_WORKER: obrigatória e não definida',
+    ]);
+    expect(
+      problemsOf({ ...base, ...workerKeys, ROLE: 'worker', INTERNAL_PUBLIC_KEY_ADMIN: privateKey }),
+    ).toEqual(['INTERNAL_PUBLIC_KEY_ADMIN: deve ser uma chave pública Ed25519 (SPKI em DER base64 ou PEM)']);
+  });
+
+  it('recusa a Stripe (descontinuada), o provisionamento e o que só existe na GCP', () => {
+    expect(
+      problemsOf({
+        ...base,
+        ROLE: 'public',
+        STRIPE_WEBHOOK_SECRET: webhookSecret,
+        STRIPE_SECRET_KEY: testKey,
+        PROVISIONING_ENABLED: 'true',
+        TASKS_PROJECT_ID: 'projeto-demo',
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        'STRIPE_SECRET_KEY: a Stripe foi descontinuada; não se aplica com CP_PLATFORM=aws',
+        'STRIPE_WEBHOOK_SECRET: a Stripe foi descontinuada; não se aplica com CP_PLATFORM=aws',
+        'PROVISIONING_ENABLED: o provisionamento da GCP não existe com CP_PLATFORM=aws',
+        'TASKS_PROJECT_ID: não se aplica com CP_PLATFORM=aws',
+      ]),
+    );
+  });
+
+  it('os segredos do console só no papel admin, e só na AWS', () => {
+    expect(problemsOf({ ...base, ROLE: 'public', ADMIN_TOTP_KEY: 'a'.repeat(44) })).toEqual([
+      'ADMIN_TOTP_KEY: segredo só do papel admin; não pode estar no papel public',
+    ]);
+    expect(problemsOf({ ROLE: 'public', NODE_ENV: 'production', DATABASE_URL: base.DATABASE_URL })).toEqual([
+      'DATABASE_URL: só com CP_PLATFORM=aws',
+    ]);
+  });
+
+  it('na GCP, o WORKER_URL continua https', () => {
+    expect(
+      problemsOf({ ROLE: 'public', NODE_ENV: 'production', WORKER_URL: 'http://cp-worker:8080' }),
+    ).toEqual(['WORKER_URL: deve ser https com CP_PLATFORM=gcp']);
+  });
+
+  it('a mensagem nunca cita a chave', () => {
+    const message = problemsOf({ ...base, ROLE: 'public', INTERNAL_TOKEN_PRIVATE_KEY: publicKey }).join(
+      ' | ',
+    );
+    expect(message).toContain('INTERNAL_TOKEN_PRIVATE_KEY');
+    expect(message).not.toContain(publicKey);
   });
 });

@@ -31,6 +31,12 @@
  *   --substituir           com --novo: substitui a conta que já existe
  *   --encerrar-sessoes     apaga todas as sessões do console
  *
+ * Fora da GCP (`CP_PLATFORM=aws`, 02/12/2026), roda dentro do contêiner do cp-admin, que já tem no ambiente o banco
+ * (`DATABASE_URL`), a chave do console (`ADMIN_TOTP_KEY`) e a lista de responsáveis; não há credenciais do Google, então
+ * quem cadastra diz quem é em `--operador=<e-mail>` (um dos responsáveis), que vai à auditoria:
+ *
+ *   docker compose exec cp-admin node dist/cli/cadastro-responsavel.js --email=<e-mail> --operador=<e-mail> --novo
+ *
  * Saída: 0 feito, 1 recusado (e-mail fora da lista, conta existente, confirmação errada, código errado três vezes),
  * 2 uso inválido, 3 erro do Firestore, do Secret Manager ou das credenciais.
  */
@@ -46,7 +52,9 @@ import { AuditService } from '../audit/audit.service.js';
 import { type Clock, SystemClock } from '../common/clock.js';
 import { ApiError } from '../common/http/api-error.js';
 import { newUlid } from '../common/ulid.js';
+import { EnvAdminSecrets } from '../admin/auth/admin-secrets.js';
 import { createFirestore, FirestoreDocumentStore } from '../firestore/firestore-document-store.js';
+import { createPostgresPool, PostgresDocumentStore } from '../firestore/postgres-document-store.js';
 import { adcEmail, type OpenedStore } from './publicar-precos.js';
 
 export const EXIT = { ok: 0, refused: 1, usage: 2, backend: 3 } as const;
@@ -141,6 +149,25 @@ export const terminalAsk: Ask = async (question, { hidden }) => {
     rl.close();
   }
 };
+
+/** Na AWS, o operador declarado (`--operador`), que tem de ser um dos responsáveis. */
+function awsOperator(operator: string | undefined, owners: readonly string[]): Promise<string> {
+  if (operator === undefined || !EMAIL_PATTERN.test(operator.trim())) {
+    return Promise.reject(
+      new Error('Com CP_PLATFORM=aws, informe --operador=<e-mail> (um dos responsáveis)'),
+    );
+  }
+  const email = normalizeEmail(operator);
+  if (owners.length > 0 && !owners.includes(email)) {
+    return Promise.reject(new Error(`${email} não está em OWNER_PRINCIPALS`));
+  }
+  return Promise.resolve(email);
+}
+
+function openPostgres(url: string): OpenedStore {
+  const pool = createPostgresPool(url);
+  return { store: new PostgresDocumentStore(pool), close: () => pool.end() };
+}
 
 function openFirestore(project: string, database: string): OpenedStore {
   const db = createFirestore({ FIRESTORE_PROJECT_ID: project, FIRESTORE_DATABASE: database });
@@ -288,6 +315,7 @@ export async function main(io: EnrollOwnerIo): Promise<number> {
         banco: { type: 'string', default: '(default)' },
         email: { type: 'string' },
         responsaveis: { type: 'string' },
+        operador: { type: 'string' },
         novo: { type: 'boolean', default: false },
         substituir: { type: 'boolean', default: false },
         'encerrar-sessoes': { type: 'boolean', default: false },
@@ -314,8 +342,13 @@ export async function main(io: EnrollOwnerIo): Promise<number> {
     out('--substituir só vale com --novo.');
     return EXIT.usage;
   }
-  const project = args.projeto ?? io.env['FIRESTORE_PROJECT_ID'];
-  if (project === undefined || !PROJECT_PATTERN.test(project)) {
+  const aws = io.env['CP_PLATFORM'] === 'aws';
+  const project: string = (aws ? 'aws' : (args.projeto ?? io.env['FIRESTORE_PROJECT_ID'])) ?? '';
+  if (aws && (io.env['DATABASE_URL'] ?? '') === '') {
+    out('CP_PLATFORM=aws sem DATABASE_URL: rode dentro do contêiner do cp-admin.');
+    return EXIT.usage;
+  }
+  if (!aws && !PROJECT_PATTERN.test(project)) {
     out('Informe --projeto=<id> (ou FIRESTORE_PROJECT_ID): o id do projeto GCP do plano de controle.');
     return EXIT.usage;
   }
@@ -347,8 +380,14 @@ export async function main(io: EnrollOwnerIo): Promise<number> {
   const clock = io.clock ?? new SystemClock();
   let operatorEmail: string;
   try {
-    operatorEmail = normalizeEmail(await (io.identity ?? adcEmail)());
+    operatorEmail = normalizeEmail(
+      await (io.identity ?? (aws ? () => awsOperator(args.operador, owners) : adcEmail))(),
+    );
   } catch (error) {
+    if (aws) {
+      out(`${error instanceof Error ? error.message : 'Operador inválido'}. Nada foi gravado.`);
+      return EXIT.usage;
+    }
     out(
       `Não consegui o e-mail das credenciais padrão (${error instanceof Error ? error.message : 'erro'}): nada foi ` +
         'gravado. Rode gcloud auth application-default login.',
@@ -356,12 +395,21 @@ export async function main(io: EnrollOwnerIo): Promise<number> {
     return EXIT.backend;
   }
   const operator = { email: operatorEmail, requestId: newUlid(clock.now().getTime()) };
-  out(`Firestore: projeto ${project}, banco ${args.banco}. Operador: owner:${operatorEmail}.`);
+  out(
+    aws
+      ? `PostgreSQL do plano de controle (CP_PLATFORM=aws). Operador: owner:${operatorEmail}.`
+      : `Firestore: projeto ${project}, banco ${args.banco}. Operador: owner:${operatorEmail}.`,
+  );
 
   let opened: OpenedStore | undefined;
   try {
-    opened = (io.openStore ?? openFirestore)(project, args.banco);
-    const secrets = (io.secrets ?? ((id: string) => new SecretManagerAdminSecrets(id)))(project);
+    opened = (io.openStore ?? (aws ? () => openPostgres(io.env['DATABASE_URL'] ?? '') : openFirestore))(
+      project,
+      args.banco,
+    );
+    const secrets = (
+      io.secrets ?? ((id: string) => (aws ? new EnvAdminSecrets(io.env) : new SecretManagerAdminSecrets(id)))
+    )(project);
     const logger = new PinoLogger({ pinoHttp: { level: 'silent' } });
     const service = new AdminAuthService(
       opened.store,

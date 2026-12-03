@@ -38,7 +38,13 @@ import {
   LOGIN_PER_IP,
 } from './auth/admin-auth.controller.js';
 import { AdminAuthService } from './auth/admin-auth.service.js';
-import { ADMIN_SECRETS, type AdminSecretSource, SecretManagerAdminSecrets } from './auth/admin-secrets.js';
+import {
+  ADMIN_SECRETS,
+  type AdminSecretSource,
+  EnvAdminSecrets,
+  SecretManagerAdminSecrets,
+} from './auth/admin-secrets.js';
+import { workerTokenSource } from '../internal/internal-token.js';
 import { ADMIN_TURNSTILE_FETCH, AdminTurnstile, type TurnstileFetch } from './auth/turnstile.js';
 import { AwsReaderTemplateController } from './aws-reader-template.js';
 import { GoogleAuthIdTokenSource } from './google-id-token.js';
@@ -115,21 +121,27 @@ export class AdminModule {
         ProvisioningStore,
         {
           provide: CONSOLE_WORKER_CLIENT,
-          useFactory: (config: AppConfig): WorkerOwnerClient | null =>
+          useFactory: (config: AppConfig, clock: Clock): WorkerOwnerClient | null =>
             options.workerOwnerClient ??
             (config.WORKER_URL === undefined
               ? null
-              : new HttpWorkerOwnerClient(config.WORKER_URL, new GoogleAuthIdTokenSource())),
-          inject: [APP_CONFIG],
+              : new HttpWorkerOwnerClient(
+                  config.WORKER_URL,
+                  workerTokenSource(config, clock, () => new GoogleAuthIdTokenSource()),
+                )),
+          inject: [APP_CONFIG, CLOCK],
         },
         {
           provide: CONSOLE_FLEET_CLIENT,
-          useFactory: (config: AppConfig): WorkerFleetClient | null =>
+          useFactory: (config: AppConfig, clock: Clock): WorkerFleetClient | null =>
             options.workerFleetClient ??
             (config.WORKER_URL === undefined
               ? null
-              : new HttpWorkerFleetClient(config.WORKER_URL, new GoogleAuthIdTokenSource())),
-          inject: [APP_CONFIG],
+              : new HttpWorkerFleetClient(
+                  config.WORKER_URL,
+                  workerTokenSource(config, clock, () => new GoogleAuthIdTokenSource()),
+                )),
+          inject: [APP_CONFIG, CLOCK],
         },
         {
           provide: ADMIN_TENANT_LIMITS,
@@ -143,6 +155,7 @@ export class AdminModule {
           provide: ADMIN_SECRETS,
           useFactory: (config: AppConfig): AdminSecretSource => {
             if (options.adminSecrets !== undefined) return options.adminSecrets;
+            if (config.CP_PLATFORM === 'aws') return new EnvAdminSecrets(config);
             // O schema da configuração já exige as duas com ROLE=admin; aqui é só a garantia de tipo.
             if (config.ADMIN_SECRETS_PROJECT_ID === undefined || config.OWNER_PRINCIPALS === undefined) {
               throw new Error('ADMIN_SECRETS_PROJECT_ID e OWNER_PRINCIPALS são obrigatórias com ROLE=admin');
