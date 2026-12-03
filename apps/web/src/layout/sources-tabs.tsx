@@ -17,7 +17,7 @@ export function SourcesTabs({ permissions }: { permissions: readonly Permission[
   if (!SOURCE_TABS.some((tab) => tab.to === pathname)) return null;
   const visible = SOURCE_TABS.filter((tab) => permissions.includes(tab.permission));
   return (
-    <nav aria-label="Fontes" className="mb-4 space-y-2">
+    <nav aria-label="Fontes" data-tour="fontes-abas" className="mb-4 space-y-2">
       <p className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">Fontes</p>
       {visible.length > 1 && (
         <ul className="flex gap-1 border-b">

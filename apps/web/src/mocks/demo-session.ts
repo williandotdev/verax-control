@@ -13,13 +13,20 @@ import type { MockState } from './handlers';
 export const MOCK_SESSION_STORAGE_KEY = 'verax.mock.session';
 export const MOCK_SESSION_LOGGED_IN = 'logged-in';
 
+/**
+ * O papel de quem entra sem `verax.mock.role`. Na demonstração publicada (o build de produção), o administrador do
+ * Cliente Demo Alfa: quem visita vê o painel como o cliente o vê, sem o grupo Verax do menu nem o seletor de cliente
+ * (decisão de 02/12/2026). No `dev:mock` e nos testes de navegador, o admin_verax, que abre todas as telas.
+ */
+export const DEFAULT_DEMO_ROLE: Role = import.meta.env.PROD ? 'admin_cliente' : 'admin_verax';
+
 function roleFromStorage(): Role {
   const stored = typeof window === 'undefined' ? null : window.localStorage.getItem('verax.mock.role');
-  return (ROLES as readonly string[]).includes(stored ?? '') ? (stored as Role) : 'admin_verax';
+  return (ROLES as readonly string[]).includes(stored ?? '') ? (stored as Role) : DEFAULT_DEMO_ROLE;
 }
 
 /**
- * Quem entra com o acesso de demonstração: o papel de `localStorage['verax.mock.role']` (padrão: admin_verax). O
+ * Quem entra com o acesso de demonstração: o papel de `localStorage['verax.mock.role']` (padrão: DEFAULT_DEMO_ROLE). O
  * admin_verax já entra com o primeiro cliente selecionado, para a Torre abrir com dados.
  */
 export function demoSessionMe(): Me {
