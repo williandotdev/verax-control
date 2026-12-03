@@ -109,7 +109,7 @@ export class SecretManagerAdminSecrets implements AdminSecretSource {
 export function pemFromEnv(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (trimmed === undefined || trimmed === '') return undefined;
-  if (trimmed.startsWith('-----BEGIN')) return `${trimmed.replaceAll('\n', '\n')}\n`;
+  if (trimmed.startsWith('-----BEGIN')) return `${trimmed.replaceAll('\\n', '\n')}\n`;
   const body = Buffer.from(trimmed, 'base64').toString('base64');
   const lines = body.match(/.{1,64}/g) ?? [];
   return `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----\n`;
