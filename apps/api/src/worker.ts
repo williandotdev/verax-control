@@ -530,6 +530,19 @@ async function main(): Promise<void> {
           budgetMs: findings.AWS_FINDINGS_BUDGET_MS,
           run: (signal) => collect.runOnce(signal),
         });
+        // O log do WAF no CloudWatch Logs, de passagem: consultas agregadas do CloudWatch Logs Insights na conta do
+        // cliente, pela mesma sessão, com a trava que só deixa passar as chamadas das consultas. Nenhuma linha do log sai
+        // de lá, e o Wazuh nunca lê esses grupos. Fora da célula, como a descoberta.
+        const wafInsights = await import('./waf-insights/waf-insights-job.js');
+        const insights = new wafInsights.WafInsights(prisma, aws.credentials, sdkDiscoveryClients, {
+          ...ingest,
+        });
+        tasks.push({
+          name: wafInsights.WAF_INSIGHTS_SYNC,
+          intervalMs: wafInsights.WAF_INSIGHTS_TICK_MS,
+          budgetMs: wafInsights.WAF_INSIGHTS_BUDGET_MS,
+          run: (signal) => insights.runOnce(signal),
+        });
       }
     }
 

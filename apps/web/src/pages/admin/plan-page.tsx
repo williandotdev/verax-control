@@ -1,9 +1,11 @@
 import {
+  type AnalyzedUsage,
   GIB_BYTES,
   PLAN_VOLUME_WARNING_RATIO,
   type PlanUsage,
   planVolumeRatio,
   RAW_EVENT_RETENTION_DAYS,
+  WAF_INSIGHTS_USD_PER_GB_SCANNED,
 } from '@verax/shared';
 import { CircleAlert, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
@@ -11,7 +13,7 @@ import { ErrorState, LoadingState } from '@/components/states';
 import { Card, CardDescription, CardTitle } from '@/components/ui/card';
 import { AdminShell } from '@/features/admin/admin-ui';
 import { FranchiseCard, FranchiseDaysCard } from '@/features/plan/franchise-card';
-import { usePlanUsage } from '@/features/plan/plan-api';
+import { useAnalyzedUsage, usePlanUsage } from '@/features/plan/plan-api';
 import { formatPercent, formatUsageMonth, formatVolume } from '@/features/plan/plan-format';
 import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
@@ -92,7 +94,61 @@ function PlanContent() {
           <FranchiseDaysCard franchise={franchise} />
         </>
       )}
+      <AnalyzedCard />
     </div>
+  );
+}
+
+/**
+ * O volume "analisado" (o log do WAF lido de passagem): à parte do plano, não conta no volume nem na franquia. O que as
+ * consultas varreram na conta AWS do cliente, com a estimativa do que a AWS cobra por isso. Sem nada analisado no mês, ou
+ * num nó de antes, não aparece.
+ */
+function AnalyzedCard() {
+  const id = useId();
+  const query = useAnalyzedUsage(true);
+  const data: AnalyzedUsage | null | undefined = query.data;
+  if (data === null || data === undefined || data.totals.queries === 0) return null;
+  const gigabytes = (bytes: number) =>
+    `${(bytes / 1000 ** 3).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB`;
+  const usd = (bytes: number) =>
+    `US$ ${((bytes / 1000 ** 3) * data.usdPerGbScanned).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  return (
+    <Card aria-labelledby={id} className="space-y-3">
+      <div>
+        <CardTitle id={id}>Analisado de passagem (fora do plano)</CardTitle>
+        <CardDescription className="mt-1 max-w-3xl">
+          O log do WAF é analisado na sua própria conta da AWS, por consultas agregadas: nenhuma linha sai de
+          lá, e este volume não conta no plano. A AWS cobra as consultas na sua conta, cerca de US${' '}
+          {WAF_INSIGHTS_USD_PER_GB_SCANNED.toLocaleString('pt-BR')} por GB varrido.
+        </CardDescription>
+      </div>
+      <p className="text-2xl font-semibold">
+        {gigabytes(data.totals.bytesScanned)}{' '}
+        <span className="text-sm font-normal text-muted-foreground">
+          varridos em {formatUsageMonth(data.month)} · {plural(data.totals.queries, 'consulta', 'consultas')}{' '}
+          · cerca de {usd(data.totals.bytesScanned)} na sua conta da AWS
+        </span>
+      </p>
+      <ul aria-label="Grupos do log do WAF analisados" className="divide-y rounded-md border text-sm">
+        {data.sources.map((source) => (
+          <li key={source.sourceId} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2">
+            <span className="min-w-0 wrap-anywhere">
+              <code>{source.logGroup}</code>{' '}
+              <span className="text-xs text-muted-foreground">
+                conta {source.accountId}, {source.region}
+              </span>
+            </span>
+            <span className="tabular-nums">
+              {gigabytes(source.bytesScanned)} · {usd(source.bytesScanned)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

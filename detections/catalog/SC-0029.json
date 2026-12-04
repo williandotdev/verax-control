@@ -1,0 +1,18 @@
+{
+  "id": "SC-0029",
+  "title": "Automação e sondagem que passam pelo WAF",
+  "goal": "Detectar, pelo log do WAF lido de passagem (consultas agregadas na conta do cliente), clientes de script ou ferramenta (python, curl, Go, Node.js, okhttp e outros) com requisições liberadas em rotas da aplicação, e a sondagem de caminhos sensíveis ou de administração que o WAF deixou chegar à aplicação.",
+  "logSources": ["waf"],
+  "rules": ["990700", "990701"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": ["Reconnaissance"],
+    "techniques": ["T1595", "T1595.003"]
+  },
+  "severity": "high",
+  "expectedResponse": "Conferir no CloudWatch Logs Insights do cliente o que a aplicação recebeu nas rotas citadas. Se o cliente de script não é uma integração conhecida, bloquear a impressão JA4 ou os endereços no WAF e revisar por que a regra deixou passar.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

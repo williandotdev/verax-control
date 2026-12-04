@@ -5,6 +5,7 @@ import { CLOUDFLARE_RULES } from '../cloudflare/cloudflare-rules.js';
 import { CLOUDFLARE_SECURITY_RULES } from '../cloudflare/cloudflare-security-rules.js';
 import { GCP_RULES } from '../gcp/gcp-rules.js';
 import { TENANT_RULES } from '../detection-rules/tenant-rules.js';
+import { WAF_INSIGHTS_RULES } from '../waf-insights/rules.js';
 import { WEB_RULES } from '../weblogs/rules.js';
 import { type CaseFamily, type CaseFold, type CaseKeyPart, RULE_PART } from './case-key.js';
 
@@ -59,7 +60,11 @@ const titlesOf = (rules: readonly { id: string; title: string }[]): ReadonlyMap<
 /** As regras com título fixo do projeto, por família: o número de regra de outra fonte (a do agente) não vale aqui. */
 const RULE_TITLES: Readonly<Partial<Record<CaseFamily, ReadonlyMap<string, string>>>> = {
   cloudtrail: AWS_RULE_TITLES,
-  waf: new Map([...AWS_RULE_TITLES, ...titlesOf(CLOUDFLARE_SECURITY_RULES)]),
+  waf: new Map([
+    ...AWS_RULE_TITLES,
+    ...titlesOf(CLOUDFLARE_SECURITY_RULES),
+    ...Object.entries(WAF_INSIGHTS_RULES).map(([id, rule]): [string, string] => [id, rule.title]),
+  ]),
   web: new Map(
     [...Object.entries(WEB_RULES), ...Object.entries(TENANT_RULES)].map(([id, rule]) => [id, rule.title]),
   ),

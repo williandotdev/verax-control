@@ -1,5 +1,7 @@
 import {
   addDays,
+  type AnalyzedUsage,
+  analyzedUsageSchema,
   brasiliaDay,
   currentBillingCycle,
   cycleBudgetGb,
@@ -24,6 +26,7 @@ import {
   type ResolvedPlan,
   resolvePlan,
   type VolumeAllowance,
+  WAF_INSIGHTS_USD_PER_GB_SCANNED,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
@@ -183,6 +186,34 @@ export function demoPlanUsage(
   });
 }
 
+/** O volume analisado da demonstração: um grupo do WAF de uma conta fictícia, nos dois últimos dias. */
+export function demoAnalyzedUsage(now: Date): AnalyzedUsage {
+  const day = (offset: number) => new Date(now.getTime() - offset * 86_400_000).toISOString().slice(0, 10);
+  const days = [
+    { day: day(1), bytesScanned: 38_400_000_000, records: 61_000_000, queries: 576 },
+    { day: day(0), bytesScanned: 21_900_000_000, records: 34_000_000, queries: 330 },
+  ];
+  const sum = (key: 'bytesScanned' | 'records' | 'queries') =>
+    days.reduce((total, item) => total + item[key], 0);
+  return analyzedUsageSchema.parse({
+    month: usageMonth(now),
+    totals: { bytesScanned: sum('bytesScanned'), records: sum('records'), queries: sum('queries') },
+    days,
+    sources: [
+      {
+        sourceId: '00000000-0000-7000-8000-00000000a1f0',
+        accountId: '111111111111',
+        region: 'us-east-1',
+        logGroup: 'aws-waf-logs-loja-api',
+        bytesScanned: sum('bytesScanned'),
+        records: sum('records'),
+        queries: sum('queries'),
+      },
+    ],
+    usdPerGbScanned: WAF_INSIGHTS_USD_PER_GB_SCANNED,
+  });
+}
+
 export function createPlanHandlers(state: MockState, store: AdminStore) {
   return [
     http.get(url('/v1/plan'), () => {
@@ -201,6 +232,15 @@ export function createPlanHandlers(state: MockState, store: AdminStore) {
         );
       }
       return HttpResponse.json(demoPlanUsage(store, state.me.scopeTenantId, new Date(), demoNodePlan(state)));
+    }),
+    // O volume analisado de passagem (o log do WAF): fora do plano, com um grupo de demonstração.
+    http.get(url('/v1/plan/analyzed'), () => {
+      if (!state.me) return problem(401, 'Não autenticado');
+      if (!state.me.permissions.includes('plan:read')) return problem(403, 'Sem permissão');
+      if (!state.me.scopeTenantId) {
+        return problem(409, 'Selecione um cliente para continuar', 'TENANT_REQUIRED');
+      }
+      return HttpResponse.json(demoAnalyzedUsage(new Date()));
     }),
     // Só o histórico (PR-20): todos os papéis, sem cliente escolhido (é do nó).
     http.get(url('/v1/plan/history'), () => {

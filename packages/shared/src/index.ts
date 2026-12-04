@@ -53,3 +53,4 @@ export * from './web-logs.js';
 export * from './web-traffic.js';
 export * from './waf-blocks.js';
 export * from './waf-blocking.js';
+export * from './waf-insights.js';

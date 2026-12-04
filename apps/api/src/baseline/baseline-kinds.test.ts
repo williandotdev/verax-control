@@ -3,7 +3,9 @@ import type { FindingDraft } from '../alerts/finding-draft.js';
 import { adjustSeverity } from '../alerts/severity-adjust.js';
 import type { WebEvidence } from '../weblogs/evidence.js';
 import {
+  ALERT_BASELINE_KINDS,
   BASELINE_KINDS,
+  TRAFFIC_BASELINE_KINDS,
   BASELINE_LEARNING_DAYS,
   baselineDigest,
   isExternalIp,
@@ -265,7 +267,9 @@ describe('o que cada alerta observa', () => {
         }),
       ),
     ];
-    expect(all.map(({ kind }) => kind).sort()).toEqual([...BASELINE_KINDS].sort());
+    expect(all.map(({ kind }) => kind).sort()).toEqual([...ALERT_BASELINE_KINDS].sort());
+    // O tipo do tráfego não sai dos alertas: quem o grava é a tarefa do log do WAF.
+    expect([...BASELINE_KINDS].sort()).toEqual([...ALERT_BASELINE_KINDS, ...TRAFFIC_BASELINE_KINDS].sort());
     for (const { value } of all) expect(value).toMatch(/^[A-Za-z0-9]{2,64}$/);
   });
 });

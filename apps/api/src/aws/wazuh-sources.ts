@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
+  AWS_WAF_LOG_GROUP_PREFIX,
   AWS_WAZUH_SOURCE_KINDS,
+  isAwsWafLogGroup,
   type AwsSourceDetails,
   type AwsSourceState,
   bucketNameProblem,
@@ -175,6 +177,9 @@ const AUTHORIZED = {
   method: { in: WAZUH_METHODS },
   // A linha de um tipo do worker não chega nem a ser lida (e a conta que só tem delas não entra na busca).
   kind: { in: [...WAZUH_KINDS] },
+  // O log do WAF no CloudWatch Logs é do worker (consultas agregadas, `waf-insights/`): o Wazuh nunca o lê, para nenhuma
+  // linha dele virar documento no nó nem contar no plano.
+  NOT: { kind: 'cloudwatch_log_group', resourceId: { startsWith: AWS_WAF_LOG_GROUP_PREFIX } },
 };
 
 /** O que a lista e a saúde da coleta leem de uma fonte. */
@@ -593,7 +598,7 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * anterior, sempre; a descoberta, enquanto o estado é da coleta.
  */
 function collected(row: WazuhSourceRow): boolean {
-  if (!WAZUH_KINDS.includes(row.kind)) return false;
+  if (!WAZUH_KINDS.includes(row.kind) || isAwsWafLogGroup(row)) return false;
   if (row.origin === 'legacy') return true;
   return (WAZUH_COLLECTOR_STATES as readonly string[]).includes(row.state);
 }
