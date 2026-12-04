@@ -69,8 +69,10 @@ const WEB_ALB_LOGGING = '20261205130000_web_alb_logging';
 const DETECTION_RULES = '20261206120000_detection_rules';
 /** O modelo 4 do papel de leitura: os dois CHECKs da conta com a autorização `runtime` a mais. */
 const READER_RUNTIME = '20261206140000_aws_reader_runtime';
+/** Os bloqueios do WAF (só leitura): três tabelas novas. */
+const WAF_BLOCKS = '20261207120000_waf_blocks';
 /** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
-const FINDING_OUTCOME = '20261207120000_finding_outcome';
+const FINDING_OUTCOME = '20261207130000_finding_outcome';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
@@ -137,6 +139,7 @@ describe(`migration ${MIGRATION}`, () => {
       WEB_ALB_LOGGING,
       DETECTION_RULES,
       READER_RUNTIME,
+      WAF_BLOCKS,
       FINDING_OUTCOME,
       TENANT_BASELINE,
     ]);
@@ -154,6 +157,7 @@ describe(`migration ${MIGRATION}`, () => {
       FINDING_CHANGE,
       WEB_ALB_LOGGING,
       DETECTION_RULES,
+      WAF_BLOCKS,
       TENANT_BASELINE,
     ];
     for (const name of additive) {

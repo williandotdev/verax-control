@@ -76,7 +76,6 @@ test.describe('tela Detecções (modo mock)', () => {
             name: /coleta parada \(GCP\)\. \d+ alertas altos ou críticos para validar\.$/,
           }),
         ).toBeVisible();
-        await expect(strip.getByRole('region', { name: 'Decisões pendentes' })).toBeVisible();
         await expect(strip.getByRole('region', { name: 'Radar das últimas 24 horas' })).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page);
@@ -129,13 +128,16 @@ test.describe('tela Detecções (modo mock)', () => {
         await expect(
           list.getByRole('button', { name: /^Abrir o alerta: Tentativa de desligar/ }),
         ).toBeVisible();
-        // No celular, os filtros ficam na folha "Filtros" (E-02).
-        if (device === 'celular') await page.getByRole('button', { name: /^Filtros/ }).click();
+        // A linha dos filtros (a busca, o período e "Mais filtros"); o resto, numa janela que só vale no "Aplicar".
         await page.getByRole('button', { name: 'Mais filtros' }).click();
-        await expect(page.getByLabel('Tática do MITRE')).toBeVisible();
+        const more = page.getByRole('dialog', { name: 'Mais filtros' });
+        await expect(more.getByLabel('Tática do MITRE')).toBeVisible();
+        await expect(more.getByLabel('Responsável')).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page);
-        if (device === 'celular') await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await expect(more).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Mais filtros' })).toBeFocused();
 
         // O detalhe: ao lado da lista no computador, numa gaveta no celular.
         await list
@@ -349,8 +351,20 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     const strip = page.getByRole('region', { name: 'Situação agora' });
     const rows = strip.getByRole('list', { name: 'Resumo da situação' });
     await expect(rows.getByText('Coleta parada: GCP')).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Filtros/ })).toBeVisible();
-    await expect(page.getByLabel('Severidade')).toBeHidden();
+    // A linha dos filtros quebra: a busca em cima, o período e "Mais filtros" embaixo.
+    const search = page.getByRole('searchbox', { name: 'Buscar' });
+    const period = page.getByRole('combobox', { name: 'Período' });
+    const more = page.getByRole('button', { name: 'Mais filtros' });
+    await expect(search).toBeVisible();
+    const [searchBox, periodBox, moreBox] = await Promise.all([
+      search.boundingBox(),
+      period.boundingBox(),
+      more.boundingBox(),
+    ]);
+    expect(periodBox?.y ?? 0).toBeGreaterThan((searchBox?.y ?? 0) + (searchBox?.height ?? 0) - 1);
+    expect(Math.abs((periodBox?.y ?? 0) - (moreBox?.y ?? 0))).toBeLessThan(2);
+    await expect(page.getByLabel('Severidade')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Exportar CSV/ })).toBeVisible();
     // Uma barra só no topo; o tema e "Sair" no menu.
     await expect(page.getByRole('button', { name: 'Sair' })).toBeHidden();
     const targets = [
@@ -361,7 +375,10 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
       ...(await rows.getByRole('button').all()),
       page.getByRole('tab', { name: 'Lista' }),
       page.getByRole('button', { name: 'Alertas', exact: true }),
-      page.getByRole('button', { name: /^Filtros/ }),
+      search,
+      page.getByRole('search').getByRole('button', { name: 'Buscar' }),
+      period,
+      more,
     ];
     for (const target of targets) {
       const box = await target.boundingBox();
@@ -384,14 +401,20 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     await noHorizontalScroll(page);
     expect(await violations(page)).toEqual([]);
 
-    await page.getByRole('button', { name: /^Filtros/ }).click();
-    const sheet = page.getByRole('dialog', { name: 'Filtros' });
-    await expect(sheet.getByRole('button', { name: /Exportar CSV/ })).toBeVisible();
-    const select = sheet.getByLabel('Severidade');
+    await more.click();
+    const dialog = page.getByRole('dialog', { name: 'Mais filtros' });
+    const select = dialog.getByLabel('Severidade');
     expect((await select.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
     await select.selectOption('high');
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: /^Severidade: Alto/ })).toBeVisible();
+    const apply = dialog.getByRole('button', { name: 'Aplicar' });
+    expect((await apply.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+    expect(await violations(page)).toEqual([]);
+    await noHorizontalScroll(page);
+    await apply.click();
+    await expect(page).toHaveURL(/severidade=high/);
+    await expect(page.getByRole('button', { name: 'Mais filtros, 1 filtro em uso' })).toBeFocused();
+    const clear = page.getByRole('button', { name: 'Limpar filtros' });
+    expect((await clear.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
     expect(await violations(page)).toEqual([]);
   });
 
@@ -445,15 +468,18 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     await expect(page.locator('main')).toBeFocused();
   });
 
-  test('R-01: a manchete vem antes das decisões, e as decisões antes do radar', async ({ page }) => {
+  test('R-01: a manchete vem antes da coleta, e a coleta antes do radar; sem o bloco das decisões', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page);
     const strip = page.getByRole('region', { name: 'Situação agora' });
     const headline = await strip.getByRole('status', { name: /^Situação: / }).boundingBox();
-    const decisions = await strip.getByRole('region', { name: 'Decisões pendentes' }).boundingBox();
+    const collection = await strip.getByRole('button', { name: /^Coleta parada: GCP/ }).boundingBox();
     const radar = await strip.getByRole('region', { name: 'Radar das últimas 24 horas' }).boundingBox();
-    expect(headline?.y ?? 0).toBeLessThan(decisions?.y ?? 0);
-    expect(decisions?.y ?? 0).toBeLessThan(radar?.y ?? 0);
+    expect(headline?.y ?? 0).toBeLessThan(collection?.y ?? 0);
+    expect(collection?.y ?? 0).toBeLessThan(radar?.y ?? 0);
+    await expect(strip.getByRole('region', { name: 'Decisões pendentes' })).toHaveCount(0);
     await expect(strip.getByRole('status', { name: /^Situação: / })).toHaveText(
       '1 incidente crítico aberto e 2 incidentes altos abertos',
     );

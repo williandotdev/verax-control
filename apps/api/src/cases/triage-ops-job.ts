@@ -8,7 +8,7 @@ import type { CaseLogger } from './case-assign-job.js';
 import { isAlertFault, sqlStateOf } from './case-errors.js';
 import { setLockTimeout } from './case-store.js';
 import { ACTIVE_STATES, type BatchOutcome, finish, runTriageBatch, TRIAGE_BATCH } from './triage-engine.js';
-import { lockOperation, ROW_LOCK_TIMEOUT_MS, setTriageTimeouts } from './triage-store.js';
+import { FROZEN_KEYS, lockOperation, ROW_LOCK_TIMEOUT_MS, setTriageTimeouts } from './triage-store.js';
 
 /** Nome da tarefa no agendador e da linha no `SyncState` (concessão). */
 export const TRIAGE_OPS_TASK = 'triage-ops';
@@ -284,9 +284,9 @@ export class TriageOpsJob {
     this.droppedAt = this.elapsed();
     const tenantIds = this.options.tenantIds === undefined ? null : [...this.options.tenantIds];
     await this.prisma.$executeRaw`
-      UPDATE "TriageOperation" AS o SET "target" = o."target" - 'ids'
+      UPDATE "TriageOperation" AS o SET "target" = o."target" - ${FROZEN_KEYS}::text[]
       WHERE o."state" IN ('partial', 'failed') AND o."undoUntil" < ${this.now().toISOString()}::timestamptz
-        AND o."target" ? 'ids'
+        AND o."target" ?| ${FROZEN_KEYS}::text[]
         AND (${tenantIds}::uuid[] IS NULL OR o."tenantId" = ANY(${tenantIds}::uuid[]))`;
   }
 

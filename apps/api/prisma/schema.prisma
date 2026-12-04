@@ -176,6 +176,10 @@ model Tenant {
   detectionRules           DetectionRule[]
   detectionLists           DetectionList[]
   detectionListEntries     DetectionListEntry[]
+  /// Bloqueios do WAF (só leitura): a leitura de cada conta, as listas e os valores delas.
+  wafReads                 WafRead[]
+  wafLists                 WafList[]
+  wafListEntries           WafListEntry[]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -433,6 +437,8 @@ model CloudAccount {
   cloudflareAttempts       CloudflareConnectAttempt[]
   cloudflareZones          CloudflareZone[]
   webLogObjects            WebLogObject[]
+  wafReads                 WafRead[]
+  wafLists                 WafList[]
 
   @@unique([provider, accountId])
   /// Alvo da chave estrangeira composta da `CloudCredential`: a credencial é sempre do mesmo cliente da conta.
@@ -2329,4 +2335,87 @@ model DetectionListEntry {
 
   @@unique([tenantId, listId, value])
   @@index([listId, tenantId])
+}
+
+/// Bloqueios do WAF (só leitura; tarefa `waf-blocks`): a última leitura de cada conta AWS. As Web ACLs vão inteiras em
+/// `webAcls` (o resumo de cada uma, com as regras na ordem; `WafWebAclSummary` de `@verax/shared`, conferido ao gravar e
+/// ao ler). Uma leitura que não terminou muda só `state` e `attemptedAt`: as listas e os valores da anterior ficam.
+model WafRead {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @db.Uuid
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cloudAccountId String       @db.Uuid
+  /// Chave estrangeira composta (conta e cliente): o banco recusa a leitura de um cliente na conta de outro.
+  cloudAccount   CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// `ok`, `partial`, `permission_missing` ou `failed` (`WAF_READ_STATES`).
+  state          String       @db.VarChar(24)
+  /// A ação do IAM recusada (`wafv2:GetWebACL`), quando é isso; nunca a mensagem da AWS.
+  deniedAction   String?      @db.VarChar(64)
+  /// A última leitura que gravou as listas (`ok` ou `partial`).
+  readAt         DateTime?    @db.Timestamptz(3)
+  attemptedAt    DateTime     @db.Timestamptz(3)
+  webAcls        Json         @default("[]")
+
+  @@unique([cloudAccountId])
+  @@index([tenantId])
+}
+
+/// Uma lista de bloqueio, liberação ou contagem lida do WAF: um IP set, ou uma regra que compara impressões digitais
+/// de TLS (JA4/JA3). O uso (`usage`) sai das regras que a usam; a origem (`origin`), do nome, da descrição e do giro.
+model WafList {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @db.Uuid
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cloudAccountId String         @db.Uuid
+  cloudAccount   CloudAccount   @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// `ip_set` ou `fingerprint_rule`.
+  kind           String         @db.VarChar(24)
+  /// O ARN do IP set, ou `<ARN da Web ACL>#<regra>` na regra de impressões digitais.
+  key            String         @db.VarChar(2100)
+  name           String         @db.VarChar(128)
+  description    String?        @db.VarChar(256)
+  region         String         @db.VarChar(32)
+  /// `REGIONAL` ou `CLOUDFRONT`.
+  scope          String         @db.VarChar(16)
+  /// O ID do IP set na AWS (com o nome e o escopo, é o que o `GetIPSet` pede); null na regra.
+  awsId          String?        @db.VarChar(64)
+  /// `IPV4` ou `IPV6` no IP set; null na regra.
+  ipVersion      String?        @db.VarChar(8)
+  usage          String         @db.VarChar(16)
+  origin         String         @db.VarChar(24)
+  /// A descrição pede para não bloquear automaticamente.
+  protected      Boolean        @default(false)
+  /// As regras que usam a lista: `[{ webAcl, webAclArn, rule, priority, action, negated }]`.
+  usedBy         Json           @default("[]")
+  entryCount     Int            @default(0)
+  truncated      Boolean        @default(false)
+  firstSeenAt    DateTime       @db.Timestamptz(3)
+  lastSeenAt     DateTime       @db.Timestamptz(3)
+  /// Desde quando a leitura não acha mais a lista (ou nenhuma regra a usa).
+  missingSince   DateTime?      @db.Timestamptz(3)
+  entries        WafListEntry[]
+
+  @@unique([cloudAccountId, key])
+  @@unique([id, tenantId])
+  @@index([tenantId])
+}
+
+/// Um valor de uma lista do WAF (endereço ou faixa normalizada, JA4 ou JA3), com "na lista desde" e "saiu da lista em".
+/// Um valor que volta à lista ganha outra linha. Só uma linha ativa por lista e valor (índice parcial, na migration).
+model WafListEntry {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @db.Uuid
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  listId      String    @db.Uuid
+  list        WafList   @relation(fields: [listId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// `ip`, `ja4` ou `ja3`.
+  kind        String    @db.VarChar(8)
+  value       String    @db.VarChar(64)
+  /// Na lista desde: a primeira leitura que viu o valor (ainda presente enquanto `removedAt` é null).
+  firstSeenAt DateTime  @db.Timestamptz(3)
+  /// Saiu da lista em: a primeira leitura que não o viu mais (ou a que viu a lista sumir).
+  removedAt   DateTime? @db.Timestamptz(3)
+
+  @@index([listId, tenantId])
+  @@index([tenantId, removedAt])
 }

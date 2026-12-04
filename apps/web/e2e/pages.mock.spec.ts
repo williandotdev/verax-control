@@ -35,6 +35,8 @@ const PAGES: [string, string | RegExp][] = [
   ['/?analise=regras', 'Detecções'],
   ['/?analise=entidades', 'Detecções'],
   ['/?analise=resposta', 'Detecções'],
+  ['/bloqueios', 'Bloqueios'],
+  ['/bloqueios?situacao=removed', 'Bloqueios'],
   ['/postura', 'Postura cloud'],
   ['/ativos', 'Ativos e identidades'],
   ['/ativos?aba=security-groups', 'Ativos e identidades'],

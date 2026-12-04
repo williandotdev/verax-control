@@ -22,6 +22,7 @@ import { selectionSearch } from '@/features/detections/url-state';
 import { AttachForm, PromoteDialog } from '@/features/incidents/incident-actions';
 import { usePlanHistory } from '@/features/plan/plan-history';
 import { useMe } from '@/features/session/session';
+import { FindingContainmentBadge } from '@/features/waf-blocks/containment-badge';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, formatTimestamp } from '@/lib/format';
 import { FindingAssessmentSection } from './finding-assessment';
@@ -87,6 +88,8 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
         <SeverityBadge severity={finding.severity} />
         <FindingStatusBadge status={finding.status} />
       </div>
+      {/* O IP de origem no WAF do cliente: já barrado (contido), ou numa lista de liberação. Útil na triagem. */}
+      <FindingContainmentBadge findingId={finding.id} ip={finding.actor.ip} />
       <FindingAssessmentSection finding={finding} />
 
       <FindingExplanationSection finding={finding} />

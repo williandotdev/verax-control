@@ -552,7 +552,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
 
 describe('modelo 4 do papel de leitura: versão, capacidades e etiquetas', () => {
   it('as constantes são as do template: a versão, as capacidades na ordem da etiqueta e o parâmetro de cada autorização', () => {
-    expect(AWS_READER_TEMPLATE_VERSION).toBe(4);
+    expect(AWS_READER_TEMPLATE_VERSION).toBe(5);
     // A capacidade nova entra no fim: a ordem da etiqueta dos papéis que já existem não muda.
     expect(AWS_READER_CAPABILITIES).toEqual([
       'discovery',
@@ -651,7 +651,7 @@ describe('modelo 4 do papel de leitura: versão, capacidades e etiquetas', () =>
         { Key: AWS_READER_ROLE_TAGS.capabilities, Value: awsReaderCapabilitiesTagValue(granted) },
       ];
       expect(parseReaderRoleTags(tags)).toEqual({
-        templateVersion: 4,
+        templateVersion: AWS_READER_TEMPLATE_VERSION,
         capabilities: ['discovery', ...granted],
       });
     }

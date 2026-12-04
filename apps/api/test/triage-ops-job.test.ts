@@ -15,7 +15,7 @@ import {
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { createTenant } from './support/auth-helpers.js';
-import { cleanCases, expectExactCounters, HOUR_MS, insertIncident } from './support/cases.js';
+import { cleanCases, expectExactCounters, HOUR_MS, insertFinding, insertIncident } from './support/cases.js';
 import { createApp } from './support/create-app.js';
 import {
   caseWith,
@@ -29,6 +29,7 @@ import {
   operatorFor,
   patch,
   post,
+  read,
   statusRequest,
   trail,
   triageJob,
@@ -680,6 +681,224 @@ describe('triage-ops', () => {
     expect(await job.runOnce()).toMatchObject({ status: 'partial', batches: 2, changed: 10 });
     expect(await operation(app, who, id)).toMatchObject({ state: 'running', changed: 10 });
     expect(await job.runOnce()).toMatchObject({ changed: 10, finished: 1 });
+  });
+
+  describe('em partes', () => {
+    /** O alvo gravado, com o conjunto congelado. */
+    const stored = async (id: string) =>
+      (await prisma.triageOperation.findUniqueOrThrow({ where: { id }, select: { target: true } }))
+        .target as { ids?: string[]; scopeCases?: string[]; run?: { chunk?: number | null } };
+
+    /** Um caso com dez alertas, em partes de três: quatro partes. */
+    async function chained(name: string, overrides: Record<string, unknown> = {}) {
+      limits.chunkAlerts = 3;
+      const { tenantId, who } = await customer(name);
+      const { caseId } = await caseWith(prisma, tenantId, []);
+      const ids = await manyFindings(prisma, tenantId, caseId, 10);
+      const made = await operate(app, who, statusRequest({ caseIds: [caseId] }, 10, overrides), 202);
+      return { tenantId, who, caseId, ids, id: made.id, made };
+    }
+
+    it('acima da parte, uma operação só: o total confirmado, a primeira parte congelada e a fila conta uma', async () => {
+      const { tenantId, who, caseId, id, made } = await chained('partes');
+      expect(made).toMatchObject({ state: 'queued', matched: 10, remaining: 10, expectedCount: 10 });
+      expect(await stored(id)).toMatchObject({ run: { chunk: 3 } });
+      expect((await stored(id)).ids).toHaveLength(3);
+      // O detalhe e a lista não levam o conjunto.
+      const listed = await read(app, who, '/v1/triage-operations?state=active').expect(200);
+      expect(JSON.stringify(listed.body)).not.toContain('"ids"');
+      expect(listed.body).toMatchObject({ total: 1 });
+      // O alerta que chega depois da confirmação nunca entra, em parte nenhuma.
+      const late = await insertFinding(prisma, tenantId, { caseId, createdAt: new Date(Date.now() + 5_000) });
+      // Lotes de dois: as partes e os lotes não se alinham.
+      const report = await drain(prisma, [tenantId], { batch: 2 });
+      expect(report).toMatchObject({ changed: 10, finished: 1 });
+      expect(await operation(app, who, id)).toMatchObject({
+        state: 'done',
+        matched: 10,
+        changed: 10,
+        skipped: 0,
+        remaining: 0,
+        stop: null,
+        can: { undo: true },
+      });
+      expect(await items(id)).toBe(10);
+      expect(await resolved(tenantId)).toBe(10);
+      expect((await findingsById(prisma, [late])).get(late)).toMatchObject({
+        status: 'new',
+        triageOpId: null,
+      });
+      // Na trilha, o pedido uma vez, com o total, e o fim uma vez.
+      const records = await trail(prisma, tenantId, 'triage.bulk.request', 'triage.bulk.finish');
+      expect(records.map((row) => row.action)).toEqual(['triage.bulk.request', 'triage.bulk.finish']);
+      expect(records[0]).toMatchObject({ after: { matched: 10, chunkAlerts: 3, sync: false } });
+      expect(records[1]).toMatchObject({ after: { state: 'done', matched: 10, changed: 10 } });
+      expect(await stored(id)).not.toHaveProperty('ids');
+      expect(await prisma.triageOperation.count({ where: { tenantId } })).toBe(1);
+      await expectExactCounters(prisma, [tenantId]);
+    });
+
+    it('a conferência do alvo é contra o total, não contra a parte', async () => {
+      limits.chunkAlerts = 3;
+      const { tenantId, who } = await customer('partes conferência');
+      const { caseId } = await caseWith(prisma, tenantId, []);
+      await manyFindings(prisma, tenantId, caseId, 40);
+      const refused = await post(app, who, '/v1/triage-operations', statusRequest({ caseIds: [caseId] }, 3));
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ code: 'TRIAGE_SCOPE_CHANGED', details: { count: 40 } });
+      expect(await prisma.triageOperation.count({ where: { tenantId } })).toBe(0);
+    });
+
+    it('o que saiu do alvo no meio do caminho conta como pulado, e o fim não deixa nada pendente', async () => {
+      const { tenantId, who, id, ids } = await chained('partes saída');
+      // Os dois últimos (os menos graves, de chegada mais recente, ficam na última parte) são tratados à mão.
+      const frozen = new Set((await stored(id)).ids);
+      const outside = ids.filter((findingId) => !frozen.has(findingId)).slice(-2);
+      await prisma.finding.updateMany({ where: { id: { in: outside } }, data: { status: 'legitimate' } });
+      await drain(prisma, [tenantId], { batch: 2 });
+      expect(await operation(app, who, id)).toMatchObject({
+        state: 'done',
+        changed: 8,
+        skipped: 2,
+        remaining: 0,
+      });
+      expect(await items(id)).toBe(8);
+    });
+
+    it('cancelar no meio para a cadeia inteira, e desfazer devolve o que todas as partes mudaram', async () => {
+      const { tenantId, who, id, ids } = await chained('partes cancelar');
+      // Uma passagem que acaba depois da segunda parte.
+      let batches = 0;
+      const answers: Promise<number>[] = [];
+      await triageJob(prisma, [tenantId], {
+        batch: 3,
+        onBatch: () => {
+          batches += 1;
+          if (batches !== 2) return;
+          answers.push(
+            post(app, who, `/v1/triage-operations/${id}/cancel`).then((response) => response.status),
+          );
+        },
+      }).runOnce();
+      expect(await Promise.all(answers)).toEqual([200]);
+      const canceled = await operation(app, who, id);
+      expect(canceled).toMatchObject({
+        state: 'canceled',
+        matched: 10,
+        can: { undo: true, continue: false },
+      });
+      expect(canceled.changed).toBeGreaterThanOrEqual(6);
+      expect(canceled.changed).toBeLessThan(10);
+      expect(await stored(id)).not.toHaveProperty('ids');
+      // Nada mais roda.
+      await drain(prisma, [tenantId]);
+      expect(await operation(app, who, id)).toMatchObject({ changed: canceled.changed });
+      const undone = await undo(app, who, id, 202);
+      expect(undone).toMatchObject({ matched: canceled.changed });
+      await drain(prisma, [tenantId]);
+      expect(await operation(app, who, undone.id)).toMatchObject({
+        state: 'done',
+        changed: canceled.changed,
+      });
+      const rows = await findingsById(prisma, ids);
+      expect([...rows.values()].every((row) => row.status === 'new')).toBe(true);
+      await expectExactCounters(prisma, [tenantId]);
+    });
+
+    it('desfazer depois da última parte devolve a cadeia inteira', async () => {
+      const { tenantId, who, id, ids } = await chained('partes desfazer');
+      await drain(prisma, [tenantId], { batch: 2 });
+      expect(await operation(app, who, id)).toMatchObject({ state: 'done', changed: 10 });
+      const undone = await undo(app, who, id, 202);
+      expect(undone).toMatchObject({ matched: 10, expectedCount: 10 });
+      await drain(prisma, [tenantId], { batch: 4 });
+      expect(await operation(app, who, undone.id)).toMatchObject({ state: 'done', changed: 10 });
+      expect(await operation(app, who, id)).toMatchObject({ state: 'undone' });
+      const rows = await findingsById(prisma, ids);
+      expect([...rows.values()].map((row) => row.status)).toEqual(Array.from({ length: 10 }, () => 'new'));
+      await expectExactCounters(prisma, [tenantId]);
+    });
+
+    it('um alerta que não grava numa parte do meio: as outras partes seguem, termina parcial, e o continuar o recupera', async () => {
+      const { tenantId, who, id, ids } = await chained('partes envenenada');
+      // Fora da primeira parte: ele entra numa parte congelada pelo worker.
+      const frozen = new Set((await stored(id)).ids);
+      const poisoned = ids.find((findingId) => !frozen.has(findingId)) as string;
+      const job = triageJob(broken(prisma, new Set([poisoned]), dataError), [tenantId], { batch: 2 });
+      const report = await job.runOnce();
+      expect(report).toMatchObject({ status: 'done', changed: 9, isolated: 1, finished: 1, stalled: 0 });
+      expect(await operation(app, who, id)).toMatchObject({
+        state: 'partial',
+        stop: 'failed_alerts',
+        changed: 9,
+        skipped: 1,
+        failed: 1,
+        remaining: 0,
+      });
+      await post(app, who, `/v1/triage-operations/${id}/continue`).expect(202);
+      await drain(prisma, [tenantId]);
+      expect(await operation(app, who, id)).toMatchObject({ state: 'done', changed: 10, skipped: 0 });
+      expect(await items(id)).toBe(10);
+      await expectExactCounters(prisma, [tenantId]);
+    });
+
+    it('pelo filtro: as partes seguintes ficam nos casos da confirmação, mesmo que eles deixem de bater com o filtro', async () => {
+      limits.chunkAlerts = 3;
+      const { tenantId, who } = await customer('partes filtro');
+      // Dois casos com alertas altos e baixos: os altos vão nas primeiras partes, e aí os casos não são mais "altos".
+      const cases = [];
+      for (let index = 0; index < 2; index += 1) {
+        cases.push(
+          await caseWith(prisma, tenantId, [
+            { severity: 'high' },
+            { severity: 'high' },
+            { severity: 'low' },
+            { severity: 'low' },
+          ]),
+        );
+      }
+      const outside = await caseWith(prisma, tenantId, [{ severity: 'low' }]);
+      const filter = { queue: 'detection', severity: 'high' };
+      const body = statusRequest({ filter }, 8);
+      const made = await operate(app, who, body, 202);
+      expect(made).toMatchObject({ matched: 8 });
+      const target = await stored(made.id);
+      expect([...(target.scopeCases ?? [])].sort()).toEqual(cases.map((entry) => entry.caseId).sort());
+      // O pedido repetido é reconhecido, mesmo com os casos gravados a mais no alvo.
+      expect(await operate(app, who, body, 200)).toMatchObject({ id: made.id });
+      await drain(prisma, [tenantId], { batch: 2 });
+      expect(await operation(app, who, made.id)).toMatchObject({
+        state: 'done',
+        changed: 8,
+        skipped: 0,
+        target: { kind: 'filter', filter: { queue: 'detection', severity: 'high', state: 'pending' } },
+      });
+      expect(await stored(made.id)).not.toHaveProperty('scopeCases');
+      expect((await findingsById(prisma, outside.ids)).get(outside.ids[0] as string)).toMatchObject({
+        status: 'new',
+      });
+      await expectExactCounters(prisma, [tenantId]);
+    });
+
+    it('promover em partes: todos os alertas entram no incidente, e o caso aponta para ele', async () => {
+      const { tenantId, who, caseId, id } = await chained('partes promover', {
+        action: 'promote',
+        status: undefined,
+        reason: undefined,
+      });
+      await drain(prisma, [tenantId], { batch: 2 });
+      const done = await operation(app, who, id);
+      expect(done).toMatchObject({ state: 'done', changed: 10, skipped: 0 });
+      const incidentId = done.incidentId as string;
+      expect(await prisma.finding.count({ where: { tenantId, incidentId } })).toBe(10);
+      expect(await prisma.alertCase.findUniqueOrThrow({ where: { id: caseId } })).toMatchObject({
+        incidentId,
+      });
+      expect(await prisma.incident.findUniqueOrThrow({ where: { id: incidentId } })).toMatchObject({
+        findingCount: 10,
+      });
+      await expectExactCounters(prisma, [tenantId]);
+    });
   });
 
   it('um alvo gravado por outra versão, com campos a mais ou sem o andamento, não quebra a leitura nem a fila', async () => {

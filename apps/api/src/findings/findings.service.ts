@@ -18,6 +18,7 @@ import {
   type FindingListQuery,
   type FindingSource,
   type FindingStatusUpdate,
+  type IpContainment,
   MAX_RELATED_FINDINGS,
   type Paginated,
   RELATED_FINDINGS_WINDOW_MINUTES,
@@ -35,6 +36,7 @@ import { toPaginated, toPrismaPage } from '../common/http/pagination.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { relatedFindings } from '../incidents/correlation.js';
+import { ipContainment } from '../waf-blocks/ip-containment.js';
 import { webEvidenceSchema } from '../weblogs/evidence.js';
 import { isVulnerabilityFinding, notVulnerabilityFindingWhere } from '../cases/vulnerability-finding.js';
 import { findingWhere } from './finding-filters.js';
@@ -251,6 +253,18 @@ export class FindingsService {
    * O que vem do banco passa pelo schema estrito antes de ir para a tela, como qualquer entrada. O que não passa (um
    * formato de outra versão do nó, depois de uma volta de versão) não é mostrado, e o aviso vai para o log.
    */
+  /**
+   * O IP de origem do alerta no WAF do cliente (`ipContainment`): já barrado por uma lista de bloqueio, ou numa lista
+   * de liberação. Rota à parte do detalhe (o contrato dele é estrito): o painel novo num nó de antes recebe 404 e não
+   * mostra o selo.
+   */
+  async containment(id: string): Promise<IpContainment> {
+    const db = this.prisma.scoped();
+    const row = await db.finding.findUnique({ where: { id }, select: { sourceIp: true } });
+    if (!row) throw new ApiError(HttpStatus.NOT_FOUND, NOT_FOUND);
+    return ipContainment(db, row.sourceIp);
+  }
+
   async evidence(id: string): Promise<FindingEvidence> {
     const row = await this.prisma.scoped().finding.findUnique({
       where: { id },

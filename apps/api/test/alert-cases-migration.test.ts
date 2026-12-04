@@ -530,7 +530,7 @@ describe(`migration ${MIGRATION}`, () => {
 
     it('as colunas que a imagem anterior conhece são as do model de hoje, menos as novas', () => {
       // Menos as colunas de migrations posteriores (a da exceção ampla, `scoped-exceptions-migration.test.ts`, a da
-      // alteração do evento, `20261205120000_finding_change`, e a do desfecho, `20261207120000_finding_outcome`).
+      // alteração do evento, `20261205120000_finding_change`, e a do desfecho, `20261207130000_finding_outcome`).
       const later = new Set([
         'scopedExceptionId',
         'change',

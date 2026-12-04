@@ -227,6 +227,56 @@ describe('desfecho e motivo do fechamento', () => {
     });
   });
 
+  describe('confirmação e versão nova', () => {
+    it('promover a incidente devolve a severidade da regra ao alerta rebaixado; nunca abaixa o elevado', async () => {
+      const tenantId = await newTenant('promover');
+      const who = await operatorFor(app, tenantId, 'admin_cliente');
+      const store = new FindingStore(prisma);
+      const blocked = draft(tenantId, {
+        severity: 'critical',
+        ruleId: '100512',
+        ruleLevel: 12,
+        logSource: 'waf',
+        eventName: 'BLOCK:SQLi_BODY',
+      });
+      const raised = draft(tenantId, { severity: 'medium', logSource: 'waf', eventName: 'COUNT' });
+      for (const item of [blocked, raised]) await store.persist(item, null, new Date());
+      const lowered = await stored(tenantId, blocked.sourceEventId);
+      const up = await stored(tenantId, raised.sourceEventId);
+      expect([lowered.severity, up.severity]).toEqual(['high', 'high']);
+      const response = await post(app, who, '/v1/incidents', { findingIds: [lowered.id, up.id] });
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+      expect((response.body as { severity: string }).severity).toBe('critical');
+      expect((await stored(tenantId, blocked.sourceEventId)).severity).toBe('critical');
+      expect((await stored(tenantId, raised.sourceEventId)).severity).toBe('high');
+    });
+
+    it('o alerta não triado que absorve a versão nova refaz o ajuste com os sinais dela', async () => {
+      const tenantId = await newTenant('versão nova');
+      const store = new FindingStore(prisma);
+      const key = `desfecho-cadeia-${randomUUID()}`;
+      const version = (hour: string, eventName: string) =>
+        draft(tenantId, {
+          severity: 'high',
+          ruleId: '100401',
+          logSource: 'vpc_flow',
+          eventName,
+          sourceEventId: key,
+          recurrence: { lastSeenAt: hour, chainKey: key, sourceEventId: `${key}@${hour}` },
+        });
+      await store.persist(version('2026-12-03T10:00:00.000Z', 'REJECT'), null, new Date());
+      expect(await stored(tenantId, key)).toMatchObject({ severity: 'medium', baseSeverity: 'high' });
+      // A versão seguinte já não foi rejeitada: o alerta, ainda não triado, volta à severidade da regra.
+      await store.persist(version('2026-12-03T11:00:00.000Z', 'ACCEPT'), null, new Date());
+      expect(await stored(tenantId, key)).toMatchObject({
+        severity: 'high',
+        baseSeverity: null,
+        severityReasons: null,
+      });
+      expect(await prisma.finding.count({ where: { tenantId } })).toBe(1);
+    });
+  });
+
   describe('motivo do fechamento em massa', () => {
     it('fechar em massa pede o motivo; o motivo vai para cada alerta e para a operação; o desfazer devolve o de antes', async () => {
       const tenantId = await newTenant('lote');

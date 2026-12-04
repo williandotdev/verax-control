@@ -75,6 +75,10 @@ export const TENANT_SCOPED_MODELS = [
   'detectionRule',
   'detectionList',
   'detectionListEntry',
+  // Bloqueios do WAF (só leitura). Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
+  'wafRead',
+  'wafList',
+  'wafListEntry',
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
@@ -118,6 +122,9 @@ export const SYSTEM_WRITTEN_MODELS = [
   'webEngineState',
   'webTrafficSlot',
   'webTrafficHour',
+  'wafRead',
+  'wafList',
+  'wafListEntry',
   'tenantBaselineTrack',
   'tenantBaseline',
 ] as const;

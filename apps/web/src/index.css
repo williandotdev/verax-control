@@ -182,8 +182,8 @@
 
 /*
  * Radar de detecções da Torre (`components/security/detection-radar.tsx`). A varredura é uma cunha em gradiente cônico
- * que gira só pelo CSS (sem desenhar o React a cada quadro), no azul da ação principal da faixa da marca, a 20% no
- * máximo: as marcas ficam por cima, com o anel da cor do fundo, e o contraste delas não depende da cunha. O brilho de
+ * que gira só pelo CSS (sem desenhar o React a cada quadro), no azul da ação principal do tema, a 20% no máximo: as
+ * marcas ficam por cima, com o anel no navy da marca, e o contraste delas não depende da cunha. O brilho de
  * cada ponto tem o mesmo período, atrasado pelo ângulo do ponto (`echoDelay`), para acender quando a varredura passa.
  * O pulso marca uma detecção nova, uma vez só. Com menos movimento pedido, nada disso aparece (o componente nem
  * desenha; aqui fica a garantia).

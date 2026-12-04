@@ -1,7 +1,13 @@
 import 'reflect-metadata';
 import { randomInt } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { AWS_CONNECT_WINDOW_MS, awsOnboardingSchema, cloudAccountSchema, type Role } from '@verax/shared';
+import {
+  AWS_CONNECT_WINDOW_MS,
+  AWS_READER_TEMPLATE_VERSION,
+  awsOnboardingSchema,
+  cloudAccountSchema,
+  type Role,
+} from '@verax/shared';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -68,7 +74,7 @@ class FakeTaggedChecker extends FakeAwsChecker {
       answer !== undefined
         ? answer
         : {
-            templateVersion: 4,
+            templateVersion: AWS_READER_TEMPLATE_VERSION,
             capabilities: ['discovery', 'service-logs', 'findings', 'log-groups', 'runtime'],
           },
     );
@@ -1194,7 +1200,10 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
       const account = await awsAccount(adminA, { cloudtrail: trail });
       const requestedAt = await connected(adminA, account.id);
       const checker = new FakeTaggedChecker();
-      checker.tag(account.accountId, { templateVersion: 4, capabilities: ['discovery', 'findings'] });
+      checker.tag(account.accountId, {
+        templateVersion: AWS_READER_TEMPLATE_VERSION,
+        capabilities: ['discovery', 'findings'],
+      });
       const now = new Date(requestedAt.getTime() + 3 * MINUTE);
       expect(await new AwsCheck(prisma, checker, { now: () => now }).runOnce()).toEqual({
         pending: 1,
@@ -1210,7 +1219,7 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
         // O horário do clique fica: é o histórico de quando o cliente conectou.
         awsConnectRequestedAt: requestedAt,
         ingestFrom: ingestDayFor(now),
-        awsTemplateVersion: 4,
+        awsTemplateVersion: AWS_READER_TEMPLATE_VERSION,
         awsCapabilities: ['discovery', 'findings'],
         awsCapabilitiesCheckedAt: now,
       });
@@ -1239,7 +1248,7 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
       });
       expect(audit.after).toMatchObject({
         connection: 'connected',
-        awsTemplateVersion: 4,
+        awsTemplateVersion: AWS_READER_TEMPLATE_VERSION,
         awsCapabilities: ['discovery', 'findings'],
         discoveryRequested: true,
       });
@@ -1249,7 +1258,7 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
         state: 'discovering',
         connect: { requestedAt: requestedAt.toISOString(), waitingUntil: null },
         template: {
-          version: 4,
+          version: AWS_READER_TEMPLATE_VERSION,
           capabilities: ['discovery', 'findings'],
           outdated: false,
           checkedAt: now.toISOString(),
@@ -1305,7 +1314,10 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
       expect(await runsOf(account.id)).toHaveLength(1);
 
       // O cliente desligou uma capacidade na pilha: o que o papel pode ler mudou.
-      checker.tag(account.accountId, { templateVersion: 4, capabilities: ['discovery', 'service-logs'] });
+      checker.tag(account.accountId, {
+        templateVersion: AWS_READER_TEMPLATE_VERSION,
+        capabilities: ['discovery', 'service-logs'],
+      });
       const third = await requested(adminA, account.id);
       await new AwsCheck(prisma, checker, { now: () => new Date(third.getTime() + MINUTE) }).runOnce();
       expect(await runsOf(account.id)).toHaveLength(2);
@@ -1323,7 +1335,7 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
         where: { id: account.id },
         data: {
           ingestFrom: new Date('2026-11-01T00:00:00.000Z'),
-          awsTemplateVersion: 4,
+          awsTemplateVersion: AWS_READER_TEMPLATE_VERSION,
           awsCapabilities: ['discovery', 'findings'],
           awsCapabilitiesCheckedAt: new Date('2026-11-10T00:00:00.000Z'),
         },
@@ -1334,7 +1346,7 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
       await new AwsCheck(prisma, checker, { now: () => new Date(first.getTime() + MINUTE) }).runOnce();
       expect(await connectRow(account.id)).toMatchObject({
         connection: 'connected',
-        awsTemplateVersion: 4,
+        awsTemplateVersion: AWS_READER_TEMPLATE_VERSION,
         awsCapabilities: ['discovery', 'findings'],
         awsCapabilitiesCheckedAt: new Date('2026-11-10T00:00:00.000Z'),
       });
