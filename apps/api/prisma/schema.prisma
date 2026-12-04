@@ -828,8 +828,18 @@ model Finding {
   /// Fonte de log (`FINDING_SOURCES`): `cloudtrail`, `guardduty`, `waf`, `security_hub`, `inspector`...
   logSource       String                @db.VarChar(32)
   occurredAt      DateTime              @db.Timestamptz(3)
+  /// A severidade ajustada pelo desfecho (03/12/2026): é ela que ordena, filtra, conta nos casos e decide o aviso.
   severity        FindingSeverity
+  /// A severidade da regra, só quando o desfecho a ajustou (`alerts/severity-adjust.ts`); nula quando as duas são iguais
+  /// (e em todo alerta gravado antes da coluna).
+  baseSeverity    FindingSeverity?
+  /// Os motivos do ajuste (`severityReasonSchema` de `@verax/shared`, no máximo 8 e 4 KiB, conferido por CHECK no banco):
+  /// código, sentido e o texto em português, só com números vindos do evento.
+  severityReasons Json?
   status          FindingStatus         @default(new)
+  /// Por que uma pessoa fechou o alerta (`CLOSE_REASONS`): só nos status legítimo e resolvido (CHECK no banco, com a lista).
+  /// Nulo no alerta aberto, no fechado antes da coluna e no marcado como esperado pela exceção na chegada.
+  closeReason     String?               @db.VarChar(24)
   ruleId          String                @db.VarChar(6)
   ruleLevel       Int                   @db.SmallInt
   /// Descrição da regra do Wazuh.
@@ -1018,6 +1028,8 @@ model TriageOperation {
   target          Json
   /// O status pedido (`status`) e o incidente (`promote` e `attach`; sem chave estrangeira: ele pode sair na retenção).
   status          FindingStatus?
+  /// O motivo do fechamento, quando o status pedido fecha os alertas (`CLOSE_REASONS`, CHECK no banco).
+  closeReason     String?               @db.VarChar(24)
   incidentId      String?               @db.Uuid
   /// A pessoa confirmou que os alertas críticos entram.
   includeCritical Boolean               @default(false)
@@ -1064,6 +1076,8 @@ model TriageOperationItem {
   findingId          String          @db.Uuid
   finding            Finding         @relation(fields: [findingId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
   previousStatus     FindingStatus
+  /// O motivo do fechamento que o alerta tinha (o desfazer o devolve).
+  previousCloseReason String?        @db.VarChar(24)
   previousTriagedAt  DateTime?       @db.Timestamptz(3)
   /// Sem chave estrangeira: o incidente pode sair na retenção.
   previousIncidentId String?         @db.Uuid

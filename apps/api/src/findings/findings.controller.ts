@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/c
 import {
   type Finding,
   type FindingComment,
+  type FindingAssessment,
   type FindingChangeContext,
   type FindingCommentCreate,
   findingCommentCreateSchema,
@@ -74,6 +75,12 @@ export class FindingsController {
   @RequirePermission('findings:read')
   containment(@Param('id', { schema: findingIdSchema }) id: string): Promise<IpContainment> {
     return this.findings.containment(id);
+  }
+
+  @Get(':id/assessment')
+  @RequirePermission('findings:read')
+  assessment(@Param('id', { schema: findingIdSchema }) id: string): Promise<FindingAssessment> {
+    return this.findings.assessment(id);
   }
 
   @Patch(':id/status')

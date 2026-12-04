@@ -1,8 +1,13 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  CLOSE_REASON_REQUIRED_CODE,
+  closeReasonFits,
+  CLOSE_REASONS,
+  type CloseReason,
   FINDING_CHANGE_REPEAT_DAYS,
   FINDING_SOURCES,
   type FindingChange,
+  type FindingAssessment,
   type FindingChangeContext,
   findingChangeSchema,
   type Finding,
@@ -18,6 +23,10 @@ import {
   type Paginated,
   RELATED_FINDINGS_WINDOW_MINUTES,
   type RelatedFindings,
+  type SeverityReason,
+  severityReasonSchema,
+  isClosingStatus,
+  MAX_SEVERITY_REASONS,
 } from '@verax/shared';
 import { AuditContext } from '../common/audit/audit-context.service.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
@@ -65,6 +74,7 @@ export const findingSelect = {
 const detailSelect = {
   ...findingSelect,
   triagedAt: true,
+  closeReason: true,
   source: true,
   rawEventId: true,
   ruleId: true,
@@ -93,6 +103,13 @@ const relatedSelect = {
 export type FindingRow = Prisma.FindingGetPayload<{ select: typeof findingSelect }>;
 type DetailRow = Prisma.FindingGetPayload<{ select: typeof detailSelect }>;
 type CommentRow = Prisma.FindingCommentGetPayload<{ select: typeof commentSelect }>;
+
+/** O motivo do fechamento gravado, se é um que esta versão conhece. */
+function closeReasonOf(value: string | null): CloseReason | null {
+  return value !== null && (CLOSE_REASONS as readonly string[]).includes(value)
+    ? (value as CloseReason)
+    : null;
+}
 
 /** O sync só grava fontes conhecidas; uma fora da lista indica dado corrompido, e não vai para a tela. */
 function logSourceOf(value: string): FindingSource {
@@ -331,8 +348,52 @@ export class FindingsService {
     return null;
   }
 
-  /** Muda o status (T5.5). O comentário opcional explica a decisão e entra na mesma transação e auditoria. */
+  /**
+   * A severidade ajustada do alerta, a da regra e os motivos, e o motivo do fechamento (`GET /v1/findings/:id/assessment`).
+   * Rota à parte do detalhe (o contrato dele é estrito): o painel novo num nó de antes recebe 404 e mostra só a severidade.
+   * O que vem do banco passa pelo schema antes de sair: o motivo fora do formato (outra versão do nó) fica de fora, e o aviso
+   * vai para o log.
+   */
+  async assessment(id: string): Promise<FindingAssessment> {
+    const row = await this.prisma.scoped().finding.findUnique({
+      where: { id },
+      select: { severity: true, baseSeverity: true, severityReasons: true, closeReason: true },
+    });
+    if (!row) throw new ApiError(HttpStatus.NOT_FOUND, NOT_FOUND);
+    return {
+      severity: row.severity,
+      baseSeverity: row.baseSeverity ?? row.severity,
+      reasons: this.parseReasons(id, row.severityReasons),
+      closeReason: closeReasonOf(row.closeReason),
+    };
+  }
+
+  private parseReasons(findingId: string, value: unknown): SeverityReason[] {
+    if (!Array.isArray(value)) return [];
+    const reasons: SeverityReason[] = [];
+    for (const item of value.slice(0, MAX_SEVERITY_REASONS)) {
+      const parsed = severityReasonSchema.safeParse(item);
+      if (parsed.success) reasons.push(parsed.data);
+      else this.logger.warn({ findingId }, 'motivo da severidade fora do formato desta versão');
+    }
+    return reasons;
+  }
+
+  /**
+   * Muda o status (T5.5). O comentário opcional explica a decisão e entra na mesma transação e auditoria. Fechar o alerta
+   * (legítimo ou resolvido) pede o motivo que cabe no status (`CLOSE_REASONS_BY_STATUS`); reabrir ou pôr em análise limpa o
+   * motivo.
+   */
   async updateStatus(auth: RequestAuth, id: string, input: FindingStatusUpdate): Promise<FindingDetail> {
+    const closing = isClosingStatus(input.status);
+    if (closing && (input.closeReason === undefined || !closeReasonFits(input.status, input.closeReason))) {
+      throw new ApiError(
+        HttpStatus.BAD_REQUEST,
+        'Escolha o motivo do fechamento que cabe no status.',
+        CLOSE_REASON_REQUIRED_CODE,
+      );
+    }
+    const closeReason = closing ? (input.closeReason ?? null) : null;
     const before = await this.find(id);
     const db = this.prisma.scoped();
     // A primeira saída de "novo" marca a triagem (relatório de tempo até a triagem); as seguintes não mudam a data.
@@ -343,6 +404,7 @@ export class FindingsService {
       // ampla que marcou o alerta: a severidade que sobe depois não desfaz o que uma pessoa decidiu.
       data: {
         status: input.status,
+        closeReason,
         triageOpId: null,
         scopedExceptionId: null,
         ...(firstTriage && { triagedAt: new Date() }),
@@ -357,8 +419,8 @@ export class FindingsService {
       action: 'finding.status',
       resourceType: 'finding',
       resourceId: id,
-      before: { status: before.status },
-      after: { status: input.status, ...(commentId && { commentId }) },
+      before: { status: before.status, closeReason: before.closeReason },
+      after: { status: input.status, closeReason, ...(commentId && { commentId }) },
     });
     return this.toDetail(await this.find(id));
   }

@@ -20,6 +20,24 @@ export const FINDING_STATUSES = ['new', 'investigating', 'legitimate', 'resolved
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
 
 /**
+ * Por que o alerta foi fechado. Legítimo: o que aconteceu era permitido. Resolvido: era ataque ou problema, e foi tratado.
+ * - `false_positive`: a regra errou (o evento não é o que ela diz).
+ * - `expected`: esperado ou autorizado (a ação aconteceu e era permitida).
+ * - `duplicate`: o mesmo fato já está em outro alerta ou incidente.
+ * - `true_positive`: verdadeiro positivo, tratado.
+ * - `contained`: era ataque, e foi contido antes de causar dano (barrado, bloqueado, sem sucesso).
+ */
+export const CLOSE_REASONS = [
+  'false_positive',
+  'expected',
+  'duplicate',
+  'true_positive',
+  'contained',
+] as const;
+export type CloseReason = (typeof CLOSE_REASONS)[number];
+export const closeReasonSchema = z.enum(CLOSE_REASONS);
+
+/**
  * Fontes de log: as da AWS (lidas pelo Wazuh: a trilha, o GuardDuty, o WAF, os flow logs da VPC e os grupos do
  * CloudWatch Logs), a auditoria da GCP (lida do Pub/Sub pelo próprio nó), do Cloudflare (lidos pela API dele, com o
  * token do cofre do nó) a auditoria da conta e os eventos de segurança das zonas (WAF, limite de taxa, DDoS), e os
@@ -187,10 +205,16 @@ const commentText = z
     { error: 'caractere de controle não é permitido' },
   );
 
-/** Mudar o status (T5.5). Um comentário opcional explica a decisão e entra junto, na mesma auditoria. */
+/**
+ * Mudar o status (T5.5). Um comentário opcional explica a decisão e entra junto, na mesma auditoria. Fechar o alerta
+ * (legítimo ou resolvido) pede o motivo (`closeReason`, `CLOSE_REASONS_BY_STATUS`); a API recusa sem ele (400,
+ * `CLOSE_REASON_REQUIRED`). Opcional no schema: um nó de antes recusa o campo (o pedido é estrito), e quem decide se ele
+ * falta é a API.
+ */
 export const findingStatusUpdateSchema = z.strictObject({
   status: z.enum(FINDING_STATUSES),
   comment: commentText.optional(),
+  closeReason: closeReasonSchema.optional(),
 });
 export type FindingStatusUpdate = z.infer<typeof findingStatusUpdateSchema>;
 

@@ -8517,6 +8517,93 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `WAF_BLOCKING=true` no node.conf, ligar em Bloqueios, aprovar um IP de teste num alerta e conferir a lista
   `verax-bloqueio-v4` no console; desfazer.
 
+## Triagem mais certeira, parte 1: severidade pelo desfecho e motivo do fechamento ⚠️ altera o banco (migration) (03/12/2026)
+
+- **O que mudou:** a severidade do alerta passa a ser a ajustada pelo desfecho do evento, com a da regra guardada e o
+  motivo legível; fechar um alerta (legítimo ou resolvido), um por um ou em massa, pede o motivo; a análise "Regras" ganha
+  a qualidade de cada regra e as sugestões de exceção. Desenho em `docs/ARQUITETURA.md` ("Severidade pelo desfecho e motivo
+  do fechamento").
+  - **Sinais:** a ação do WAF no evento (`BLOCK` rebaixa; `COUNT`/`ALLOW` elevam até alto), o `REJECT` dos flow logs, os
+    status HTTP da evidência do ALB (nenhum 2xx na sondagem; 429 na força bruta; login bem-sucedido durante a força bruta
+    eleva), o login no console depois de 3 falhas do mesmo IP na hora anterior, o que o Cloudflare barrou na borda e o
+    encaixe do sinal de contenção (`ContainmentSource`, para a frente "Bloqueios do WAF + XDR" ligar).
+  - **Guardas:** um degrau para cada lado; crítico só cai com sinal forte; crítico do GuardDuty nunca cai; alerta em
+    incidente nunca cai; a exceção ampla compara com a mais grave das duas; o aviso por e-mail e as contagens dos casos usam a
+    ajustada.
+- **Arquivos:** `apps/api/src/alerts/` (`severity-adjust.ts` e `containment.ts` novos, `finding-store.ts`,
+  `exception-open-alerts.ts`), `apps/api/src/findings/` (rota `GET /v1/findings/:id/assessment`, motivo no status),
+  `apps/api/src/cases/` (`triage-operations.service.ts`, `triage-store.ts`, `triage-view.ts`), `apps/api/src/reports/`
+  (relatório `quality`), `prisma/schema.prisma` e a migration; `packages/shared/src/finding-triage.ts` (novo), `findings.ts`,
+  `triage-operations.ts`, `cases.ts`, `reports.ts`; `apps/web/src/features/findings/` (`finding-assessment.tsx` novo,
+  `finding-detail.tsx`, `findings-api.ts`, `labels.ts`), `features/cases/` (o diálogo em massa e as trilhas),
+  `features/reports/` (`rule-quality.tsx` novo), os mocks da demonstração; testes novos e ajustados; `docs/ARQUITETURA.md`.
+- **Migration:** `20261207130000_finding_outcome`, só acrescenta (cinco colunas que aceitam nulo e três CHECKs `NOT VALID`);
+  **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
+- **Testes:** API com Postgres 18 (banco de teste próprio): suíte inteira rodada; as falhas eram testes que fechavam alertas
+  sem motivo e expectativas de severidade do Cloudflare e dos flow logs (agora conferindo também a da regra), todas
+  corrigidas e os arquivos afetados repetidos sem falha (`finding-outcome` e `severity-adjust` novos; triagem em massa,
+  casos, avisos, migrations, syncs). `@verax/shared`: `finding-triage.test.ts`. Painel: unitários das telas afetadas e e2e
+  mock (`triagem`, `casos`, `mock-coverage`, `deteccoes`: 56 ok). Typecheck dos três pacotes, eslint dos arquivos
+  alterados, prettier e gitleaks limpos. Falha só por carga da máquina: timeout de hook em `aws-keyless-migration`.
+- **O que testar à mão:** abrir um alerta "WAF bloqueou..." na demonstração (rebaixado, com a regra visível); marcar um
+  alerta como legítimo (pede o motivo); tratar casos em massa como resolvidos (pede o motivo; desfazer devolve); análise
+  "Regras" (qualidade e sugestões).
+- **Decisões do responsável (03/12/2026, no mesmo PR):** promover a incidente devolve a severidade da regra quando ela é
+  maior (gatilho `finding_confirmed_severity` na mesma migration; nunca abaixa); o alerta não triado que absorve a versão
+  nova refaz o ajuste com os sinais dela. Testes em `finding-outcome.test.ts`; incidentes, ALB e gravação repetidos sem falha.
+- **Riscos:** o painel aberto de antes recusa fechar sem motivo até recarregar.
+
+## Triagem em massa sem teto de alertas para quem administra
+
+- **Problema:** um caso com dezenas de milhares de alertas iguais (o papel de leitura usado do IP antigo do nó) não podia
+  ser marcado como legítimo de uma vez: acima de 50.000 alertas a operação era recusada (`TRIAGE_TOO_LARGE`), e o filtro
+  escolhe casos, não alertas, então não havia como estreitar.
+- **Desenho:** quem administra não tem teto; a cota do analista (2.000 por operação, 5.000 em 24 horas) continua. Por
+  dentro, o conjunto congelado tem uma parte (`TRIAGE_CHUNK_ALERTS = 50.000`, `TriageLimits.chunkAlerts`): o pedido
+  conta o alvo inteiro (`matched`, a conferência do `expectedCount` e a trilha usam o total) e congela só a primeira
+  parte, na ordem de sempre. Quando a parte acaba, o último lote dela congela a seguinte na mesma transação
+  (`freezeNextChunk`): o mesmo alvo, o mesmo `cutoffAt`, a mesma ordem, sem os alertas que a operação já mudou e sem os
+  que o banco não deixou gravar, até o que falta do total. É a mesma linha de `TriageOperation`: um andamento, um
+  cancelar, um desfazer (os itens de todas as partes), uma vaga na fila, um pedido e um fim na trilha. O que saiu do
+  alvo no caminho conta como pulado. No filtro, os casos da confirmação ficam no alvo gravado (`scopeCases`), para as
+  partes seguintes não dependerem do que os casos viraram. No `promote` de casos inteiros, os casos de cada parte
+  apontam para o incidente. Sem migração: tudo no JSON do alvo (`run.chunk`, `scopeCases`, que sai com `ids`).
+- **Compatibilidade:** painel de antes com API nova só recusa no cliente acima de 50 mil (como antes); painel novo com
+  API de antes recebe `TRIAGE_TOO_LARGE`, que continua explicado. Operação gravada por versão anterior não tem
+  `run.chunk` e nunca vira cadeia.
+- **Painel:** `limitProblem` não recusa quem administra; acima da parte o diálogo avisa que será tratado em partes
+  (`chunkNote`).
+- **Testes:** `triage-ops-job.test.ts` ("em partes": cadeia completa com lotes desalinhados das partes, alerta depois do
+  corte fora, conferência contra o total, saída do alvo no meio, cancelar no meio e desfazer, desfazer a cadeia inteira,
+  falha de um alerta numa parte do meio e o continuar, filtro com os casos da confirmação e pedido repetido, promover em
+  partes), `triage-requests.test.ts` (sem teto, cadeia dentro da requisição) e `bulk.test.ts` do painel.
+- **Medição** (`CASES_BENCH=1 CASES_BENCH_ALERTS=72000`, 1.200 casos, 200 mil alertas a mais, coletor gravando, na
+  máquina de desenvolvimento): o pedido de status de 72 mil levou 1,3 s (o de promover, 1,9 s), dentro dos 6 s; o
+  status em 144 lotes, com o lock do cliente no máximo 0,8 s (a parte seguinte é congelada dentro de um lote). A
+  primeira versão excluía os já mudados lendo os itens (`NOT EXISTS`) e passou dos 20 s do comando; a parte seguinte
+  agora exclui pela marca do alerta (`triageOpId`).
+
+## Detecções: sem o bloco das decisões, radar sem o painel azul e filtros numa linha (03/12/2026)
+
+- **Por quê:** pedidos do responsável em 03/12/2026: tirar o bloco "Decisões pendentes" e o fundo azul-marinho do radar,
+  e deixar os filtros numa linha só ("Barra de busca com lupa | Período | Mais filtros", com o "Mais filtros" numa janela
+  com "Aplicar" e, fora da linha, só o "Limpar filtros", discreto).
+- **Resumo da situação:** sai o bloco das decisões (cartões com atalhos e a nota "Pendentes: ...") e o passo do tour
+  dele. A manchete continua dizendo ao leitor de tela o que espera validação; no celular, a linha do que validar segue com
+  o atalho. O radar fica sem o `brand-surface`: as marcas mantêm o anel no navy da marca, que no claro dá o contraste do
+  alto e do médio (o teste de contraste do radar passa a valer o maior entre o preenchimento e o anel); a legenda ganha o
+  mesmo anel.
+- **Filtros** (`features/detections/filter-bar.tsx`, `features/cases/case-filter-bar.tsx`): o mesmo desenho nas quatro
+  listas. Na linha, a busca com a lupa dentro do campo (Enter ou a lupa), o período (com as datas do personalizado) e
+  "Mais filtros · N", que conta os filtros da janela em uso. A janela (o `Modal` dos casos) tem o resto (fila ou
+  agrupamento, situação, severidade, status, ordem, fonte, conta, tática e técnica do MITRE, tipo e responsável) sobre um
+  rascunho da URL: só o "Aplicar" muda a URL; "Cancelar", o X e o Esc fecham sem mudar nada, e o foco volta ao botão. A
+  técnica fora do formato segura o "Aplicar". A URL continua a mesma (mesmos parâmetros). No celular, a linha quebra (a
+  busca em cima, o período e "Mais filtros" embaixo, 44 px): saem a folha "Filtros" e as etiquetas, e o "Exportar CSV"
+  vai para o alto da tela, como no computador.
+- **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
+  e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).
+
 ## Bloqueios do WAF, etapa 3: degraus automáticos, esqueleto desligado (03/12/2026)
 
 - **Arquivos:** `apps/api/src/waf-blocks/automation.ts` e o teste; a seção "Degraus automáticos (3 e 4)" em

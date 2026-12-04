@@ -6,6 +6,7 @@ import { Pagination } from '@/components/data-table';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { SelectField } from '@/components/ui/select-field';
+import { CLOSE_REASON_LABELS } from '@/features/findings/labels';
 import { withChanges } from '@/features/detections/url-state';
 import { ApiRequestError } from '@/lib/api-client';
 import { formatRelative, formatTimestamp } from '@/lib/format';
@@ -183,6 +184,9 @@ function OperationRow({ operation }: { operation: TriageOperationDetail }) {
           {formatRelative(operation.createdAt)}
         </time>
       </p>
+      {operation.closeReason != null && (
+        <p className="text-sm">Motivo do fechamento: {CLOSE_REASON_LABELS[operation.closeReason].label}</p>
+      )}
       {operation.reason !== null && (
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">{operation.reason}</p>
       )}

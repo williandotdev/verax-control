@@ -39,6 +39,7 @@ import {
   trail,
   undo,
 } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 /**
  * A triagem em massa pela API, com `CASES_MODE=on`: o isolamento, os papéis, o alvo e a confirmação. A idempotência, a fila, as
@@ -133,11 +134,17 @@ describe('triagem em massa', () => {
         statusRequest({ caseIds: [caseA, other.caseId] }, 4),
         statusRequest({ findingIds: [other.findingId] }, 1),
         statusRequest({ findingIds: [idsA[0], other.findingId] }, 2),
-        { ...statusRequest({ caseIds: [other.caseId] }, 2), action: 'promote', status: undefined },
+        {
+          ...statusRequest({ caseIds: [other.caseId] }, 2),
+          action: 'promote',
+          status: undefined,
+          closeReason: undefined,
+        },
         {
           ...statusRequest({ caseIds: [caseA] }, 2),
           action: 'attach',
           status: undefined,
+          closeReason: undefined,
           incidentId: other.incidentId,
         },
       ];
@@ -367,7 +374,8 @@ describe('triagem em massa', () => {
       ];
       const startedAt = new Date();
       const made = await operate(app, who, statusRequest({ caseIds: [caseId] }, 2, { status }));
-      for (const id of single) await patch(app, who, `/v1/findings/${id}/status`, { status }).expect(200);
+      for (const id of single)
+        await patch(app, who, `/v1/findings/${id}/status`, closeBody(status)).expect(200);
       expect(made).toMatchObject({
         action: 'status',
         status,
@@ -852,7 +860,7 @@ describe('triagem em massa', () => {
         { ...good, action: 'undo' },
         { ...good, action: 'delete' },
         { ...good, status: 'closed' },
-        { ...good, status: undefined },
+        { ...good, status: undefined, closeReason: undefined },
         { ...good, requestId: 'abc' },
         { ...good, requestId: undefined },
         { ...good, expectedCount: -1 },
@@ -875,7 +883,7 @@ describe('triagem em massa', () => {
         { ...good, includeCritical: 'sim' },
         { ...good, tenantId: tenantB },
         { ...good, incidentId: id },
-        { ...good, action: 'attach', status: undefined },
+        { ...good, action: 'attach', status: undefined, closeReason: undefined },
         { ...good, action: 'promote' },
         { requestId: id, action: 'undo_all_of', target: { userId: 'x' } },
         { requestId: id, action: 'undo_all_of', target: { caseIds: [id] }, reason: 'x' },

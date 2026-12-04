@@ -1,4 +1,10 @@
-import { FINDING_SEVERITIES, TRIAGE_REASON_MAX, type TriageOperationDetail } from '@verax/shared';
+import {
+  CLOSE_REASONS_BY_STATUS,
+  type CloseReason,
+  FINDING_SEVERITIES,
+  TRIAGE_REASON_MAX,
+  type TriageOperationDetail,
+} from '@verax/shared';
 import { ShieldAlert } from 'lucide-react';
 import { useId, useState } from 'react';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -6,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/field';
 import { SelectField } from '@/components/ui/select-field';
 import { SEVERITY_STYLES } from '@/design/severity';
+import { CLOSE_REASON_LABELS } from '@/features/findings/labels';
 import { useOpenIncidents } from '@/features/incidents/incidents-api';
 import { incidentTitle } from '@/features/incidents/narrative';
 import { cn } from '@/lib/cn';
@@ -18,6 +25,7 @@ import {
   type BulkProblem,
   bulkProblem,
   type BulkScope,
+  chunkNote,
   cleanReason,
   expectedCount,
   INCIDENT_ACTIONS,
@@ -121,6 +129,7 @@ function BulkForm({
   const [action, setAction] = useState<BulkAction | null>(initialAction);
   const [includeCritical, setIncludeCritical] = useState(false);
   const [reason, setReason] = useState('');
+  const [closeReason, setCloseReason] = useState<CloseReason | null>(null);
   const [typed, setTyped] = useState('');
   const [incidentId, setIncidentId] = useState('');
   /** A contagem nova que a API mandou (409), que a pessoa confirma de novo. */
@@ -138,11 +147,16 @@ function BulkForm({
   const exact = changed !== null || estimate.exact;
   const critical = Math.max(scope.pending.critical, problem?.kind === 'only_critical' ? problem.excluded : 0);
   const limit = role === null ? null : limitProblem(count, role);
+  const inParts = limit === null ? chunkNote(count) : null;
   const mustExplain = action !== null && reasonRequired(action, count);
   const reasonMissing = mustExplain && cleanReason(reason) === '';
   const mustType = needsTypedConfirmation(count);
   const typedWrong = mustType && !typedMatches(typed, count);
   const incidentMissing = action === 'attach' && chosenIncident === '';
+  const closingAction = action === 'legitimate' || action === 'resolved' ? action : null;
+  const closeReasonMissing =
+    closingAction !== null &&
+    (closeReason === null || !CLOSE_REASONS_BY_STATUS[closingAction].includes(closeReason));
   const protectedTitles = scope.protectedTitles ?? [];
   const protectedCount = scope.protectedTitles?.length ?? scope.protectedCases ?? 0;
   // O problema que veio da API fica até a pessoa mudar alguma coisa do pedido (ou tentar de novo).
@@ -150,6 +164,7 @@ function BulkForm({
     action !== null &&
     limit === null &&
     !reasonMissing &&
+    !closeReasonMissing &&
     !typedWrong &&
     !incidentMissing &&
     !triage.isPending;
@@ -170,6 +185,7 @@ function BulkForm({
       includeCritical,
       expected: count,
       reason,
+      closeReason: closingAction === null ? null : closeReason,
     });
     setProblem(null);
     triage.mutate(
@@ -364,6 +380,42 @@ function BulkForm({
         </p>
       )}
 
+      {closingAction !== null && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">Por que fechar? (obrigatório)</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {CLOSE_REASONS_BY_STATUS[closingAction].map((option) => (
+              <label
+                key={option}
+                className={cn(
+                  'flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring',
+                  closeReason === option && 'border-primary bg-primary/5',
+                )}
+              >
+                <input
+                  type="radio"
+                  name={`${id}-fechamento`}
+                  value={option}
+                  className="mt-0.5 accent-primary focus:outline-none"
+                  checked={closeReason === option}
+                  aria-invalid={problem?.kind === 'close_reason' || undefined}
+                  onChange={() => {
+                    setCloseReason(option);
+                    setProblem(null);
+                  }}
+                />
+                <span>
+                  <span className="block font-medium">{CLOSE_REASON_LABELS[option].label}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {CLOSE_REASON_LABELS[option].hint}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
       <div className="space-y-1">
         <label htmlFor={`${id}-motivo`} className="text-sm font-medium">
           Motivo {mustExplain ? '(obrigatório)' : '(opcional)'}
@@ -383,6 +435,12 @@ function BulkForm({
             : 'Fica na auditoria e no histórico de cada alerta.'}
         </p>
       </div>
+
+      {inParts !== null && (
+        <p role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+          {inParts}
+        </p>
+      )}
 
       {mustType && limit === null && (
         <div className="space-y-1">

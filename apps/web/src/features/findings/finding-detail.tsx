@@ -1,7 +1,11 @@
 import {
   type AlertExceptionField,
+  CLOSE_REASONS_BY_STATUS,
+  type CloseReason,
+  type ClosingStatus,
   type FindingDetail,
   type FindingStatus,
+  isClosingStatus,
   type Permission,
   RAW_EVENT_RETENTION_DAYS,
 } from '@verax/shared';
@@ -22,10 +26,12 @@ import { FindingContainmentBadge } from '@/features/waf-blocks/containment-badge
 import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, formatTimestamp } from '@/lib/format';
+import { FindingAssessmentSection } from './finding-assessment';
 import { FindingEvidenceSection } from './finding-evidence';
 import { FindingExplanationSection } from './finding-explanation';
 import { FindingStatusBadge } from './finding-status-badge';
 import { useAddFindingComment, useCreateAlertException, useUpdateFindingStatus } from './findings-api';
+import { CLOSE_REASON_LABELS, FINDING_STATUS_LABELS } from './labels';
 
 /**
  * De onde vem a regra do alerta, quando não é a do Wazuh para os logs da AWS. Os achados lidos pela API do Security
@@ -85,8 +91,7 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
       </div>
       {/* O IP de origem no WAF do cliente: já barrado (contido), ou numa lista de liberação. Útil na triagem. */}
       <FindingContainmentBadge findingId={finding.id} ip={finding.actor.ip} />
-      {/* Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). */}
-      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
+      <FindingAssessmentSection finding={finding} />
 
       <FindingExplanationSection finding={finding} />
       {/* E-03: a decisão num quadro só, logo depois de "O que aconteceu" (no alerta do balanceador, antes da evidência). */}
@@ -109,6 +114,11 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
           canCreateException={can('alert_exceptions:write')}
         />
       )}
+      {/*
+        Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). Logo depois da
+        decisão, por ser uma resposta, e abaixo dela: carrega depois e não empurra "O que você decide?" para fora da tela.
+      */}
+      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {fields
@@ -211,18 +221,35 @@ function AlertDecision({
   const [offerException, setOfferException] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const [attaching, setAttaching] = useState(false);
+  /** Fechar (legítimo ou resolvido) pede o motivo: a escolha fica aberta até a pessoa confirmar. */
+  const [closing, setClosing] = useState<ClosingStatus | null>(null);
+  const [closeReason, setCloseReason] = useState<CloseReason | null>(null);
   const update = useUpdateFindingStatus(finding.id);
   const addComment = useAddFindingComment(finding.id);
   const open = finding.incidentId === null;
   const text = comment.trim();
 
-  const change = (status: FindingStatus) => {
-    update.mutate(text ? { status, comment: text } : { status }, {
-      onSuccess: () => {
-        setComment('');
-        setOfferException(status === 'legitimate' && canCreateException);
+  const change = (status: FindingStatus, reason: CloseReason | null = null) => {
+    if (isClosingStatus(status) && reason === null) {
+      setClosing(status);
+      setCloseReason(null);
+      return;
+    }
+    update.mutate(
+      {
+        status,
+        ...(reason !== null && { closeReason: reason }),
+        ...(text && { comment: text }),
       },
-    });
+      {
+        onSuccess: () => {
+          setComment('');
+          setClosing(null);
+          setCloseReason(null);
+          setOfferException(status === 'legitimate' && canCreateException);
+        },
+      },
+    );
   };
   // Promover não leva comentário na API: o porquê entra nos comentários do alerta logo depois.
   const promoted = () => {
@@ -246,7 +273,7 @@ function AlertDecision({
           {
             key: 'legitimate',
             title: 'É esperado (falso positivo)',
-            detail: 'Marca como legítimo. Depois, o painel oferece criar a exceção.',
+            detail: 'Marca como legítimo, com o motivo. Depois, o painel oferece criar a exceção.',
             run: () => change('legitimate'),
           },
         ]
@@ -354,6 +381,56 @@ function AlertDecision({
           Vai junto com a decisão e fica nos comentários.
         </p>
       </div>
+      {closing !== null && (
+        <fieldset className="space-y-2 rounded-md border bg-surface p-3">
+          <legend className="px-1 text-sm font-medium">
+            Por que marcar como {FINDING_STATUS_LABELS[closing].label.toLowerCase()}? (obrigatório)
+          </legend>
+          {CLOSE_REASONS_BY_STATUS[closing].map((reason) => (
+            <label
+              key={reason}
+              className="flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+            >
+              <input
+                type="radio"
+                name={`${baseId}-motivo-fechamento`}
+                value={reason}
+                className="mt-0.5 accent-primary focus:outline-none"
+                checked={closeReason === reason}
+                onChange={() => setCloseReason(reason)}
+              />
+              <span>
+                <span className="block font-medium">{CLOSE_REASON_LABELS[reason].label}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {CLOSE_REASON_LABELS[reason].hint}
+                </span>
+              </span>
+            </label>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="max-sm:min-h-11"
+              disabled={busy || closeReason === null}
+              onClick={() => change(closing, closeReason)}
+            >
+              Confirmar
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-sm:min-h-11"
+              disabled={busy}
+              onClick={() => {
+                setClosing(null);
+                setCloseReason(null);
+              }}
+            >
+              Cancelar
+            </Button>
+          </div>
+        </fieldset>
+      )}
       {(update.error ?? addComment.error) && (
         <p role="alert" className="text-sm text-critical-text">
           {errorMessage(update.error ?? addComment.error)}

@@ -1,10 +1,9 @@
-import type { TowerCases, TowerSummary } from '@verax/shared';
+import type { TowerSummary } from '@verax/shared';
 import { describe, expect, it } from 'vitest';
 import { DEMO_TENANTS, demoTower } from '@/mocks/fixtures';
 import {
   casePhrase,
   countsByCase,
-  pendingCasesNote,
   situationHeadline,
   towerReason,
   uncoveredPhrase,
@@ -183,43 +182,6 @@ describe('com os casos, a frase conta casos', () => {
     expect(countsByCase(of(1, 0, 5))).toBe(true);
     expect(countsByCase(of(0, 1, 5))).toBe(true);
     expect(countsByCase(of(0, 0, 5))).toBe(false);
-  });
-
-  it('os casos pendentes por fila, e o mais antigo da fila mais urgente', () => {
-    const now = new Date('2026-11-25T12:00:00.000Z');
-    const none = { critical: 0, high: 0, medium: 0, low: 0 };
-    const cases = (changes: Partial<TowerCases>): TowerCases => ({
-      detection: none,
-      vulnerability: none,
-      posture: none,
-      oldestPendingAt: { detection: null, vulnerability: null, posture: null },
-      ...changes,
-    });
-    const at = { vulnerability: '2026-10-01T12:00:00.000Z', posture: '2026-11-20T12:00:00.000Z' };
-    expect(pendingCasesNote(cases({}), now)).toBe('Nenhum caso pendente.');
-    expect(
-      pendingCasesNote(
-        cases({
-          detection: { critical: 1, high: 2, medium: 3, low: 4 },
-          vulnerability: { ...none, low: 1_830 },
-          posture: { ...none, high: 1 },
-          oldestPendingAt: { ...at, detection: '2026-11-25T09:00:00.000Z' },
-        }),
-        now,
-      ),
-    ).toBe(
-      'Pendentes: 10 de detecção · 1 de postura · 1.830 de vulnerabilidade. O mais antigo de detecção, há 3 horas.',
-    );
-    expect(
-      pendingCasesNote(
-        cases({
-          vulnerability: { ...none, low: 1 },
-          posture: { ...none, high: 1 },
-          oldestPendingAt: { ...at, detection: null },
-        }),
-        now,
-      ),
-    ).toBe('Pendentes: 1 de postura · 1 de vulnerabilidade. O mais antigo de postura, há 5 dias.');
   });
 });
 

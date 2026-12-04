@@ -2448,6 +2448,67 @@ nenhum endereço sai do nó.
 - **Atualização:** a cada versão do nó, com `scripts/update-ip-country.mjs` (offline, lê os CSV já baixados; os mesmos CSV
   dão os mesmos bytes). `generatedAt`, `ageDays` e `isStale` (mais de 180 dias) são para o aviso honesto na tela.
 
+## Severidade pelo desfecho e motivo do fechamento (`apps/api/src/alerts/severity-adjust.ts`)
+
+_(decisão de 03/12/2026: alertas e casos mais certeiros. Parte 1 de 3; as outras são a reputação de IP offline e o
+histórico do cliente)_
+
+A regra diz o que aconteceu; o desfecho diz se deu certo. A severidade da regra continua gravada, e a do alerta passa a
+ser a ajustada, com o porquê.
+
+- **Colunas:** `Finding.baseSeverity` (a da regra) e `Finding.severityReasons` (código, sentido e texto, no máximo 8 e
+  4 KiB), só quando há sinal; sem sinal, as duas ficam nulas. `Finding.severity` é a ajustada: ordena, filtra, conta nos
+  casos (os gatilhos de sempre) e decide o aviso por e-mail. A exceção ampla compara com a mais grave das duas (o desfecho
+  que rebaixa não faz caber nela um alerta que, pela regra, ficaria de fora).
+- **Onde:** no `FindingStore.persist`, o caminho de todos os coletores. Os sinais que o próprio alerta traz não consultam
+  nada; o login depois de falhas consulta o banco do cliente, na transação, só no alerta de login com sucesso; a contenção do
+  IP (abaixo) é consultada fora da transação, e a falha dela não impede a gravação.
+- **Sinais de desfecho** (fortes: o próprio evento prova):
+
+  | Sinal                     | De onde                                                                                                                                                | Efeito         |
+  | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
+  | `waf_blocked`             | WAF da AWS: a ação `BLOCK` do evento (`eventName` `AÇÃO:regra`)                                                                                        | rebaixa        |
+  | `waf_counted`             | WAF da AWS: `COUNT` ou `ALLOW` (fraco)                                                                                                                 | eleva até alto |
+  | `network_rejected`        | Flow logs da VPC: `REJECT` (as correlações 100400 e 100401)                                                                                            | rebaixa        |
+  | `http_contained`          | ALB: sondagem, ferramenta e enumeração sem nenhuma resposta 2xx; força bruta com 429 na metade                                                         | rebaixa        |
+  | `http_answered_sensitive` | ALB: força bruta com login bem-sucedido na janela (fraco)                                                                                              | eleva até alto |
+  | `login_after_failures`    | CloudTrail: login no console (100300 a 100302) depois de 3 falhas (80254) ou de uma rajada (80255) do mesmo IP na hora anterior                        | eleva          |
+  | `edge_mitigated`          | Cloudflare: bloqueio, WAF gerenciado, limite de taxa e DDoS mitigados (990330 a 990333) rebaixam; desafios resolvidos em massa (990335) elevam (fraco) | os dois        |
+  | `ip_contained`            | O IP já está bloqueado no WAF do cliente (fraco; a fonte é da frente "Bloqueios do WAF + XDR")                                                         | rebaixa        |
+
+- **Regras do ajuste:** no máximo um degrau para cada lado (os dois juntos se anulam, e os motivos ficam); crítico só cai
+  com sinal forte; o crítico do GuardDuty nunca cai, e o alto do GuardDuty só com sinal forte; sinal fraco não leva a
+  crítico; alerta num incidente nunca cai; o sinal que não pôde mudar a severidade fica como informação. Nada do que o
+  atacante escolhe entra no texto: só números, status HTTP e a ação do WAF.
+- **Contenção do IP (encaixe):** `ContainmentSource.lookup(tenantId, ip, at)` (`alerts/containment.ts`) devolve
+  `{ blocked, list }` ou null. Para ligar, a frente do WAF passa a implementação em `FindingStoreOptions.containment` (pelo
+  `storeOptions` de cada coletor, como as listas de IOCs). Sem ela, nada muda.
+- **Motivo do fechamento:** `CLOSE_REASONS` (`false_positive`, `expected`, `duplicate`, `true_positive`, `contained`), os de
+  cada status em `CLOSE_REASONS_BY_STATUS`. `PATCH /v1/findings/:id/status` e a triagem em massa (`status`) recusam fechar
+  sem ele (400, `CLOSE_REASON_REQUIRED`); reabrir ou pôr em análise limpa. Gravado em `Finding.closeReason`, em
+  `TriageOperation.closeReason` e, para o desfazer, em `TriageOperationItem.previousCloseReason`. A exceção que resolve os
+  alertas em aberto grava `expected`; o alerta que já nasce legítimo pela exceção fica sem motivo (não foi uma pessoa).
+- **Rotas:** `GET /v1/findings/:id/assessment` (`findings:read`): a ajustada, a da regra, os motivos e o motivo do
+  fechamento, à parte do detalhe (o contrato dele é estrito). `GET /v1/reports/quality`: por regra, o volume, quantos com
+  desfecho conhecido (fechados com motivo e os de incidente), a taxa de falso positivo e de verdadeiro positivo, quantos
+  ajustados e a mediana do tempo até a triagem; e a sugestão de exceção (a mesma regra com o mesmo IP, usuário ou recurso
+  fechada como falso positivo 3 vezes em 14 dias; nunca cria sozinha, e não repete a exceção que existe).
+- **Painel:** o detalhe do alerta mostra "Severidade rebaixada/elevada pelo desfecho", a da regra e os motivos; fechar pede
+  o motivo (um por um e em massa); a análise "Regras" ganha a qualidade das regras e as sugestões, com "Criar exceção" (a
+  pessoa confirma).
+- **Diferença de versão:** só acrescenta (migration `20261207130000_finding_outcome`: cinco colunas que aceitam nulo e
+  CHECKs `NOT VALID`). O CHECK do motivo confere só a lista, e não o status: a imagem anterior reabre um alerta fechado sem
+  limpar o motivo, e a gravação dela não pode falhar. O painel novo num nó de antes: a avaliação responde 404 (o detalhe
+  mostra só a severidade), a qualidade responde 400 (a seção não aparece) e o pedido com `closeReason` é recusado (400) até o
+  nó ser atualizado. O painel aberto de antes num nó novo: fechar sem o motivo é recusado até a aba ser recarregada; a
+  operação em massa com motivo traz `closeReason`, que o schema de antes recusa (só nela).
+- **Confirmação e versão nova (decisões de 03/12/2026):** o alerta que entra num incidente volta à severidade da regra se
+  ela for maior que a ajustada (uma pessoa julgou ameaça; o rebaixamento pelo desfecho não pode esconder), e nunca abaixa:
+  gatilho `finding_confirmed_severity` (BEFORE UPDATE de `incidentId`), em todo caminho, e o mesmo cálculo no resumo do
+  incidente que nasce. O alerta ainda não triado que absorve a versão nova (GuardDuty, ALB, correlações por hora,
+  `FindingStore.recur`) refaz o ajuste com os sinais dela, sobre a severidade da regra que ele já tinha (num incidente, nunca para baixo; sem mudança, nenhuma escrita); se subiu, avisa como o
+  `revise`.
+
 ## Casos: agrupamento dos alertas (`apps/api/src/cases/`)
 
 _(partes 1 a 8: o banco, a chave, a atribuição, a leitura e a triagem em massa pela API, a tela, o e-mail, e os números na
