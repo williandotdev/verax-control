@@ -2548,10 +2548,10 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
 - **Volume acima do normal** (`volume-baseline.ts`, sem tabela nova): nos ataques de volume do ALB (990404, 990405, 990407), a
   contagem da janela do alerta, por hora, contra a mesma hora dos 7 dias anteriores do mesmo balanceador, no tráfego por país
   que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged` mais `loginFailures`,
-  a mesma conta dos dois lados da separação de 04/12/2026) na força bruta, as respostas 4xx na enumeração. O normal é o maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal
-  `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
-  do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
-  balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
+  a mesma conta dos dois lados da separação de 04/12/2026) na força bruta, as respostas 4xx na enumeração. O normal é o
+  maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal `volume_above_baseline` (sozinho, informa) sai com 5
+  vezes o normal e acima do piso de 60 por hora vezes o multiplicador do cliente (`WebSourceSettings.thresholdMultiplier`,
+  como nos limites das regras). Sem 7 dias de tráfego guardado do balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
   rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
   guarda); o Cloudflare fica de fora (não há agregado por hora dele).
 - **Onde e quanto custa:** no `FindingStore.persistOne`, antes da transação do alerta (`TenantBaseline.assess`: os tipos e os
