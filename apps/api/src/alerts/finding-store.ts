@@ -551,7 +551,16 @@ export class FindingStore {
     const latest = await db.finding.findFirstOrThrow({
       where: { OR: [{ id: original.id }, { chainKey: recurrence.chainKey }] },
       orderBy: [{ lastSeenAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, status: true, lastSeenAt: true, severity: true, incidentId: true, caseId: true },
+      select: {
+        id: true,
+        status: true,
+        lastSeenAt: true,
+        severity: true,
+        baseSeverity: true,
+        severityReasons: true,
+        incidentId: true,
+        caseId: true,
+      },
     });
     const seenAt = new Date(recurrence.lastSeenAt);
     if (latest.lastSeenAt === null) {
@@ -562,7 +571,7 @@ export class FindingStore {
       });
       if (!isTriaged(latest.status)) {
         await this.saveEvidence(tx, draft, latest.id);
-        await this.reassess(db, draft, latest, adjusted.baseSeverity, signals);
+        await this.reassess(db, draft, latest, signals);
       }
       return 'duplicate' as const;
     }
@@ -570,7 +579,7 @@ export class FindingStore {
       const sameVersion = seenAt.getTime() === latest.lastSeenAt.getTime();
       if (sameVersion && !isTriaged(latest.status)) {
         await this.saveEvidence(tx, draft, latest.id);
-        await this.reassess(db, draft, latest, adjusted.baseSeverity, signals);
+        await this.reassess(db, draft, latest, signals);
       }
       return 'duplicate' as const;
     }
@@ -581,7 +590,7 @@ export class FindingStore {
         select: { id: true },
       });
       await this.saveEvidence(tx, draft, latest.id);
-      await this.reassess(db, draft, latest, adjusted.baseSeverity, signals);
+      await this.reassess(db, draft, latest, signals);
       return 'duplicate' as const;
     }
     // Alerta de um item só da versão (a chave base leva o IP; a da cadeia, não) com exceção: não fala pela versão.
@@ -603,7 +612,7 @@ export class FindingStore {
   /**
    * O alerta ainda não triado que absorveu a versão nova (GuardDuty, ALB, as correlações por hora) refaz o ajuste com os
    * sinais dela (a evidência nova pode ter um 2xx que antes não havia, ou um bloqueio que antes não havia), sobre a
-   * severidade da regra da versão nova. No alerta que já está num incidente, a severidade nunca cai. Se subiu, o aviso sai
+   * severidade da regra que o alerta já tinha. No alerta que já está num incidente, a severidade nunca cai. Se subiu, o aviso sai
    * agora, como na versão nova de um achado de estado (`revise`). Sem mudança, nenhuma escrita.
    */
   private async reassess(
@@ -613,25 +622,38 @@ export class FindingStore {
       id: string;
       status: FindingStatus;
       severity: FindingDraft['severity'];
+      baseSeverity: FindingDraft['severity'] | null;
+      severityReasons: Prisma.JsonValue;
       incidentId: string | null;
       caseId: string | null;
     },
-    base: FindingDraft['severity'],
     signals: readonly SeveritySignal[],
   ): Promise<void> {
     const inIncident = latest.incidentId !== null;
+    // A severidade da regra que o alerta já tinha (sem ajuste gravado, a dele): a versão nova muda os sinais, não a regra.
+    const base = latest.baseSeverity ?? latest.severity;
     const next = adjustSeverity(base, signals, { logSource: draft.logSource, inIncident });
     const severity =
       inIncident && SEVERITY_RANK[next.severity] < SEVERITY_RANK[latest.severity]
         ? latest.severity
         : next.severity;
     const reasons = next.reasons.length > 0;
+    const baseSeverity = reasons ? next.baseSeverity : null;
+    const stored = reasons ? next.reasons : null;
+    // Sem mudança (a mesma versão relida, ou os mesmos sinais), nenhuma escrita: a releitura não toca o alerta.
+    if (
+      severity === latest.severity &&
+      baseSeverity === latest.baseSeverity &&
+      reasonsKey(stored) === reasonsKey(latest.severityReasons)
+    ) {
+      return;
+    }
     await db.finding.update({
       where: { id: latest.id },
       data: {
         severity,
-        baseSeverity: reasons ? next.baseSeverity : null,
-        severityReasons: reasons ? (next.reasons as unknown as Prisma.InputJsonArray) : Prisma.DbNull,
+        baseSeverity,
+        severityReasons: stored === null ? Prisma.DbNull : (stored as unknown as Prisma.InputJsonArray),
       },
       select: { id: true },
     });
@@ -668,6 +690,17 @@ export class FindingStore {
     }
     return byTenant;
   }
+}
+
+/** Os motivos como texto comparável (o banco devolve o JSON com as chaves em outra ordem). */
+function reasonsKey(value: unknown): string {
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((item) => {
+      const reason = item as Partial<Record<'code' | 'direction' | 'text', unknown>>;
+      return `${String(reason.code)}|${String(reason.direction)}|${String(reason.text)}`;
+    })
+    .join(';');
 }
 
 /** Concessão no banco: um worker por vez em cada sync. Vence sozinha se o worker morrer no meio. */

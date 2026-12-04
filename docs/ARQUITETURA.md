@@ -2506,7 +2506,7 @@ ser a ajustada, com o porquê.
   ela for maior que a ajustada (uma pessoa julgou ameaça; o rebaixamento pelo desfecho não pode esconder), e nunca abaixa:
   gatilho `finding_confirmed_severity` (BEFORE UPDATE de `incidentId`), em todo caminho, e o mesmo cálculo no resumo do
   incidente que nasce. O alerta ainda não triado que absorve a versão nova (GuardDuty, ALB, correlações por hora,
-  `FindingStore.recur`) refaz o ajuste com os sinais dela (num incidente, nunca para baixo); se subiu, avisa como o
+  `FindingStore.recur`) refaz o ajuste com os sinais dela, sobre a severidade da regra que ele já tinha (num incidente, nunca para baixo; sem mudança, nenhuma escrita); se subiu, avisa como o
   `revise`.
 
 ## Casos: agrupamento dos alertas (`apps/api/src/cases/`)
