@@ -207,6 +207,10 @@ export const WEB_ROUTE_KIND_TEXTS: Readonly<Record<WebRouteKind, { label: string
     label: 'Não é login',
     hint: 'Só diz que a rota não é de login. Não cala sondagem, enumeração nem caminho sensível respondido.',
   },
+  sensitive: {
+    label: 'Sensível (dinheiro ou gestão)',
+    hint: 'Saldo, saque, conciliação, estorno, relatórios. Depois de 7 dias aprendendo o uso normal, o acesso fora do padrão (cliente de script, país novo, volume acima do normal) vira alerta.',
+  },
 };
 
 export const WEB_ROUTE_METHOD_LABELS: Readonly<Record<WebRouteMethod, string>> = {

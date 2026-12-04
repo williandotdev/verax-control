@@ -883,7 +883,8 @@ export class WebTally {
       ? null
       : this.routes.match(line.domainName, method, info.path.segments);
     if (declared !== null) {
-      if (declared.route.kind === 'ignore') return null;
+      // Nem a que não é login nem a sensível (dinheiro, gestão) contam como tentativa de entrar.
+      if (declared.route.kind === 'ignore' || declared.route.kind === 'sensitive') return null;
       return {
         declared,
         failure: declared.failures.has(line.elbStatus),
