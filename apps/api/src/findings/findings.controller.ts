@@ -11,6 +11,7 @@ import {
   findingListQuerySchema,
   type FindingStatusUpdate,
   findingStatusUpdateSchema,
+  type IpContainment,
   type Paginated,
   type RelatedFindings,
 } from '@verax/shared';
@@ -66,6 +67,13 @@ export class FindingsController {
   @RequirePermission('findings:read')
   change(@Param('id', { schema: findingIdSchema }) id: string): Promise<FindingChangeContext> {
     return this.findings.change(id);
+  }
+
+  /** O IP de origem já barrado no WAF do cliente, ou numa lista de liberação (o selo do detalhe). */
+  @Get(':id/containment')
+  @RequirePermission('findings:read')
+  containment(@Param('id', { schema: findingIdSchema }) id: string): Promise<IpContainment> {
+    return this.findings.containment(id);
   }
 
   @Patch(':id/status')

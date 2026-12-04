@@ -21,6 +21,7 @@ describe('menu (R-09)', () => {
         '/alertas-sem-dono',
         '/ativos',
         '/auditoria',
+        '/bloqueios',
         '/cadastros/agentes',
         '/cadastros/clientes',
         '/cadastros/contas',

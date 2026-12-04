@@ -12,6 +12,7 @@ import {
   Radar,
   ScrollText,
   Server,
+  ShieldBan,
   ShieldCheck,
   ShieldPlus,
   Users,
@@ -53,6 +54,9 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       // Detecções (16/11/2026): no lugar da Torre, de Incidentes, de Achados e de Relatórios. "Novo" até o fim de 2026.
       { to: '/', label: 'Detecções', icon: Radar, permission: 'findings:read', badge: 'Novo' },
+      // Bloqueios (03/12/2026): o que o WAF do cliente já barra (só leitura). A permissão é a dos alertas: uma nova iria no
+      // `/v1/me`, que o painel de antes recusaria.
+      { to: '/bloqueios', label: 'Bloqueios', icon: ShieldBan, permission: 'findings:read', badge: 'Novo' },
       { to: '/postura', label: 'Postura cloud', icon: ShieldCheck, permission: 'posture:read' },
       { to: '/ativos', label: 'Ativos e identidades', icon: Boxes, permission: 'assets:read' },
     ],

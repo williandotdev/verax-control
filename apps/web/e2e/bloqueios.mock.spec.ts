@@ -1,0 +1,101 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, test } from '@playwright/test';
+import { skipDemoTour } from './demo-tour';
+
+/**
+ * Bloqueios do WAF sobre a demonstração (`dev:mock`): a tela (o que a automação e o cliente já barram, os filtros, a
+ * conta com a pilha anterior ao modelo 5) e o selo "IP já bloqueado no WAF" no detalhe do alerta. Sem violação de
+ * acessibilidade e sem rolagem de lado a 360 px.
+ */
+
+/** "Tentativa de desligar a trilha do CloudTrail": o IP de origem está na lista da automação. */
+const BLOCKED_ALERT = '018f2c1e-0000-7000-8000-000000001001';
+/** "Grupo de segurança liberou a porta 22": o IP de origem não está em lista nenhuma. */
+const FREE_ALERT = '018f2c1e-0000-7000-8000-000000001010';
+
+async function violations(page: Page): Promise<string[]> {
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  return results.violations.map(
+    (violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`,
+  );
+}
+
+test.describe('Bloqueios do WAF (modo mock)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('verax.mock.role', 'analista_cliente');
+      window.localStorage.setItem('verax.mock.cases', 'off');
+    });
+    await skipDemoTour(page);
+  });
+
+  test('a tela: os bloqueios por lista, a origem, os filtros e o que saiu', async ({ page }) => {
+    await page.goto('/bloqueios');
+    await expect(page.getByRole('heading', { level: 1, name: 'Bloqueios' })).toBeVisible();
+    const table = page.getByRole('table', { name: 'Valores das listas do WAF' });
+    await expect(table).toContainText('198.51.100.23/32');
+    await expect(table).toContainText('Bloqueio-Auto');
+    await expect(table).toContainText('Automação do cliente');
+    await expect(table).toContainText('192.0.2.0/28');
+    await expect(table).toContainText('Manual do cliente');
+    await expect(table).toContainText('t13d1516h2_8daaf6152771_b186095e22b6');
+    // O que saiu da lista da automação.
+    await page.getByLabel('Situação').selectOption({ label: 'Saíram da lista' });
+    await expect(table).toContainText('198.51.100.77/32');
+    await expect(page.getByRole('columnheader', { name: 'Saiu em' })).toBeVisible();
+    await page.getByLabel('Situação').selectOption({ label: 'Na lista agora' });
+    await expect(table).not.toContainText('198.51.100.77/32');
+    // Só JA4.
+    await page.getByLabel('Tipo').selectOption({ label: 'JA4' });
+    await expect(page.getByText('1–1 de 1')).toBeVisible();
+    await expect(table).toContainText('t13d1516h2_8daaf6152771_b186095e22b6');
+    await expect(table).not.toContainText('198.51.100.23/32');
+    await page.getByRole('button', { name: 'Limpar filtros' }).click();
+    // A busca pelo começo do endereço.
+    await page.getByLabel('IP ou impressão digital').fill('203.0.113');
+    await page.getByRole('button', { name: 'Buscar' }).click();
+    await expect(table).toContainText('203.0.113.99/32');
+    await expect(table).not.toContainText('198.51.100.23/32');
+    // As liberações, pelo filtro de uso.
+    await page.getByRole('button', { name: 'Limpar filtros' }).click();
+    await page.getByLabel('Uso').selectOption({ label: 'Liberação' });
+    await expect(table).toContainText('Escritorio-Liberado');
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    expect(await violations(page)).toEqual([]);
+  });
+
+  test('a conta com a pilha anterior ao modelo 5: o aviso de atualizar a pilha', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_verax'));
+    await page.goto('/bloqueios');
+    await page.getByLabel('Cliente').selectOption({ label: 'Cliente Demo Beta' });
+    await expect(page.getByText('atualize a pilha para ver os bloqueios')).toBeVisible();
+    await expect(page.getByText('A pilha precisa ser atualizada')).toBeVisible();
+  });
+
+  test('o selo no alerta: o IP já bloqueado no WAF, com a lista e desde quando', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 900 });
+    await page.goto(`/?alerta=${BLOCKED_ALERT}`);
+    const badge = page.getByTestId('selo-waf');
+    await expect(badge).toContainText('IP já bloqueado no WAF (Bloqueio-Auto) desde');
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    expect(await violations(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(1);
+    await badge.getByRole('link').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Bloqueios' })).toBeVisible();
+    // A 360 px, a tabela vira uma lista de cartões.
+    await expect(page.getByRole('list', { name: 'Valores das listas do WAF' })).toContainText(
+      '198.51.100.23/32',
+    );
+  });
+
+  test('o alerta de um IP fora das listas não tem selo', async ({ page }) => {
+    await page.goto(`/?alerta=${FREE_ALERT}`);
+    await expect(page.getByRole('region', { name: 'O que aconteceu' })).toBeVisible();
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect(page.getByTestId('selo-waf')).toHaveCount(0);
+  });
+});

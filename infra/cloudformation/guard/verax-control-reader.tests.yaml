@@ -199,7 +199,7 @@
           PermissionsBoundary: { Ref: ReaderPolicy }
           ManagedPolicyArns: [{ Ref: ReaderPolicy }, { Ref: GuardrailsPolicy }]
           Tags:
-            - { Key: 'verax-control:template', Value: '4' }
+            - { Key: 'verax-control:template', Value: '5' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -2582,7 +2582,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '4' }
+            - { Key: 'verax-control:template', Value: '5' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -2625,7 +2625,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '4' }
+            - { Key: 'verax-control:template', Value: '5' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -2647,7 +2647,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '4' }
+            - { Key: 'verax-control:template', Value: '5' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:

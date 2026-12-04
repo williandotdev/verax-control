@@ -8475,3 +8475,25 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `test-node-release.sh` (o build de demonstração) e `terraform test` do `envs/nodes`.
 - **Fica para depois:** a remoção do código da Stripe (só desligada na AWS), a volta de versão no nó da AWS (restauração
   do backup) e a janela de manutenção na AWS.
+
+## Bloqueios do WAF, etapa 1: leitura e tela Bloqueios (03/12/2026) ⚠️ altera `infra/`
+
+- **Arquivos:** `infra/cloudformation/verax-control-reader.yaml` (+`wafv2:GetWebACL`, `wafv2:GetIPSet` na
+  `DescobrirFontes`; modelo 5), `verax-control-reader.policy.json`, `README.md`, `tests/test_reader.py`;
+  `packages/shared/src/{waf-blocks,aws-reader,read-keys,index}.ts`; `apps/api/src/waf-blocks/` (leitura, classificação,
+  tarefa, `ipContainment`, rotas), `findings/` (`GET /v1/findings/:id/containment`), `worker.ts`, `app.module.ts`,
+  `common/prisma/tenant-scope.ts`, `prisma/schema.prisma` e a migration `20261207120000_waf_blocks`;
+  `apps/web/src/pages/waf-blocks-page.tsx`, `features/waf-blocks/`, o selo em `features/findings/finding-detail.tsx`, o
+  menu, a rota e a demonstração (`mocks/waf-blocks-handlers.ts`).
+- **Dependências:** nenhuma (`@aws-sdk/client-wafv2` já estava).
+- **Testes:** unitários (`waf-values`, `waf-classify`), leitura com o WAF falso (`test/waf-blocks/waf-read.test.ts`:
+  paginação, NOT, JA4, recusa, região com falha, trava de só leitura), integração com Postgres
+  (`test/waf-blocks.test.ts`: classificação, diferença entre leituras, falhas, `ipContainment`, rotas e isolamento A/B),
+  testes da pilha (`unittest`, cfn-lint) e e2e da tela e do selo (`bloqueios.mock.spec.ts`, `pages.mock.spec.ts`,
+  `layout.mock.spec.ts`).
+- **Definição de pronto:** critérios ✔ · testes ✔ (com o negativo A/B) · lint e tipos ✔ · sem dependência nova ✔ ·
+  regras de segurança ✔
+- **Teste manual:** atualizar a pilha de uma conta com Web ACL para o modelo 5; em até 10 min, a tela Bloqueios mostra
+  as listas, e um alerta com IP numa lista de bloqueio ganha o selo.
+- **Fica para depois:** requisições barradas por IP (o log do WAF agregado); listar os IP sets sem regra
+  (`ListIPSets`, fora pela folga da política).

@@ -246,7 +246,7 @@ describe('onboarding da AWS: enumerações do contrato', () => {
 
 describe('versão do template e tag de leitura dos grupos de logs', () => {
   it('desatualizado: versão menor que a deste código; null (ainda não lido, ou a tag que não é um número) não é', () => {
-    expect(AWS_READER_TEMPLATE_VERSION).toBe(4);
+    expect(AWS_READER_TEMPLATE_VERSION).toBe(5);
     expect(isAwsTemplateOutdated(1)).toBe(true);
     // O papel do modelo 3 (o nó no Google, sem a saúde da operação) pede a pilha nova.
     expect(isAwsTemplateOutdated(3)).toBe(true);

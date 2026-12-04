@@ -137,7 +137,7 @@ ALL_OFF = dict.fromkeys(CAPABILITIES, "false")
 ALWAYS_SIDS = {"AutoInspecao", "PosturaEAtivos", "DescobrirFontes"}
 # A etiqueta dos grupos do CloudWatch Logs que o cliente autoriza (a mesma do painel, AWS_LOG_GROUP_TAG).
 LOG_GROUP_TAG = ("verax-control", "leitura")
-TEMPLATE_VERSION = "4"
+TEMPLATE_VERSION = "5"
 # O que o IAM aceita no valor de uma etiqueta (API_Tag): letras, números, espaço e _ . : / = + - @. Vírgula, não.
 IAM_TAG_VALUE = re.compile(r"[\w .:/=+\-@]{0,256}")
 
@@ -198,7 +198,9 @@ DISCOVERY_CALLS = {
     "s3:GetBucketLocation",
     "s3:GetEncryptionConfiguration",
     "securityhub:DescribeHub",
+    "wafv2:GetIPSet",
     "wafv2:GetLoggingConfiguration",
+    "wafv2:GetWebACL",
     "wafv2:ListLoggingConfigurations",
     "wafv2:ListWebACLs",
 }
@@ -277,7 +279,9 @@ ALLOWED_ACTIONS = frozenset(
         "securityhub:DescribeHub",
         "securityhub:GetEnabledStandards",
         "securityhub:GetFindings",
+        "wafv2:GetIPSet",
         "wafv2:GetLoggingConfiguration",
+        "wafv2:GetWebACL",
         "wafv2:ListLoggingConfigurations",
         "wafv2:ListWebACLs",
     }
@@ -397,7 +401,10 @@ OUTSIDE_BOUNDARY = {
     "rds:DownloadDBLogFilePortion",
     "rds-data:ExecuteStatement",
     "iam:ListRoles",
-    "wafv2:GetWebACL",
+    # Modelo 5: do WAF, as regras e as listas são lidas; o que nunca é lido são os grupos de regras e os conjuntos de
+    # expressões.
+    "wafv2:GetRuleGroup",
+    "wafv2:GetRegexPatternSet",
     # Modelo 4: a definição da tarefa do ECS traz as variáveis de ambiente (e os segredos que alguém pôs nelas); a saúde
     # da operação nunca a lê, nem o que muda o ECS, o ElastiCache e as métricas.
     "ecs:DescribeTaskDefinition",
@@ -1230,11 +1237,18 @@ class ReaderTemplateTest(unittest.TestCase):
         types = {resource["Type"] for resource in self.resources.values()}
         self.assertFalse({t for t in types if t.startswith("AWS::WAF")})
         self.assertNotIn("AWS::GuardDuty::Detector", types)
-        # Do WAF, o papel só enxerga as Web ACLs e para onde vai o log de cada uma (a descoberta): nem as regras.
+        # Do WAF, o papel enxerga as Web ACLs, para onde vai o log de cada uma, as regras e as listas de IPs (modelo 5,
+        # a tela Bloqueios): só leitura.
         allowed = {a for s in all_statements(self.template) if s["Effect"] == "Allow" for a in as_list(s["Action"])}
         self.assertEqual(
             {a for a in allowed if a.startswith("wafv2:")},
-            {"wafv2:GetLoggingConfiguration", "wafv2:ListLoggingConfigurations", "wafv2:ListWebACLs"},
+            {
+                "wafv2:GetIPSet",
+                "wafv2:GetLoggingConfiguration",
+                "wafv2:GetWebACL",
+                "wafv2:ListLoggingConfigurations",
+                "wafv2:ListWebACLs",
+            },
         )
         self.assertEqual(
             {a for a in allowed if a.startswith("guardduty:")} - CAPABILITIES["ReadSecurityFindings"]["actions"],
