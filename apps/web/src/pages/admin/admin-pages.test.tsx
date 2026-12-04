@@ -490,10 +490,12 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
       // "Visão geral" volta pelo teclado: as setas andam entre as abas.
       await userEvent.click(within(sheet).getByRole('tab', { selected: true }));
       await userEvent.keyboard('{ArrowLeft}');
-      await waitFor(() =>
-        expect(within(sheet).getByRole('tab', { selected: true })).toHaveTextContent('Visão geral'),
+      // No CI, a troca de aba pelo teclado (e o endereço) passa de 1 s às vezes: a mesma folga das outras esperas daqui.
+      await waitFor(
+        () => expect(within(sheet).getByRole('tab', { selected: true })).toHaveTextContent('Visão geral'),
+        { timeout: 10_000 },
       );
-      await waitFor(() => expect(router.state.location.search).not.toContain('aba='));
+      await waitFor(() => expect(router.state.location.search).not.toContain('aba='), { timeout: 10_000 });
     });
 
     it('a aba vem do endereço; fechar o painel tira a conta e a aba do endereço', async () => {

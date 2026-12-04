@@ -80,6 +80,14 @@ NODE_EGRESS_IPS=
 # depois de autorizado no painel, e começa só observando. Só ponha a linha com o nó já numa versão que a conhece. Outro
 # valor vale como false, com aviso na partida; na célula, não liga nada.
 # AWS_WEB_LOGS_ENABLED=true
+# Bloqueio de IP no WAF com aprovação (opcional; nasce desligado): com true, o botão "Bloquear IP" aparece nos alertas e
+# o worker escreve só nas listas da Verax da pilha verax-control-blocker do cliente. O teto de entradas por conta (padrão
+# 500). WAF_BLOCK_NEVER: as faixas que nunca são bloqueadas, separadas por vírgula; o código não traz nenhuma fixa, e a
+# Verax põe aqui os IPs públicos (/32) dos próprios nós e do plano de controle, e o que mais o cliente pedir (health
+# checks externos). Só ponha as linhas com o nó já numa versão que as conhece.
+# WAF_BLOCKING=true
+# WAF_BLOCK_MAX_ENTRIES=500
+# WAF_BLOCK_NEVER=203.0.113.10/32,203.0.113.20/32
 # Casos, o agrupamento dos alertas e a triagem em massa (opcional; docs/runbooks/casos.md): off, shadow (os casos são
 # calculados e só a equipe da Verax os vê) ou on. Sem a linha, vale o padrão da versão instalada; com ela, a escolha deste
 # nó, na API e no worker. Só ponha a linha com o nó já numa versão que a conhece. Outro valor vale como off, com aviso.

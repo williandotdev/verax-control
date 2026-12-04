@@ -73,6 +73,9 @@ const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const WAF_BLOCKS = '20261207120000_waf_blocks';
 /** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
 const FINDING_OUTCOME = '20261207130000_finding_outcome';
+/** O bloqueio com aprovação: dois valores do enum dos avisos e três tabelas novas. */
+const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
+const WAF_BLOCKING = '20261208110000_waf_blocking';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -139,6 +142,8 @@ describe(`migration ${MIGRATION}`, () => {
       READER_RUNTIME,
       WAF_BLOCKS,
       FINDING_OUTCOME,
+      WAF_BLOCK_NOTICES,
+      WAF_BLOCKING,
     ]);
     const additive = [
       MIGRATION,
@@ -155,6 +160,8 @@ describe(`migration ${MIGRATION}`, () => {
       WEB_ALB_LOGGING,
       DETECTION_RULES,
       WAF_BLOCKS,
+      WAF_BLOCK_NOTICES,
+      WAF_BLOCKING,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);
