@@ -11,6 +11,7 @@ Cloud Run na saída da GCP (02/12/2026).
 - Repositório do ECR `verax-control-plane/control-plane` (tags imutáveis, 15 guardadas).
 - Bucket `verax-cp-backups-<conta>` para o dump diário (90 dias), que a VM só grava.
 - Papel da VM: lê só `/verax-cp/*` no SSM, baixa só a imagem do plano e grava só em `db/` no bucket.
+- Papel `verax-cp-deployer` do workflow `plano-controle.yml` (seção abaixo).
 
 ## Implantação
 
@@ -23,6 +24,38 @@ Cloud Run na saída da GCP (02/12/2026).
 5. DNS: `conta` e `admin` em registros A para o IP fixo, DNS only. O Caddy emite os certificados no primeiro acesso.
 6. Recadastrar o aplicativo autenticador das contas do console (`cadastro-responsavel --novo` no contêiner cp-admin): a
    chave antiga do TOTP ficou no Secret Manager da GCP.
+
+## Implantação contínua (`plano-controle.yml`)
+
+A cada merge na `main` que mexa no plano de controle (ou à mão, em Actions), o workflow `Plano de controle` constrói a
+imagem sem credencial nenhuma, publica no ECR com a tag do commit (12 caracteres; numa execução repetida, vai a imagem
+já publicada), atesta o digest e roda o `/opt/verax-cp/deploy.sh <tag>` da VM pelo Run Command
+(`scripts/cp-deploy-ssm.sh`, que manda o `scripts/cp-deploy-vm.sh`). A versão só conta como no ar quando cp-public,
+cp-admin e cp-worker estão com a imagem nova e o HEALTHCHECK da imagem saudável; depois, o `/health` de
+`conta.veraxsistemas.com.br` e `admin.veraxsistemas.com.br`. Se um dos dois falhar, o `deploy.sh` roda de novo com a tag
+que estava no ar (lida do `.env` antes), e o resumo da execução diz o que aconteceu. Os arquivos de `app/` continuam
+copiados à mão (passo 3): o workflow só troca a versão.
+
+O papel `verax-cp-deployer` (`deployer.tf`) só aceita o token do GitHub deste repositório e do dono (pelos IDs), do
+environment `control-plane`, da `main` e do arquivo `plano-controle.yml` (o provedor OIDC é o da conta, criado em
+`envs/release`). A política: `ecr:GetAuthorizationToken`; o envio (`BatchCheckLayerAvailability`,
+`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`) e o `DescribeImages`, só no repositório
+do plano; `ssm:SendCommand` só no documento `AWS-RunShellScript` e só na VM do plano; `ssm:GetCommandInvocation` e
+`ssm:ListCommandInvocations`. Não lê o SSM nem assume outro papel.
+
+Para ligar:
+
+1. `terraform -chdir=infra/aws/envs/control-plane apply -var account_id=<conta>` (com as variáveis da frota, se
+   houver) cria o papel.
+2. `terraform -chdir=infra/aws/envs/control-plane output github_environment` dá as três variáveis do environment
+   `control-plane` do GitHub (Settings, Environments; nenhuma é segredo):
+   - `AWS_CP_DEPLOY_ROLE_ARN`: o ARN do `verax-cp-deployer`;
+   - `CP_ECR_REPOSITORY`: o endereço do repositório do ECR (`<conta>.dkr.ecr.us-east-1.amazonaws.com/verax-control-plane/control-plane`);
+   - `CP_INSTANCE_ID`: o ID da VM.
+3. As variáveis antigas da GCP no mesmo environment (`GCP_*`, `CP_IMAGES_REPOSITORY`, `CP_PUBLIC_SERVICE`,
+   `CP_WORKER_SERVICE`, `CP_ADMIN_SERVICE`, `CP_TERRAFORM_JOB`) não são mais lidas por este workflow e podem sair.
+
+Sem as três variáveis, o workflow só avisa e não implanta nada.
 
 ## Restauração
 
