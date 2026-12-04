@@ -8,8 +8,8 @@ import { parseCidr } from '../../weblogs/ip.js';
  * linha do `node.conf`. A API e o worker do mesmo nó têm de ter os mesmos valores.
  *
  * - `WAF_BLOCK_MAX_ENTRIES`: o teto de entradas nas listas da Verax por conta (bem abaixo dos 10.000 da AWS).
- * - `WAF_BLOCK_NEVER`: faixas que nunca são bloqueadas, separadas por vírgula: os IPs de saída da Verax, os health
- *   checks e o que mais o nó precisar (somam às liberações do cliente, às listas "não bloquear", às faixas de CDN e às
+ * - `WAF_BLOCK_NEVER`: faixas que nunca são bloqueadas, separadas por vírgula. Nenhuma fixa no código: a Verax põe no
+ *   `node.conf` os IPs públicos dos próprios nós e do plano de controle, e o que mais o cliente pedir (health checks) (somam às liberações do cliente, às listas "não bloquear", às faixas de CDN e às
  *   fontes confiáveis, que são lidas sempre).
  */
 export const wafBlockingEnvShape = {
