@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomInt } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -15,6 +15,7 @@ import {
   findWazuhSourceRows,
   serializeWazuhSources,
   toWazuhSources,
+  wazuhDate,
   wazuhSourcesGeneration,
 } from '../src/aws/wazuh-sources.js';
 import { wazuhSourcesLine } from '../src/cli/wazuh-sources.js';
@@ -324,6 +325,158 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
       lastIngestedAt: exportedAt,
     });
     expect(await auditOf(cloud.id)).toHaveLength(2);
+  });
+
+  it('a retomada: a máquina nova sobe do dia do último evento lido, e a lista fica a mesma enquanto o módulo guarda o marcador', async () => {
+    const DAY = 24 * HOUR;
+    /** O dia de onde a leitura recomeça: o do último evento lido, com a folga de 30 min da virada. */
+    const resumeDayOf = (at: Date) => new Date(Math.floor((at.getTime() - 30 * MINUTE) / DAY) * DAY);
+    const tenant = await createTenant(app, 'Cliente Demo A (retomada)');
+    const cloud = await account(tenant);
+    const trailBucket = bucket();
+    // O banco restaurado na máquina nova: a fonte coletava desde 11 dias atrás, e o último evento lido é de minutos antes.
+    const collectFrom = new Date(today().getTime() - 11 * DAY);
+    const lastEventAt = new Date(Math.floor(ago(7 * MINUTE).getTime() / MINUTE) * MINUTE);
+    const trail = await source(cloud, {
+      details: { bucket: trailBucket },
+      collectFrom,
+      state: 'collecting',
+      stateCode: null,
+      lastEventAt,
+      lastIngestedAt: ago(2 * MINUTE),
+      lagSeconds: 300,
+    });
+    let clock = new Date();
+    const dir = await signalDir();
+    const task = new WazuhConfig(prisma, dir, { tenantIds: [tenant], now: () => clock });
+    await tokenAt(dir, clock);
+    const resumeFrom = async () =>
+      (await prisma.awsSource.findUniqueOrThrow({ where: { id: trail.id }, select: { resumeFrom: true } }))
+        .resumeFrom;
+    const listedFrom = async () =>
+      toWazuhSources(await findWazuhSourceRows(prisma, [tenant])).accounts[0]?.s3[0]?.onlyLogsAfter;
+    const generationFile = () => readFile(join(dir, 'generation'), 'utf8');
+
+    // A partida: a pasta dos sinais nasce vazia, sem o sinal applied. O ponto é gravado antes da geração, e a primeira
+    // lista que o host aplica (a mesma que o CLI imprime) já sai do dia do último evento, e não de 11 dias atrás.
+    expect(await task.runOnce()).toMatchObject({
+      generation: 'written',
+      state: 'pending',
+      sources: { resumed: 1 },
+    });
+    expect(await resumeFrom()).toEqual(resumeDayOf(lastEventAt));
+    expect(await listedFrom()).toBe(wazuhDate(resumeDayOf(lastEventAt)));
+    expect(await generationFile()).toBe(`${await generationOf([tenant])}\n`);
+    // Na partida, nada vai para a trilha do cliente (acontece em todo boot).
+    expect(await auditOf(cloud.id)).toEqual([]);
+    // Enquanto o host não aplica, nada muda de novo.
+    expect(await task.runOnce()).toMatchObject({ generation: 'unchanged', sources: { resumed: 0 } });
+
+    // O host aplica, e o módulo lê dia após dia com o marcador dele: a geração não muda (o manager não reinicia).
+    await applied(dir, [tenant]);
+    const generation = await generationFile();
+    for (let days = 1; days <= 5; days += 1) {
+      clock = new Date(Date.now() + days * DAY);
+      await tokenAt(dir, clock);
+      const eventAt = new Date(clock.getTime() - 10 * MINUTE);
+      await progress(
+        dir,
+        [
+          {
+            bucketPath: `${trailBucket}/`,
+            accountId: cloud.accountId,
+            lastKey: trailKey(cloud.accountId, eventAt),
+            processedAt: new Date(Math.floor((clock.getTime() - 5 * MINUTE) / 1000) * 1000),
+          },
+        ],
+        [],
+        clock,
+      );
+      expect(await task.runOnce()).toMatchObject({
+        generation: 'unchanged',
+        state: 'ok',
+        sources: { resumed: 0 },
+      });
+    }
+    expect(await generationFile()).toBe(generation);
+    expect(await resumeFrom()).toEqual(resumeDayOf(lastEventAt));
+    const { lastEventAt: readUntil } = await prisma.awsSource.findUniqueOrThrow({
+      where: { id: trail.id },
+      select: { lastEventAt: true },
+    });
+    expect(readUntil?.getTime()).toBeGreaterThan(Date.now() + 4 * DAY);
+
+    // O volume do manager se perde com o nó no ar: o módulo fica sem o marcador da fonte. O ponto anda para o dia do
+    // último evento lido, com a auditoria (explica o dia relido), e a lista muda uma vez só.
+    await progress(dir, [], [], clock);
+    expect(await task.runOnce()).toMatchObject({ sources: { resumed: 1 } });
+    const lost = resumeDayOf(readUntil ?? clock);
+    expect(await resumeFrom()).toEqual(lost);
+    expect((await auditOf(cloud.id)).map((entry) => entry.after)).toEqual([
+      expect.objectContaining({
+        sourceId: trail.id,
+        resumeFrom: lost.toISOString().slice(0, 10),
+        resumeReason: 'marker_missing',
+      }),
+    ]);
+    expect(await task.runOnce()).toMatchObject({ generation: 'written', sources: { resumed: 0 } });
+    await applied(dir, [tenant]);
+    // O módulo relendo o dia, ainda sem o marcador, e o dia virando: nada muda de novo.
+    for (let days = 1; days <= 2; days += 1) {
+      clock = new Date(clock.getTime() + DAY);
+      await tokenAt(dir, clock);
+      await progress(dir, [], [], clock);
+      expect(await task.runOnce()).toMatchObject({ generation: 'unchanged', sources: { resumed: 0 } });
+    }
+    expect(await resumeFrom()).toEqual(lost);
+    expect(await auditOf(cloud.id)).toHaveLength(1);
+  });
+
+  it('a retomada: o banco restaurado com o manager no ar já sai do dia do último evento, no mesmo reinício da lista nova', async () => {
+    const DAY = 24 * HOUR;
+    const resumeDayOf = (at: Date) => new Date(Math.floor((at.getTime() - 30 * MINUTE) / DAY) * DAY);
+    const tenant = await createTenant(app, 'Cliente Demo A (banco restaurado)');
+    const dir = await signalDir();
+    const task = new WazuhConfig(prisma, dir, { tenantIds: [tenant] });
+    await tokenAt(dir, new Date());
+    // A máquina nova subiu com o banco vazio: o host aplicou a lista sem conta nenhuma, e o manager está no ar.
+    await applied(dir, [tenant]);
+    expect(await task.runOnce()).toMatchObject({ accounts: 0, state: 'ok' });
+
+    // O banco restaurado: a fonte coletava desde 11 dias atrás e já tinha lido até minutos antes.
+    const cloud = await account(tenant);
+    const lastEventAt = new Date(Math.floor(ago(7 * MINUTE).getTime() / MINUTE) * MINUTE);
+    const trail = await source(cloud, {
+      collectFrom: new Date(today().getTime() - 11 * DAY),
+      state: 'collecting',
+      stateCode: null,
+      lastEventAt,
+      lastIngestedAt: ago(2 * MINUTE),
+      lagSeconds: 300,
+    });
+    const resumeFrom = async () =>
+      (await prisma.awsSource.findUniqueOrThrow({ where: { id: trail.id }, select: { resumeFrom: true } }))
+        .resumeFrom;
+    // A lista de agora não é a aplicada: o manager vai reiniciar com ela de qualquer jeito, e ela já sai do ponto.
+    expect(await task.runOnce()).toMatchObject({
+      accounts: 1,
+      generation: 'written',
+      state: 'pending',
+      sources: { resumed: 1 },
+    });
+    expect(await resumeFrom()).toEqual(resumeDayOf(lastEventAt));
+    expect(await readFile(join(dir, 'generation'), 'utf8')).toBe(`${await generationOf([tenant])}\n`);
+    expect(
+      toWazuhSources(await findWazuhSourceRows(prisma, [tenant])).accounts[0]?.s3[0]?.onlyLogsAfter,
+    ).toBe(wazuhDate(resumeDayOf(lastEventAt)));
+    // Aplicada, nada mais muda.
+    await applied(dir, [tenant]);
+    expect(await task.runOnce()).toMatchObject({
+      generation: 'unchanged',
+      state: 'ok',
+      sources: { resumed: 0 },
+    });
+    expect(await auditOf(cloud.id)).toEqual([]);
   });
 
   it('as fontes de achados lidas por API não entram na lista nem são tocadas: a saúde delas é da tarefa aws-findings', async () => {
@@ -697,7 +850,8 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
     expect(await stateOf(trail.id)).toEqual(['stalled', 'no_progress']);
     expect(await stateOf(waf.id)).toEqual(['collecting', null]);
 
-    // O módulo volta a ler: a fonte sai da parada sem perguntar de novo à origem.
+    // O módulo volta a ler: a fonte sai da parada sem perguntar de novo à origem. O marcador do WAF segue no sinal (sem
+    // ele, o módulo teria perdido o marcador da fonte, e a leitura dela recomeçaria do ponto de retomada).
     const fresh = new Date(Math.floor((now.getTime() - 2 * MINUTE) / 1000) * 1000);
     await progress(
       dir,
@@ -707,6 +861,14 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
           accountId: cloud.accountId,
           lastKey: trailKey(cloud.accountId, new Date(now.getTime() - 6 * MINUTE)),
           processedAt: fresh,
+        },
+        {
+          table: 'waf',
+          bucketPath: `${wafBucket}/AWSLogs/${cloud.accountId}/WAFLogs/sa-east-1/painel/`,
+          accountId: cloud.accountId,
+          region: null,
+          lastKey: `AWSLogs/${cloud.accountId}/WAFLogs/sa-east-1/painel/log.gz`,
+          processedAt: readAt,
         },
       ],
       [],
