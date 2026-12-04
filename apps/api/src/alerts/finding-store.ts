@@ -1,4 +1,5 @@
 import { higherSeverity, type ScopedExceptionSeverity, severityWithin } from '@verax/shared';
+import { corroborate } from '../baseline/corroborate.js';
 import { defaultIpNetwork, type IpNetworkLookup } from '../baseline/ip-network.js';
 import { NO_BASELINE, TenantBaseline } from '../baseline/tenant-baseline.js';
 import { boundedCaseGroup } from '../cases/case-key.js';
@@ -277,7 +278,8 @@ export class FindingStore {
     // que pode demorar ou falhar), a contenção do IP.
     // E o histórico do cliente (novo para ele, volume acima do normal), também fora; ele aprende depois do alerta gravado.
     const baseline = (await this.baseline?.assess(draft, now)) ?? NO_BASELINE;
-    const signals = [...(await this.outsideSignals(draft, now)), ...baseline.signals];
+    // Sozinho, o histórico só informa; com outro sinal de ataque, confirma (`baseline/corroborate.ts`).
+    const signals = corroborate([...(await this.outsideSignals(draft, now)), ...baseline.signals]);
     // A exceção ampla compara com a mais grave das duas severidades: o desfecho que rebaixa não faz caber nela um alerta
     // que, pela regra, ficaria de fora.
     const early = adjustSeverity(draft.severity, signals, { logSource: draft.logSource });
@@ -342,7 +344,7 @@ export class FindingStore {
       const signal = loginAfterFailuresSignal(failures, bursts);
       if (signal !== null) all.unshift(signal);
     }
-    return adjustSeverity(draft.severity, all, { logSource: draft.logSource });
+    return adjustSeverity(draft.severity, corroborate(all), { logSource: draft.logSource });
   }
 
   /**

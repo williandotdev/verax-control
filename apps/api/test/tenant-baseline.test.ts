@@ -142,18 +142,19 @@ describe('histórico do cliente (linha de base)', () => {
     await store.persist(early, null, later(13));
     expect((await reasonsOf(early)).codes).toEqual([]);
 
-    // Depois de 14 dias: país e rede novos (a residencial só informa); o mesmo usuário não é novo.
+    // Depois de 14 dias: país e rede novos; o mesmo usuário não é novo. Sem outro sinal de ataque, o histórico só informa
+    // (`baseline/corroborate.ts`): a severidade fica a da regra.
     const fresh = login(tenantId, '198.51.100.3', later(15));
     await store.persist(fresh, null, later(15));
     expect(await reasonsOf(fresh)).toEqual({
-      severity: 'high',
+      severity: 'medium',
       baseSeverity: 'medium',
-      codes: ['first_seen_country:up', 'first_seen_asn:up'],
+      codes: ['first_seen_country:info', 'first_seen_asn:info'],
     });
     // Visto de novo (o país e a rede já conhecidos), nada; o usuário novo, sim.
     const again = login(tenantId, '198.51.100.1', later(15, 2), 'arn:aws:iam::111111111111:user/bruno');
     await store.persist(again, null, later(15, 2));
-    expect((await reasonsOf(again)).codes).toEqual(['first_seen_user:up']);
+    expect((await reasonsOf(again)).codes).toEqual(['first_seen_user:info']);
     // A última vez visto conta as horas, no máximo uma por hora.
     await store.persist(login(tenantId, '198.51.100.1', later(15, 2)), null, later(15, 2));
     expect(await values(tenantId, 'login_country')).toEqual([
@@ -169,7 +170,7 @@ describe('histórico do cliente (linha de base)', () => {
     const store = storeWith();
     const draft = login(tenantId, '198.51.100.2', T0);
     expect(await store.persist(draft, null, T0)).toBe('created');
-    expect((await reasonsOf(draft)).codes).toContain('first_seen_country:up');
+    expect((await reasonsOf(draft)).codes).toContain('first_seen_country:info');
     expect(await store.persist(draft, null, T0)).toBe('duplicate');
     expect(await values(tenantId, 'login_country')).toEqual(['login_country:BR:1']);
   });
@@ -188,8 +189,8 @@ describe('histórico do cliente (linha de base)', () => {
       const inB = login(b, '198.51.100.1', T0);
       await store.persist(inA, null, T0);
       await store.persist(inB, null, T0);
-      expect((await reasonsOf(inA)).codes).not.toContain('first_seen_country:up');
-      expect((await reasonsOf(inB)).codes).toContain('first_seen_country:up');
+      expect((await reasonsOf(inA)).codes).not.toContain('first_seen_country:info');
+      expect((await reasonsOf(inB)).codes).toContain('first_seen_country:info');
       // O mesmo usuário nos dois clientes vira dois valores, que não se comparam.
       const [userA] = await values(a, 'external_actor');
       const [userB] = await values(b, 'external_actor');
@@ -242,7 +243,7 @@ describe('histórico do cliente (linha de base)', () => {
     );
     const draft = login(tenantId, '198.51.100.2', T0);
     await storeWith().persist(draft, null, T0);
-    expect((await reasonsOf(draft)).codes).not.toContain('first_seen_country:up');
+    expect((await reasonsOf(draft)).codes).not.toContain('first_seen_country:info');
     expect(await prisma.tenantBaseline.count({ where: { tenantId, kind: 'login_country' } })).toBe(cap);
     expect(
       await prisma.tenantBaseline.count({ where: { tenantId, kind: 'login_country', value: 'BR' } }),
@@ -295,7 +296,7 @@ describe('histórico do cliente (linha de base)', () => {
       });
       const draft = login(tenantId, '198.51.100.2', T0);
       expect(await store.persist(draft, null, T0)).toBe('created');
-      expect((await reasonsOf(draft)).codes).toContain('first_seen_country:up');
+      expect((await reasonsOf(draft)).codes).toContain('first_seen_country:info');
       expect(errors).toEqual(['learn']);
       expect(await values(tenantId)).toEqual([]);
     });
@@ -438,7 +439,7 @@ describe('histórico do cliente (linha de base)', () => {
     const hour = new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS - 2 * HOUR_MS);
     const windowTo = new Date(hour.getTime() + 10 * 60_000);
 
-    it('acima de 5 vezes o normal da mesma hora: sobe um degrau fraco', async () => {
+    it('acima de 5 vezes o normal da mesma hora: sozinho, só informa', async () => {
       const tenantId = await customer('volume alto');
       const sourceId = await balancer(tenantId);
       // `flagged` por dia: 20 (10 + 10 dos dois países), a mediana.
@@ -447,8 +448,8 @@ describe('histórico do cliente (linha de base)', () => {
       const draft = brute(tenantId, windowTo, 40);
       await storeWith().persist(draft, null, new Date());
       const reasons = await reasonsOf(draft);
-      expect(reasons).toMatchObject({ severity: 'high', baseSeverity: 'medium' });
-      expect(reasons.codes).toEqual(['volume_above_baseline:up']);
+      expect(reasons).toMatchObject({ severity: 'medium', baseSeverity: 'medium' });
+      expect(reasons.codes).toEqual(['volume_above_baseline:info']);
     });
 
     it('dentro do normal, ou com o mesmo dia da semana cheio: nada', async () => {

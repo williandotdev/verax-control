@@ -8506,8 +8506,10 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   comparado com a mesma hora dos 7 dias anteriores. Desenho em `docs/ARQUITETURA.md` ("Histórico do cliente: a linha de
   base").
   - **Tipos:** país e rede (ASN) do login no console com sucesso, usuário da AWS agindo de IP externo, User-Agent nas rotas
-    de login do ALB. Sinais novos: `first_seen_country`, `first_seen_user` e `volume_above_baseline` (fracos, elevam até
-    alto), `first_seen_asn` (só informa; eleva se a rede for de hospedagem) e `first_seen_agent` (só informa).
+    de login do ALB. Sinais novos: `first_seen_country`, `first_seen_asn`, `first_seen_user`, `first_seen_agent` e
+    `volume_above_baseline`. Decisão do responsável (03/12/2026): sozinhos, só informam (o motivo aparece, a severidade não
+    muda, nenhum e-mail a mais); com outro sinal de ataque que eleva no mesmo alerta, confirmam e elevam como sinal forte
+    (`baseline/corroborate.ts`).
   - **Guardas:** 14 dias de aprendizado por tipo e cliente; teto por cliente e tipo; nada impede a gravação do alerta (a
     linha de base roda fora da transação e não lança); o histórico de um cliente nunca vale para outro (resumos com o
     cliente, leitura pelo escopo dele).

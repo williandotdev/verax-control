@@ -2518,12 +2518,12 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   deste cliente desde que o tipo começou a aprender, e nos últimos 90 dias".
 - **Tipos** (`baseline-kinds.ts`, CHECK no banco):
 
-  | Tipo             | De onde                                                                | Guardado             | Sinal                                                         |
-  | ---------------- | ---------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------- |
-  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country`: fraco, eleva até alto                   |
-  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`: só informa; eleva (fraco) se for hospedagem |
-  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`: fraco, eleva até alto                      |
-  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`: só informa (quem pede escolhe o valor)    |
+  | Tipo             | De onde                                                                | Guardado             | Sinal                |
+  | ---------------- | ---------------------------------------------------------------------- | -------------------- | -------------------- |
+  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country` |
+  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`     |
+  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`    |
+  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`   |
 
   O resumo é SHA-256 do cliente, do tipo e do valor normalizado, cortado em 32 hexadecimais: o mesmo usuário em dois clientes
   dá dois valores, e o valor nunca é guardado. Normalização: o papel assumido perde o nome da sessão (cada sessão seria
@@ -2531,9 +2531,13 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   reconhecidas). IP externo: fora das faixas privadas, de loopback, link-local, CGNAT e multicast (o `AWS Internal` e os nomes de
   serviço do CloudTrail não são IP). JA4 não entra: o log do ALB lido pelo nó não o traz.
 
-- **Por que fraco e no máximo até alto:** "novo" não prova nada sozinho (viagem, troca de operadora, usuário recém-criado);
-  pesa a favor do ataque. Com as regras da parte 1, eleva no máximo um degrau (junto com o login depois de falhas, ainda um
-  degrau só), nunca a crítico, e no alerta já alto fica como informação.
+- **Sozinho, só informa; combinado, confirma** (decisão de 03/12/2026, `baseline/corroborate.ts`): "novo" e o volume acima do
+  normal não provam nada sozinhos (viagem, troca de operadora, usuário recém-criado, campanha de marketing). Sem outro sinal de
+  ataque que eleva, o motivo aparece ("novo para este cliente", "volume acima do normal deste cliente") e a severidade não
+  muda: nenhum e-mail a mais. Com outro sinal de ataque que eleva no mesmo alerta (login depois de falhas, requisição que o
+  WAF deixou passar, login bem-sucedido durante a força bruta, desafio resolvido em massa e, com a parte 2, IP em lista de
+  bloqueio ou saída do Tor), o histórico confirma e eleva como sinal forte: o alerta sobe um degrau (um só, pelas regras da
+  parte 1) e pode chegar a crítico.
 - **Janela de aprendizado:** cada tipo de cada cliente começa a aprender na primeira observação (`TenantBaselineTrack.startedAt`,
   pelo relógio do servidor, como os casos); nos 14 dias seguintes, nada daquele tipo é "novo". O tipo parado há 90 dias sai no
   expurgo e recomeça.
@@ -2541,7 +2545,7 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   contagem da janela do alerta, por hora, contra a mesma hora dos 7 dias anteriores do mesmo balanceador, no tráfego por país
   que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged`) na força bruta, as
   respostas 4xx na enumeração. O normal é o maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal
-  `volume_above_baseline` (fraco, eleva até alto) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
+  `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
   do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
   balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
   rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
