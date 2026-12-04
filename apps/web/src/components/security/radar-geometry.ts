@@ -1,43 +1,38 @@
-import {
-  type FindingSeverity,
-  RADAR_SECTORS,
-  type RadarCase,
-  type RadarDetection,
-  type RadarSector,
-  radarSectorOf,
-  type TowerRadar,
-  type TowerRadarCases,
-} from '@verax/shared';
+import type { FindingSeverity, RadarCase, RadarDetection, TowerRadar, TowerRadarCases } from '@verax/shared';
 
 /**
  * Geometria do radar de detecções da Torre (SVG puro): cada detecção vira um ponto em coordenadas polares.
- * - **Ângulo** é a origem: um quarto da volta por setor (`RADAR_SECTORS`, no sentido horário a partir do topo), e a
- *   posição dentro do setor sai de um hash do ID do achado, estável entre as atualizações (o ponto não pula de lugar).
+ * - **Ângulo** não tem significado: os pontos se espalham pela volta inteira, para o radar não ficar com três quartos
+ *   vazios quando só uma origem tem detecção. Cada ponto parte de um hash do ID, estável entre as atualizações (o ponto
+ *   não pula de lugar), e, se encostaria num vizinho ou no rótulo de um anel, anda em volta do centro, na mesma
+ *   distância, até o lugar livre mais perto (`spreadAngles`). A origem fica na dica do ponto e no resumo por origem,
+ *   abaixo do radar.
  * - **Distância do centro** é a idade: o centro é agora (o `generatedAt` do resumo) e o anel de fora é o começo da
  *   janela (`since`). A escala é a raiz quadrada da idade: as últimas horas, onde estão as decisões, ganham mais espaço
  *   (a 1 hora, um quinto do raio; a 6 horas, a metade), e os anéis marcam 1, 3, 6, 12 e 24 horas. Um raio mínimo afasta
  *   do centro as detecções do último minuto, para não se empilharem.
  * - **Forma e tamanho** são a severidade (`BLIP_SHAPES`), com a cor do token dela: nunca só a cor.
  *
- * Com os casos, cada ponto é um caso, nas mesmas regras: o setor vem da API, a distância é a da atividade mais recente, a
- * forma é a da pior severidade pendente, e o tamanho cresce com os alertas que ele guarda (`caseScale`).
+ * Com os casos, cada ponto é um caso, nas mesmas regras: a distância é a da atividade mais recente, a forma é a da pior
+ * severidade pendente, e o tamanho cresce com os alertas que ele guarda (`caseScale`).
  */
 
 /** Lado do quadro (viewBox) e o centro do radar. */
 export const RADAR_SIZE = 400;
 export const RADAR_CENTER = RADAR_SIZE / 2;
-/** Raio do anel de fora: sobra canto para o nome dos setores. */
+/** Raio do anel de fora, com folga até a borda do quadro. */
 export const RADAR_RADIUS = 160;
 /** Raio de "agora": as detecções recentes começam aqui, não no centro exato. */
 export const RADAR_MIN_RADIUS = 14;
-/** Folga, em graus, entre a borda do setor e as detecções: o eixo fica livre para os rótulos dos anéis. */
-export const SECTOR_MARGIN_DEG = 8;
+/** Folga mínima, em unidades do quadro, entre as bordas de dois pontos vizinhos. */
+export const BLIP_GAP = 2;
 /** Uma volta da varredura, em ms: o brilho de cada ponto acompanha a passagem dela. */
 export const SWEEP_PERIOD_MS = 7_000;
 /** Detecção mais nova que isto na primeira abertura da Torre pulsa uma vez (depois, só as que chegam). */
 export const FRESH_ON_OPEN_MS = 15 * 60_000;
 
-const SECTOR_SPAN_DEG = 360 / RADAR_SECTORS.length;
+/** O passo, em unidades de arco, com que um ponto encostado anda em volta do centro atrás de um lugar livre. */
+const SPREAD_STEP = 2;
 const HOUR_MS = 3_600_000;
 
 /** Forma e raio de cada severidade, do mais grave ao mais leve: octógono, triângulo, círculo e losango. */
@@ -50,9 +45,29 @@ export const BLIP_SHAPES: Readonly<
   low: { shape: 'diamond', radius: 4.5 },
 };
 
+/** O caso sem nada pendente: um círculo vazado. */
+export const TREATED_SHAPE = { shape: 'circle', radius: 4.5 } as const;
+
+/** A forma de um ponto pela severidade; sem severidade (o caso sem nada pendente), o círculo vazado. */
+export const shapeOf = (severity: FindingSeverity | null) =>
+  severity === null ? TREATED_SHAPE : BLIP_SHAPES[severity];
+
+/** A gravidade do caso: a pior pendente ou, sem nada pendente, a do incidente aberto em que ele está. */
+export const caseSeverity = (item: RadarCase): FindingSeverity | null =>
+  item.severity ?? (item.incident?.open ? item.incident.severity : null);
+
+/**
+ * Do centro à borda do que o ponto desenha, em unidades do quadro: a marca na escala do caso (o triângulo sai 1,2 vez o
+ * raio, como em `shapePoints`) e a metade do traço; no incidente aberto, até o anel em volta.
+ */
+export function blipExtent(severity: FindingSeverity | null, scale: number, ringed: boolean): number {
+  const { shape, radius } = shapeOf(severity);
+  const mark = radius * scale * (shape === 'triangle' ? 1.2 : 1);
+  return mark + (ringed ? 4.625 : 1);
+}
+
 /** O lugar de um ponto no quadro. */
 export interface BlipPosition {
-  sector: RadarSector;
   /** Graus no sentido horário a partir do topo, de 0 a 360. */
   angle: number;
   /** Distância do centro, de `RADAR_MIN_RADIUS` a `RADAR_RADIUS`. */
@@ -89,17 +104,6 @@ export function hashUnit(text: string): number {
   return (hash >>> 0) / 2 ** 32;
 }
 
-/** O ângulo num setor: o começo dele, mais a folga, mais a posição estável do ID. */
-function angleIn(sector: RadarSector, id: string): number {
-  const usable = SECTOR_SPAN_DEG - 2 * SECTOR_MARGIN_DEG;
-  return RADAR_SECTORS.indexOf(sector) * SECTOR_SPAN_DEG + SECTOR_MARGIN_DEG + hashUnit(id) * usable;
-}
-
-/** O ângulo de uma detecção: o começo do setor da origem, mais a folga, mais a posição estável do ID dentro dele. */
-export function angleOf(detection: Pick<RadarDetection, 'id' | 'source'>): number {
-  return angleIn(radarSectorOf(detection.source), detection.id);
-}
-
 /**
  * A distância do centro pela idade: agora fica no raio mínimo, o começo da janela no anel de fora, pela raiz quadrada
  * da fração da janela (sempre crescente: mais velha, mais longe). Fora da janela (relógio adiantado da fonte, ou mais
@@ -117,14 +121,119 @@ export function pointAt(angle: number, radius: number): { x: number; y: number }
   return { x: RADAR_CENTER + radius * Math.cos(radians), y: RADAR_CENTER + radius * Math.sin(radians) };
 }
 
+/** Os anéis de distância, em fração da janela: na de 24 horas, 1, 3, 6, 12 e 24 horas atrás. */
+const RING_FRACTIONS = [1 / 24, 3 / 24, 6 / 24, 12 / 24, 1] as const;
+
+/** Os anéis de distância, com as horas atrás que cada um marca ("1 h", ..., "24 h") e o raio na escala do radar. */
+export function radarRings(windowHours: number): { hours: number; radius: number }[] {
+  return RING_FRACTIONS.map((fraction) => {
+    const hours = windowHours * fraction;
+    return { hours, radius: radiusOf(-hours * HOUR_MS, -windowHours * HOUR_MS, 0) };
+  });
+}
+
+/** Onde fica o rótulo de um anel ("1 h", ..., "24 h"): à direita do eixo de cima, com a linha de base logo acima do anel. */
+export function ringLabelAt(radius: number): { x: number; y: number } {
+  return { x: RADAR_CENTER + 4, y: RADAR_CENTER - radius - 3 };
+}
+
+/** Um retângulo do quadro. */
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** A caixa do rótulo de um anel, que nenhum ponto cobre: o texto de 12 unidades, até "24 h", com sobra. */
+export function ringLabelBox(radius: number): Box {
+  const { x, y } = ringLabelAt(radius);
+  return { x0: x - 1, y0: y - 11, x1: x + 28, y1: y + 2 };
+}
+
+/** Os rótulos dos anéis ficam no mesmo raio em qualquer janela: a escala é a fração dela. */
+const RING_LABEL_BOXES: readonly Box[] = RING_FRACTIONS.map((fraction) =>
+  ringLabelBox(radiusOf(-fraction, -1, 0)),
+);
+
+/** A distância de um ponto do quadro até a caixa (zero dentro dela). */
+export function distanceToBox(x: number, y: number, box: Box): number {
+  return Math.hypot(Math.max(box.x0 - x, 0, x - box.x1), Math.max(box.y0 - y, 0, y - box.y1));
+}
+
+/** Um ponto a pôr no radar: a distância do centro (a idade, que não muda) e o tamanho (`blipExtent`). */
+export interface Spot {
+  id: string;
+  radius: number;
+  extent: number;
+}
+
+interface Placed {
+  x: number;
+  y: number;
+  extent: number;
+}
+
+const normalizeAngle = (angle: number): number => ((angle % 360) + 360) % 360;
+
+/** O lugar não cobre rótulo de anel nem encosta em ponto já posto (pelo quadrado da distância: a conta roda muito). */
+function isFree(x: number, y: number, extent: number, placed: readonly Placed[]): boolean {
+  return (
+    RING_LABEL_BOXES.every((box) => distanceToBox(x, y, box) >= extent + 1) &&
+    placed.every((other) => {
+      const reach = extent + other.extent + BLIP_GAP;
+      return (x - other.x) ** 2 + (y - other.y) ** 2 >= reach * reach;
+    })
+  );
+}
+
+/**
+ * O ângulo de cada ponto, na volta inteira. Cada um parte do hash do ID; se ali ele encostaria num ponto já posto (com a
+ * folga `BLIP_GAP`) ou cobriria o rótulo de um anel, anda em volta do centro, na mesma distância (a idade não muda), de
+ * `SPREAD_STEP` em `SPREAD_STEP` unidades de arco, alternando os lados, até o primeiro lugar livre. Sem lugar livre na
+ * volta toda (muitos pontos da mesma idade), fica no ângulo do hash.
+ *
+ * Os pontos se põem na ordem dos IDs, não na da lista: os IDs (UUID v7) crescem com o tempo, então os antigos se põem
+ * primeiro, e o que chega se acomoda em volta deles sem empurrar ninguém. O mesmo conjunto dá sempre os mesmos ângulos.
+ */
+export function spreadAngles(spots: readonly Spot[]): Map<string, number> {
+  const placed: Placed[] = [];
+  const angles = new Map<string, number>();
+  const ordered = [...spots].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const spot of ordered) {
+    const base = hashUnit(spot.id) * 360;
+    const step = (SPREAD_STEP / spot.radius) * (180 / Math.PI);
+    const reach = Math.floor(180 / step);
+    let angle = base;
+    for (let attempt = 0; attempt <= 2 * reach; attempt += 1) {
+      const offset = Math.ceil(attempt / 2) * step * (attempt % 2 === 1 ? 1 : -1);
+      const candidate = normalizeAngle(base + offset);
+      const { x, y } = pointAt(candidate, spot.radius);
+      if (isFree(x, y, spot.extent, placed)) {
+        angle = candidate;
+        break;
+      }
+    }
+    angles.set(spot.id, angle);
+    placed.push({ ...pointAt(angle, spot.radius), extent: spot.extent });
+  }
+  return angles;
+}
+
 /** Os pontos do radar, na ordem das detecções (as mais recentes primeiro, como a API manda). */
 export function radarBlips(radar: Pick<TowerRadar, 'since' | 'detections'>, generatedAt: string): Blip[] {
   const since = Date.parse(radar.since);
   const until = Date.parse(generatedAt);
-  return radar.detections.map((detection) => {
-    const angle = angleOf(detection);
-    const radius = radiusOf(Date.parse(detection.occurredAt), since, until);
-    return { detection, sector: radarSectorOf(detection.source), angle, radius, ...pointAt(angle, radius) };
+  const spots = radar.detections.map((detection) => ({
+    detection,
+    id: detection.id,
+    radius: radiusOf(Date.parse(detection.occurredAt), since, until),
+    extent: blipExtent(detection.severity, 1, detection.incident?.open === true),
+  }));
+  const angles = spreadAngles(spots);
+  return spots.map(({ detection, radius }) => {
+    const angle = angles.get(detection.id) ?? 0;
+    return { detection, angle, radius, ...pointAt(angle, radius) };
   });
 }
 
@@ -147,28 +256,20 @@ export function radarCaseBlips(
 ): CaseBlip[] {
   const since = Date.parse(window.since);
   const until = Date.parse(generatedAt);
-  return cases.items.map((item) => {
-    const angle = angleIn(item.sector, item.id);
-    const radius = radiusOf(Date.parse(item.lastActivityAt), since, until);
+  const spots = cases.items.map((item) => {
+    const scale = caseScale(item.total);
     return {
       item,
-      sector: item.sector,
-      angle,
-      radius,
-      scale: caseScale(item.total),
-      ...pointAt(angle, radius),
+      id: item.id,
+      scale,
+      radius: radiusOf(Date.parse(item.lastActivityAt), since, until),
+      extent: blipExtent(caseSeverity(item), scale, item.incident?.open === true),
     };
   });
-}
-
-/** Os anéis de distância, em fração da janela: na de 24 horas, 1, 3, 6, 12 e 24 horas atrás. */
-const RING_FRACTIONS = [1 / 24, 3 / 24, 6 / 24, 12 / 24, 1] as const;
-
-/** Os anéis de distância, com as horas atrás que cada um marca ("1 h", ..., "24 h") e o raio na escala do radar. */
-export function radarRings(windowHours: number): { hours: number; radius: number }[] {
-  return RING_FRACTIONS.map((fraction) => {
-    const hours = windowHours * fraction;
-    return { hours, radius: radiusOf(-hours * HOUR_MS, -windowHours * HOUR_MS, 0) };
+  const angles = spreadAngles(spots);
+  return spots.map(({ item, scale, radius }) => {
+    const angle = angles.get(item.id) ?? 0;
+    return { item, angle, radius, scale, ...pointAt(angle, radius) };
   });
 }
 
