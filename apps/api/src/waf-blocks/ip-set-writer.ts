@@ -30,9 +30,9 @@ export class WafWriteViolation extends Error {
 type Sender = Pick<WAFV2Client, 'send'>;
 
 /** O cliente com a trava: só `GetIPSet` e `UpdateIPSet`, só numa lista com o nome de uma lista da Verax. */
-export function veraxSetsOnly(client: Sender): Sender {
-  const target = client;
-  const send = (command: unknown, ...rest: unknown[]): Promise<unknown> => {
+export function veraxSetsOnly<T extends { send: unknown }>(client: Pick<T, 'send'>): Pick<T, 'send'> {
+  const target = client as unknown as { send(command: unknown, ...rest: unknown[]): unknown };
+  const send = (command: unknown, ...rest: unknown[]): unknown => {
     const name = commandName(command);
     const input = (command as { input?: { Name?: unknown } } | null)?.input;
     if (!ALLOWED_COMMANDS.has(name) || typeof input?.Name !== 'string' || !VERAX_NAMES.has(input.Name)) {

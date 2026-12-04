@@ -3,6 +3,7 @@ import {
   GetWebACLCommand,
   UpdateIPSetCommand,
   UpdateWebACLCommand,
+  type WAFV2Client,
 } from '@aws-sdk/client-wafv2';
 import { describe, expect, it } from 'vitest';
 import { applySetChange, MAX_LOCK_RETRIES, veraxSetsOnly, WafWriteViolation } from './ip-set-writer.js';
@@ -87,7 +88,7 @@ describe('escrita nas listas da Verax', () => {
 
   it('a trava recusa, antes da rede, outro comando ou outra lista', () => {
     const sent: string[] = [];
-    const guarded = veraxSetsOnly({
+    const guarded = veraxSetsOnly<WAFV2Client>({
       send: (command: { constructor: { name: string } }) => {
         sent.push(command.constructor.name);
         return Promise.resolve({});
