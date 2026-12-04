@@ -19,8 +19,7 @@ import type { IpNetworkLookup } from './ip-network.js';
  * | `login_asn`      | O mesmo login, com a rede do IP (só com `ipNetwork`, a reputação de IP) | `AS64500`                 | `first_seen_asn`: só informa; eleva se hospedagem |
  * | `external_actor` | Alerta do CloudTrail com usuário e IP externo                           | Resumo do usuário (32 hex) | `first_seen_user`, fraco, eleva até alto         |
  * | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent      | `first_seen_agent`: só informa                   |
- *
- * | `waf_ja4`        | O log do WAF lido de passagem (`waf-insights/`), não os alertas           | Resumo da impressão JA4   | As regras 990702 e 990703 (não é sinal daqui)    |
+ * | `waf_ja4`        | O log do WAF lido de passagem (`waf-insights/`), não os alertas         | Resumo da impressão JA4   | As regras 990700 a 990704 (não é sinal daqui)    |
  *
  * O `waf_ja4` é o único tipo que não sai dos alertas: as consultas agregadas do log do WAF trazem as impressões JA4 de
  * cada janela (só a contagem por impressão, nenhuma linha), e é a tarefa delas quem lê e grava este tipo

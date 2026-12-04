@@ -447,6 +447,22 @@ describe('as regras do log do WAF', () => {
     expect(
       rulesOf(input({ routeRows: [routeRow({ agent: 'mozilla', uaSample: 'Mozilla/5.0 Chrome/120' })] })),
     ).toEqual([]);
+    // As bibliotecas do ataque do cliente piloto: python-requests, httpx, curl, Go, Node.js (undici) e okhttp.
+    for (const [uaSample, family] of [
+      ['python-httpx/0.27.0', 'python'],
+      ['curl/8.5.0', 'curl'],
+      ['Go-http-client/2.0', 'go'],
+      ['undici', 'node'],
+      ['node-fetch/1.0', 'node'],
+      ['okhttp/4.12.0', 'okhttp'],
+      ['HTTPie/3.2.2', 'other'],
+      ['reqwest/0.11', 'other'],
+    ] as const) {
+      const hits = detectWafWindow(
+        input({ routeRows: [routeRow({ agent: uaSample.split('/')[0], uaSample })] }),
+      );
+      expect(hits.hits, uaSample).toMatchObject([{ rule: '990700', family }]);
+    }
   });
 
   it('990701: segredo liberado basta; administração só com várias rotas e de impressão não estabelecida', () => {

@@ -194,13 +194,46 @@ const SCRIPT_FAMILIES: ReadonlySet<string> = new Set([
 ]);
 const TOOLS: ReadonlySet<string> = new Set(TOOL_FAMILIES);
 
+/**
+ * Bibliotecas HTTP e ferramentas que o classificador do ALB (`weblogs/user-agent.ts`) não nomeia: a família fica `other`
+ * (o `undici`, cliente HTTP do Node.js, vira `node`), mas o cliente é de script. As mesmas palavras levam a requisição à
+ * consulta das rotas (`SCRIPT_AGENT_WORDS`).
+ */
+const EXTRA_SCRIPT_AGENTS = [
+  'httpx',
+  'aiohttp',
+  'libwww',
+  'perl',
+  'ruby',
+  'scrapy',
+  'httpie',
+  'insomnia',
+  'powershell',
+  'restsharp',
+  'reqwest',
+  'dart',
+] as const;
+
+const uaText = (row: Pick<RouteRow, 'uaSample' | 'agent'>): string => row.uaSample ?? row.agent ?? '';
+
 /** A família do User-Agent da linha: pela amostra; sem ela, pela primeira palavra; sem nada, `empty`. */
 export function familyOf(row: Pick<RouteRow, 'uaSample' | 'agent'>): UaFamily {
-  return classifyUserAgent(row.uaSample ?? row.agent ?? '').family;
+  const text = uaText(row);
+  const { family } = classifyUserAgent(text);
+  return family === 'other' && text.toLowerCase().includes('undici') ? 'node' : family;
 }
 
 export function isScriptFamily(family: string): boolean {
   return SCRIPT_FAMILIES.has(family);
+}
+
+/** A linha é de cliente de script: pela família, ou pelas bibliotecas que o classificador não nomeia. */
+export function isScriptRow(row: Pick<RouteRow, 'uaSample' | 'agent'>): boolean {
+  const family = familyOf(row);
+  if (isScriptFamily(family)) return true;
+  if (family !== 'other') return false;
+  const text = uaText(row).toLowerCase();
+  return EXTRA_SCRIPT_AGENTS.some((word) => text.includes(word));
 }
 
 // --- O que a linha de base sabe ---
@@ -419,10 +452,7 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
   // 990700: cliente de script com requisições liberadas em rota da aplicação, por impressão e família.
   const scripts = groupBy(
     rows.filter(({ row, info }) => ALLOWED.has(row.action) && isApplicationRoute(info.kind)),
-    ({ row }) => {
-      const family = familyOf(row);
-      return isScriptFamily(family) ? `${row.ja4 ?? '-'}|${family}` : null;
-    },
+    ({ row }) => (isScriptRow(row) ? `${row.ja4 ?? '-'}|${familyOf(row)}` : null),
   );
   for (const [key, group] of scripts) {
     const family = key.slice(key.indexOf('|') + 1) as UaFamily;
@@ -543,7 +573,7 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
     const clients = sumRows(list, (row) => row.clients);
     if (identifiers < WAF_THRESHOLDS.enumIdentifiers) continue;
     if (identifiers < WAF_THRESHOLDS.enumShare * requests) continue;
-    const scripted = list.some((row) => isScriptFamily(familyOf(row)));
+    const scripted = list.some((row) => isScriptRow(row));
     if (clients > WAF_THRESHOLDS.enumFewClients && established(ja4) && !scripted) continue;
     const notes = new Set<string>(['identifiers_enumerated']);
     if (clients > WAF_THRESHOLDS.enumFewClients) notes.add('distributed');
