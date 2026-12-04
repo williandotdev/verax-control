@@ -8585,7 +8585,6 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
   e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).
 
-
 ## Triagem mais certeira, parte 2: reputação de IP offline (03/12/2026)
 
 - **O que mudou:** o nó passa a saber, de cada endereço, o ASN e a operadora, o tipo de rede (hospedagem, residencial,
