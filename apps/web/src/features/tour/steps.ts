@@ -98,7 +98,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('filtros')],
     permission: 'findings:read',
     title: 'Um filtro para tudo',
-    body: 'Busque por título, usuário, IP, recurso ou conta e filtre por período (inclusive datas escolhidas), severidade e status; em "Mais filtros", fonte, conta e tática ou técnica do MITRE. O endereço guarda os filtros, e "Exportar CSV", no alto da tela, leva a lista filtrada.',
+    body: 'Numa linha: a busca (Enter ou a lupa), o período e "Mais filtros", com severidade, status, fonte, conta, MITRE e ordem, que valem no "Aplicar". O endereço guarda os filtros, e "Exportar CSV", no alto da tela, leva a lista filtrada.',
   },
   {
     id: 'incidente',

@@ -19,6 +19,7 @@ import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
 import { NARROW_QUERY } from '@/lib/use-media-query';
+import { filterBy } from '@/test/filters';
 import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
@@ -502,7 +503,7 @@ describe('a prévia de um filtro no diálogo', () => {
   const openDialog = async (...first: Parameters<typeof server.use>) => {
     renderAt('/', stateOf('analista_cliente'), ...first);
     await screen.findByRole('table', { name: 'Casos do cliente' }, SLOW);
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'high');
+    await filterBy({ Severidade: 'high' });
     await userEvent.click(
       await screen.findByRole('button', { name: /^Selecionar (os \d+ casos|o caso) do filtro$/ }, SLOW),
     );

@@ -128,13 +128,16 @@ test.describe('tela Detecções (modo mock)', () => {
         await expect(
           list.getByRole('button', { name: /^Abrir o alerta: Tentativa de desligar/ }),
         ).toBeVisible();
-        // No celular, os filtros ficam na folha "Filtros" (E-02).
-        if (device === 'celular') await page.getByRole('button', { name: /^Filtros/ }).click();
+        // A linha dos filtros (a busca, o período e "Mais filtros"); o resto, numa janela que só vale no "Aplicar".
         await page.getByRole('button', { name: 'Mais filtros' }).click();
-        await expect(page.getByLabel('Tática do MITRE')).toBeVisible();
+        const more = page.getByRole('dialog', { name: 'Mais filtros' });
+        await expect(more.getByLabel('Tática do MITRE')).toBeVisible();
+        await expect(more.getByLabel('Responsável')).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page);
-        if (device === 'celular') await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await expect(more).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Mais filtros' })).toBeFocused();
 
         // O detalhe: ao lado da lista no computador, numa gaveta no celular.
         await list
@@ -348,8 +351,20 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     const strip = page.getByRole('region', { name: 'Situação agora' });
     const rows = strip.getByRole('list', { name: 'Resumo da situação' });
     await expect(rows.getByText('Coleta parada: GCP')).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Filtros/ })).toBeVisible();
-    await expect(page.getByLabel('Severidade')).toBeHidden();
+    // A linha dos filtros quebra: a busca em cima, o período e "Mais filtros" embaixo.
+    const search = page.getByRole('searchbox', { name: 'Buscar' });
+    const period = page.getByRole('combobox', { name: 'Período' });
+    const more = page.getByRole('button', { name: 'Mais filtros' });
+    await expect(search).toBeVisible();
+    const [searchBox, periodBox, moreBox] = await Promise.all([
+      search.boundingBox(),
+      period.boundingBox(),
+      more.boundingBox(),
+    ]);
+    expect(periodBox?.y ?? 0).toBeGreaterThan((searchBox?.y ?? 0) + (searchBox?.height ?? 0) - 1);
+    expect(Math.abs((periodBox?.y ?? 0) - (moreBox?.y ?? 0))).toBeLessThan(2);
+    await expect(page.getByLabel('Severidade')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Exportar CSV/ })).toBeVisible();
     // Uma barra só no topo; o tema e "Sair" no menu.
     await expect(page.getByRole('button', { name: 'Sair' })).toBeHidden();
     const targets = [
@@ -360,7 +375,10 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
       ...(await rows.getByRole('button').all()),
       page.getByRole('tab', { name: 'Lista' }),
       page.getByRole('button', { name: 'Alertas', exact: true }),
-      page.getByRole('button', { name: /^Filtros/ }),
+      search,
+      page.getByRole('search').getByRole('button', { name: 'Buscar' }),
+      period,
+      more,
     ];
     for (const target of targets) {
       const box = await target.boundingBox();
@@ -383,14 +401,20 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     await noHorizontalScroll(page);
     expect(await violations(page)).toEqual([]);
 
-    await page.getByRole('button', { name: /^Filtros/ }).click();
-    const sheet = page.getByRole('dialog', { name: 'Filtros' });
-    await expect(sheet.getByRole('button', { name: /Exportar CSV/ })).toBeVisible();
-    const select = sheet.getByLabel('Severidade');
+    await more.click();
+    const dialog = page.getByRole('dialog', { name: 'Mais filtros' });
+    const select = dialog.getByLabel('Severidade');
     expect((await select.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
     await select.selectOption('high');
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: /^Severidade: Alto/ })).toBeVisible();
+    const apply = dialog.getByRole('button', { name: 'Aplicar' });
+    expect((await apply.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+    expect(await violations(page)).toEqual([]);
+    await noHorizontalScroll(page);
+    await apply.click();
+    await expect(page).toHaveURL(/severidade=high/);
+    await expect(page.getByRole('button', { name: 'Mais filtros, 1 filtro em uso' })).toBeFocused();
+    const clear = page.getByRole('button', { name: 'Limpar filtros' });
+    expect((await clear.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
     expect(await violations(page)).toEqual([]);
   });
 

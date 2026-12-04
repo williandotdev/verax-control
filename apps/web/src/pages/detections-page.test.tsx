@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
+import { filterBy, openMoreFilters } from '@/test/filters';
 import { DEMO_TENANTS, demoMe, demoTower } from '@/mocks/fixtures';
 import { DEMO_INCIDENTS } from '@/mocks/findings-fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
@@ -203,34 +204,71 @@ describe('Detecções: a lista', () => {
     expect(await screen.findByRole('table', { name: 'Alertas do cliente' })).toBeInTheDocument();
   });
 
-  it('um filtro só: severidade, status, busca e "mais filtros", tudo na URL, e "Limpar filtros"', async () => {
+  it('a linha dos filtros: a busca com a lupa, o período e "Mais filtros", que só vale no "Aplicar"; e "Limpar filtros"', async () => {
     const router = renderAt('/?visao=achados');
     await rows();
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'critical');
+    const bar = screen.getByRole('search').parentElement as HTMLElement;
+    // Na linha, só a busca, o período e o botão; o resto fica na janela.
+    expect(within(bar).getByLabelText('Período')).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Mais filtros' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Severidade')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull();
+    const more = screen.getByRole('button', { name: 'Mais filtros' });
+    expect(more).toHaveAttribute('aria-haspopup', 'dialog');
+
+    // A janela mexe num rascunho: o Esc fecha sem mudar nada, e o foco volta ao botão.
+    let dialog = await openMoreFilters();
+    await userEvent.selectOptions(within(dialog).getByLabelText('Status'), 'new');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mais filtros' })).toBeNull());
+    expect(more).toHaveFocus();
+    expect(search(router).get('status')).toBeNull();
+    // "Cancelar" também; e a janela reabre com os valores de agora, sem o rascunho de antes.
+    dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Status')).toHaveValue('');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Severidade'), 'critical');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(search(router).get('severidade')).toBeNull();
+
+    await filterBy({ Severidade: 'critical' });
     await waitFor(() => expect(search(router).get('severidade')).toBe('critical'));
     await waitFor(async () => {
       for (const row of await rows()) expect(row).toHaveTextContent('Crítico');
     });
+    expect(screen.getByRole('button', { name: 'Mais filtros, 1 filtro em uso' })).toHaveTextContent(
+      /^Mais filtros\s*· 1/,
+    );
 
+    // A busca vale no Enter (ou na lupa, dentro do campo).
     await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar' }), 'CloudTrail{Enter}');
     await waitFor(() => expect(search(router).get('busca')).toBe('CloudTrail'));
     await waitFor(async () => {
       for (const row of await rows()) expect(row.textContent?.toLowerCase()).toContain('cloudtrail');
     });
+    expect(within(screen.getByRole('search')).getByRole('button', { name: 'Buscar' })).toBeInTheDocument();
 
-    const more = screen.getByRole('button', { name: 'Mais filtros' });
-    expect(more).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(more);
-    await userEvent.selectOptions(screen.getByLabelText('Tática do MITRE'), 'Defense Evasion');
+    // Técnica fora do padrão segura o "Aplicar": o campo diz o que falta e nada muda.
+    dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Severidade')).toHaveValue('critical');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Tática do MITRE'), 'Defense Evasion');
+    await userEvent.type(within(dialog).getByLabelText('Técnica do MITRE'), 'xyz');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    expect(within(dialog).getByText('Use o formato T1078 ou T1078.004.')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Técnica do MITRE')).toHaveFocus();
+    expect(search(router).get('tatica')).toBeNull();
+    // No formato, o Enter no campo aplica tudo de uma vez.
+    await userEvent.clear(within(dialog).getByLabelText('Técnica do MITRE'));
+    await userEvent.type(within(dialog).getByLabelText('Técnica do MITRE'), 't1562.008{Enter}');
     await waitFor(() => expect(search(router).get('tatica')).toBe('Defense Evasion'));
-    // Técnica fora do padrão é recusada no próprio campo.
-    await userEvent.type(screen.getByLabelText('Técnica do MITRE'), 'xyz');
-    await userEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
-    expect(screen.getByText('Use o formato T1078 ou T1078.004.')).toBeInTheDocument();
-    expect(search(router).get('tecnica')).toBeNull();
+    expect(search(router).get('tecnica')).toBe('T1562.008');
+    expect(screen.queryByRole('dialog', { name: 'Mais filtros' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Mais filtros/ })).toHaveAccessibleName(
+      'Mais filtros, 3 filtros em uso',
+    );
 
     await userEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
     await waitFor(() => expect(search(router).toString()).toBe('visao=achados'));
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull();
   });
 
   it('o período personalizado pede as duas datas e filtra pelo intervalo', async () => {
@@ -291,10 +329,11 @@ describe('Detecções: a lista de alertas por gravidade (E-06)', () => {
       .slice(1)
       .map((row) => order.findIndex((label) => row.textContent?.includes(label)));
     expect(severities).toEqual([...severities].sort((a, b) => a - b));
-    expect(screen.getByLabelText('Ordem')).toHaveValue('severidade');
+    const dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Ordem')).toHaveValue('severidade');
     // Sem os casos, o filtro de tipo só tem a vulnerabilidade, que vem da regra do alerta e fica fora da lista sem tipo.
     expect(
-      within(screen.getByLabelText('Tipo'))
+      within(within(dialog).getByLabelText('Tipo'))
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['Todos, sem vulnerabilidades', 'Vulnerabilidade']);
@@ -313,8 +352,10 @@ describe('Detecções: a lista de alertas por gravidade (E-06)', () => {
       SLOW,
     );
     expect(asked.every((search) => search.includes('type=vulnerability'))).toBe(true);
-    expect(await screen.findByLabelText('Tipo', {}, SLOW)).toHaveValue('vulnerabilidade');
-    expect(screen.getByLabelText('Tipo')).toHaveAccessibleDescription(/risco mapeado, não ataque/);
+    await screen.findByRole('button', { name: /^Mais filtros/ }, SLOW);
+    const dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Tipo')).toHaveValue('vulnerabilidade');
+    expect(within(dialog).getByLabelText('Tipo')).toHaveAccessibleDescription(/risco mapeado, não ataque/);
     server.events.removeAllListeners();
   });
 
@@ -358,20 +399,23 @@ describe('Detecções no celular (E-02)', () => {
     window.localStorage.clear();
   });
 
-  it('os filtros ficam atrás de "Filtros", com o CSV; os ativos viram etiquetas que dá para remover', async () => {
+  it('os filtros na mesma linha, que quebra: a busca em cima, o período e "Mais filtros" embaixo; o CSV no alto', async () => {
     phone();
     const router = renderAt('/?severidade=critical&status=new');
-    const chip = await screen.findByRole('button', { name: /^Severidade: Crítico/ }, SLOW);
-    expect(screen.queryByLabelText('Severidade')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Status: Novo/ })).toBeInTheDocument();
-    await userEvent.click(chip);
+    const more = await screen.findByRole('button', { name: 'Mais filtros, 2 filtros em uso' }, SLOW);
+    expect(screen.getByRole('searchbox', { name: 'Buscar' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Período')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Exportar CSV/ })).toBeInTheDocument();
+    // Sem a folha "Filtros" nem as etiquetas de antes.
+    expect(screen.queryByRole('button', { name: /^Filtros/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Severidade: Crítico/ })).toBeNull();
+    await userEvent.click(more);
+    const dialog = await screen.findByRole('dialog', { name: 'Mais filtros' });
+    expect(within(dialog).getByLabelText('Severidade')).toHaveValue('critical');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Severidade'), '');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
     await waitFor(() => expect(search(router).get('severidade')).toBeNull());
     expect(search(router).get('status')).toBe('new');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Filtros (1)' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Filtros' });
-    expect(within(sheet).getByLabelText('Severidade')).toBeInTheDocument();
-    expect(within(sheet).getByRole('button', { name: /Exportar CSV/ })).toBeInTheDocument();
     window.localStorage.clear();
   });
 });
