@@ -110,6 +110,26 @@ services:
       - manager-config:/out/config
       - /run/verax/wazuh-aws:/out/aws
 
+  # A conferência do que o manager lê (infra/node/bin/wazuh-apply.sh, depois de cada troca e a cada execução): o gerador
+  # no modo --effective imprime o hash dos arquivos que estão no /var/ossec/etc do manager (o volume manager-etc) nos
+  # caminhos da configuração gerada, com a mesma conta do hash dela. Os dois volumes só leitura, nada é escrito. A única
+  # capability é a de ler (DAC_READ_SEARCH): a pasta do manager é wazuh:wazuh 0770, com arquivos do usuário wazuh.
+  manager-config-check:
+    <<: *wazuh-job
+    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    entrypoint:
+      - /var/ossec/framework/python/bin/python3
+      - /verax/render-manager-config.py
+      - --effective
+      - /verax/config
+      - /verax/effective
+    cap_add: [DAC_READ_SEARCH]
+    mem_limit: 128m
+    volumes:
+      - ./wazuh/scripts/render-manager-config.py:/verax/render-manager-config.py:ro
+      - manager-config:/verax/config:ro
+      - manager-etc:/verax/effective/etc:ro
+
   wazuh.indexer:
     image: wazuh/wazuh-indexer:4.14.9@sha256:615465315b560d974100ea55bbe67efa72afc6490ef563d4d1bef127df0e98f6
     hostname: wazuh.indexer
@@ -213,7 +233,11 @@ services:
       # autoassinado que ela geraria (PR-V6): o init da imagem roda o script a cada partida, antes dos daemons. O worker
       # confere com a CA do volume público.
       - ./wazuh/scripts/manager-api-tls.sh:/entrypoint-scripts/verax-api-tls.sh:ro
-      # O init da imagem copia /wazuh-config-mount para /var/ossec a cada partida (etc/ossec.conf gerado).
+      # O init da imagem copia /wazuh-config-mount para /var/ossec (etc/ossec.conf e as regras geradas) só quando roda
+      # inteiro: num contêiner novo. No reinício do mesmo contêiner, ele para antes da cópia num nó sem grupos de agentes
+      # (o volume var/multigroups vazio e a cópia de data_tmp já apagada: "0-wazuh-init: exited 1"). Por isso o
+      # wazuh-apply.sh e o `start.sh wazuh-up` trocam a configuração com um contêiner novo (`--force-recreate`) e o
+      # wazuh-apply.sh confere o que chegou (job manager-config-check).
       - manager-config:/wazuh-config-mount:ro
       - /run/verax/wazuh-aws:/root/.aws:ro
     healthcheck:
