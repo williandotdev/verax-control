@@ -16,12 +16,20 @@ inteiro para /var/ossec pelo init da imagem):
   preservar o dono;
 - <aws>/config: um profile por conta, que entra no papel verax-control-reader dela (AssumeRoleWithWebIdentity) com o
   token de /root/.aws/google-id-token, que o host renova na mesma pasta (infra/node/bin/aws-token.sh). Só as chaves de
-  uma lista fixa: nunca `credential_process`, nunca chave de acesso. Não existe arquivo `credentials`.
+  uma lista fixa, numa de duas formas fechadas (PROFILE_SHAPES): nunca chave de acesso, e `credential_process` só na
+  forma dos nós fora da GCP, abaixo, com um valor que não vem da lista. Não existe arquivo `credentials`.
 
-Na VM própria do cliente (NODE_PLATFORM=vm, com VERAX_AWS_STATIC_KEYS=1, que o wazuh-apply.sh passa), não há token do
-Google: o profile de cada conta fica só com a região e as tentativas, e as credenciais vêm do arquivo `credentials` da
-mesma pasta, que o host escreve (infra/node/bin/aws-token.sh: uma sessão de 1 hora da chave de leitura de cada conta,
-com o mesmo nome de profile). O gerador nunca escreve nem lê esse arquivo, e nesse modo também não o apaga.
+Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS; com VERAX_AWS_STATIC_KEYS=1,
+que o wazuh-apply.sh passa), não há token do Google: o host grava na mesma pasta o arquivo `sessions`, com uma sessão
+de 1 hora por conta, renovada a cada 10 min (infra/node/bin/aws-token.sh: da chave de leitura, na VM própria; do papel
+de leitura assumido com o papel da instância, no nó na AWS). O profile de cada conta fica com a região, as tentativas e
+um `credential_process` que pede a sessão ao ajudante do próprio nó (infra/wazuh/scripts/aws-session.py, montado só
+leitura no manager em SESSION_HELPER): o botocore volta a chamá-lo quando a sessão está perto de vencer, e uma execução
+do módulo que passa de 1 hora segue com a sessão seguinte, em vez de morrer com a primeira vencida (com a credencial
+pronta num arquivo `credentials`, lida uma vez só, era o que acontecia). A regra "nunca `credential_process`" existe
+para dado de cliente nunca virar execução de processo, e continua valendo: o valor é montado só de constantes deste
+arquivo e do nome do profile (`verax-<12 dígitos>`), e o `format_profile` recusa qualquer outro. O gerador nunca escreve
+nem lê o arquivo das sessões.
 
 O papel é sempre arn:aws:iam::<conta>:role/verax/verax-control-reader, derivado do ID: a entrada não escolhe papel.
 Qualquer valor fora do formato para tudo, e nada é escrito pela metade. A saída padrão traz só o hash da configuração
@@ -140,11 +148,11 @@ MAX_LOG_GROUPS_TEXT = 8000
 READER_ROLE = "role/verax/verax-control-reader"
 TOKEN_FILE = "/root/.aws/google-id-token"
 SESSION_NAME = "verax-control-wazuh"
-# As únicas chaves que um profile pode ter, nesta ordem: o papel e o token (o botocore usa o provedor de web identity e
-# relê o arquivo a cada troca), o STS da região da conta (o global pode estar desligado em regiões opt-in) e o modo de
-# repetição padrão, com até 10 tentativas (o throttling do S3 numa leitura grande). Os valores só podem ter letras,
-# números e : / . _ -: nenhuma quebra de linha, `=`, `[` ou comentário entra no INI.
-PROFILE_KEYS = (
+# As únicas chaves que um profile pode ter, nesta ordem, nos nós da GCP: o papel e o token (o botocore usa o provedor de
+# web identity e relê o arquivo a cada troca), o STS da região da conta (o global pode estar desligado em regiões
+# opt-in) e o modo de repetição padrão, com até 10 tentativas (o throttling do S3 numa leitura grande). Os valores só
+# podem ter letras, números e : / . _ -: nenhuma quebra de linha, `=`, `[`, espaço ou comentário entra no INI.
+WEB_IDENTITY_KEYS = (
     "role_arn",
     "web_identity_token_file",
     "role_session_name",
@@ -154,10 +162,20 @@ PROFILE_KEYS = (
     "max_attempts",
 )
 PROFILE_VALUE = re.compile(r"^[A-Za-z0-9:/._-]+$")
-# VM própria do cliente: as credenciais de cada profile vêm do arquivo `credentials` que o host renova (sessões da chave
-# de leitura colada no painel), e o profile não entra em papel nenhum.
-STATIC_KEYS_VARIABLE = "VERAX_AWS_STATIC_KEYS"
 PROFILE_NAME = re.compile(r"^verax-[0-9]{12}$")
+# Fora da GCP (a VM própria do cliente e o nó na AWS): a variável que o wazuh-apply.sh passa (o nome é de quando a
+# credencial vinha pronta do arquivo `credentials`) e as chaves do profile, que não entra em papel nenhum: ele pede ao
+# ajudante do nó a sessão de 1 hora que o host renova.
+HOST_SESSIONS_VARIABLE = "VERAX_AWS_STATIC_KEYS"
+HOST_SESSION_KEYS = ("credential_process", "region", "retry_mode", "max_attempts")
+# O único `credential_process` que existe: o Python do próprio Wazuh, isolado (-I), o ajudante no caminho em que o
+# manager o monta só leitura (infra/node/compose.wazuh.yaml) e o nome do profile. O botocore separa a linha nos espaços
+# e executa sem shell; nada daqui vem da lista.
+SESSION_PYTHON = "/var/ossec/framework/python/bin/python3"
+SESSION_HELPER = "/verax/aws-session.py"
+# Um profile tem uma destas duas formas, inteira e nesta ordem, e nenhuma outra: nem o `credential_process` junto do
+# papel e do token do Google, nem um profile pela metade.
+PROFILE_SHAPES = (WEB_IDENTITY_KEYS, HOST_SESSION_KEYS)
 
 # IP de saída do nó (o NODE_EGRESS_IPS do node.conf): IPv4 com /32, até 4 (o limite do `NodeEgressIps` da pilha).
 EGRESS_VARIABLE = "VERAX_NODE_EGRESS_IPS"
@@ -650,29 +668,48 @@ def render_wodle(accounts):
     return "\n".join(lines)
 
 
-def format_profile(name, pairs):
-    """Um profile do /root/.aws/config, só com as chaves da lista e valores sem nada que o INI interprete."""
+def session_process(name):
+    """O `credential_process` do profile: o ajudante do nó com o nome do próprio profile, e mais nada."""
     if not matches(PROFILE_NAME, name):
         raise InvalidSources("nome de profile fora do formato")
+    return f"{SESSION_PYTHON} -I {SESSION_HELPER} {name}"
+
+
+def format_profile(name, pairs):
+    """Um profile do /root/.aws/config: uma das duas formas, inteira, e valores sem nada que o INI interprete.
+
+    O `credential_process` é a única chave cujo valor o botocore executa: só passa o comando do ajudante do nó para este
+    mesmo profile, comparado inteiro. Qualquer outro valor (outro programa, outro argumento, o profile de outra conta) é
+    recusado, venha de onde vier.
+    """
+    if not matches(PROFILE_NAME, name):
+        raise InvalidSources("nome de profile fora do formato")
+    keys = tuple(key for key, _ in pairs)
+    for key in keys:
+        if not any(key in shape for shape in PROFILE_SHAPES):
+            raise InvalidSources(f"chave fora da lista do profile: {key}")
+    if keys not in PROFILE_SHAPES:
+        raise InvalidSources("chaves do profile fora das formas aceitas")
     lines = [f"[profile {name}]"]
     for key, value in pairs:
-        if key not in PROFILE_KEYS:
-            raise InvalidSources(f"chave fora da lista do profile: {key}")
-        if not matches(PROFILE_VALUE, value):
+        if key == "credential_process":
+            if value != session_process(name):
+                raise InvalidSources("credential_process diferente do ajudante das sessões do nó")
+        elif not matches(PROFILE_VALUE, value):
             raise InvalidSources(f"valor de {key} fora do formato")
         lines.append(f"{key} = {value}")
     return "\n".join(lines)
 
 
-def profile_pairs(source, static_keys=False):
+def profile_pairs(source, host_sessions=False):
     account = source["accountId"]
-    retry = (
-        ("region", source["region"]),
-        ("retry_mode", "standard"),
-        ("max_attempts", "10"),
-    )
-    if static_keys:
-        return retry
+    if host_sessions:
+        return (
+            ("credential_process", session_process(profile_name(account))),
+            ("region", source["region"]),
+            ("retry_mode", "standard"),
+            ("max_attempts", "10"),
+        )
     return (
         ("role_arn", f"arn:aws:iam::{account}:{READER_ROLE}"),
         ("web_identity_token_file", TOKEN_FILE),
@@ -684,18 +721,18 @@ def profile_pairs(source, static_keys=False):
     )
 
 
-def render_aws_config(sources, static_keys=False):
+def render_aws_config(sources, host_sessions=False):
     blocks = [
-        format_profile(profile_name(source["accountId"]), profile_pairs(source, static_keys)) for source in sources
+        format_profile(profile_name(source["accountId"]), profile_pairs(source, host_sessions)) for source in sources
     ]
     return "\n\n".join(blocks) + "\n" if blocks else ""
 
 
-def static_keys_mode():
-    """VERAX_AWS_STATIC_KEYS=1 (VM própria do cliente) liga o modo da chave de leitura; qualquer outro valor é recusado."""
-    value = os.environ.get(STATIC_KEYS_VARIABLE, "")
+def host_sessions_mode():
+    """VERAX_AWS_STATIC_KEYS=1 (fora da GCP) liga o modo das sessões do host; qualquer outro valor é recusado."""
+    value = os.environ.get(HOST_SESSIONS_VARIABLE, "")
     if value not in ("", "0", "1"):
-        raise InvalidSources(f"{STATIC_KEYS_VARIABLE} deve ser 0 ou 1")
+        raise InvalidSources(f"{HOST_SESSIONS_VARIABLE} deve ser 0 ou 1")
     return value == "1"
 
 
@@ -911,7 +948,12 @@ def rollback(config_dir, aws_dir):
 
 
 def remove_credentials_file(aws_dir):
-    """Os profiles não usam o arquivo `credentials`: se um sobrou de outra versão, ele sai (só ele; o token fica)."""
+    """Os profiles não usam o arquivo `credentials`: se um sobrou de outra versão, ele sai (só ele).
+
+    Em nenhum modo ele pode ficar: o botocore o lê antes do `credential_process` e do token, e a sessão que estivesse
+    nele valeria para a execução inteira do módulo, sem renovar. O token do Google e o arquivo das sessões do host, na
+    mesma pasta, ficam como o host os deixou.
+    """
     try:
         os.unlink(os.path.join(aws_dir, "credentials"))
         print("Arquivo credentials antigo removido da pasta da AWS.", file=sys.stderr)
@@ -925,8 +967,7 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
     try:
         sources = validate(sys.stdin.read().strip() or "[]")
         ips = node_egress_ips()
-        static_keys = static_keys_mode()
-        aws_config = render_aws_config(sources, static_keys)
+        aws_config = render_aws_config(sources, host_sessions_mode())
         rules = bundle_rules(rules_dir) if rules_dir else None
         reader_rules = render_reader_rules(rules[1], ips) if rules else None
     except InvalidSources as error:
@@ -966,9 +1007,8 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
             keep_previous(config_dir, current, read_optional(os.path.join(config_dir, PROFILES_RECORD)))
         install_tree(config_dir, files, current)
     install_profiles(config_dir, aws_dir, aws_config.encode("utf-8"))
-    # Na VM própria, o arquivo credentials é o do host (as sessões da chave de leitura): fica.
-    if not static_keys:
-        remove_credentials_file(aws_dir)
+    # Depois dos profiles: até aqui, o profile de antes (de uma versão que lia o `credentials`) ainda o acha.
+    remove_credentials_file(aws_dir)
     # A raiz do volume nasce 0755; fechada, para só o root listar o diretório. Num diretório, o bit x é o de
     # entrar nele: 0700 (só o dono) é o mais restrito que funciona, ao contrário do que a regra supõe para arquivos.
     os.chmod(aws_dir, 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
