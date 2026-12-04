@@ -566,7 +566,7 @@ describe('incidente → Incident Finding (2005)', () => {
       assignee: { uid: 'usr_analista', name: 'Analista Demo' },
       assignee_group: { uid: CONTEXT.tenantId, type: 'Tenant' },
       src_url: 'https://painel.example.com/?incidente=0193a1b2-0000-7000-8000-0000000000f1',
-      unmapped: { risk_score: 87, finding_count: 2 },
+      unmapped: { incident_uid: '0193a1b2-0000-7000-8000-0000000000f1', risk_score: 87, finding_count: 2 },
     });
     expect(record.metadata.profiles).toBeUndefined();
     expect(record.finding_info_list.map((info) => info.uid)).toEqual([

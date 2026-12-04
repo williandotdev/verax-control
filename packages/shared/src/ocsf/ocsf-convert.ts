@@ -581,6 +581,10 @@ function incidentObservables(incident: OcsfIncidentInput): OcsfObservable[] {
  * O incidente no OCSF: Incident Finding (2005). Os alertas dele vão em `finding_info_list` (até o teto da exportação;
  * o total fica em `unmapped.finding_count`). Todo incidente da Verax é ameaça confirmada por uma pessoa: veredito
  * `True Positive`. Sem responsável, o grupo dono é a equipe do cliente (o OCSF pede responsável ou grupo).
+ *
+ * A classe não tem atributo para o ID do incidente: ele vai em `unmapped.incident_uid`, o mesmo nome com que o registro
+ * de cada alerta aponta o incidente dele, para o SIEM cruzar os dois (e reconhecer o mesmo incidente numa exportação
+ * seguinte).
  */
 export function incidentToOcsf(incident: OcsfIncidentInput, context: OcsfContext): OcsfIncidentFinding {
   const { status, activity } = OCSF_INCIDENT_STATUS[incident.status];
@@ -610,6 +614,10 @@ export function incidentToOcsf(incident: OcsfIncidentInput, context: OcsfContext
     ...(link !== undefined && { src_url: link }),
     metadata: metadataOf(context, false),
     ...(observables.length > 0 && { observables }),
-    unmapped: { risk_score: incident.riskScore, finding_count: incident.findingCount },
+    unmapped: {
+      incident_uid: incident.id,
+      risk_score: incident.riskScore,
+      finding_count: incident.findingCount,
+    },
   };
 }
