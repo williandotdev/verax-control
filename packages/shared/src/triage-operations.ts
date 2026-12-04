@@ -18,13 +18,18 @@ import { authorSchema } from './protected-resources.js';
  * no caso e no alerta) está em `cases.ts`.
  *
  * O conjunto é congelado na chegada do pedido: os alertas do alvo que chegaram até ali e estão pendentes (fora de
- * incidente, novos ou em análise). O que muda depois, por outra pessoa, não é tocado.
+ * incidente, novos ou em análise). O que muda depois, por outra pessoa, não é tocado. Acima de `TRIAGE_CHUNK_ALERTS`, ele
+ * é congelado em partes, sempre com o corte da chegada do pedido.
  */
 
-/** Os tetos de um pedido. */
+/** Os tetos de um pedido. A quantidade de alertas não tem teto: quem não administra tem a cota (abaixo). */
 export const MAX_TRIAGE_CASES = 50;
 export const MAX_TRIAGE_FINDINGS = 500;
-export const MAX_TRIAGE_ALERTS = 50_000;
+/**
+ * A parte de uma operação grande: o conjunto é congelado até aqui de cada vez, e o worker congela a parte seguinte (o mesmo
+ * alvo e o mesmo corte) quando a anterior acaba. Para quem vê, é uma operação só, com um cancelar e um desfazer.
+ */
+export const TRIAGE_CHUNK_ALERTS = 50_000;
 /** Até aqui, a operação inteira roda na própria requisição; além disso, no worker, em lotes. */
 export const TRIAGE_SYNC_ALERTS = 200;
 /** Por quanto tempo se pode desfazer, do fim da operação. */
@@ -62,6 +67,7 @@ export function triageScopeChanged(expected: number, actual: number): boolean {
 export const TRIAGE_SCOPE_CHANGED_CODE = 'TRIAGE_SCOPE_CHANGED';
 export const TRIAGE_EMPTY_CODE = 'TRIAGE_NOTHING_TO_DO';
 export const TRIAGE_REASON_REQUIRED_CODE = 'TRIAGE_REASON_REQUIRED';
+/** De um nó de antes, que tinha teto de alertas por operação. */
 export const TRIAGE_TOO_LARGE_CODE = 'TRIAGE_TOO_LARGE';
 export const TRIAGE_QUOTA_CODE = 'TRIAGE_QUOTA_EXCEEDED';
 export const TRIAGE_QUEUE_FULL_CODE = 'TRIAGE_QUEUE_FULL';

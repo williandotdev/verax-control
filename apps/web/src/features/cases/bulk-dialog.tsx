@@ -18,6 +18,7 @@ import {
   type BulkProblem,
   bulkProblem,
   type BulkScope,
+  chunkNote,
   cleanReason,
   expectedCount,
   INCIDENT_ACTIONS,
@@ -138,6 +139,7 @@ function BulkForm({
   const exact = changed !== null || estimate.exact;
   const critical = Math.max(scope.pending.critical, problem?.kind === 'only_critical' ? problem.excluded : 0);
   const limit = role === null ? null : limitProblem(count, role);
+  const inParts = limit === null ? chunkNote(count) : null;
   const mustExplain = action !== null && reasonRequired(action, count);
   const reasonMissing = mustExplain && cleanReason(reason) === '';
   const mustType = needsTypedConfirmation(count);
@@ -383,6 +385,12 @@ function BulkForm({
             : 'Fica na auditoria e no histórico de cada alerta.'}
         </p>
       </div>
+
+      {inParts !== null && (
+        <p role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+          {inParts}
+        </p>
+      )}
 
       {mustType && limit === null && (
         <div className="space-y-1">
