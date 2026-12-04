@@ -91,7 +91,9 @@ export const AWS_READER_DISCOVERY_ACTIONS = [
   's3:GetBucketLocation',
   's3:GetEncryptionConfiguration',
   'securityhub:DescribeHub',
+  'wafv2:GetIPSet',
   'wafv2:GetLoggingConfiguration',
+  'wafv2:GetWebACL',
   'wafv2:ListLoggingConfigurations',
   'wafv2:ListWebACLs',
 ] as const;

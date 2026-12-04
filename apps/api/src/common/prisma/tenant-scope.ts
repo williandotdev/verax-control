@@ -75,6 +75,10 @@ export const TENANT_SCOPED_MODELS = [
   'detectionRule',
   'detectionList',
   'detectionListEntry',
+  // Bloqueios do WAF (só leitura). Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
+  'wafRead',
+  'wafList',
+  'wafListEntry',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
@@ -114,6 +118,9 @@ export const SYSTEM_WRITTEN_MODELS = [
   'webEngineState',
   'webTrafficSlot',
   'webTrafficHour',
+  'wafRead',
+  'wafList',
+  'wafListEntry',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);
 const READ_OPERATIONS = new Set([

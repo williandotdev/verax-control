@@ -77,6 +77,10 @@ const AuditPage = lazyPage(
   () => import('@/pages/audit-page'),
   (m) => m.AuditPage,
 );
+const WafBlocksPage = lazyPage(
+  () => import('@/pages/waf-blocks-page'),
+  (m) => m.WafBlocksPage,
+);
 const UnownedAlertsPage = lazyPage(
   () => import('@/pages/unowned-alerts-page'),
   (m) => m.UnownedAlertsPage,
@@ -107,6 +111,7 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
 /** Telas do E7 já construídas, por caminho do menu; as demais mostram o aviso de construção. */
 const pageByPath: Partial<Record<string, ComponentType>> = {
   '/': DetectionsPage,
+  '/bloqueios': WafBlocksPage,
   '/postura': PosturePage,
   '/ativos': AssetsPage,
   '/cadastros/clientes': TenantsPage,

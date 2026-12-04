@@ -3334,6 +3334,51 @@ nenhuma resposta de antes). O painel novo num nó de antes recebe 404 nas rotas 
 worker (com contagem e valores distintos), primeira vez, sequência e correlação entre regras, ASN e VPN, a saúde da
 aplicação pelas métricas, a sincronização das regras pelo console e o template do CloudFormation.
 
+## Bloqueios do WAF (`apps/api/src/waf-blocks/`)
+
+_(Etapa 1, 03/12/2026: só leitura. O botão "Bloquear IP" e os degraus automáticos vêm depois, cada um desligado por
+padrão.)_
+
+O cliente já bloqueia no WAF (uma automação própria enchendo um IP set, uma regra de JA4, listas manuais). A Verax lê
+isso, mostra na tela **Bloqueios** e marca o alerta cujo IP já está barrado. A Verax nunca altera as regras nem as listas
+do cliente.
+
+- **Permissões (modelo 5 da pilha):** `wafv2:GetWebACL` e `wafv2:GetIPSet` entram na descoberta
+  (`DescobrirFontes`), sem curinga; a negação explícita de toda escrita no WAF continua. `ListIPSets` não entra: os IP
+  sets lidos são os que as regras usam (o ARN na regra traz o nome e o ID), e a política de leitura está a poucos
+  caracteres da folga de 500 do teste de tamanho. A pilha de antes recusa o `GetWebACL`: a conta fica com
+  `permission_missing` e a tela pede para atualizar a pilha.
+- **Leitura (`waf-read.ts`):** por conta, as regiões monitoradas e as com recurso (escopo REGIONAL) e o CLOUDFRONT em
+  us-east-1; `ListWebACLs` (com `NextMarker`), `GetWebACL` de cada uma (nome, prioridade, ação; as listas usadas, com o
+  `NOT`; as impressões digitais de TLS das `ByteMatchStatement` em `JA4Fingerprint`/`JA3Fingerprint`; por taxa; grupo de
+  regras, cujo conteúdo não é lido) e `GetIPSet` de cada lista usada. Os endereços são normalizados
+  (`normalizeWafCidr`, IPv4 e IPv6 na forma do RFC 5952, bits de máquina zerados). Pelos clientes da descoberta: a
+  trava de só leitura em toda chamada.
+- **Classificação (`waf-classify.ts`):** o uso de cada lista pelas regras (liberação antes de bloqueio, bloqueio antes
+  de desafio, desafio antes de contagem; Block com a lista negada é liberação) e a origem (`verax-` no nome é da Verax;
+  "auto" no nome ou na descrição, ou 10 saídas em 7 dias, é da automação do cliente; o resto é manual). A descrição que
+  pede para não bloquear ("Do not auto-block") marca a lista como protegida.
+- **Tarefa `waf-blocks` do worker (`waf-blocks-job.ts`):** a cada 10 min por conta (`CollectorCursor`, fluxo
+  `aws_waf_blocks`; recuo de 15 min a 6 h), com a concessão (`SyncLease`). Grava numa transação: as listas
+  (`WafList`), os valores (`WafListEntry`, "na lista desde" é a primeira leitura que viu o valor, "saiu em" a primeira
+  que não viu; o valor que volta ganha outra linha) e a leitura da conta (`WafRead`, com o resumo das Web ACLs). Uma
+  lista que some de um escopo lido por inteiro fica com `missingSince` e os valores saem; um escopo que falhou não
+  apaga nada. Migration `20261207120000_waf_blocks` (só acrescenta).
+- **`ipContainment(db, ip)` e `ipContainmentMany(db, ips)` (`ip-containment.ts`):** a interface que a triagem por
+  desfecho reusa para rebaixar o alerta contido. `db` é o cliente do escopo (`prisma.scoped()` ou
+  `prisma.forTenant(id)`). Devolve `blocked` (listas ativas com o IP, usadas por regra Block sem `NOT`, com a regra, a Web
+  ACL, a prioridade e "desde"), `allowed` (liberações) e `contained` (um bloqueio que vale: sem Allow de prioridade
+  anterior na mesma Web ACL, `shadowedBy`). Desafio e contagem não contêm. As faixas contam (`203.0.113.0/24` contém
+  `203.0.113.7`).
+- **Rotas (`findings:read`, cliente da sessão):** `GET /v1/waf-blocks` (os valores, com uso, tipo, origem, situação e
+  busca pelo começo), `GET /v1/waf-blocks/overview` (o estado da leitura de cada conta, as Web ACLs e as listas) e
+  `GET /v1/findings/:id/containment` (o selo; à parte do detalhe, que é estrito). O painel novo num nó de antes recebe
+  404: a tela diz que chega com a versão nova, e o selo não aparece. A permissão é a dos alertas: uma nova iria no
+  `/v1/me`, que o painel de antes recusaria.
+- **Requisições barradas por IP:** o contrato já tem `blockedRequests`, sempre `null` por ora. Somar exige o log do WAF
+  coletado e uma contagem por IP e `terminatingRuleId` com a ação BLOCK; o log hoje vai para o Wazuh, sem essa
+  agregação. Fica para o passo seguinte.
+
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 
 _(fase 2, PR-16: no código; o aceite é um achado crítico de teste no nó da Verax, com o SMTP ligado. PR-17': a
