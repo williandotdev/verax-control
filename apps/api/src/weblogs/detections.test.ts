@@ -136,7 +136,8 @@ describe('regras por cliente no motor dos logs do ALB', () => {
       logSource: 'alb',
       resource: `detection:${RULE}`,
       sourceIp: ATTACKER,
-      mitreTactics: [],
+      // A regra do cliente só traz a técnica: a tática sai da matriz do ATT&CK.
+      mitreTactics: ['Impact'],
       mitreTechniques: ['T1499.002'],
     });
     expect(draft?.eventName).toBe('Consulta pública: 30 requisições em 1 min (limite 30)');

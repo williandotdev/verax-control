@@ -538,8 +538,8 @@ usar.
 
 ### Cobertura de detecção: o catálogo de cenários (UC-1)
 
-_(UC-1 feito: contratos, catálogo e validação. A construir: o corredor de evidências no CI (UC-2), a API e a situação por
-cliente (UC-3), a tela (UC-5) e o artefato do catálogo na versão do nó (UC-6))_
+_(Feitos: UC-1, contratos, catálogo e validação; UC-3, a API e a situação por cliente; UC-5, a tela "Casos de uso"; UC-6,
+o catálogo na versão. A construir: o corredor de evidências no CI (UC-2))_
 
 - **Cenário, não regra:** cada entrada do catálogo é um cenário de detecção, agrupado pelo objetivo ("força bruta e
   adivinhação de senha"), com as regras de qualquer fonte que servem a ele. Na interface, a tela se chama "Cobertura de
@@ -557,8 +557,8 @@ cliente (UC-3), a tela (UC-5) e o artefato do catálogo na versão do nó (UC-6)
   do CI nessa fingerprint falhou. Senão, `em_teste` com o motivo por regra (`rule_changed`, `rule_missing`,
   `missing_evidence`, `evidence_failed`). A evidência de laboratório é opcional, citada só pelo hash do evento, e não
   homologa.
-- **Fingerprint** (`apps/api/test/detection-coverage/rule-fingerprints.ts`, funções puras, sem disco; a API em execução
-  não carrega o módulo): XML da Verax pelo elemento `<rule>` canonizado (sem comentários, espaços normalizados,
+- **Fingerprint** (`apps/api/src/detection-coverage/inventory/rule-fingerprints.ts`, funções puras, sem disco; módulo de
+  build: a API em produção não o carrega): XML da Verax pelo elemento `<rule>` canonizado (sem comentários, espaços normalizados,
   atributos em ordem) mais as mães (`if_sid`, `if_matched_sid`) em fecho; a de fábrica pelo ID e pela imagem do manager
   com o digest do `infra/wazuh/docker-compose.yml`; a do worker pelos metadados mais o texto do módulo e do fecho dos
   imports relativos (achados com o `ts.preProcessFile`); o GuardDuty pela imagem do manager mais `finding-keys.ts` e
@@ -572,6 +572,71 @@ cliente (UC-3), a tela (UC-5) e o artefato do catálogo na versão do nó (UC-6)
 - **Fora do catálogo hoje:** as regras genéricas do Wazuh no CloudWatch Logs e as demais regras de fábrica dos agentes
   (nível 7 ou mais) que o código não cita por ID, como as do detector de vulnerabilidades: viram achado, mas não têm
   lista fechada no repositório. O nó não envia nada do catálogo ao plano de controle.
+
+#### O catálogo na versão (UC-6)
+
+O `build` da API roda, depois do `nest build`, `dist/detection-coverage/inventory/write-catalog.js`, que lê
+`detections/catalog/`, calcula a fingerprint atual de cada regra citada (o mesmo inventário do teste do catálogo,
+`inventory/repository-rules.ts`) e grava `dist/detection-coverage/catalog.json` (`catalog-artifact.ts`: versão, cenários e
+fingerprints, conferidos por schema). Cenário fora do schema, ou com o nome do arquivo diferente do ID, derruba o build. A
+imagem da API copia para o estágio de build só `detections/catalog/`, as regras do Wazuh e o `infra/wazuh/docker-compose.yml`
+(o `.dockerignore` deixa entrar só isso de fora de `apps/` e `packages/`); para a imagem final vai só o `catalog.json`.
+
+A API em execução lê só esse arquivo, ao lado do módulo (`DetectionCatalog`, uma vez por processo), e calcula o estado
+efetivo de cada cenário pela fingerprint da versão. Sem o arquivo: em produção, o catálogo fica indisponível
+(`catalog.available: false`, a tela diz isso) e nada é lido do disco do nó; fora de produção (`nest start` e testes, que
+não passam pelo build), ele é montado do repositório pelo mesmo código, carregado só nesse caso. O painel de demonstração
+lê os mesmos arquivos no build dele (`import.meta.glob`), sem fingerprint: lá o estado declarado vale como efetivo.
+
+#### A cobertura para o cliente (UC-3): `GET /v1/detection-coverage`
+
+`apps/api/src/detection-coverage/`. O contrato é `detectionCoverageSchema` (`packages/shared/src/detection-coverage.ts`).
+
+- **Quem lê:** todos os papéis (`reports:read`), no cliente da sessão (409 `TENANT_REQUIRED` sem ele). O cliente vê os
+  cenários `homologado` e `em_teste`; a equipe da Verax vê também os aposentados. O resumo das regras exclusivas e as
+  sugestões só vão para quem administra (`canReadDetectionRules`); para os outros papéis, `null` (a rota de login sem
+  limite e o limite de uma regra ensinariam a quem ataca).
+- **Estado de cada fonte** (`sourceStates`): pelas `AwsSource` das contas AWS ativas (a autorizada sem dado ainda é
+  `pending`; parada, sem permissão, com erro de leitura ou sumida, `problem`; antes de autorizar ou revogada, `missing`),
+  pela conexão das contas da GCP e do Cloudflare e pelos agentes. Basta uma conta coletando para a fonte coletar.
+- **Situação de cada cenário** (`coverageSituation`): `needs_source` quando nenhuma fonte dele está ligada (`collecting` ou
+  `pending`: a fonte calma, como o GuardDuty sem achado, não "precisa de fonte"); com fonte, `active` se homologado e
+  `testing` se em teste (roda e alerta; falta a evidência para homologar); `retired` para o aposentado. Cada fonte do
+  cenário vai com o estado dela, e o painel diz o que fazer (`COVERAGE_SOURCE_ACTIONS`).
+- **Detector das regras do cliente** (`perCustomer`): o cenário só com as regras 990600 a 990602 (SC-0027 e SC-0028) só
+  dispara com uma regra cadastrada; a tela o mostra junto das regras exclusivas, e a cobertura por tática conta as regras,
+  não ele.
+- **Sugestões** (`coverageSuggestions`, no contrato, as mesmas na demonstração), geradas a cada leitura só do que o nó sabe
+  do cliente (nada de cliente no código): a fonte que falta destrava N cenários (`enable_source`, da que destrava mais para
+  a que destrava menos); a rota de login sem regra de limite ligada que case com ela (`route_without_rule`, só com o ALB
+  ligado: as rotas declaradas que não são `ignore` e a rota da evidência das regras 990405 a 990407 dos últimos 30 dias, até
+  10); a lista de IOCs sem valor válido (`ioc_list_empty`); nenhuma regra de IOC (`ioc_rule_missing`); e, só para a Verax,
+  os cenários em teste (`scenarios_testing`). A chave da sugestão (`source:cloudtrail`, `route:/login`...) é o que o pedido
+  grava.
+- **"Pedir à Verax":** `POST /v1/detection-coverage/requests` com a chave, só do administrador do cliente
+  (`cloud_accounts:write`, e o service recusa a equipe da Verax) e só de uma sugestão que ele vê agora (404 para o resto).
+  Não há tabela nova: o pedido é o registro `detection_coverage.request` da trilha do cliente, com a chave no `after`, e a
+  leitura devolve o último pedido de cada sugestão nos últimos 90 dias (`requestedAt`), para o cliente e para a Verax.
+- **Cobertura por tática** (`coverageByTactic`): as 14 táticas, cada uma com os cenários do padrão por situação, as
+  regras exclusivas ligadas cuja técnica cai nela e as técnicas cobertas. A tática de um cenário é a declarada mais a das
+  técnicas dele (`scenarioTactics`), pela matriz do ATT&CK (`MITRE_TECHNIQUE_TACTICS` em `packages/shared/src/mitre.ts`:
+  a técnica sob as táticas em que a matriz a publica, a subtécnica sob as da mãe, a técnica fora da tabela sem tática).
+
+#### A tela "Casos de uso" (UC-5) e a aba MITRE
+
+A entrada "Casos de uso" (o antigo "Regras de detecção", em Fontes e regras, mesmo endereço `/cadastros/regras`, só para
+administradores) tem três partes: **Padrão Verax** (os cenários do catálogo, um por objetivo, com a situação, as táticas e as
+fontes; o detalhe traz o objetivo, o estado, a resposta esperada e, por fonte, o que fazer), **Exclusivos deste cliente**
+(as regras e as listas de sempre, com a técnica e a tática de cada regra) e **Sugestões** (o cliente pede à Verax e vê
+quando pediu; a Verax vê o pedido e cria a regra já preenchida, abre a lista vazia ou vai às fontes). No topo, os números:
+ativos, em teste, precisam de fonte, regras exclusivas e sugestões.
+
+Na aba MITRE de Detecções, abaixo dos alertas que ocorreram no período, a **cobertura**: por tática, os casos de uso ativos,
+em teste e que precisam de fonte, as regras exclusivas e as técnicas cobertas. Não depende do período: é o que as regras
+disponíveis sabem detectar neste cliente.
+
+**Diferença de versão.** As rotas novas não mudam nenhuma resposta de antes. O painel novo num nó de antes recebe 404 na
+cobertura: a tela mostra o erro na parte do padrão e na aba MITRE, e as regras exclusivas continuam (rotas de antes).
 
 ## Cofre de credenciais
 
@@ -3491,7 +3556,8 @@ cliente:** a rota é literal, com `*` no lugar de um segmento e um `**` (nenhum 
 literais.
 
 **Os tipos desta fatia.** O achado tem ID e título fixos por tipo; o nome da regra vai no evento, e a regra, no recurso
-(`detection:<id>`), que separa os casos e as exceções de uma regra das de outra.
+(`detection:<id>`), que separa os casos e as exceções de uma regra das de outra. A técnica do MITRE vai no achado, e a
+tática sai dela pela matriz do ATT&CK (`mitreTacticsOfTechnique`; técnica fora da tabela, sem tática).
 
 - `route_rate` (990600), no motor do ALB: as requisições que casam com a rota, o host, o método, a classe do status e a
   família do User-Agent (com os grupos `script`, `browser`, `bot` e `tool`), contadas por minuto por endereço (o IPv4 ou o
@@ -3521,8 +3587,8 @@ Verax, com o cliente escolhido); ler pede `cloud_accounts:read`, e o service rec
 trilha do cliente (o recurso é o cliente; a regra ou a lista, no antes e no depois). A lista citada por uma regra não sai
 (409), e a regra só aceita a lista do tipo e da finalidade dela.
 
-**Painel.** "Regras de detecção", em Fontes e regras, só para administradores (a entrada do menu tem um filtro de papel,
-`NavItem.roles`). A equipe da Verax cria, liga, desliga, manda alertar já ou observar 24 h e apaga as regras, e mantém as
+**Painel.** Desde 04/12/2026, a parte "Exclusivos deste cliente" da tela "Casos de uso" (antes "Regras de detecção", em
+Fontes e regras, só para administradores: a entrada do menu tem um filtro de papel, `NavItem.roles`). A equipe da Verax cria, liga, desliga, manda alertar já ou observar 24 h e apaga as regras, e mantém as
 listas (valores colados, um por linha); o administrador do cliente só lê.
 
 **Diferença de versão.** O nó de antes ignora as tabelas; o painel de antes não tem a entrada (as rotas novas não mudam

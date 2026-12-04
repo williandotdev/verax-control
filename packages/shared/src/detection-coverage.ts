@@ -1,6 +1,13 @@
 import { z } from 'zod';
-import { FINDING_SOURCES } from './findings.js';
-import { MITRE_TACTIC_NAMES, MITRE_TECHNIQUE_PATTERN } from './mitre.js';
+import { FINDING_SOURCES, type FindingSource } from './findings.js';
+import {
+  MITRE_TACTIC_NAMES,
+  MITRE_TACTICS,
+  MITRE_TECHNIQUE_PATTERN,
+  type MitreTacticName,
+  mitreTacticsOf,
+  mitreTacticsOfTechnique,
+} from './mitre.js';
 
 /**
  * Cobertura de detecção (UC-1): o catálogo de cenários de detecção. Um cenário descreve um objetivo de detecção (ex.:
@@ -231,4 +238,349 @@ export function effectiveScenarioState(
     reasons.push(ci.length > valid.length ? `rule_changed:${rule}` : `missing_evidence:${rule}`);
   }
   return reasons.length === 0 ? { state: 'homologado', reasons } : { state: 'em_teste', reasons };
+}
+
+// --- A cobertura para um cliente (UC-3): `GET /v1/detection-coverage` ---
+
+/**
+ * O estado de uma fonte de log para o cliente, pelo que o nó sabe dela:
+ * - `collecting`: há dado chegando;
+ * - `pending`: ligada e autorizada, ainda sem dado (a fonte calma, como o GuardDuty sem achado, fica aqui);
+ * - `problem`: ligada, mas a coleta parou ou falhou (permissão, leitura, fonte sumida);
+ * - `missing`: o cliente não tem a fonte ligada.
+ */
+export const COVERAGE_SOURCE_STATES = ['collecting', 'pending', 'problem', 'missing'] as const;
+export type CoverageSourceState = (typeof COVERAGE_SOURCE_STATES)[number];
+
+export const COVERAGE_SOURCE_STATE_LABELS: Readonly<Record<CoverageSourceState, string>> = {
+  collecting: 'Coletando',
+  pending: 'Ligada, aguardando dados',
+  problem: 'Com problema',
+  missing: 'Não ligada',
+};
+
+/** A fonte ligada (com ou sem dado ainda): o cenário dela pode disparar. */
+export const isCoverageSourceOn = (state: CoverageSourceState): boolean =>
+  state === 'collecting' || state === 'pending';
+
+/** O que fazer para ligar cada fonte (o texto da "precisa de fonte"). */
+export const COVERAGE_SOURCE_ACTIONS: Readonly<Record<FindingSource, string>> = {
+  cloudtrail: 'Autorize a trilha do CloudTrail da conta AWS em Fontes.',
+  guardduty: 'Ligue o GuardDuty na conta AWS e autorize a leitura dos achados em Fontes.',
+  waf: 'Ligue o log da Web ACL do WAF num bucket e autorize a fonte em Fontes.',
+  security_hub: 'Ligue o Security Hub na conta AWS e autorize a leitura dos achados em Fontes.',
+  inspector: 'Ligue o Inspector na conta AWS e autorize a leitura dos achados em Fontes.',
+  access_analyzer: 'Crie um analisador no IAM Access Analyzer e autorize a leitura dos achados em Fontes.',
+  vpc_flow: 'Ligue os flow logs da VPC num bucket e autorize a fonte em Fontes.',
+  alb: 'Ligue o log de acesso do balanceador (ALB) e autorize a fonte em Fontes.',
+  cloudwatch_logs: 'Marque o grupo do CloudWatch Logs com a etiqueta da Verax e autorize a fonte em Fontes.',
+  gcp_audit: 'Conecte o projeto da GCP em Fontes.',
+  cloudflare_audit: 'Conecte a conta do Cloudflare em Fontes.',
+  cloudflare_waf: 'Conecte a conta do Cloudflare em Fontes.',
+  wazuh_agent: 'Instale o agente nas instâncias (Fontes, aba Agentes).',
+};
+
+/**
+ * A situação de um cenário para este cliente:
+ * - `active`: homologado, com uma fonte dele ligada;
+ * - `testing`: com uma fonte ligada, mas ainda em teste (roda nos dados do cliente e alerta; a Verax ainda junta a
+ *   evidência para homologar);
+ * - `needs_source`: nenhuma fonte dele está ligada (a lista diz qual falta e o que fazer);
+ * - `retired`: aposentado (só a equipe da Verax vê).
+ */
+export const COVERAGE_SITUATIONS = ['active', 'testing', 'needs_source', 'retired'] as const;
+export type CoverageSituation = (typeof COVERAGE_SITUATIONS)[number];
+
+export const COVERAGE_SITUATION_LABELS: Readonly<Record<CoverageSituation, string>> = {
+  active: 'Ativo',
+  testing: 'Em teste',
+  needs_source: 'Precisa de fonte',
+  retired: 'Aposentado',
+};
+
+/** A situação pelo estado efetivo do cenário e pelo estado das fontes dele. */
+export function coverageSituation(
+  state: DetectionScenarioState,
+  sources: readonly { state: CoverageSourceState }[],
+): CoverageSituation {
+  if (state === 'aposentado') return 'retired';
+  if (!sources.some((source) => isCoverageSourceOn(source.state))) return 'needs_source';
+  return state === 'homologado' ? 'active' : 'testing';
+}
+
+/** As táticas que o cenário cobre: as declaradas e as das técnicas dele (pela matriz do ATT&CK). */
+export const scenarioTactics = (mitre: DetectionScenario['mitre']): MitreTacticName[] =>
+  mitreTacticsOf(mitre.techniques, mitre.tactics);
+
+const sourceStateSchema = z.strictObject({
+  source: z.enum(FINDING_SOURCES),
+  state: z.enum(COVERAGE_SOURCE_STATES),
+});
+
+export const coverageScenarioSchema = z.strictObject({
+  id: z.string().regex(DETECTION_SCENARIO_ID_PATTERN),
+  title: z.string().min(1).max(120),
+  goal: z.string().min(1).max(700),
+  expectedResponse: z.string().min(1).max(900),
+  severity: z.enum(DETECTION_SCENARIO_SEVERITIES),
+  providerDetection: z.boolean(),
+  quietExpected: z.boolean(),
+  /** As táticas já completadas pelas técnicas (`scenarioTactics`). */
+  mitre: z.strictObject({
+    tactics: z.array(z.enum(MITRE_TACTIC_NAMES)),
+    techniques: z.array(z.string().regex(MITRE_TECHNIQUE_PATTERN)),
+  }),
+  /** O estado efetivo (`effectiveScenarioState`), não o declarado. */
+  state: z.enum(DETECTION_SCENARIO_STATES),
+  situation: z.enum(COVERAGE_SITUATIONS),
+  /** As fontes do cenário, com o estado de cada uma no cliente. */
+  sources: z.array(sourceStateSchema).min(1),
+  /**
+   * O cenário é o detector das regras exclusivas do cliente (990600 a 990602): só dispara com uma regra cadastrada para
+   * ele. A tela o mostra junto das regras exclusivas, não no padrão da Verax, e a cobertura por tática conta as regras.
+   */
+  perCustomer: z.boolean(),
+});
+export type CoverageScenario = z.infer<typeof coverageScenarioSchema>;
+
+/**
+ * As sugestões, geradas a cada leitura só do que o nó sabe do cliente (nada de cliente no código):
+ * - `enable_source`: uma fonte que falta destrava os cenários de `scenarios`;
+ * - `route_without_rule`: uma rota de login (declarada ou vista pelo motor do ALB) sem limite próprio;
+ * - `ioc_list_empty`: uma lista de IOCs sem nenhum valor válido;
+ * - `ioc_rule_missing`: nenhuma regra de IOC (os endereços de um incidente não são vigiados);
+ * - `scenarios_testing`: cenários em teste (só a equipe da Verax vê: é o trabalho de homologar).
+ */
+export const COVERAGE_SUGGESTION_KINDS = [
+  'enable_source',
+  'route_without_rule',
+  'ioc_list_empty',
+  'ioc_rule_missing',
+  'scenarios_testing',
+] as const;
+export type CoverageSuggestionKind = (typeof COVERAGE_SUGGESTION_KINDS)[number];
+
+/** A chave de uma sugestão: o tipo e o que ela cita. É o que o "Pedir à Verax" grava. */
+export const COVERAGE_SUGGESTION_KEY_PATTERN =
+  /^(?:source:[a-z_]{2,32}|route:\/[\x21-\x7e]{0,255}|ioc-list:[0-9a-f-]{36}|ioc-rule|testing)$/;
+
+export const coverageSuggestionSchema = z.strictObject({
+  key: z.string().max(300).regex(COVERAGE_SUGGESTION_KEY_PATTERN),
+  kind: z.enum(COVERAGE_SUGGESTION_KINDS),
+  /** `enable_source`: a fonte. */
+  source: z.enum(FINDING_SOURCES).nullable(),
+  /** Os cenários que a sugestão destrava (`enable_source`) ou que estão em teste (`scenarios_testing`). */
+  scenarios: z.array(z.string().regex(DETECTION_SCENARIO_ID_PATTERN)),
+  /** `route_without_rule`: a rota (o caminho mascarado ou o declarado). */
+  route: z.string().max(256).nullable(),
+  /** `ioc_list_empty`: a lista. */
+  list: z.strictObject({ id: z.uuid(), name: z.string().min(1).max(80) }).nullable(),
+  /** O último "Pedir à Verax" desta sugestão (pela trilha do cliente, últimos 90 dias); null sem pedido. */
+  requestedAt: z.iso.datetime().nullable(),
+});
+export type CoverageSuggestion = z.infer<typeof coverageSuggestionSchema>;
+
+/** Por tática do ATT&CK: o que o produto sabe detectar neste cliente (não os alertas que ocorreram). */
+export const coverageTacticSchema = z.strictObject({
+  tactic: z.enum(MITRE_TACTIC_NAMES),
+  /** Técnicas cobertas nesta tática, pelos cenários e pelas regras exclusivas ligadas. */
+  techniques: z.array(z.string().regex(MITRE_TECHNIQUE_PATTERN)),
+  active: z.int().min(0),
+  testing: z.int().min(0),
+  needsSource: z.int().min(0),
+  /** Regras exclusivas do cliente, ligadas, cuja técnica cai nesta tática. */
+  customRules: z.int().min(0),
+});
+export type CoverageTactic = z.infer<typeof coverageTacticSchema>;
+
+export const COVERAGE_REQUEST_DAYS = 90;
+
+/** `GET /v1/detection-coverage`. */
+export const detectionCoverageSchema = z.strictObject({
+  /** O catálogo embutido na versão; `available: false` quando a versão veio sem ele (nada a mostrar). */
+  catalog: z.strictObject({ available: z.boolean() }),
+  scenarios: z.array(coverageScenarioSchema),
+  /** Só para quem administra (as regras do cliente ensinariam a quem ataca); null para os outros papéis. */
+  customRules: z
+    .strictObject({
+      total: z.int().min(0),
+      alerting: z.int().min(0),
+      observing: z.int().min(0),
+      disabled: z.int().min(0),
+    })
+    .nullable(),
+  /** Só para quem administra; null para os outros papéis. */
+  suggestions: z.array(coverageSuggestionSchema).nullable(),
+  /** As 14 táticas, na ordem da cadeia de ataque. */
+  mitre: z.array(coverageTacticSchema).length(MITRE_TACTICS.length),
+});
+export type DetectionCoverage = z.infer<typeof detectionCoverageSchema>;
+
+/** `POST /v1/detection-coverage/requests`: o "Pedir à Verax" de uma sugestão que o cliente vê agora. */
+export const coverageRequestSchema = z.strictObject({
+  key: z.string().max(300).regex(COVERAGE_SUGGESTION_KEY_PATTERN, { error: 'sugestão inválida' }),
+});
+export type CoverageRequest = z.infer<typeof coverageRequestSchema>;
+
+export const coverageRequestResultSchema = z.strictObject({
+  key: z.string(),
+  requestedAt: z.iso.datetime(),
+});
+export type CoverageRequestResult = z.infer<typeof coverageRequestResultSchema>;
+
+/**
+ * A cobertura por tática (a aba MITRE de Detecções): os cenários do padrão da Verax por situação (o aposentado e o
+ * detector das regras do cliente não contam) e as regras exclusivas ligadas, pela técnica de cada uma.
+ */
+export function coverageByTactic(
+  scenarios: readonly Pick<CoverageScenario, 'mitre' | 'situation' | 'perCustomer'>[],
+  customRuleTechniques: readonly (string | null)[],
+): CoverageTactic[] {
+  return MITRE_TACTICS.map(({ name }) => {
+    const techniques = new Set<string>();
+    const counts = { active: 0, testing: 0, needsSource: 0 };
+    for (const scenario of scenarios) {
+      if (scenario.perCustomer || scenario.situation === 'retired' || !scenario.mitre.tactics.includes(name))
+        continue;
+      if (scenario.situation === 'needs_source') counts.needsSource += 1;
+      else counts[scenario.situation] += 1;
+      for (const technique of scenario.mitre.techniques) {
+        if (mitreTacticsOfTechnique(technique).includes(name)) techniques.add(technique);
+      }
+    }
+    let customRules = 0;
+    for (const technique of customRuleTechniques) {
+      if (!mitreTacticsOfTechnique(technique).includes(name)) continue;
+      customRules += 1;
+      if (technique !== null) techniques.add(technique);
+    }
+    return { tactic: name, techniques: [...techniques].sort(), ...counts, customRules };
+  });
+}
+
+const CUSTOMER_STATES: ReadonlySet<DetectionScenarioState> = new Set(CUSTOMER_VISIBLE_SCENARIO_STATES);
+
+/** Um cenário do catálogo embutido, com o estado efetivo já calculado (`effectiveScenarioState`). */
+export interface CatalogScenarioWithState {
+  scenario: DetectionScenario;
+  effective: EffectiveScenarioState;
+}
+
+/**
+ * Os cenários para o cliente, na ordem do catálogo: o cliente vê os homologados e os em teste (decisão de 25/11/2026); a
+ * equipe da Verax vê todos, inclusive os aposentados. `isPerCustomer` diz qual é o detector das regras do cliente.
+ */
+export function coverageScenarios(
+  catalog: readonly CatalogScenarioWithState[],
+  states: ReadonlyMap<FindingSource, CoverageSourceState>,
+  verax: boolean,
+  isPerCustomer: (scenario: DetectionScenario) => boolean,
+): CoverageScenario[] {
+  return catalog
+    .filter(({ effective }) => verax || CUSTOMER_STATES.has(effective.state))
+    .map(({ scenario, effective }) => {
+      const sources = scenario.logSources.map((source) => ({
+        source,
+        state: states.get(source) ?? 'missing',
+      }));
+      return {
+        id: scenario.id,
+        title: scenario.title,
+        goal: scenario.goal,
+        expectedResponse: scenario.expectedResponse,
+        severity: scenario.severity,
+        providerDetection: scenario.providerDetection,
+        quietExpected: scenario.quietExpected,
+        mitre: { tactics: scenarioTactics(scenario.mitre), techniques: [...scenario.mitre.techniques] },
+        state: effective.state,
+        situation: coverageSituation(effective.state, sources),
+        sources,
+        perCustomer: isPerCustomer(scenario),
+      };
+    });
+}
+
+/** Uma rota de login cabe na chave da sugestão e é texto imprimível. */
+const ROUTE_KEY = /^\/[\x21-\x7e]{0,255}$/;
+export const MAX_ROUTE_SUGGESTIONS = 10;
+
+export interface CoverageSuggestionFacts {
+  scenarios: readonly CoverageScenario[];
+  states: ReadonlyMap<FindingSource, CoverageSourceState>;
+  /** A rota já tem uma regra de limite ligada (a API casa pelo caminho com curingas da regra). */
+  routeCovered: (route: string) => boolean;
+  /** Quantas regras `ioc_match` o cliente tem (ligadas ou não). */
+  iocRules: number;
+  /** As listas de IOCs, com os valores ainda válidos. */
+  iocLists: readonly { id: string; name: string; active: number }[];
+  /** As rotas de login declaradas e as vistas pelo motor do ALB, da mais importante para a menos. */
+  loginRoutes: readonly string[];
+  /** O último pedido de cada sugestão (pela trilha). */
+  requests: ReadonlyMap<string, string>;
+  verax: boolean;
+}
+
+/**
+ * As sugestões para o cliente: a fonte que destrava mais cenários primeiro, depois as rotas de login sem limite
+ * próprio (só com o ALB ligado), as listas de IOCs vazias, a falta de regra de IOC e, só para a equipe da Verax, os
+ * cenários em teste. Nada de cliente no código: tudo sai dos fatos que a API lê do nó.
+ */
+export function coverageSuggestions(facts: CoverageSuggestionFacts): CoverageSuggestion[] {
+  const suggestion = (
+    key: string,
+    fields: Partial<CoverageSuggestion> & Pick<CoverageSuggestion, 'kind'>,
+  ): CoverageSuggestion => ({
+    key,
+    source: null,
+    scenarios: [],
+    route: null,
+    list: null,
+    requestedAt: facts.requests.get(key) ?? null,
+    ...fields,
+  });
+  const suggestions: CoverageSuggestion[] = [];
+
+  const unlocks = FINDING_SOURCES.flatMap((source) => {
+    if (isCoverageSourceOn(facts.states.get(source) ?? 'missing')) return [];
+    const scenarios = facts.scenarios
+      .filter(
+        (scenario) =>
+          !scenario.perCustomer &&
+          scenario.situation === 'needs_source' &&
+          scenario.sources.some((item) => item.source === source),
+      )
+      .map((scenario) => scenario.id);
+    return scenarios.length === 0 ? [] : [{ source, scenarios }];
+  }).sort((a, b) => b.scenarios.length - a.scenarios.length);
+  for (const { source, scenarios } of unlocks) {
+    suggestions.push(suggestion(`source:${source}`, { kind: 'enable_source', source, scenarios }));
+  }
+
+  if (isCoverageSourceOn(facts.states.get('alb') ?? 'missing')) {
+    const seen = new Set<string>();
+    for (const route of facts.loginRoutes) {
+      if (seen.size >= MAX_ROUTE_SUGGESTIONS) break;
+      if (seen.has(route) || !ROUTE_KEY.test(route) || facts.routeCovered(route)) continue;
+      seen.add(route);
+      suggestions.push(suggestion(`route:${route}`, { kind: 'route_without_rule', route }));
+    }
+  }
+
+  for (const list of facts.iocLists) {
+    if (list.active > 0) continue;
+    suggestions.push(
+      suggestion(`ioc-list:${list.id}`, { kind: 'ioc_list_empty', list: { id: list.id, name: list.name } }),
+    );
+  }
+  if (facts.iocRules === 0) suggestions.push(suggestion('ioc-rule', { kind: 'ioc_rule_missing' }));
+
+  if (facts.verax) {
+    const testing = facts.scenarios
+      .filter((scenario) => !scenario.perCustomer && scenario.situation === 'testing')
+      .map((scenario) => scenario.id);
+    if (testing.length > 0) {
+      suggestions.push(suggestion('testing', { kind: 'scenarios_testing', scenarios: testing }));
+    }
+  }
+  return suggestions;
 }
