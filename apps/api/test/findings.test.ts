@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { findingDetailSchema, findingSchema, paginatedSchema } from '@verax/shared';
+import { findingAssessmentSchema, findingDetailSchema, findingSchema, paginatedSchema } from '@verax/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
@@ -10,6 +10,7 @@ import type { Prisma } from '../src/generated/prisma/client.js';
 import { createSignedInUser, createTenant, withCsrf } from './support/auth-helpers.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
 import { describeTenantIsolation, type TestSession } from './support/tenant-isolation.js';
+import { closeBody } from './support/close-reason.js';
 
 const findingPage = paginatedSchema(findingSchema);
 const HOUR = 3_600_000;
@@ -309,6 +310,7 @@ describe('achados (T5.4 e T5.5)', () => {
       const response = await call(analystA)
         .patch(`/v1/findings/${finding.id}/status`, {
           status: 'legitimate',
+          closeReason: 'expected',
           comment: 'Janela de manutenção combinada com o cliente.',
         })
         .expect(200);
@@ -325,9 +327,65 @@ describe('achados (T5.4 e T5.5)', () => {
         action: 'finding.status',
         tenantId: tenantA,
         resourceId: finding.id,
-        before: { status: 'new' },
-        after: { status: 'legitimate', commentId: detail.comments[0]?.id },
+        before: { status: 'new', closeReason: null },
+        after: { status: 'legitimate', closeReason: 'expected', commentId: detail.comments[0]?.id },
       });
+      const stored = await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } });
+      expect(stored.closeReason).toBe('expected');
+    });
+
+    it('fechar pede o motivo que cabe no status; reabrir limpa o motivo', async () => {
+      const finding = await insertFinding(tenantA);
+      const path = `/v1/findings/${finding.id}/status`;
+      const missing = await call(analystA).patch(path, { status: 'resolved' }).expect(400);
+      expect(missing.body).toMatchObject({ code: 'CLOSE_REASON_REQUIRED' });
+      // "Esperado" é de legítimo, não de resolvido.
+      await call(analystA).patch(path, { status: 'resolved', closeReason: 'expected' }).expect(400);
+      expect((await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } })).status).toBe('new');
+      await call(analystA).patch(path, { status: 'resolved', closeReason: 'contained' }).expect(200);
+      expect(await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } })).toMatchObject({
+        status: 'resolved',
+        closeReason: 'contained',
+      });
+      const assessment = findingAssessmentSchema.parse(
+        (await call(readerA).get(`/v1/findings/${finding.id}/assessment`).expect(200)).body,
+      );
+      expect(assessment.closeReason).toBe('contained');
+      await call(analystA).patch(path, { status: 'new' }).expect(200);
+      expect((await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } })).closeReason).toBeNull();
+    });
+
+    it('a avaliação traz a severidade ajustada, a da regra e os motivos; de outro cliente, 404', async () => {
+      const finding = await insertFinding(tenantA);
+      await prisma.finding.update({
+        where: { id: finding.id },
+        data: {
+          severity: 'medium',
+          baseSeverity: 'high',
+          severityReasons: [
+            { code: 'waf_blocked', direction: 'down', text: 'O WAF barrou a requisição (BLOCK).' },
+            // Fora do formato (outra versão do nó): fica de fora.
+            { code: 'desconhecido', direction: 'down', text: 'x' },
+          ],
+        },
+      });
+      const assessment = findingAssessmentSchema.parse(
+        (await call(readerA).get(`/v1/findings/${finding.id}/assessment`).expect(200)).body,
+      );
+      expect(assessment).toEqual({
+        severity: 'medium',
+        baseSeverity: 'high',
+        reasons: [{ code: 'waf_blocked', direction: 'down', text: 'O WAF barrou a requisição (BLOCK).' }],
+        closeReason: null,
+      });
+      const plain = await insertFinding(tenantA);
+      expect((await call(readerA).get(`/v1/findings/${plain.id}/assessment`).expect(200)).body).toMatchObject(
+        {
+          baseSeverity: plain.severity,
+          reasons: [],
+        },
+      );
+      await call(analystB).get(`/v1/findings/${finding.id}/assessment`).expect(404);
     });
 
     it('comentário avulso: 201, autor da sessão, auditado', async () => {
@@ -341,6 +399,8 @@ describe('achados (T5.4 e T5.5)', () => {
 
     it.each([
       ['status desconhecido', { status: 'ignorado' }],
+      ['fechar sem motivo', { status: 'legitimate' }],
+      ['motivo desconhecido', { status: 'resolved', closeReason: 'sei_la' }],
       ['comentário vazio', { status: 'resolved', comment: '   ' }],
       ['comentário com caractere de controle', { status: 'resolved', comment: 'a\u0000b' }],
       ['campo a mais', { status: 'resolved', tenantId: randomUUID() }],
@@ -352,13 +412,13 @@ describe('achados (T5.4 e T5.5)', () => {
 
     it('leitura vê, mas não muda status nem comenta', async () => {
       const finding = await insertFinding(tenantA);
-      await call(readerA).patch(`/v1/findings/${finding.id}/status`, { status: 'resolved' }).expect(403);
+      await call(readerA).patch(`/v1/findings/${finding.id}/status`, closeBody('resolved')).expect(403);
       await call(readerA).post(`/v1/findings/${finding.id}/comments`, { body: 'oi' }).expect(403);
     });
 
     it('A não muda status nem comenta achado de B (404), e nada muda', async () => {
       const finding = await insertFinding(tenantB);
-      await call(analystA).patch(`/v1/findings/${finding.id}/status`, { status: 'resolved' }).expect(404);
+      await call(analystA).patch(`/v1/findings/${finding.id}/status`, closeBody('resolved')).expect(404);
       await call(analystA).post(`/v1/findings/${finding.id}/comments`, { body: 'oi' }).expect(404);
       expect((await prisma.finding.findUniqueOrThrow({ where: { id: finding.id } })).status).toBe('new');
       expect(await prisma.findingComment.count({ where: { findingId: finding.id } })).toBe(0);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  closeReasonSchema,
   FINDING_PERIODS,
   FINDING_SEVERITIES,
   findingFilterShape,
@@ -282,6 +283,8 @@ export const triageOperationSchema = z.strictObject({
   action: z.enum(TRIAGE_ACTIONS),
   /** O status pedido, só em `status`. */
   status: z.enum(FINDING_STATUSES).nullable(),
+  /** O motivo do fechamento, quando o status pedido fecha os alertas. Opcional: um nó de antes não manda. */
+  closeReason: closeReasonSchema.nullable().optional(),
   state: z.enum(TRIAGE_STATES),
   reason: z.string().max(500).nullable(),
   /** Quem pediu; null se a pessoa foi excluída. */

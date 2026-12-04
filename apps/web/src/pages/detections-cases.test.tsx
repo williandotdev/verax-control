@@ -432,6 +432,7 @@ describe('a fila de vulnerabilidades', () => {
         within(dialog).getByRole('checkbox', { name: /^Incluir também os 3 alertas críticos/ }),
       ).not.toBeChecked();
       await userEvent.click(within(dialog).getByRole('radio', { name: /^Resolvido/ }));
+      await userEvent.click(within(dialog).getByRole('radio', { name: /^Verdadeiro positivo/ }));
       await userEvent.type(within(dialog).getByLabelText('Motivo (obrigatório)'), 'Imagem base atualizada.');
       await userEvent.click(
         within(dialog).getByRole('button', { name: 'Marcar 212 alertas como resolvidos' }),
@@ -575,6 +576,7 @@ describe('a triagem em massa dos casos', () => {
       await check(/^Selecionar: Senha de console/);
       await check(/^Selecionar: Login do usuário root/);
       const dialog = await openBulk('Legítimo');
+      await userEvent.click(within(dialog).getByRole('radio', { name: /^Falso positivo/ }));
       expect(dialog).toHaveTextContent('1 caso toca a lista de proteção');
       const confirm = within(dialog).getByRole('button', { name: 'Marcar 2 alertas como legítimos' });
       expect(confirm).toBeDisabled();
@@ -624,6 +626,7 @@ describe('a triagem em massa dos casos', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Colocar 1 alerta em análise' });
     expect(confirm).toBeEnabled();
     await userEvent.click(within(dialog).getByRole('radio', { name: /^Legítimo/ }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: /^Falso positivo/ }));
     expect(within(dialog).getByRole('button', { name: 'Marcar 1 alerta como legítimo' })).toBeEnabled();
     expect(within(dialog).getByLabelText('Motivo (opcional)')).toBeInTheDocument();
   });
@@ -746,6 +749,7 @@ describe('a triagem em massa dos casos', () => {
     // Mudar o que se faz, com a mesma quantidade, também pede de novo.
     await userEvent.type(within(dialog).getByLabelText(/^Motivo/), 'Combinado.');
     await userEvent.click(within(dialog).getByRole('radio', { name: /^Resolvido/ }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: /^Verdadeiro positivo/ }));
     expect(within(dialog).getByRole('button', { name: /^Marcar/ })).toBeDisabled();
     // E são mais: os que já estão em análise também saem da fila.
     await userEvent.type(within(dialog).getByLabelText(/para confirmar$/), asked);
@@ -988,6 +992,7 @@ describe('os alertas da lista em massa', () => {
     );
     expect(within(bar()).getByRole('status')).toHaveTextContent('2 alertas · 2 alertas');
     const dialog = await openBulk('Resolvido');
+    await userEvent.click(within(dialog).getByRole('radio', { name: /^Verdadeiro positivo/ }));
     expect(dialog).toHaveTextContent(/Os já tratados ou em incidente ficam como estão/);
     await userEvent.type(within(dialog).getByLabelText('Motivo (obrigatório)'), 'Corrigido.');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Marcar 2 alertas como resolvidos' }));
@@ -1142,6 +1147,7 @@ describe('o detalhe do caso', () => {
       name: 'Tratar: grupo arn:aws:s3:::loja-exemplo-relatorios',
     });
     await userEvent.click(within(dialog).getByRole('radio', { name: /^Resolvido/ }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: /^Verdadeiro positivo/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Marcar 1 alerta como resolvido' }));
     expect(await screen.findByText('1 alerta mudou.')).toBeInTheDocument();
     await userEvent.click(
@@ -1249,6 +1255,8 @@ describe('o detalhe do caso', () => {
       await within(detail).findByRole('link', { name: 'Login do usuário root no console' }, SLOW),
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Marcar como resolvido' }, SLOW));
+    await userEvent.click(await screen.findByRole('radio', { name: /^Verdadeiro positivo/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Voltar ao caso' }));
     const panel = await screen.findByRole('dialog', { name: 'Login do usuário root no console' }, SLOW);
     expect(await within(panel).findByText('Nada pendente', undefined, SLOW)).toBeInTheDocument();

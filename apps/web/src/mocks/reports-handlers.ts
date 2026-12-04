@@ -1,11 +1,13 @@
 import {
   coverageReport,
   entitiesReport,
+  exceptionKey,
   exceptionsReport,
   type FindingDetail,
   incidentsReport,
   mitreReport,
   mitreTactics,
+  qualityReport,
   REPORT_KINDS,
   reportQuerySchema,
   type ReportFinding,
@@ -20,6 +22,7 @@ import { API_URL } from '@/lib/env';
 import type { AdminStore } from './admin';
 import type { DemoCases } from './case-store';
 import type { CaseWorlds } from './cases-handlers';
+import { demoBaseSeverity, demoCloseReason } from './finding-assessment';
 import type { MockState } from './handlers';
 import { type IncidentState, incidentSummaries } from './incidents-handlers';
 import { demoPeriodRefusal, demoRangeRefusal } from './plan-handlers';
@@ -62,6 +65,8 @@ export function reportInputs(
       mitreTechniques: finding.mitreTechniques,
       incidentId: finding.incidentId,
       exceptionId: null,
+      closeReason: demoCloseReason(finding),
+      baseSeverity: demoBaseSeverity(finding),
     })),
     incidents: incidentSummaries(tenantId, findings, incidents).map((incident) => ({
       id: incident.id,
@@ -169,6 +174,18 @@ export function createReportHandlers(
               })),
               inputs.findings,
               window,
+            ),
+          );
+        case 'quality':
+          return HttpResponse.json(
+            qualityReport(
+              inputs.findings,
+              window,
+              new Set(
+                (admin.exceptions.get(tenantId) ?? []).map((exception) =>
+                  exceptionKey(exception.ruleId, exception.field, exception.value),
+                ),
+              ),
             ),
           );
       }

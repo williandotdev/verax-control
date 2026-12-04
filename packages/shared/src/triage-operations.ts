@@ -7,7 +7,7 @@ import {
   triageCanSchema,
   triageOperationSchema,
 } from './cases.js';
-import { FINDING_STATUSES } from './findings.js';
+import { closeReasonSchema, FINDING_STATUSES } from './findings.js';
 import { paginatedSchema, withPagination } from './pagination.js';
 import type { Role } from './permissions.js';
 import { authorSchema } from './protected-resources.js';
@@ -167,7 +167,16 @@ const request = {
 };
 
 export const triageOperationCreateSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('status'), status: z.enum(FINDING_STATUSES), ...request }),
+  /**
+   * Muda o status. Fechar (legítimo ou resolvido) pede o motivo (`closeReason`, o mesmo de um alerta só); a API recusa sem
+   * ele (400, `CLOSE_REASON_REQUIRED`). Opcional no schema pelo mesmo motivo do alerta só: um nó de antes recusa o campo.
+   */
+  z.strictObject({
+    action: z.literal('status'),
+    status: z.enum(FINDING_STATUSES),
+    closeReason: closeReasonSchema.optional(),
+    ...request,
+  }),
   /** Abre um incidente com os alertas. */
   z.strictObject({ action: z.literal('promote'), ...request }),
   /** Anexa os alertas a um incidente que não está resolvido. */

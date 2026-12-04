@@ -166,7 +166,17 @@ describe.skipIf(process.env['CASES_BENCH'] !== '1')('medição de carga da triag
     expect(await operation(app, who, undone.id)).toMatchObject({ state: 'done', changed: ALERTS });
 
     const promoted = await request('pedido de promover (ms)', () =>
-      operate(app, who, { ...statusRequest({ filter }, ALERTS), action: 'promote', status: undefined }, 202),
+      operate(
+        app,
+        who,
+        {
+          ...statusRequest({ filter }, ALERTS),
+          action: 'promote',
+          status: undefined,
+          closeReason: undefined,
+        },
+        202,
+      ),
     );
     await runQueue('promover');
     expect(await operation(app, who, promoted.id)).toMatchObject({ state: 'done', changed: ALERTS });

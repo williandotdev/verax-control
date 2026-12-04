@@ -26,6 +26,9 @@ import {
   TRIAGE_QUEUE_FULL_CODE,
   TRIAGE_QUOTA_CODE,
   TRIAGE_REASON_REQUIRED_CODE,
+  CLOSE_REASON_REQUIRED_CODE,
+  closeReasonFits,
+  isClosingStatus,
   TRIAGE_REQUEST_REUSED_CODE,
   TRIAGE_SCOPE_CHANGED_CODE,
   TRIAGE_STILL_ACTIVE_CODE,
@@ -274,11 +277,14 @@ export class TriageOperationsService {
     if (needsIncidentWrite(input.action) && !hasPermission(auth.role, 'incidents:write')) {
       throw new ForbiddenException();
     }
+    // Sem conferir ainda: o pedido repetido vem antes, e a conferência fica com as outras do pedido (`assertScope`).
+    const closeReason = input.action === 'status' ? (input.closeReason ?? null) : null;
     await this.assertFilterWithinPlan(input.target);
     await lockTenantTriage(tx, tenantId);
     const request: RequestColumns = {
       action: input.action,
       status: input.action === 'status' ? input.status : null,
+      closeReason,
       // Ao promover, o incidente ainda não existe.
       incidentId: input.action === 'attach' ? input.incidentId : null,
       includeCritical: input.includeCritical,
@@ -320,6 +326,7 @@ export class TriageOperationsService {
       after: {
         action: input.action,
         ...(input.action === 'status' && { status: input.status }),
+        ...(closeReason !== null && { closeReason }),
         ...(input.action === 'attach' && { incidentId: input.incidentId }),
         target: auditTarget(input.target),
         cutoffAt: now.toISOString(),
@@ -380,6 +387,7 @@ export class TriageOperationsService {
         { count: matched, excludedCritical },
       );
     }
+    assertCloseReason(input);
     if (
       input.action === 'status' &&
       (input.status === 'legitimate' || input.status === 'resolved') &&
@@ -530,6 +538,7 @@ export class TriageOperationsService {
       SELECT o."id"::text AS "id",
         o."action" = ${request.action}::text
           AND o."status"::text IS NOT DISTINCT FROM ${request.status}::text
+          AND o."closeReason" IS NOT DISTINCT FROM ${request.closeReason}::text
           AND (o."action" = 'promote' OR o."incidentId" IS NOT DISTINCT FROM ${request.incidentId}::uuid)
           AND o."includeCritical" = ${request.includeCritical}::boolean
           AND o."expectedCount" = ${request.expectedCount}::integer
@@ -771,6 +780,7 @@ export class TriageOperationsService {
     const repeated = await this.repeated(auth, tenantId, input.requestId, {
       action: 'undo_all_of',
       status: null,
+      closeReason: null,
       incidentId: null,
       includeCritical: true,
       expectedCount: 0,
@@ -912,11 +922,27 @@ export class TriageOperationsService {
 interface RequestColumns {
   action: string;
   status: 'new' | 'investigating' | 'legitimate' | 'resolved' | null;
+  closeReason: string | null;
   incidentId: string | null;
   includeCritical: boolean;
   expectedCount: number;
   reason: string | null;
   target: object;
+}
+
+/**
+ * O motivo do fechamento do pedido: obrigatório (e do status) quando ele fecha os alertas. Conferido com as outras regras do
+ * pedido (`assertScope`), na transação: a recusa desfaz a operação gravada.
+ */
+function assertCloseReason(input: Exclude<TriageOperationCreate, { action: 'undo_all_of' }>): void {
+  if (input.action !== 'status' || !isClosingStatus(input.status)) return;
+  if (input.closeReason === undefined || !closeReasonFits(input.status, input.closeReason)) {
+    throw new ApiError(
+      HttpStatus.BAD_REQUEST,
+      'Escolha o motivo do fechamento que cabe no status.',
+      CLOSE_REASON_REQUIRED_CODE,
+    );
+  }
 }
 
 const requestReused = (): ApiError =>

@@ -4,6 +4,7 @@ import {
   type AlertExceptionCreate,
   alertExceptionCreatedSchema,
   cloudAccountSchema,
+  findingAssessmentSchema,
   findingChangeContextSchema,
   findingCommentSchema,
   findingDetailSchema,
@@ -100,6 +101,24 @@ export function useFindingChange(id: string) {
   });
 }
 
+/**
+ * A severidade ajustada pelo desfecho, a da regra e os motivos, e o motivo do fechamento (`GET /v1/findings/:id/assessment`).
+ * Rota à parte do detalhe: o nó de antes responde 404, e o alerta aparece só com a severidade dele (`null`).
+ */
+export function useFindingAssessment(id: string) {
+  return useQuery({
+    queryKey: ['finding-assessment', id],
+    queryFn: async () => {
+      try {
+        return await api.get(`/v1/findings/${encodeURIComponent(id)}/assessment`, findingAssessmentSchema);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  });
+}
+
 /** Contas cloud do cliente (filtro por conta). */
 export function useCloudAccounts(enabled: boolean) {
   return useQuery({
@@ -114,6 +133,8 @@ function useRefreshFindings() {
   const queryClient = useQueryClient();
   return (id: string) => {
     void queryClient.invalidateQueries({ queryKey: ['finding', id] });
+    // O motivo do fechamento aparece na avaliação do alerta.
+    void queryClient.invalidateQueries({ queryKey: ['finding-assessment', id] });
     void queryClient.invalidateQueries({ queryKey: ['findings'] });
     void queryClient.invalidateQueries({ queryKey: ['detections'] });
     // O incidente do achado mostra os achados dele.

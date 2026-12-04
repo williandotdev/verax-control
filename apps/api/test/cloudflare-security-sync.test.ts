@@ -282,14 +282,21 @@ describe('eventos de segurança do Cloudflare (banco real e GraphQL falso)', () 
     expect(reads.every((read) => read.limit === 1000)).toBe(true);
 
     const findings = await findingsOf(account.accountId);
-    // A rajada também é um pico da zona (a base de 24 h está vazia): o achado da zona inteira, sem IP.
+    // A rajada também é um pico da zona (a base de 24 h está vazia): o achado da zona inteira, sem IP. O que o Cloudflare já
+    // barrou na borda desce um degrau (o desfecho, `alerts/severity-adjust.ts`); a severidade da regra fica guardada.
     expect(
-      findings.map((finding) => [finding.ruleId, finding.ruleLevel, finding.severity, finding.sourceIp]),
+      findings.map((finding) => [
+        finding.ruleId,
+        finding.ruleLevel,
+        finding.severity,
+        finding.baseSeverity,
+        finding.sourceIp,
+      ]),
     ).toEqual([
-      ['990330', 10, 'high', '198.51.100.7'],
-      ['990334', 7, 'medium', null],
-      ['990331', 7, 'medium', '192.0.2.44'],
-      ['990331', 7, 'medium', '203.0.113.5'],
+      ['990330', 10, 'medium', 'high', '198.51.100.7'],
+      ['990334', 7, 'medium', null, null],
+      ['990331', 7, 'low', 'medium', '192.0.2.44'],
+      ['990331', 7, 'low', 'medium', '203.0.113.5'],
     ]);
     expect(findings[0]).toMatchObject({
       tenantId: tenantA,

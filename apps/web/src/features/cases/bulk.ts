@@ -1,4 +1,6 @@
 import {
+  CLOSE_REASON_REQUIRED_CODE,
+  type CloseReason,
   type CaseFilterFields,
   type CaseGroup,
   type CaseSummary,
@@ -250,6 +252,8 @@ export function requestBody(input: {
   includeCritical: boolean;
   expected: number;
   reason: string;
+  /** O motivo do fechamento, quando a ação fecha os alertas (legítimo ou resolvido). */
+  closeReason?: CloseReason | null;
 }) {
   const reason = cleanReason(input.reason);
   const common = {
@@ -264,7 +268,13 @@ export function requestBody(input: {
     case 'attach':
       return { action: 'attach' as const, incidentId: input.incidentId ?? '', ...common };
     default:
-      return { action: 'status' as const, status: input.action, ...common };
+      return {
+        action: 'status' as const,
+        status: input.action,
+        ...((input.action === 'legitimate' || input.action === 'resolved') &&
+          input.closeReason != null && { closeReason: input.closeReason }),
+        ...common,
+      };
   }
 }
 export type BulkRequestBody = ReturnType<typeof requestBody>;
@@ -278,6 +288,8 @@ export type BulkProblem =
   | { kind: 'empty'; message: string }
   /** Falta o motivo. */
   | { kind: 'reason'; message: string }
+  /** Falta o motivo do fechamento. */
+  | { kind: 'close_reason'; message: string }
   /** Limite, fila cheia, alvo grande demais, incidente resolvido, item que não existe mais: não adianta repetir já. */
   | { kind: 'refused'; message: string }
   /** Banco ocupado ou sem conexão: nada se sabe do pedido; repetir é seguro (o mesmo `requestId`). */
@@ -307,6 +319,8 @@ export function bulkProblem(error: unknown): BulkProblem {
             message: `Só ${excluded === 1 ? 'há 1 alerta crítico pendente' : `há ${formatCount(excluded)} alertas críticos pendentes`} no alvo. Para tratá-${excluded === 1 ? 'lo' : 'los'}, inclua os críticos.`,
           }
         : { kind: 'empty', message: 'Não há mais alerta pendente no alvo: alguém já tratou.' };
+    case CLOSE_REASON_REQUIRED_CODE:
+      return { kind: 'close_reason', message: 'Escolha por que os alertas estão sendo fechados.' };
     case TRIAGE_REASON_REQUIRED_CODE:
       return {
         kind: 'reason',

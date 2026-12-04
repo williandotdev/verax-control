@@ -1,4 +1,6 @@
 import {
+  CLOSE_REASON_REQUIRED_CODE,
+  closeReasonFits,
   type Finding,
   type FindingDetail,
   FINDING_SEVERITIES,
@@ -9,11 +11,13 @@ import {
   findingListQuerySchema,
   findingStatusUpdateSchema,
   findingMatchesFilters,
+  isClosingStatus,
   type Permission,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
 import { keyOf } from './case-store';
+import { demoAssessment, setDemoCloseReason } from './finding-assessment';
 import { demoFindingChange } from './finding-change';
 import { demoFindingEvidence } from './finding-evidence';
 import { demoFindings } from './findings-fixtures';
@@ -155,6 +159,14 @@ export function createFindingHandlers(
         : problem(404, 'Alerta não encontrado');
     }),
 
+    // A severidade ajustada e o motivo do fechamento: rota à parte do detalhe, como na API.
+    http.get(url('/v1/findings/:id/assessment'), ({ params }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const finding = scope.findings.find((candidate) => candidate.id === params['id']);
+      return finding ? HttpResponse.json(demoAssessment(finding)) : problem(404, 'Alerta não encontrado');
+    }),
+
     http.get(url('/v1/findings/:id'), ({ params }) => {
       const scope = scoped();
       if ('error' in scope) return scope.error;
@@ -171,7 +183,12 @@ export function createFindingHandlers(
       if (!finding) return problem(404, 'Alerta não encontrado');
       const body = findingStatusUpdateSchema.safeParse(await request.json());
       if (!body.success) return problem(400, 'Dados inválidos');
-      finding.status = body.data.status;
+      const { status, closeReason } = body.data;
+      if (isClosingStatus(status) && (closeReason === undefined || !closeReasonFits(status, closeReason))) {
+        return problem(400, 'Escolha o motivo do fechamento que cabe no status.', CLOSE_REASON_REQUIRED_CODE);
+      }
+      finding.status = status;
+      setDemoCloseReason(finding, status, closeReason);
       if (body.data.comment) {
         finding.comments.push(
           findingCommentSchema.parse({

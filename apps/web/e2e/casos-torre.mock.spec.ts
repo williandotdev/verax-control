@@ -218,6 +218,7 @@ test.describe('casos na situação (modo mock): uso', () => {
     const dialog = page.getByRole('dialog', { name: /^Tratar:/ });
     const critical = dialog.getByRole('checkbox', { name: /^Incluir também/ });
     if (await critical.isVisible()) await critical.check();
+    await dialog.getByRole('radio', { name: /^Verdadeiro positivo/ }).check();
     await dialog.getByRole('button', { name: /^Marcar/ }).click();
     await expect(page.getByText('Pronto.')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Fechar', exact: true }).last().click();

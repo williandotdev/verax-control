@@ -219,8 +219,9 @@ async function apply(
   now: Date,
 ): Promise<string[]> {
   const where = { id: { in: [...ids] }, ...NOT_IN_INCIDENT } satisfies Prisma.FindingWhereInput;
-  // A decisão de agora vale no lugar da triagem em massa (o desfazer dela não mexe mais no alerta), como na tela.
-  const data = { status: 'legitimate', triageOpId: null, ...target.link } as const;
+  // A decisão de agora vale no lugar da triagem em massa (o desfazer dela não mexe mais no alerta), como na tela. A pessoa que
+  // cria a exceção diz que o comportamento é esperado: é o motivo do fechamento (a qualidade da regra conta como esperado).
+  const data = { status: 'legitimate', closeReason: 'expected', triageOpId: null, ...target.link } as const;
   const first = await db.finding.updateManyAndReturn({
     where: { ...where, status: 'new', triagedAt: null },
     data: { ...data, triagedAt: now },

@@ -1,6 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { type Role, type TriageOperationDetail, triageOperationDetailSchema } from '@verax/shared';
+import {
+  CLOSE_REASONS_BY_STATUS,
+  type FindingStatus,
+  isClosingStatus,
+  type Role,
+  type TriageOperationDetail,
+  triageOperationDetailSchema,
+} from '@verax/shared';
 import request from 'supertest';
 import { expect } from 'vitest';
 import { CaseReconcileJob } from '../../src/cases/case-reconcile-job.js';
@@ -61,13 +68,16 @@ export const patch = (app: NestExpressApplication, who: Operator, path: string, 
 export const read = (app: NestExpressApplication, who: Operator, path: string) =>
   request(app.getHttpServer()).get(path).set('Cookie', who.cookie);
 
-/** Um pedido de mudar o status: resolvido, com motivo e o número que se espera. */
+/**
+ * Um pedido de mudar o status: resolvido, com motivo e o número que se espera. Quando o status fecha os alertas e o pedido
+ * não diz o motivo do fechamento, vai o primeiro que cabe no status (`closeReason: undefined` nas sobrescritas tira o campo).
+ */
 export function statusRequest(
   target: object,
   expectedCount: number,
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  return {
+  const body: Record<string, unknown> = {
     requestId: randomUUID(),
     action: 'status',
     status: 'resolved',
@@ -76,6 +86,12 @@ export function statusRequest(
     reason: 'Manutenção programada',
     ...overrides,
   };
+  const status = body['status'] as FindingStatus;
+  if (!('closeReason' in overrides) && isClosingStatus(status)) {
+    body['closeReason'] = CLOSE_REASONS_BY_STATUS[status][0];
+  }
+  if (body['closeReason'] === undefined) delete body['closeReason'];
+  return body;
 }
 
 /** Pede uma operação e confere o contrato da resposta. */

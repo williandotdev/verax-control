@@ -165,6 +165,7 @@ test.describe('casos (modo mock): acessibilidade', () => {
           .click();
         const bulk = dialog(page, 'Tratar: 2 casos');
         await bulk.getByRole('radio', { name: /^Legítimo/ }).check();
+        await bulk.getByRole('radio', { name: /^Falso positivo/ }).check();
         await expect(bulk.getByText('1 caso toca a lista de proteção')).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page, 'diálogo');
@@ -387,6 +388,8 @@ test.describe('casos (modo mock): os fluxos', () => {
     const bulk = dialog(page, 'Tratar: 2 casos');
     const confirm = bulk.getByRole('button', { name: 'Marcar 2 alertas como legítimos' });
     await expect(confirm).toBeDisabled();
+    await bulk.getByRole('radio', { name: /^Esperado ou autorizado/ }).check();
+    await expect(confirm).toBeDisabled();
     await bulk.getByLabel('Motivo (obrigatório)').fill('Janela de manutenção.');
     await confirm.click();
     const outcome = dialog(page, 'Legítimo: 2 casos');
@@ -418,6 +421,7 @@ test.describe('casos (modo mock): os fluxos', () => {
     await page.getByRole('button', { name: 'Tratar o grupo openssl' }).click();
     const bulk = dialog(page, 'Tratar: pacote openssl');
     await bulk.getByRole('radio', { name: /^Resolvido/ }).check();
+    await bulk.getByRole('radio', { name: /^Verdadeiro positivo/ }).check();
     await bulk.getByLabel('Motivo (obrigatório)').fill('Imagem base atualizada.');
     await expect(bulk.getByRole('button', { name: 'Marcar 212 alertas como resolvidos' })).toBeEnabled();
     await bulk.getByRole('checkbox', { name: /^Incluir também os 3 alertas críticos/ }).check();
@@ -553,6 +557,7 @@ test.describe('casos (modo mock): os fluxos', () => {
       .click();
     const bulk = dialog(page, 'Tratar: grupo arn:aws:s3:::loja-exemplo-relatorios');
     await bulk.getByRole('radio', { name: /^Resolvido/ }).check();
+    await bulk.getByRole('radio', { name: /^Verdadeiro positivo/ }).check();
     await bulk.getByRole('button', { name: 'Marcar 1 alerta como resolvido' }).click();
     await closeDialog(dialog(page, /^Resolvido: grupo/));
     await expect(aside.getByRole('region', { name: 'Operações em massa' })).toContainText(
