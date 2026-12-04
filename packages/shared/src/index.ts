@@ -20,6 +20,7 @@ export * from './escalation-contact.js';
 export * from './finding-change.js';
 export * from './finding-evidence.js';
 export * from './finding-explanation.js';
+export * from './finding-triage.js';
 export * from './findings.js';
 export * from './franchise.js';
 export * from './history.js';

@@ -24,6 +24,7 @@ import { cn } from '@/lib/cn';
 import { formatCount, formatDate, formatMinute, formatTimestamp } from '@/lib/format';
 import { formatDuration } from './labels';
 import { MitreRadar } from './mitre-radar';
+import { RuleQualitySection } from './rule-quality';
 import { ReportContext } from './report-context';
 import { ReportSection, ReportTable } from './report-table';
 import { type ReportRange, useReport } from './reports-api';
@@ -413,9 +414,18 @@ export function SummaryReportView({ range }: { range: ReportRange }) {
   );
 }
 
-/** As regras que mais geraram alertas no período. */
+/** As regras que mais geraram alertas no período, e a qualidade de cada uma. */
 export function RulesReportView({ range }: { range: ReportRange }) {
   const report = useReport('rules', range, true);
+  return (
+    <div className="space-y-6">
+      <RulesTable report={report} />
+      <RuleQualitySection range={range} />
+    </div>
+  );
+}
+
+function RulesTable({ report }: { report: ReturnType<typeof useReport<'rules'>> }) {
   return (
     <Loaded query={report} label="as regras">
       {(data) => (

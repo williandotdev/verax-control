@@ -1,5 +1,6 @@
 import {
   agentIdOfRef,
+  type CloseReason,
   type FindingPeriod,
   type FindingSource,
   type FindingStatus,
@@ -62,4 +63,19 @@ export const FINDING_TYPE_LABELS: Readonly<Record<FindingType, string>> = {
   detection: 'Detecção',
   posture: 'Postura',
   vulnerability: 'Vulnerabilidade',
+};
+
+/** O motivo do fechamento (03/12/2026), com a explicação curta que o painel mostra ao escolher. */
+export const CLOSE_REASON_LABELS: Readonly<Record<CloseReason, { label: string; hint: string }>> = {
+  expected: {
+    label: 'Esperado ou autorizado',
+    hint: 'Aconteceu e era permitido (manutenção, automação conhecida).',
+  },
+  false_positive: { label: 'Falso positivo', hint: 'A regra errou: o evento não é o que ela diz.' },
+  duplicate: { label: 'Duplicado', hint: 'O mesmo fato já está em outro alerta ou incidente.' },
+  true_positive: {
+    label: 'Verdadeiro positivo, tratado',
+    hint: 'Era ataque ou problema real, e já foi tratado.',
+  },
+  contained: { label: 'Contido', hint: 'Era ataque, mas foi barrado antes de causar dano.' },
 };

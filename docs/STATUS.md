@@ -8475,3 +8475,26 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `test-node-release.sh` (o build de demonstração) e `terraform test` do `envs/nodes`.
 - **Fica para depois:** a remoção do código da Stripe (só desligada na AWS), a volta de versão no nó da AWS (restauração
   do backup) e a janela de manutenção na AWS.
+
+## Triagem mais certeira, parte 1: severidade pelo desfecho e motivo do fechamento ⚠️ altera o banco (migration) (03/12/2026)
+
+- **O que mudou:** a severidade do alerta passa a ser a ajustada pelo desfecho do evento, com a da regra guardada e o
+  motivo legível; fechar um alerta (legítimo ou resolvido), um por um ou em massa, pede o motivo; a análise "Regras" ganha
+  a qualidade de cada regra e as sugestões de exceção. Desenho em `docs/ARQUITETURA.md` ("Severidade pelo desfecho e motivo
+  do fechamento").
+  - **Sinais:** a ação do WAF no evento (`BLOCK` rebaixa; `COUNT`/`ALLOW` elevam até alto), o `REJECT` dos flow logs, os
+    status HTTP da evidência do ALB (nenhum 2xx na sondagem; 429 na força bruta; login bem-sucedido durante a força bruta
+    eleva), o login no console depois de 3 falhas do mesmo IP na hora anterior, o que o Cloudflare barrou na borda e o
+    encaixe do sinal de contenção (`ContainmentSource`, para a frente "Bloqueios do WAF + XDR" ligar).
+  - **Guardas:** um degrau para cada lado; crítico só cai com sinal forte; crítico do GuardDuty nunca cai; alerta em
+    incidente nunca cai; a exceção ampla compara com a mais grave das duas; o aviso por e-mail e as contagens dos casos usam a
+    ajustada.
+- **Arquivos:** `apps/api/src/alerts/` (`severity-adjust.ts` e `containment.ts` novos, `finding-store.ts`,
+  `exception-open-alerts.ts`), `apps/api/src/findings/` (rota `GET /v1/findings/:id/assessment`, motivo no status),
+  `apps/api/src/cases/` (`triage-operations.service.ts`, `triage-store.ts`, `triage-view.ts`), `apps/api/src/reports/`
+  (relatório `quality`), `prisma/schema.prisma` e a migration; `packages/shared/src/finding-triage.ts` (novo), `findings.ts`,
+  `triage-operations.ts`, `cases.ts`, `reports.ts`; `apps/web/src/features/findings/` (`finding-assessment.tsx` novo,
+  `finding-detail.tsx`, `findings-api.ts`, `labels.ts`), `features/cases/` (o diálogo em massa e as trilhas),
+  `features/reports/` (`rule-quality.tsx` novo), os mocks da demonstração; testes novos e ajustados; `docs/ARQUITETURA.md`.
+- **Migration:** `20261207120000_finding_outcome`, só acrescenta (cinco colunas que aceitam nulo e três CHECKs `NOT VALID`);
+  **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.

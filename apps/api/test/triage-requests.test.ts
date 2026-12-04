@@ -114,8 +114,9 @@ describe('pedidos de triagem em massa', () => {
         [who, { ...body, includeCritical: true }],
         [who, { ...body, reason: 'outro' }],
         [who, { ...body, reason: undefined }],
-        [who, { ...body, action: 'promote', status: undefined }],
-        [who, { ...body, action: 'attach', status: undefined, incidentId }],
+        [who, { ...body, action: 'promote', status: undefined, closeReason: undefined }],
+        [who, { ...body, action: 'attach', status: undefined, closeReason: undefined, incidentId }],
+        [who, { ...body, closeReason: 'contained' }],
         [
           who,
           {
@@ -142,7 +143,12 @@ describe('pedidos de triagem em massa', () => {
     it('o pedido de promover não se repete como anexar', async () => {
       const { tenantId, who } = await customer('outra ação');
       const { caseId } = await caseWith(prisma, tenantId, [{}]);
-      const body = { ...statusRequest({ caseIds: [caseId] }, 1), action: 'promote', status: undefined };
+      const body = {
+        ...statusRequest({ caseIds: [caseId] }, 1),
+        action: 'promote',
+        status: undefined,
+        closeReason: undefined,
+      };
       const made = await operate(app, who, body);
       const other = { ...body, action: 'attach', incidentId: made.incidentId };
       const response = await post(app, who, '/v1/triage-operations', other);

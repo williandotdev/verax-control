@@ -34,6 +34,7 @@ import {
   triageJob,
   undo,
 } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 type Transaction = (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options?: object) => unknown;
 
@@ -317,8 +318,8 @@ describe('triage-ops', () => {
     it('o alerta que outra pessoa tratou, promoveu ou que saiu conta como pulado, e não é tocado', async () => {
       const { tenantId, who, id, ids } = await queued('mudou', 20);
       const incidentId = await insertIncident(prisma, tenantId);
-      await patch(app, who, `/v1/findings/${ids[0]}/status`, { status: 'legitimate' }).expect(200);
-      await patch(app, who, `/v1/findings/${ids[1]}/status`, { status: 'resolved' }).expect(200);
+      await patch(app, who, `/v1/findings/${ids[0]}/status`, closeBody('legitimate')).expect(200);
+      await patch(app, who, `/v1/findings/${ids[1]}/status`, closeBody('resolved')).expect(200);
       await prisma.finding.update({ where: { id: ids[2] as string }, data: { incidentId } });
       await prisma.finding.delete({ where: { id: ids[3] as string } });
       // Em análise ainda é pendente: entra.

@@ -1,4 +1,4 @@
-import { FINDING_STATUS_LABELS } from '@/features/findings/labels';
+import { CLOSE_REASON_LABELS, FINDING_STATUS_LABELS } from '@/features/findings/labels';
 import { formatRelative, formatTimestamp } from '@/lib/format';
 import { useFindingTriage } from './cases-api';
 import { useCasesContext } from './cases-context';
@@ -37,6 +37,11 @@ export function FindingTriageTrail({ findingId }: { findingId: string }) {
               </time>{' '}
               · antes: {FINDING_STATUS_LABELS[previousStatus].label.toLowerCase()}
             </p>
+            {operation.closeReason != null && (
+              <p className="text-xs">
+                Motivo do fechamento: {CLOSE_REASON_LABELS[operation.closeReason].label}
+              </p>
+            )}
             {operation.reason !== null && (
               <p className="wrap-anywhere whitespace-pre-wrap">{operation.reason}</p>
             )}

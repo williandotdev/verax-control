@@ -1,5 +1,6 @@
 import {
   type Author,
+  CLOSE_REASONS,
   hasPermission,
   isMassTriageRole,
   type Role,
@@ -23,6 +24,7 @@ export const operationSelect = {
   id: true,
   action: true,
   status: true,
+  closeReason: true,
   state: true,
   reason: true,
   matched: true,
@@ -68,10 +70,13 @@ export function toOperation(row: OperationRow): TriageOperationView | null {
   const state = known(TRIAGE_STATES, row.state);
   if (action === null || state === null) return null;
   const author: Author | null = row.createdBy;
+  const closeReason = known(CLOSE_REASONS, row.closeReason);
   return {
     id: row.id,
     action,
     status: row.status,
+    // Só quando há: o painel aberto de antes recusaria o campo, e a operação sem motivo segue igual para ele.
+    ...(closeReason !== null && { closeReason }),
     state,
     reason: row.reason,
     author,

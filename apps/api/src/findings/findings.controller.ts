@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/c
 import {
   type Finding,
   type FindingComment,
+  type FindingAssessment,
   type FindingChangeContext,
   type FindingCommentCreate,
   findingCommentCreateSchema,
@@ -66,6 +67,12 @@ export class FindingsController {
   @RequirePermission('findings:read')
   change(@Param('id', { schema: findingIdSchema }) id: string): Promise<FindingChangeContext> {
     return this.findings.change(id);
+  }
+
+  @Get(':id/assessment')
+  @RequirePermission('findings:read')
+  assessment(@Param('id', { schema: findingIdSchema }) id: string): Promise<FindingAssessment> {
+    return this.findings.assessment(id);
   }
 
   @Patch(':id/status')

@@ -41,6 +41,7 @@ import {
   triageJob,
   undo,
 } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 /** Desfazer a triagem em massa: cada estado, o que mudou no meio, o prazo, o caso selado e o undo_all_of. */
 describe('desfazer a triagem em massa', () => {
@@ -174,9 +175,9 @@ describe('desfazer a triagem em massa', () => {
       string,
       string,
     ];
-    await patch(app, who, `/v1/findings/${byHand}/status`, { status: 'legitimate' }).expect(200);
+    await patch(app, who, `/v1/findings/${byHand}/status`, closeBody('legitimate')).expect(200);
     // Mudado à mão para o mesmo status: a decisão é da pessoa, e o desfazer não a desfaz.
-    await patch(app, who, `/v1/findings/${sameByHand}/status`, { status: 'resolved' }).expect(200);
+    await patch(app, who, `/v1/findings/${sameByHand}/status`, closeBody('resolved')).expect(200);
     // A versão anterior do nó muda o status sem conhecer a operação (a volta de versão).
     await prisma.finding.update({ where: { id: byOldVersion }, data: { status: 'legitimate' } });
     const incidentId = await insertIncident(prisma, tenantId);

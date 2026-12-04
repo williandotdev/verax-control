@@ -446,7 +446,7 @@ describe('Detecções: o detalhe e a triagem', () => {
       'Ainda não sei',
     ]);
     expect(options[1]).toHaveAccessibleDescription(
-      'Marca como legítimo. Depois, o painel oferece criar a exceção.',
+      'Marca como legítimo, com o motivo. Depois, o painel oferece criar a exceção.',
     );
     // Nenhuma resposta em destaque, e uma caixa de texto só.
     for (const option of options) expect(option.className).not.toMatch(/bg-primary/);
@@ -475,6 +475,8 @@ describe('Detecções: o detalhe e a triagem', () => {
       name: 'Tentativa de desligar a trilha do CloudTrail',
     });
     await userEvent.click(within(dialog).getByRole('button', { name: 'É esperado (falso positivo)' }));
+    await userEvent.click(within(dialog).getByRole('radio', { name: /^Esperado ou autorizado/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmar' }));
     expect(await within(dialog).findByText('Criar exceção para alertas iguais?')).toBeInTheDocument();
     await waitFor(async () => {
       const row = within(await list())

@@ -69,6 +69,8 @@ const WEB_ALB_LOGGING = '20261205130000_web_alb_logging';
 const DETECTION_RULES = '20261206120000_detection_rules';
 /** O modelo 4 do papel de leitura: os dois CHECKs da conta com a autorização `runtime` a mais. */
 const READER_RUNTIME = '20261206140000_aws_reader_runtime';
+/** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
+const FINDING_OUTCOME = '20261207120000_finding_outcome';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -133,6 +135,7 @@ describe(`migration ${MIGRATION}`, () => {
       WEB_ALB_LOGGING,
       DETECTION_RULES,
       READER_RUNTIME,
+      FINDING_OUTCOME,
     ]);
     const additive = [
       MIGRATION,

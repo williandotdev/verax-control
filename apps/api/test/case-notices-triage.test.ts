@@ -18,6 +18,7 @@ import { createApp } from './support/create-app.js';
 import { MemoryMailTransport } from './support/memory-mail.js';
 import { createOwnDatabase, type OwnDatabase } from './support/own-database.js';
 import { operate, operatorFor, type Operator, patch, post, statusRequest, undo } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 /**
  * Os avisos por caso com a triagem em massa, o desfazer, a divisão, os incidentes e o expurgo, pela API de verdade
@@ -273,7 +274,7 @@ describe('avisos por caso e a triagem', () => {
       [second, 'resolved'],
       [first, 'new'],
     ] as const) {
-      const response = await patch(app, admin, `/v1/findings/${id}/status`, { status });
+      const response = await patch(app, admin, `/v1/findings/${id}/status`, closeBody(status));
       expect(response.status).toBe(200);
       clock.now = new Date(Math.max(Date.now(), clock.now.getTime() + 1));
       expect(await deliver(mail)).toMatchObject({ cases: { opened: 0, growth: 0 }, sent: 0 });

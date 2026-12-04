@@ -116,6 +116,8 @@ export interface FreezeInput {
   requestId: string;
   action: 'status' | 'promote' | 'attach';
   status: FindingStatus | null;
+  /** O motivo do fechamento, quando o status pedido fecha os alertas. */
+  closeReason: string | null;
   incidentId: string | null;
   includeCritical: boolean;
   cutoffAt: Date;
@@ -181,15 +183,16 @@ export async function freezeOperation(tx: Tx, input: FreezeInput): Promise<Froze
           FROM (SELECT k."status", k."severity", count(*)::integer AS n FROM kept AS k GROUP BY 1, 2) AS g) AS counts
     ), stored AS (
       INSERT INTO "TriageOperation" (
-        "id", "tenantId", "requestId", "action", "target", "status", "incidentId", "includeCritical", "cutoffAt",
-        "expectedCount", "reason", "state", "matched", "createdById", "undoUntil", "createdAt", "updatedAt"
+        "id", "tenantId", "requestId", "action", "target", "status", "closeReason", "incidentId", "includeCritical",
+        "cutoffAt", "expectedCount", "reason", "state", "matched", "createdById", "undoUntil", "createdAt", "updatedAt"
       )
       SELECT ${input.id}::uuid, ${tenantId}::uuid, ${input.requestId}::uuid, ${input.action}::text,
         ${JSON.stringify(input.request)}::jsonb || jsonb_build_object(
           'run', jsonb_build_object('excludedCritical', c.excluded),
           'ids', COALESCE((SELECT jsonb_agg(k."id" ORDER BY k.position) FROM kept AS k), '[]'::jsonb)
         ),
-        ${input.status}::text::"FindingStatus", ${input.incidentId}::uuid, ${input.includeCritical}::boolean,
+        ${input.status}::text::"FindingStatus", ${input.closeReason}::text, ${input.incidentId}::uuid,
+        ${input.includeCritical}::boolean,
         ${input.cutoffAt.toISOString()}::timestamptz, ${input.expectedCount}::integer, ${input.reason}::text, 'queued',
         c.matched, ${input.createdById}::text, ${input.undoUntil.toISOString()}::timestamptz, ${at}::timestamptz,
         ${at}::timestamptz
@@ -308,6 +311,8 @@ export interface LockedOperation {
   tenantId: string;
   action: string;
   status: FindingStatus | null;
+  /** O motivo do fechamento (só em `status`, quando ele fecha os alertas); null na operação de antes da coluna. */
+  closeReason: string | null;
   incidentId: string | null;
   includeCritical: boolean;
   cutoffAt: Date;
@@ -331,7 +336,7 @@ export async function lockOperation(
 ): Promise<LockedOperation | null> {
   const [row] = await tx.$queryRaw<(Omit<LockedOperation, 'run'> & { target: unknown })[]>`
     SELECT o."id"::text AS "id", o."tenantId"::text AS "tenantId", o."action", o."status"::text AS "status",
-      o."incidentId"::text AS "incidentId", o."includeCritical", o."cutoffAt", o."state", o."cursor", o."matched",
+      o."closeReason", o."incidentId"::text AS "incidentId", o."includeCritical", o."cutoffAt", o."state", o."cursor", o."matched",
       o."changed", o."skipped", o."undoOfId"::text AS "undoOfId", o."undoUntil", o."reason", o."createdById",
       o."target" - 'ids' AS "target"
     FROM "TriageOperation" AS o
@@ -488,9 +493,10 @@ export async function applyStatus(
   const at = now.toISOString();
   return tx.$executeRaw`
     WITH taken AS (
-      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousTriagedAt",
-        "previousIncidentId", "createdAt")
-      SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."triagedAt", f."incidentId", clock_timestamp()
+      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousCloseReason",
+        "previousTriagedAt", "previousIncidentId", "createdAt")
+      SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."closeReason", f."triagedAt", f."incidentId",
+        clock_timestamp()
       FROM "Finding" AS f
       WHERE ${stillActionable(operation, ids)} AND f."status" <> ${operation.status}::text::"FindingStatus"
       ON CONFLICT DO NOTHING
@@ -498,6 +504,8 @@ export async function applyStatus(
     )
     UPDATE "Finding" AS f
     SET "status" = ${operation.status}::text::"FindingStatus",
+      "closeReason" = CASE WHEN ${operation.status}::text IN ('legitimate', 'resolved') THEN ${operation.closeReason}::text
+        ELSE NULL END,
       "triagedAt" = CASE WHEN f."status" = 'new' AND f."triagedAt" IS NULL AND ${operation.status}::text <> 'new'
         THEN ${at}::timestamptz ELSE f."triagedAt" END,
       "triageOpId" = ${operation.id}::uuid,
@@ -518,9 +526,10 @@ export async function applyAttach(
 ): Promise<string[]> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
     WITH taken AS (
-      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousTriagedAt",
-        "previousIncidentId", "createdAt")
-      SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."triagedAt", f."incidentId", clock_timestamp()
+      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousCloseReason",
+        "previousTriagedAt", "previousIncidentId", "createdAt")
+      SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."closeReason", f."triagedAt", f."incidentId",
+        clock_timestamp()
       FROM "Finding" AS f
       WHERE ${stillActionable(operation, ids)}
       ON CONFLICT DO NOTHING
@@ -538,9 +547,10 @@ export async function applyAttach(
 /** Os itens dos alertas que abrem o incidente (`promote`), antes de ele existir. As linhas já estão travadas. */
 export async function takeItems(tx: Tx, operation: LockedOperation, ids: readonly string[]): Promise<number> {
   return tx.$executeRaw`
-    INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousTriagedAt",
-      "previousIncidentId", "createdAt")
-    SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."triagedAt", f."incidentId", clock_timestamp()
+    INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousCloseReason",
+      "previousTriagedAt", "previousIncidentId", "createdAt")
+    SELECT f."tenantId", ${operation.id}::uuid, f."id", f."status", f."closeReason", f."triagedAt", f."incidentId",
+      clock_timestamp()
     FROM "Finding" AS f
     WHERE ${stillActionable(operation, ids)}
     ON CONFLICT DO NOTHING`;
@@ -606,16 +616,18 @@ export async function revert(
 ): Promise<number> {
   return tx.$executeRaw`
     WITH taken AS (
-      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousTriagedAt",
-        "previousIncidentId", "createdAt")
-      SELECT f."tenantId", ${undo.id}::uuid, f."id", f."status", f."triagedAt", f."incidentId", clock_timestamp()
+      INSERT INTO "TriageOperationItem" ("tenantId", "operationId", "findingId", "previousStatus", "previousCloseReason",
+        "previousTriagedAt", "previousIncidentId", "createdAt")
+      SELECT f."tenantId", ${undo.id}::uuid, f."id", f."status", f."closeReason", f."triagedAt", f."incidentId",
+        clock_timestamp()
       FROM "Finding" AS f
       WHERE f."id" = ANY(${[...ids]}::uuid[]) AND f."tenantId" = ${undo.tenantId}::uuid
       ON CONFLICT DO NOTHING
       RETURNING "findingId"
     )
     UPDATE "Finding" AS f
-    SET "status" = i."previousStatus", "triagedAt" = i."previousTriagedAt", "incidentId" = NULL,
+    SET "status" = i."previousStatus", "closeReason" = i."previousCloseReason", "triagedAt" = i."previousTriagedAt",
+      "incidentId" = NULL,
       "triageOpId" = ${undo.id}::uuid, "updatedAt" = ${now.toISOString()}::timestamptz
     FROM taken AS t
     JOIN "TriageOperationItem" AS i
