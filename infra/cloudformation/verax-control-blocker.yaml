@@ -1,0 +1,264 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Verax Control - bloqueio de IPs no WAF com aprovação (opcional, à parte do papel de leitura): quatro listas de IPs só
+  da Verax (verax-bloqueio e verax-desafio, IPv4 e IPv6) e o papel verax-control-blocker, que só lê e altera essas
+  quatro listas, só pelo nó do Verax Control e só do IP de saída dele. As suas regras, as suas listas e a Web ACL ficam
+  como estão: o que a lista da Verax faz é a regra que você cria na sua Web ACL (contar, desafiar ou bloquear).
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Quem entra no papel (o nó do Verax Control; os mesmos valores da pilha de leitura) }
+        Parameters: [NodeRoleArn, ExternalId, NodeEgressIps, NodeServiceAccountId, Audience]
+      - Label: { default: Onde ficam as listas (a região e o escopo da sua Web ACL) }
+        Parameters: [Scope]
+    ParameterLabels:
+      NodeRoleArn: { default: Papel do nó na AWS (informado pelo painel) }
+      ExternalId: { default: ExternalId desta conta (informado pelo painel) }
+      NodeEgressIps: { default: IP de saída do nó (informado pelo painel) }
+      NodeServiceAccountId: { default: 'Só nó no Google: ID da conta de serviço do nó' }
+      Audience: { default: 'Só nó no Google: audience do token do nó (já preenchido)' }
+      Scope: { default: Escopo da Web ACL (REGIONAL para ALB e API Gateway; CLOUDFRONT só em us-east-1) }
+
+Parameters:
+  NodeServiceAccountId:
+    Type: String
+    Description: >-
+      Só para o nó no Google: o ID único (21 dígitos) da conta de serviço dele, o mesmo da pilha de leitura. Vazio para o
+      nó na AWS.
+    Default: ''
+    AllowedPattern: '^([0-9]{21})?$'
+    ConstraintDescription: vazio ou 21 dígitos, como 123456789012345678901.
+  NodeRoleArn:
+    Type: String
+    Description: >-
+      O papel do nó do Verax Control na AWS, o mesmo da pilha de leitura: só ele entra, com o ExternalId abaixo. Vazio
+      para o nó no Google.
+    Default: ''
+    AllowedPattern: '^(arn:aws:iam::[0-9]{12}:role/verax/nodes/verax-node-[a-z0-9-]{1,40})?$'
+    ConstraintDescription: vazio ou arn:aws:iam::<conta>:role/verax/nodes/verax-node-<nome>, como o painel mostra.
+  ExternalId:
+    Type: String
+    Description: Com o papel do nó na AWS, o ExternalId desta conta, o mesmo da pilha de leitura.
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9][A-Za-z0-9-]{15,63})?$'
+    ConstraintDescription: vazio ou de 16 a 64 letras, números e hífen, começando por letra ou número.
+  NodeEgressIps:
+    Type: String
+    Description: >-
+      IP de saída do nó do Verax Control, com /32 (até 4, separados por vírgula), o mesmo da pilha de leitura. O papel
+      só é assumido dele, e toda chamada feita com o papel de outro IP é negada.
+    AllowedPattern: '^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/32(,(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/32){0,3}$'
+    ConstraintDescription: de 1 a 4 IPv4 com /32, separados por vírgula e sem espaço, como 203.0.113.10/32.
+  Audience:
+    Type: String
+    Description: Só para o nó no Google, o audience do token. Deixe o valor que já vem preenchido.
+    Default: https://control.veraxsistemas.com.br/aws-reader
+    AllowedPattern: '^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*$'
+    ConstraintDescription: um endereço https sem curinga, como o que já vem preenchido.
+  Scope:
+    Type: String
+    Description: >-
+      REGIONAL para a Web ACL de um ALB, API Gateway ou AppSync desta região; CLOUDFRONT para a de uma distribuição do
+      CloudFront (só com a pilha em us-east-1). Uma Web ACL em outra região pede outra pilha, naquela região.
+    AllowedValues: [REGIONAL, CLOUDFRONT]
+    Default: REGIONAL
+
+Rules:
+  NoDaVeraxObrigatorio:
+    Assertions:
+      - Assert: !Or [!Not [!Equals [!Ref NodeRoleArn, '']], !Not [!Equals [!Ref NodeServiceAccountId, '']]]
+        AssertDescription: >-
+          Informe quem entra no papel, como na pilha de leitura: o papel do nó na AWS (NodeRoleArn, com o ExternalId) ou
+          o ID da conta de serviço do nó no Google (NodeServiceAccountId).
+      - Assert: !Not [!Equals [!Ref NodeEgressIps, '']]
+        AssertDescription: Informe o IP de saída do nó (NodeEgressIps), com /32.
+      - Assert: !Not [!Equals [!Ref Audience, '']]
+        AssertDescription: Deixe o audience (Audience) com o valor que já vem preenchido.
+  PapelDoNoComExternalId:
+    RuleCondition: !Not [!Equals [!Ref NodeRoleArn, '']]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ExternalId, '']]
+        AssertDescription: Com o papel do nó na AWS (NodeRoleArn), informe também o ExternalId desta conta.
+
+Conditions:
+  HasGoogleNode: !Not [!Equals [!Ref NodeServiceAccountId, '']]
+  HasAwsNode: !Not [!Equals [!Ref NodeRoleArn, '']]
+
+Resources:
+  # As listas só da Verax, vazias. O nome é fixo (um por escopo e região): o nó as acha pelo nome e pelo ID da etiqueta.
+  BlockIpv4:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: verax-bloqueio-v4
+      # A descrição do IP set só aceita ASCII (sem acento).
+      Description: Verax Control - IPs aprovados para bloqueio, com prazo. Nao edite a mao.
+      Scope: !Ref Scope
+      IPAddressVersion: IPV4
+      Addresses: []
+  BlockIpv6:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: verax-bloqueio-v6
+      Description: Verax Control - IPs aprovados para bloqueio, com prazo. Nao edite a mao.
+      Scope: !Ref Scope
+      IPAddressVersion: IPV6
+      Addresses: []
+  # O desafio (Challenge) é outra lista: o IP set não carrega ação, e a sua regra que usa esta lista é que desafia.
+  ChallengeIpv4:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: verax-desafio-v4
+      Description: Verax Control - IPs desafiados automaticamente, com prazo. Nao edite a mao.
+      Scope: !Ref Scope
+      IPAddressVersion: IPV4
+      Addresses: []
+  ChallengeIpv6:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: verax-desafio-v6
+      Description: Verax Control - IPs desafiados automaticamente, com prazo. Nao edite a mao.
+      Scope: !Ref Scope
+      IPAddressVersion: IPV6
+      Addresses: []
+
+  # A permissão e o limite do papel: só as quatro listas, só do IP do nó. Mesmo com outra política anexada, o limite
+  # não deixa passar nada além disso, e as negações valem por cima de qualquer permissão.
+  BlockerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: VeraxControlBlocker
+      Path: /verax/
+      Description: Verax Control - lê e altera só as quatro listas de IPs da Verax no WAF, só do IP do nó.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: SoAsListasDaVerax
+            Effect: Allow
+            Action: [wafv2:GetIPSet, wafv2:UpdateIPSet]
+            Resource:
+              - !GetAtt BlockIpv4.Arn
+              - !GetAtt BlockIpv6.Arn
+              - !GetAtt ChallengeIpv4.Arn
+              - !GetAtt ChallengeIpv6.Arn
+          # As etiquetas do próprio papel dizem ao nó a região, o escopo e o ID de cada lista.
+          - Sid: AutoInspecao
+            Effect: Allow
+            Action: iam:GetRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/verax/verax-control-blocker'
+          - Sid: SoDoNoDaVerax
+            Effect: Deny
+            Action: '*'
+            Resource: '*'
+            Condition:
+              NotIpAddress:
+                aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+              Bool:
+                aws:ViaAWSService: 'false'
+          # Nenhuma lista, regra ou Web ACL do cliente: a alteração só vale nas quatro listas da Verax.
+          - Sid: NuncaOutraListaNemAWebAcl
+            Effect: Deny
+            Action: [wafv2:Update*, wafv2:Get*]
+            NotResource:
+              - !GetAtt BlockIpv4.Arn
+              - !GetAtt BlockIpv6.Arn
+              - !GetAtt ChallengeIpv4.Arn
+              - !GetAtt ChallengeIpv6.Arn
+          - Sid: NuncaCriarApagarOuLigar
+            Effect: Deny
+            Resource: '*'
+            Action:
+              - wafv2:Associate*
+              - wafv2:Create*
+              - wafv2:Delete*
+              - wafv2:Disassociate*
+              - wafv2:Put*
+              - wafv2:Tag*
+              - wafv2:Untag*
+          - Sid: NuncaAmpliarOProprioAcesso
+            Effect: Deny
+            Resource: '*'
+            Action:
+              - iam:Add*
+              - iam:Attach*
+              - iam:Create*
+              - iam:Delete*
+              - iam:Detach*
+              - iam:PassRole
+              - iam:Put*
+              - iam:Remove*
+              - iam:Set*
+              - iam:Tag*
+              - iam:Untag*
+              - iam:Update*
+              - iam:Upload*
+              - sts:AssumeRole
+              - sts:AssumeRoleWithSAML
+              - sts:AssumeRoleWithWebIdentity
+              - sts:GetFederationToken
+
+  BlockerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: verax-control-blocker
+      Path: /verax/
+      Description: Verax Control - altera só as listas de IPs da Verax no WAF, só pelo nó do Verax Control, sem chave.
+      MaxSessionDuration: 3600
+      PermissionsBoundary: !Ref BlockerPolicy
+      ManagedPolicyArns:
+        - !Ref BlockerPolicy
+      # O modelo desta pilha e, separados por espaço, a região, o escopo e o ID de cada lista (bloqueio v4 e v6,
+      # desafio v4 e v6): o nó as lê com iam:GetRole no próprio papel.
+      Tags:
+        - Key: verax-control:template
+          Value: '1'
+        - Key: verax-control:waf-sets
+          Value: !Sub '${AWS::Region} ${Scope} ${BlockIpv4.Id} ${BlockIpv6.Id} ${ChallengeIpv4.Id} ${ChallengeIpv6.Id}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - !If
+            - HasGoogleNode
+            - Sid: SoONoDaVerax
+              Effect: Allow
+              Principal:
+                Federated: accounts.google.com
+              Action: sts:AssumeRoleWithWebIdentity
+              Condition:
+                StringEquals:
+                  accounts.google.com:aud: !Ref NodeServiceAccountId
+                  accounts.google.com:sub: !Ref NodeServiceAccountId
+                  accounts.google.com:oaud: !Ref Audience
+                IpAddress:
+                  aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+            - !Ref AWS::NoValue
+          - !If
+            - HasAwsNode
+            - Sid: SoONoDaVeraxNaAws
+              Effect: Allow
+              Principal:
+                AWS: !Ref NodeRoleArn
+              Action: sts:AssumeRole
+              Condition:
+                StringEquals:
+                  sts:ExternalId: !Ref ExternalId
+                IpAddress:
+                  aws:SourceIp: !Split [',', !Ref NodeEgressIps]
+            - !Ref AWS::NoValue
+
+Outputs:
+  BlockerRoleArn:
+    Description: O papel que o nó assume para alterar as listas da Verax.
+    Value: !GetAtt BlockerRole.Arn
+  BlockIpv4Arn:
+    Description: A lista de bloqueio IPv4 (use na regra da sua Web ACL).
+    Value: !GetAtt BlockIpv4.Arn
+  BlockIpv6Arn:
+    Description: A lista de bloqueio IPv6 (use na regra da sua Web ACL).
+    Value: !GetAtt BlockIpv6.Arn
+  ChallengeIpv4Arn:
+    Description: A lista de desafio IPv4 (degrau automático, desligado por padrão).
+    Value: !GetAtt ChallengeIpv4.Arn
+  ChallengeIpv6Arn:
+    Description: A lista de desafio IPv6 (degrau automático, desligado por padrão).
+    Value: !GetAtt ChallengeIpv6.Arn

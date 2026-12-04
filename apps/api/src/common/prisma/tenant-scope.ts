@@ -79,6 +79,10 @@ export const TENANT_SCOPED_MODELS = [
   'wafRead',
   'wafList',
   'wafListEntry',
+  // O bloqueio com aprovação: o interruptor e as entradas a API grava (a pedido); a pilha lida, só o sistema.
+  'wafBlockSettings',
+  'wafBlocker',
+  'wafBlock',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
@@ -121,6 +125,7 @@ export const SYSTEM_WRITTEN_MODELS = [
   'wafRead',
   'wafList',
   'wafListEntry',
+  'wafBlocker',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);
 const READ_OPERATIONS = new Set([

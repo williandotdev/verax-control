@@ -19,6 +19,7 @@ import { AttachForm, PromoteDialog } from '@/features/incidents/incident-actions
 import { usePlanHistory } from '@/features/plan/plan-history';
 import { useMe } from '@/features/session/session';
 import { FindingContainmentBadge } from '@/features/waf-blocks/containment-badge';
+import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, formatTimestamp } from '@/lib/format';
 import { FindingEvidenceSection } from './finding-evidence';
@@ -84,6 +85,8 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
       </div>
       {/* O IP de origem no WAF do cliente: já barrado (contido), ou numa lista de liberação. Útil na triagem. */}
       <FindingContainmentBadge findingId={finding.id} ip={finding.actor.ip} />
+      {/* Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). */}
+      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
 
       <FindingExplanationSection finding={finding} />
       {/* E-03: a decisão num quadro só, logo depois de "O que aconteceu" (no alerta do balanceador, antes da evidência). */}

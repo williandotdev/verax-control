@@ -33,6 +33,9 @@ describe('despachante dos avisos (PR-16)', () => {
       plan_usage: ['admin_cliente'],
       // O pedido de confirmação vai só ao contato de escalonamento (D8).
       escalation_confirmation: [],
+      // O bloqueio no WAF: quem administra (quem aprova e desfaz).
+      waf_block_applied: ['admin_cliente'],
+      waf_block_failed: ['admin_cliente'],
     });
   });
 

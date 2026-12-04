@@ -3379,6 +3379,49 @@ do cliente.
   coletado e uma contagem por IP e `terminatingRuleId` com a ação BLOCK; o log hoje vai para o Wazuh, sem essa
   agregação. Fica para o passo seguinte.
 
+### Bloqueio de IP com aprovação (degraus 1 e 2)
+
+_(Etapa 2, 03/12/2026. Nasce desligado: `WAF_BLOCKING=false` no nó e o interruptor do cliente desligado.)_
+
+- **A pilha à parte (`infra/cloudformation/verax-control-blocker.yaml`):** quatro IP sets só da Verax
+  (`verax-bloqueio-v4/-v6`, `verax-desafio-v4/-v6`) e o papel `verax-control-blocker`, com a confiança do papel de
+  leitura e a política `VeraxControlBlocker` (também o limite): `wafv2:GetIPSet` e `wafv2:UpdateIPSet` só nos quatro
+  ARNs, `iam:GetRole` só no próprio papel, e negação explícita do resto do WAF, do IAM e de fora do IP do nó. A etiqueta
+  `verax-control:waf-sets` diz a região, o escopo e os IDs das listas. **Por que outra pilha e não um parâmetro da de
+  leitura:** a política de leitura está no limite de tamanho do teste (a folga de 500 caracteres) e o template no limite
+  de bytes do `TemplateBody` (a folga de 2.000), e o papel de leitura fica sem escrita nenhuma (a promessa do README).
+- **As credenciais:** outra instância do provedor de sessões (`WebIdentityCredentials` ou `AssumeRoleCredentials` com
+  `roleArnOf: awsBlockerRoleArn`), só com `WAF_BLOCKING=true`. Na VM própria (usuário IAM), não existe.
+- **A aprovação (API):** `GET /v1/findings/:id/waf-block` (a prévia: as travas, o degrau, o prazo, "já bloqueado por")
+  e `POST` (a aprovação, `findings:triage` e o papel: `admin_verax` com o cliente escolhido ou `admin_cliente`;
+  `canApproveWafBlock`). O serviço reavalia as travas na aprovação e grava a entrada `pending` (`WafBlock`), com o
+  alerta de origem, as travas, os sinais e o prazo, e a auditoria (`waf_block.approve`). `GET /v1/waf-blocks/verax`,
+  `POST /v1/waf-blocks/verax/:id/undo`, `POST /v1/waf-blocks/verax/undo-all` e `GET`/`PATCH /v1/waf-blocks/settings`
+  (o interruptor do cliente, `WafBlockSettings`).
+- **As travas (`block-guards.ts`, uma a uma na tela):** o nó e o cliente ligados; a pilha pronta; a regra da Verax na
+  Web ACL; o alerta com um IP único (a força bruta distribuída `990407` não tem botão); endereço único (`/32`,
+  `/128`); público (privadas, CGNAT, loopback, link-local, multicast e reservadas recusadas; as de documentação não,
+  porque não são roteáveis); fora das liberações do cliente, das listas "não bloquear", das faixas de CDN (CloudFront,
+  Cloudflare), de `WAF_BLOCK_NEVER` (os IPs de saída da Verax, health checks) e das fontes confiáveis; o teto
+  (`WAF_BLOCK_MAX_ENTRIES`, padrão 500); e o sinal de IP compartilhado (3 usuários distintos em 7 dias, 4 famílias de
+  navegador ou 5 logins bem-sucedidos), que pede a confirmação explícita e limita o prazo a 15 min. O IP que já está
+  numa lista de bloqueio do cliente não ganha botão ("já bloqueado por").
+- **O prazo:** 15 min, 1 h na segunda vez em 30 dias, 24 h do terceiro em diante.
+- **A escrita (tarefa `waf-block` do worker, a cada minuto):** relê a pilha de hora em hora; por conta e lista,
+  `GetIPSet` e `UpdateIPSet` com o `LockToken`, nova tentativa em `WAFOptimisticLockException` (até 5), somando o que
+  entra e tirando só o que sai: o que outra escrita pôs fica. As ativas que sumiram (a pilha atualizada recria a lista
+  vazia) voltam. Vencidas e desfeitas saem. Uma trava no cliente (`veraxSetsOnly`) recusa, antes da rede, qualquer
+  comando que não seja esses dois ou que aponte para outra lista. Estados, auditoria do sistema (`waf_block.applied`,
+  `.expired`, `.removed`, `.failed`, `.canceled`) e avisos (`waf_block_applied`, `waf_block_failed`, para quem
+  administra) numa transação depois da escrita. Depois de 5 falhas, a entrada vira `failed`.
+- **O degrau e a posição (`verax-rules.ts`):** a leitura da etapa 1 já traz as regras; a regra que usa a lista da Verax
+  dá o degrau (Count, Challenge, Block). Ela precisa vir depois das liberações por lista de IPs (`allowRulesAfter`, o
+  aviso vermelho) e antes das liberações amplas por país (`broadAllowsBefore`). O painel gera o JSON da regra
+  (`wafVeraxRuleJson`, começando com Count) com a prioridade sugerida.
+- **Migrations:** `20261208100000_waf_block_notices` (os dois valores do enum, fora de transação) e
+  `20261208110000_waf_blocking` (três tabelas, uma entrada aberta por conta, endereço e modo por índice parcial). Só
+  acrescentam.
+
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 
 _(fase 2, PR-16: no código; o aceite é um achado crítico de teste no nó da Verax, com o SMTP ligado. PR-17': a
