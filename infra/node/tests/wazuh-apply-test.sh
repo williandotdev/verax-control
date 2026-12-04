@@ -11,9 +11,12 @@
 #
 # aws-token.sh: o token do metadata vai para a pasta do manager por troca atômica, 0600, nunca para a saída; o sinal
 # sem segredo para o worker só com a hora; o audience do node.conf (ou o padrão da pilha); sem a pasta, nada; com o
-# metadata fora do ar ou um token fora do formato, o token anterior e o sinal ficam como estavam. Na VM própria
-# (NODE_PLATFORM=vm), as sessões do job aws-sessions vão para o arquivo credentials da mesma pasta, conferidas linha a
-# linha (uma linha fora do formato ou o job com erro mantêm as anteriores), sem chamar o metadata.
+# metadata fora do ar ou um token fora do formato, o token anterior e o sinal ficam como estavam. Fora da GCP (a VM
+# própria, NODE_PLATFORM=vm, e o nó na AWS, NODE_PLATFORM=aws), as sessões do CLI aws-sessions vão para o arquivo
+# `sessions` da mesma pasta (e não para o `credentials` do botocore: o profile as pede ao ajudante aws-session.py, e o
+# botocore renova a sessão no meio de uma leitura longa), conferidas linha a linha: um bloco por conta, com a validade
+# no futuro e a no máximo 1 hora; uma linha fora do formato, um bloco pela metade, a validade fora disso ou o CLI com
+# erro mantêm as anteriores. Sem chamar o metadata.
 #
 # wazuh-apply.sh: a lista do CLI vai inteira para o gerador, com o IP de saída do node.conf; a geração é o SHA-256
 # dela; o manager só reinicia quando o hash muda e está no ar; sem o healthcheck, a configuração anterior volta e o
@@ -96,7 +99,10 @@ case " $* " in
     printf '%s\n' "$*" | grep -oE 'VERAX_NODE_EGRESS_IPS=[^ ]*' >"$state/render.egress"
     [[ ! -f $state/render.fail ]] || { echo 'ERRO: lista de contas AWS (simulado)' >&2; exit 1; }
     if [[ -x $state/generator ]]; then
-      VERAX_NODE_EGRESS_IPS=$(cut -d= -f2- "$state/render.egress") "$state/generator" <"$state/render.in"
+      # O gerador de verdade recebe as duas variáveis que o wazuh-apply.sh passa ao job.
+      VERAX_NODE_EGRESS_IPS=$(cut -d= -f2- "$state/render.egress") \
+        VERAX_AWS_STATIC_KEYS=$(printf '%s\n' "$*" | grep -oE 'VERAX_AWS_STATIC_KEYS=[01]' | cut -d= -f2) \
+        "$state/generator" <"$state/render.in"
     else
       cat "$state/hash"
     fi ;;
@@ -240,35 +246,70 @@ for audience in 'http://aws.verax.example' 'https://AWS.verax.example' 'https://
     "$(code_of aws-token) $([[ -f $state/curl.log ]] && echo chamado || echo ausente)"
 done
 
-echo "== aws-token.sh na VM própria: as sessões da chave de leitura no arquivo credentials"
-# Sessões no formato da AWS, montadas aqui (valores fictícios): nenhuma credencial fica no repositório.
+echo "== aws-token.sh na VM própria: as sessões da chave de leitura no arquivo das sessões (sessions)"
+# Sessões no formato da AWS, montadas aqui (valores fictícios): nenhuma credencial fica no repositório. Duas contas, cada
+# uma com a validade que o STS devolve para uma sessão de 1 hora emitida agora (e uma emitida há 10 min).
 SESSION_SECRET=$(printf 'S%.0s' {1..40})
 SESSION_TOKEN=$(printf 'T%.0s' {1..300})
-SESSIONS=$(printf '[verax-111122223333]\naws_access_key_id = ASIAEXEMPLO000000000\naws_secret_access_key = %s\naws_session_token = %s' \
-  "$SESSION_SECRET" "$SESSION_TOKEN")
+expires_in() { date -u -d "@$(($(date -u +%s) + $1))" +%Y-%m-%dT%H:%M:%SZ; } # <segundos a partir de agora>
+session_block() { # <conta> <validade>
+  printf '[verax-%s]\naws_access_key_id = ASIAEXEMPLO000000000\naws_secret_access_key = %s\naws_session_token = %s\nexpiration = %s' \
+    "$1" "$SESSION_SECRET" "$SESSION_TOKEN" "$2"
+}
+SESSION_A=$(session_block 111111111111 "$(expires_in 3600)")
+SESSIONS=$(printf '%s\n\n%s' "$SESSION_A" "$(session_block 222222222222 "$(expires_in 3000)")")
+sessions_file() { cat "$run/wazuh-aws/sessions"; }
+# Uma saída do CLI que o host recusa: nada dela chega à pasta do manager, e as sessões anteriores ficam.
+refuse() { # <cenário> <saída do CLI>
+  printf '%s\n' "$2" >"$state/sessions"
+  expect "$1: recusada, as sessões anteriores ficam" '1 igual' \
+    "$(code_of aws-token) $(same "$SESSIONS" "$(sessions_file)")"
+}
+refused_sessions() {
+  local NL=$'\n' seconds
+  refuse 'linha a mais (chave de longo prazo)' "$SESSIONS${NL}aws_access_key_id = AKIAEXEMPLO000000000"
+  refuse 'linha a mais (credential_process)' "$SESSIONS${NL}credential_process = /bin/sh"
+  refuse 'linha a mais (papel)' "$SESSIONS${NL}role_arn = arn:aws:iam::111111111111:role/x"
+  refuse 'seção que não é de uma conta' "$SESSIONS$NL${NL}[default]"
+  refuse 'segredo com algo a mais' "${SESSIONS/$SESSION_SECRET/$SESSION_SECRET x}"
+  refuse 'chave de longo prazo no lugar da temporária' "${SESSIONS/ASIAEXEMPLO/AKIAEXEMPLO}"
+  refuse 'sem a validade (a saída de um CLI de versão anterior)' "${SESSION_A%"$NL"expiration = *}"
+  refuse 'bloco pela metade' "$SESSIONS$NL${NL}[verax-333333333333]${NL}aws_access_key_id = ASIAEXEMPLO000000000"
+  refuse 'linha em branco no meio do bloco' "${SESSIONS/aws_secret_access_key/${NL}aws_secret_access_key}"
+  refuse 'a mesma conta duas vezes' "$SESSIONS$NL$NL$SESSION_A"
+  refuse 'validade que não existe' "$(session_block 111111111111 2026-13-45T25:61:61Z)"
+  refuse 'validade com fração de segundo' "$(session_block 111111111111 "$(expires_in 3600 | sed 's/Z$/.000Z/')")"
+  # A validade: só a sessão que ainda vale e que vence em até 1 hora (mais 15 min de folga de relógio) chega ao manager.
+  for seconds in -3600 -1 4560 43200; do
+    refuse "validade a $seconds s de agora" "$(session_block 111111111111 "$(expires_in "$seconds")")"
+    expect "  com o motivo no journal" 1 "$(grep -c 'vencida ou com mais de 1 hora' "$state/out")"
+  done
+}
+
 new_root NODE_PROFILE=standard NODE_PLATFORM=vm CREDENTIALS_VAULT=true
 mkdir -m 0755 "$run/wazuh-aws"
 printf '%s\n' "$SESSIONS" >"$state/sessions"
 expect "renovadas, sem chamar o metadata" '0 ausente' \
   "$(code_of aws-token) $([[ -f $state/curl.log ]] && echo chamado || echo ausente)"
-expect "o arquivo credentials é o que o job imprimiu" igual "$(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
-expect "credentials 0600, pasta 0700, sem temporário" '600 700 credentials' \
-  "$(mode "$run/wazuh-aws/credentials") $(mode "$run/wazuh-aws") $(listing "$run/wazuh-aws")"
+expect "o arquivo das sessões é o que o job imprimiu" igual "$(same "$SESSIONS" "$(sessions_file)")"
+expect "sessions 0600, pasta 0700, sem temporário e sem o credentials do botocore" '600 700 sessions' \
+  "$(mode "$run/wazuh-aws/sessions") $(mode "$run/wazuh-aws") $(listing "$run/wazuh-aws")"
 expect "o segredo nunca sai na saída" 0 "$(grep -c "$SESSION_SECRET" "$state/out" || true)"
 expect "o job com o projeto do start.sh e o cofre" 1 \
   "$(grep -c -- '-f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml -f /opt/verax/compose.vault.yaml .*run --rm -T aws-sessions' "$state/docker.log")"
 expect "o sinal para o worker, só com a hora" "\\{\"tokenAt\":\"$ISO\"\\}" "$(cat "$run/wazuh-signal/aws-token")"
-for bad in 'aws_access_key_id = AKIAEXEMPLO000000000' 'credential_process = /bin/sh' '[default]' \
-  "aws_secret_access_key = $SESSION_SECRET x"; do
-  printf '%s\n%s\n' "$SESSIONS" "$bad" >"$state/sessions"
-  expect "linha fora do formato (${bad:0:24}…): recusada, as sessões anteriores ficam" '1 igual' \
-    "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
-done
+refused_sessions
+expect "nenhum arquivo temporário depois das recusas" 'sessions' "$(listing "$run/wazuh-aws")"
+# No limite da folga de relógio (1 h 15 min), a sessão entra: o relógio do nó pode estar atrás do da AWS.
+session_block 111111111111 "$(expires_in 4440)" >"$state/sessions"
+expect "validade a 1 h 14 min de agora (o relógio do nó atrasado): aceita" '0 igual' \
+  "$(code_of aws-token) $(same "$(cat "$state/sessions")" "$(sessions_file)")"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+code_of aws-token >/dev/null
 rm -f "$state/sessions"
-expect "o job com erro: as sessões anteriores ficam" '1 igual' \
-  "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+expect "o job com erro: as sessões anteriores ficam" '1 igual' "$(code_of aws-token) $(same "$SESSIONS" "$(sessions_file)")"
 : >"$state/sessions"
-expect "nenhuma conta: o arquivo fica vazio" '0 0' "$(code_of aws-token) $(wc -c <"$run/wazuh-aws/credentials")"
+expect "nenhuma conta: o arquivo fica vazio" '0 0' "$(code_of aws-token) $(wc -c <"$run/wazuh-aws/sessions")"
 
 new_root NODE_PROFILE=standard NODE_PLATFORM=vm CREDENTIALS_VAULT=false
 mkdir -p "$run/wazuh-aws"
@@ -282,22 +323,33 @@ mkdir -m 0755 "$run/wazuh-aws"
 printf '%s\n' "$SESSIONS" >"$state/sessions"
 expect "renovadas, sem chamar o metadata do Google" '0 ausente' \
   "$(code_of aws-token) $([[ -f $state/curl.log ]] && echo chamado || echo ausente)"
-expect "o arquivo credentials é o que o CLI imprimiu" igual "$(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
-expect "credentials 0600, pasta 0700, sem temporário" '600 700 credentials' \
-  "$(mode "$run/wazuh-aws/credentials") $(mode "$run/wazuh-aws") $(listing "$run/wazuh-aws")"
+expect "o arquivo das sessões é o que o CLI imprimiu" igual "$(same "$SESSIONS" "$(sessions_file)")"
+expect "sessions 0600, pasta 0700, sem temporário e sem o credentials do botocore" '600 700 sessions' \
+  "$(mode "$run/wazuh-aws/sessions") $(mode "$run/wazuh-aws") $(listing "$run/wazuh-aws")"
 expect "o segredo nunca sai na saída" 0 "$(grep -c "$SESSION_SECRET" "$state/out" || true)"
 expect "dentro do worker que está no ar (exec, nunca um contêiner novo), com o heap limitado e o projeto do start.sh" 1 \
   "$(grep -c -- '^compose --project-directory /opt/verax -f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml -f /opt/verax/compose.vault.yaml --env-file /etc/verax/images.env exec -T -e NODE_OPTIONS=--max-old-space-size=128 worker node dist/cli/aws-sessions.js --assume-role$' "$state/docker.log")"
 expect "nem o job da VM própria" 0 "$(grep -c 'run --rm' "$state/docker.log" || true)"
 expect "o sinal para o worker, só com a hora" "\\{\"tokenAt\":\"$ISO\"\\}" "$(cat "$run/wazuh-signal/aws-token")"
-for bad in 'aws_access_key_id = AKIAEXEMPLO000000000' 'credential_process = /bin/sh' "role_arn = arn:aws:iam::111122223333:role/x"; do
-  printf '%s\n%s\n' "$SESSIONS" "$bad" >"$state/sessions"
-  expect "linha fora do formato (${bad:0:24}…): recusada, as sessões anteriores ficam" '1 igual' \
-    "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
-done
+refused_sessions
+# A renovação seguinte (o timer, 10 min depois): outra sessão, com 1 hora inteira pela frente, entra no lugar de uma vez.
+renewed=$(session_block 111111111111 "$(expires_in 4200)")
+printf '%s\n' "$renewed" >"$state/sessions"
+signal_before=$(cat "$run/wazuh-signal/aws-token")
+"$real_sleep" 1
+expect "a renovação seguinte troca o arquivo pela sessão nova e anda o sinal" '0 igual diferente' \
+  "$(code_of aws-token) $(same "$renewed" "$(sessions_file)") $(
+    [[ $(cat "$run/wazuh-signal/aws-token") == "$signal_before" ]] && echo igual || echo diferente)"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+code_of aws-token >/dev/null
 rm -f "$state/sessions"
-expect "o worker parado: as sessões anteriores ficam" '1 igual' \
-  "$(code_of aws-token) $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+expect "o worker parado: as sessões anteriores ficam" '1 igual' "$(code_of aws-token) $(same "$SESSIONS" "$(sessions_file)")"
+# O credentials que uma versão anterior deste script gravou não é mais renovado nem apagado aqui: quem o tira é o
+# gerador, junto com os profiles que o usavam (o cenário com o gerador de verdade, mais abaixo).
+printf '[verax-111111111111]\n' >"$run/wazuh-aws/credentials"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+expect "o credentials de uma versão anterior fica como estava" '0 [verax-111111111111]' \
+  "$(code_of aws-token) $(cat "$run/wazuh-aws/credentials")"
 new_root NODE_PROFILE=standard NODE_PLATFORM=aws CREDENTIALS_VAULT=false
 mkdir -p "$run/wazuh-aws"
 printf '%s\n' "$SESSIONS" >"$state/sessions"
@@ -506,7 +558,7 @@ scenario NODE_PLATFORM=vm CREDENTIALS_VAULT=true
 printf '%s\n' "$SESSIONS" >"$state/sessions"
 expect "aplicada" 0 "$(code_of wazuh-apply)"
 expect "o gerador no modo da chave de leitura" 1 "$(grep -c -- '-e VERAX_AWS_STATIC_KEYS=1 manager-config' "$state/docker.log")"
-expect "as sessões renovadas depois da lista" igual "$(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+expect "as sessões renovadas depois da lista" igual "$(same "$SESSIONS" "$(sessions_file)")"
 scenario
 code_of wazuh-apply >/dev/null
 expect "nos nós da GCP, o gerador com o papel e sem o job das sessões" '1 0' \
@@ -519,7 +571,37 @@ expect "aplicada" 0 "$(code_of wazuh-apply)"
 expect "o gerador no modo das credenciais do arquivo (como na VM própria)" 1 \
   "$(grep -c -- '-e VERAX_AWS_STATIC_KEYS=1 manager-config' "$state/docker.log")"
 expect "as sessões renovadas depois da lista, de dentro do worker" '1 igual' \
-  "$(grep -c 'exec -T .* worker node dist/cli/aws-sessions.js --assume-role$' "$state/docker.log") $(same "$SESSIONS" "$(cat "$run/wazuh-aws/credentials")")"
+  "$(grep -c 'exec -T .* worker node dist/cli/aws-sessions.js --assume-role$' "$state/docker.log") $(same "$SESSIONS" "$(sessions_file)")"
+
+echo "== wazuh-apply.sh fora da GCP com o gerador de verdade: os profiles pedem a sessão ao ajudante do nó"
+# O nó na AWS logo depois de uma atualização: a pasta ainda com o credentials que a versão anterior do aws-token.sh
+# gravava. O gerador troca os profiles pelo comando do ajudante (o único credential_process que ele escreve) e tira o
+# credentials, que o botocore leria uma vez só, na frente do ajudante; as sessões que o host renova ficam.
+scenario NODE_PLATFORM=aws CREDENTIALS_VAULT=true
+cat >"$state/generator" <<EOF
+#!/bin/bash
+exec python3 "$here/../wazuh/scripts/render-manager-config.py" "$here/../wazuh/config/manager/ossec.conf" \\
+  "$state/volume" "$run/wazuh-aws" "$here/../wazuh/config/manager/rules"
+EOF
+chmod +x "$state/generator"
+printf '[%s,%s]\n' "${SOURCES_A/111122223333/111111111111}" "${SOURCES_B/444455556666/222222222222}" >"$state/sources"
+printf '%s\n' "$SESSIONS" >"$state/sessions"
+printf '[verax-111111111111]\naws_access_key_id = ASIAEXEMPLO000000000\n' >"$run/wazuh-aws/credentials"
+expect "aplicada com o gerador de verdade" 0 "$(code_of wazuh-apply)"
+expect "  um profile por conta, cada um só com o comando do ajudante para a própria conta" \
+  'verax-111111111111 verax-222222222222' \
+  "$(sed -n 's#^credential_process = /var/ossec/framework/python/bin/python3 -I /verax/aws-session.py \(verax-[0-9]\{12\}\)$#\1#p' \
+    "$run/wazuh-aws/config" | paste -sd' ' -)"
+expect "  nenhum outro credential_process, nem papel, token do Google ou chave nos profiles" '2 0' \
+  "$(grep -c credential_process "$run/wazuh-aws/config") $(
+    grep -cE 'role_arn|web_identity_token_file|aws_access_key_id|aws_secret_access_key|aws_session_token' "$run/wazuh-aws/config" || true)"
+expect "  o credentials da versão anterior sai, e as sessões do host ficam ao lado dos profiles" 'config sessions igual' \
+  "$(listing "$run/wazuh-aws") $(same "$SESSIONS" "$(sessions_file)")"
+expect "  cada profile da lista tem a sessão dele no arquivo que o ajudante lê" igual \
+  "$(same "$(sed -n 's/^\[profile \(verax-[0-9]\{12\}\)\]$/\1/p' "$run/wazuh-aws/config")" \
+    "$(sed -n 's/^\[\(verax-[0-9]\{12\}\)\]$/\1/p' "$run/wazuh-aws/sessions")")"
+expect "  a pasta 0700 e os dois arquivos 0600" '700 600 600' \
+  "$(mode "$run/wazuh-aws") $(mode "$run/wazuh-aws/config") $(mode "$run/wazuh-aws/sessions")"
 
 echo "== wazuh-apply.sh: o projeto do Compose e o IP de saída do node.conf"
 scenario NODE_EGRESS_IPS=203.0.113.10/24

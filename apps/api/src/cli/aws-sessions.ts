@@ -21,10 +21,12 @@ import {
 import type { Prisma } from '../generated/prisma/client.js';
 
 /**
- * As sessões da AWS do Wazuh fora da GCP, na saída padrão: o arquivo `credentials` dos profiles do manager, que o
+ * As sessões da AWS do Wazuh fora da GCP, na saída padrão: o arquivo `sessions` da pasta do manager, que o
  * `infra/node/bin/aws-token.sh` confere linha a linha e grava na pasta que o manager monta em `/root/.aws`. Para cada
- * conta AWS que o manager lê (a mesma lista do `wazuh-sources`), uma sessão de 1 hora. Só a sessão é impressa. Dois
- * modos (`docs/ARQUITETURA.md`, "Cofre de credenciais" e "Nó na AWS"):
+ * conta AWS que o manager lê (a mesma lista do `wazuh-sources`), uma sessão de 1 hora, com a validade dela: o profile
+ * da conta a pede ao `infra/wazuh/scripts/aws-session.py` (`credential_process`), e o botocore volta a pedir quando ela
+ * está perto de vencer, no meio de uma execução longa do módulo. Só a sessão é impressa. Dois modos
+ * (`docs/ARQUITETURA.md`, "Cofre de credenciais" e "Nó na AWS"):
  *
  * - **VM própria do cliente** (`NODE_PLATFORM=vm`, sem argumento): roda no job `aws-sessions` do
  *   `infra/node/compose.vault.yaml` (imagem da API, ambiente do worker, a rede do banco e o cofre de credenciais). A
@@ -36,14 +38,22 @@ import type { Prisma } from '../generated/prisma/client.js';
  *   leitura, com o papel da instância e o ExternalId do nó (`AssumeRoleCredentials`), na sessão do Wazuh
  *   (`verax-control-wazuh`) e no STS da primeira região da conta (us-east-1, se ela o desligou). Nenhuma chave existe.
  *
- * Uma conta sem chave, com a entrada recusada ou com o STS fora fica de fora (o profile dela fica sem credencial, e a
+ * Uma conta sem chave, com a entrada recusada ou com o STS fora fica de fora (o profile dela fica sem sessão, e a
  * conferência da conexão já mostra o problema); no erro padrão, só as contagens e os tipos dos erros, nunca a conta, a
  * chave nem a sessão. Um erro do banco ou do cofre sai com o código 1 e nada na saída padrão: o aws-token.sh então
  * mantém as sessões anteriores.
  */
 
-/** As sessões valem 1 hora (o mínimo do STS é 15 min); o timer do host as renova a cada 10 min. */
+/**
+ * As sessões valem 1 hora (o mínimo do STS é 15 min, e 1 hora é o máximo de uma sessão de papel encadeado); o timer do
+ * host as renova a cada 10 min.
+ */
 export const WAZUH_SESSION_SECONDS = 3600;
+/**
+ * A folga de relógio aceita na validade de uma sessão: a diferença que o S3 tolera numa requisição assinada (além dela,
+ * nada funcionaria). O `aws-token.sh` e o `aws-session.py` conferem a validade com a mesma folga.
+ */
+export const WAZUH_SESSION_CLOCK_SKEW_SECONDS = 900;
 /** O nome da sessão do Wazuh no CloudTrail do cliente: `assumed-role/verax-control-reader/verax-control-wazuh`. */
 export const WAZUH_SESSION_NAME = 'verax-control-wazuh';
 /** O argumento do modo do nó na AWS. */
@@ -75,13 +85,36 @@ const assumeRoleEnvSchema = z
     error: 'deve usar sslmode=verify-full em produção',
   });
 
-/** A sessão que o STS devolve, conferida antes de ir para o arquivo (o aws-token.sh confere de novo). */
+/**
+ * A sessão que o STS devolve, conferida antes de ir para o arquivo (o aws-token.sh confere de novo). A validade vai
+ * junto: é por ela que o botocore do manager sabe quando pedir a sessão seguinte.
+ */
 const sessionSchema = z.object({
   AccessKeyId: z.string().regex(/^ASIA[A-Z0-9]{16}$/),
   SecretAccessKey: z.string().regex(/^[A-Za-z0-9/+]{40}$/),
   SessionToken: z.string().regex(/^[A-Za-z0-9/+=]{16,4096}$/),
+  Expiration: z.date(),
 });
 type WazuhSession = z.infer<typeof sessionSchema>;
+
+/**
+ * A sessão conferida, ou por que ela fica de fora: `bad_response`, se alguma das quatro partes está fora do formato;
+ * `bad_expiration`, se a validade não está no futuro, a no máximo 1 hora daqui (mais a folga de relógio). Uma validade
+ * maior faria o botocore do manager não pedir outra sessão a tempo; uma menor que agora é o relógio do nó fora do lugar.
+ */
+function checkedSession(candidate: unknown, now: Date): WazuhSession | 'bad_response' | 'bad_expiration' {
+  const session = sessionSchema.safeParse(candidate);
+  if (!session.success) return 'bad_response';
+  const seconds = (session.data.Expiration.getTime() - now.getTime()) / 1000;
+  return seconds > 0 && seconds <= WAZUH_SESSION_SECONDS + WAZUH_SESSION_CLOCK_SKEW_SECONDS
+    ? session.data
+    : 'bad_expiration';
+}
+
+/** A validade no arquivo: UTC, sem a fração de segundo (`2026-12-04T15:00:00Z`). */
+export function sessionExpiration(expiration: Date): string {
+  return expiration.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
 
 /** O STS com a chave de uma conta (os testes trocam por um falso). */
 export type SessionSts = (key: AwsAccessKey) => Promise<Pick<STSClient, 'send'>>;
@@ -97,7 +130,7 @@ const sdkSts: SessionSts = async (key) => {
 };
 
 export interface SessionsReport {
-  /** O arquivo `credentials` (vazio sem conta). */
+  /** O arquivo das sessões (vazio sem conta). */
   content: string;
   accounts: number;
   written: number;
@@ -105,13 +138,17 @@ export interface SessionsReport {
   skipped: Record<string, number>;
 }
 
-/** O bloco do profile da conta no arquivo `credentials`: o nome é o do `config` que o gerador escreve. */
+/**
+ * O bloco da sessão de uma conta no arquivo: o nome é o do profile do `config` que o gerador escreve, e as linhas, nesta
+ * ordem, são as que o `aws-token.sh` e o `aws-session.py` conferem.
+ */
 function profileBlock(accountId: string, session: WazuhSession): string {
   return [
     `[verax-${accountId}]`,
     `aws_access_key_id = ${session.AccessKeyId}`,
     `aws_secret_access_key = ${session.SecretAccessKey}`,
     `aws_session_token = ${session.SessionToken}`,
+    `expiration = ${sessionExpiration(session.Expiration)}`,
   ].join('\n');
 }
 
@@ -125,12 +162,13 @@ function reportOf(blocks: string[], accounts: number, skipped: Record<string, nu
   };
 }
 
-/** O arquivo `credentials` com uma sessão por conta que o manager lê (VM própria: a chave do cofre). */
+/** O arquivo das sessões, com uma por conta que o manager lê (VM própria: a chave do cofre). */
 export async function awsSessions(
   db: Prisma.TransactionClient,
   keyring: VaultKeyring,
   sts: SessionSts = sdkSts,
   tenantIds?: readonly string[],
+  now: () => Date = () => new Date(),
 ): Promise<SessionsReport> {
   const { GetSessionTokenCommand } = await import('@aws-sdk/client-sts');
   const rows = await findWazuhSourceRows(db, tenantIds);
@@ -173,12 +211,12 @@ export async function awsSessions(
       const response = await client.send(
         new GetSessionTokenCommand({ DurationSeconds: WAZUH_SESSION_SECONDS }),
       );
-      const session = sessionSchema.safeParse(response.Credentials);
-      if (!session.success) {
-        skip('bad_response');
+      const session = checkedSession(response.Credentials, now());
+      if (typeof session === 'string') {
+        skip(session);
         continue;
       }
-      blocks.push(profileBlock(account.accountId, session.data));
+      blocks.push(profileBlock(account.accountId, session));
     } catch (error) {
       skip(errorKind(error));
     } finally {
@@ -189,7 +227,7 @@ export async function awsSessions(
 }
 
 /**
- * O arquivo `credentials` no nó na AWS: a sessão de cada conta que o manager lê sai do papel de leitura dela
+ * O arquivo das sessões no nó na AWS: a sessão de cada conta que o manager lê sai do papel de leitura dela
  * (`credentials.session`, o `AssumeRole` com o papel da instância e o ExternalId), no STS da primeira região válida da
  * conta, a do profile (sem nenhuma, us-east-1). Uma conta com a entrada recusada fica de fora com o código da conexão
  * (`trust_denied`, `region_disabled`...), e nada mais dela.
@@ -198,6 +236,7 @@ export async function awsAssumedRoleSessions(
   db: Prisma.TransactionClient,
   credentials: AwsReaderCredentials,
   tenantIds?: readonly string[],
+  now: () => Date = () => new Date(),
 ): Promise<SessionsReport> {
   const rows = await findWazuhSourceRows(db, tenantIds);
   const blocks: string[] = [];
@@ -209,16 +248,20 @@ export async function awsAssumedRoleSessions(
     const region = row.regions.find(isAwsRegion) ?? STS_FALLBACK_REGION;
     try {
       const identity = (await credentials.session(row.accountId, region)).credentials.identity();
-      const session = sessionSchema.safeParse({
-        AccessKeyId: identity.accessKeyId,
-        SecretAccessKey: identity.secretAccessKey,
-        SessionToken: identity.sessionToken,
-      });
-      if (!session.success) {
-        skip('bad_response');
+      const session = checkedSession(
+        {
+          AccessKeyId: identity.accessKeyId,
+          SecretAccessKey: identity.secretAccessKey,
+          SessionToken: identity.sessionToken,
+          Expiration: identity.expiration,
+        },
+        now(),
+      );
+      if (typeof session === 'string') {
+        skip(session);
         continue;
       }
-      blocks.push(profileBlock(row.accountId, session.data));
+      blocks.push(profileBlock(row.accountId, session));
     } catch (error) {
       skip(error instanceof AwsConnectionError ? error.code : errorKind(error));
     }
