@@ -2,21 +2,27 @@ import { expect, test } from '@playwright/test';
 import { skipDemoTour } from './demo-tour';
 
 /**
- * Regras de detecção do cliente na demonstração (`dev:mock`): a tela abre com as regras e as listas fictícias da Alfa
- * (`src/mocks/detection-rules-handlers.ts`). A equipe da Verax cadastra; o administrador do cliente só lê.
+ * Casos de uso na demonstração (`dev:mock`): o padrão Verax (o catálogo do repositório, com a situação na Alfa), as regras
+ * e as listas fictícias da Alfa (`src/mocks/detection-rules-handlers.ts`) e as sugestões. A equipe da Verax cadastra; o
+ * administrador do cliente lê e pede à Verax.
  */
 
-test.describe('regras de detecção do cliente (modo mock)', () => {
+test.describe('casos de uso (modo mock)', () => {
   test.beforeEach(async ({ page }) => {
     await skipDemoTour(page);
   });
 
-  test('a equipe da Verax vê as regras, as listas e os valores fictícios', async ({ page }) => {
+  test('a equipe da Verax vê o padrão, as regras, as listas e as sugestões', async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_verax'));
     await page.goto('/cadastros/regras');
+    await expect(page.getByRole('heading', { level: 1, name: 'Casos de uso' })).toBeVisible();
+    const standard = page.getByRole('table', { name: 'Casos de uso do padrão Verax' });
+    await expect(standard.getByRole('row', { name: /Ameaças detectadas pelo GuardDuty/ })).toContainText(
+      'Em teste',
+    );
     await expect(
-      page.getByRole('heading', { level: 1, name: 'Regras de detecção do cliente' }),
-    ).toBeVisible();
+      standard.getByRole('row', { name: /Vulnerabilidades apontadas pelo Inspector/ }),
+    ).toContainText('Precisa de fonte');
     const rules = page.getByRole('table', { name: 'Regras de detecção do cliente' });
     await expect(rules.getByText('Força bruta no login')).toBeVisible();
     await expect(rules.getByText(/^\/api\/checkout/)).toBeVisible();
@@ -26,13 +32,35 @@ test.describe('regras de detecção do cliente (modo mock)', () => {
     const sheet = page.getByRole('dialog', { name: 'IOCs do incidente de novembro' });
     await expect(sheet.getByText('203.0.113.77/32')).toBeVisible();
     await expect(sheet.getByRole('button', { name: 'Incluir' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const suggestions = page.getByRole('region', { name: 'Sugestões' });
+    await expect(suggestions.getByText('Limite próprio na rota de login /minha-conta/entrar')).toBeVisible();
+    await expect(suggestions.getByText(/Homologar \d+ casos de uso em teste/)).toBeVisible();
   });
 
-  test('o administrador do cliente só lê', async ({ page }) => {
+  test('o administrador do cliente só lê as regras e pede à Verax o que falta', async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_cliente'));
     await page.goto('/cadastros/regras');
     const rules = page.getByRole('table', { name: 'Regras de detecção do cliente' });
     await expect(rules.getByText('Endereços do incidente de novembro')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Nova regra' })).toHaveCount(0);
+    const suggestion = page
+      .getByRole('region', { name: 'Sugestões' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Ligar Inspector' });
+    await suggestion.getByRole('button', { name: 'Pedir à Verax' }).click();
+    await expect(suggestion.getByText(/Pedido à Verax/)).toBeVisible();
+  });
+
+  test('a aba MITRE de Detecções mostra a cobertura das regras, à parte dos alertas', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_cliente'));
+    await page.goto('/?analise=mitre');
+    await expect(
+      page.getByRole('heading', { name: 'Cobertura: o que as regras sabem detectar neste cliente' }),
+    ).toBeVisible();
+    const table = page.getByRole('table', { name: 'Cobertura de detecção por tática do MITRE ATT&CK' });
+    await expect(table.getByRole('row')).toHaveCount(15);
+    // A regra exclusiva de força bruta no login (T1110.003) cai em Acesso a credenciais.
+    await expect(table.getByRole('row', { name: /Acesso a credenciais/ })).toContainText('T1110.003');
   });
 });

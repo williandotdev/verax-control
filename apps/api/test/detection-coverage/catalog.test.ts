@@ -13,7 +13,7 @@ import {
   workerRuleFingerprint,
   xmlRuleFingerprints,
   xmlRules,
-} from './rule-fingerprints.js';
+} from '../../src/detection-coverage/inventory/rule-fingerprints.js';
 import {
   managerImage,
   REPO_ROOT,
@@ -21,7 +21,7 @@ import {
   repositoryRules,
   type RepositoryRule,
   xmlRuleFiles,
-} from './repository-rules.js';
+} from '../../src/detection-coverage/inventory/repository-rules.js';
 
 type Inventory = ReadonlyMap<string, RepositoryRule>;
 

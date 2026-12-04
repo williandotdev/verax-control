@@ -9,7 +9,8 @@ import { createExceptionOpenAlertHandlers } from './exception-open-alerts';
 import { type CloudflareOauthScenario, createCloudflareOauthHandlers } from './cloudflare-oauth';
 import { keyOf } from './case-store';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
-import { createDetectionRulesHandlers } from './detection-rules-handlers';
+import { createDetectionCoverageHandlers } from './detection-coverage-handlers';
+import { createDetectionRulesHandlers, type DetectionStore } from './detection-rules-handlers';
 import { demoTower } from './fixtures';
 import { demoFindings } from './findings-fixtures';
 import { createFindingHandlers } from './findings-handlers';
@@ -126,6 +127,8 @@ export function createHandlers(state: MockState) {
       ).length,
     };
   };
+  // As regras e as listas de cada empresa: as mesmas na tela delas e na cobertura (as sugestões mudam com elas).
+  const detectionStores = new Map<string, DetectionStore>();
   return [
     // Antes de todos: sessão com senha temporária só passa para as rotas da troca (as demais seguem adiante).
     http.all(url('/v1/*'), ({ request }) => {
@@ -156,7 +159,8 @@ export function createHandlers(state: MockState) {
     ...createAgentsHandlers(state),
     ...createPlanHandlers(state, admin),
     ...createWebTrafficHandlers(state),
-    ...createDetectionRulesHandlers(state),
+    ...createDetectionRulesHandlers(state, detectionStores),
+    ...createDetectionCoverageHandlers(state, detectionStores),
     ...createWafBlocksHandlers(state, findings),
     http.get(url('/v1/me'), () =>
       state.me

@@ -1,0 +1,103 @@
+import { MITRE_TACTICS, type CoverageTactic } from '@verax/shared';
+import { Card } from '@/components/ui/card';
+import { ErrorState, LoadingState } from '@/components/states';
+import { TACTIC_LABELS } from '@/features/reports/labels';
+import { formatCount, plural } from '@/lib/format';
+import { useDetectionCoverage } from './coverage-api';
+
+const TACTIC_IDS: ReadonlyMap<string, string> = new Map(
+  MITRE_TACTICS.map((tactic) => [tactic.name, tactic.id]),
+);
+
+/** Algum caso de uso ou regra exclusiva nesta tática. */
+const covered = (tactic: CoverageTactic): boolean =>
+  tactic.active + tactic.testing + tactic.needsSource + tactic.customRules > 0;
+
+/**
+ * A cobertura por tática na aba MITRE de Detecções: o que as regras disponíveis sabem detectar neste cliente (os casos de
+ * uso do padrão da Verax pela situação e as regras exclusivas ligadas), à parte dos alertas que ocorreram no período. Não
+ * depende do período.
+ */
+export function MitreCoverage() {
+  const coverage = useDetectionCoverage(true);
+  return (
+    <section aria-labelledby="mitre-cobertura" className="space-y-2">
+      <div className="space-y-1">
+        <h2 id="mitre-cobertura" className="text-base font-semibold">
+          Cobertura: o que as regras sabem detectar neste cliente
+        </h2>
+        <p className="max-w-3xl text-sm text-muted-foreground">
+          Não são os alertas que ocorreram (acima): são os casos de uso do padrão da Verax e as regras
+          exclusivas deste cliente que rodam nos dados dele, por tática. Não depende do período.
+        </p>
+      </div>
+      {coverage.error ? (
+        <ErrorState error={coverage.error} onRetry={() => void coverage.refetch()} />
+      ) : !coverage.data ? (
+        <LoadingState rows={4} label="Carregando a cobertura" />
+      ) : !coverage.data.catalog.available ? (
+        <Card>
+          <p className="text-sm text-muted-foreground">
+            Esta versão do ambiente não trouxe o catálogo dos casos de uso.
+          </p>
+        </Card>
+      ) : (
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full text-sm">
+            <caption className="sr-only">Cobertura de detecção por tática do MITRE ATT&CK</caption>
+            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Tática
+                </th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  Ativos
+                </th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  Em teste
+                </th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  Precisam de fonte
+                </th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  Regras exclusivas
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Técnicas cobertas
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {coverage.data.mitre.map((tactic) => (
+                <tr key={tactic.tactic} className={covered(tactic) ? undefined : 'text-muted-foreground'}>
+                  <th scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap">
+                    {TACTIC_IDS.get(tactic.tactic)} · {TACTIC_LABELS[tactic.tactic] ?? tactic.tactic}
+                  </th>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.active)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.testing)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.needsSource)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.customRules)}</td>
+                  <td className="px-3 py-2">
+                    {tactic.techniques.length === 0 ? (
+                      covered(tactic) ? (
+                        <span className="text-muted-foreground">sem técnica mapeada</span>
+                      ) : (
+                        'nenhuma regra'
+                      )
+                    ) : (
+                      <span className="font-mono text-xs">{tactic.techniques.join(', ')}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+            {plural(coverage.data.mitre.filter(covered).length, 'tática coberta', 'táticas cobertas')} de{' '}
+            {MITRE_TACTICS.length}. Um caso de uso entra em todas as táticas das técnicas dele.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}

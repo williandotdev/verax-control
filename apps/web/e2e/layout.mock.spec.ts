@@ -25,8 +25,8 @@ test.describe('estrutura e navegação (modo mock)', () => {
       'Fontes',
       'Lista de proteção',
       'Exceções',
-      // As regras de detecção por cliente (só administradores; quem escreve é a Verax).
-      'Regras de detecção',
+      // Casos de uso: o padrão Verax, as regras exclusivas do cliente e as sugestões (só administradores).
+      'Casos de uso',
       'Usuários',
       'Plano e uso',
       'Escalonamento',

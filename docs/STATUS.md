@@ -8699,3 +8699,35 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
+
+## Casos de uso: padrão Verax, exclusivos do cliente e sugestões (UC-3, UC-5 e UC-6) ⚠️ altera o build da imagem da API (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026: "os casos de uso padrão de mercado e os exclusivos do cliente; lá deveria
+  ter também sugestões para implementar. De forma simples." A tela Regras ficava em branco num cliente piloto (só listava
+  as regras cadastradas para ele), e o catálogo de cenários (UC-1) não tinha API nem tela.
+- **O que mudou:**
+  - **Catálogo na versão (UC-6):** o `build` da API grava `dist/detection-coverage/catalog.json` (cenários e fingerprint
+    atual de cada regra citada); a API lê só esse arquivo. Sem ele, em produção o catálogo fica indisponível; fora de
+    produção, é montado do repositório. O inventário e a fingerprint das regras saíram de `apps/api/test/` para
+    `apps/api/src/detection-coverage/inventory/` (módulo de build, o mesmo que o teste do catálogo usa).
+  - **API (UC-3):** `GET /v1/detection-coverage` (todos os papéis; sugestões e resumo das regras só para quem administra)
+    com o estado efetivo e a situação de cada cenário neste cliente (ativo, em teste, precisa de fonte; a fonte com o
+    estado e o que fazer), a cobertura por tática e as sugestões (fonte que falta destrava N casos, rota de login sem
+    limite próprio, lista de IOCs vazia, nenhuma regra de IOC e, para a Verax, os casos em teste).
+    `POST /v1/detection-coverage/requests`: o "Pedir à Verax" do administrador do cliente, gravado na trilha dele
+    (`detection_coverage.request`), sem tabela nova.
+  - **Tela (UC-5):** "Regras de detecção" vira "Casos de uso" (mesmo endereço), com Padrão Verax, Exclusivos deste cliente
+    e Sugestões; a Verax cria a regra sugerida já preenchida.
+  - **MITRE:** a tática dos achados das regras do cliente (990600 a 990602) sai da técnica, pela matriz do ATT&CK
+    (`MITRE_TECHNIQUE_TACTICS`); a aba MITRE de Detecções mostra também a cobertura por tática, à parte dos alertas.
+  - **Demonstração:** o mock lê o mesmo catálogo do repositório, com fontes fictícias por empresa; e2e atualizados.
+- **Arquivos:** `packages/shared/src/mitre.ts`, `detection-coverage.ts` (e o teste novo `detection-coverage-client.test.ts`);
+  `apps/api/src/detection-coverage/` (novo), `app.module.ts`, `weblogs/detections.ts`, `detection-rules/ioc-findings.ts`,
+  `package.json` (o `build`), `Dockerfile`, `.dockerignore`; testes `src/detection-coverage/coverage.test.ts`,
+  `test/detection-coverage/coverage-api.test.ts`, `catalog.test.ts`, `detections.test.ts` e `detection-rules-worker.test.ts`;
+  `apps/web/src/features/detection-coverage/` (novo), `pages/admin/detection-rules-page.tsx`, `pages/detections-page.tsx`,
+  `layout/navigation.ts`, `features/tour/steps.ts`, `mocks/detection-coverage-handlers.ts` (novo) e `handlers.ts`, os
+  testes do painel e os e2e `regras`, `layout` e `pages`; `docs/ARQUITETURA.md`.
+- **Migration:** nenhuma. **Dependências novas:** nenhuma. **Permissão nova:** nenhuma.
+- **Fica para depois:** o corredor de evidências no CI (UC-2), que é o que homologa; até lá todos os cenários aparecem "Em
+  teste" (roda e alerta, falta a evidência).
