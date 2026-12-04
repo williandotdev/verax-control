@@ -60,7 +60,12 @@ function harness(env: Record<string, string> = FULL_ENV) {
   const secrets = new MemoryBootstrapSecrets();
   const queue = new MemoryStepQueue();
   const mail = new MemoryMailSender();
-  const config = loadConfig({ ROLE: 'worker', NODE_ENV: 'test', ...env });
+  const config = loadConfig({
+    ROLE: 'worker',
+    NODE_ENV: 'test',
+    OWNER_PRINCIPALS: 'responsavel@exemplo.example',
+    ...env,
+  });
   const log = recordingLogger();
   return {
     log,

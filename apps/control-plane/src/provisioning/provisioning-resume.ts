@@ -17,7 +17,7 @@ import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid, newUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import { FIRST_PROVISIONING_STEP, STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
 import { LockNotHeldError, TenantStore } from '../tenants/tenant-store.js';
 import { hostingOf } from '../tenants/tenant.schema.js';
@@ -102,6 +102,7 @@ export class ProvisioningResumeController {
   constructor(
     private readonly resumes: ProvisioningResumeService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @InjectPinoLogger(ProvisioningResumeController.name) private readonly logger: PinoLogger,
   ) {}
 
   @Post(':tenantId/resume')
@@ -114,8 +115,7 @@ export class ProvisioningResumeController {
     if (!isUlid(tenantId)) throw new ApiError(HttpStatus.NOT_FOUND, 'Não encontrado', 'not_found');
     const parsed = resumeBodySchema.safeParse(body ?? {});
     if (!parsed.success) throw new ApiError(HttpStatus.BAD_REQUEST, 'Pedido inválido', 'invalid_request');
-    const actor = ownerActorOf(req, this.config, parsed.data.actor);
-    if (actor === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
+    const actor = requireOwnerActor(req, this.config, parsed.data.actor, this.logger);
     const outcome = await this.resumes.resume(tenantId, actor, requestIdOf(req));
     if (outcome.resumed) return { runId: outcome.runId, step: outcome.step };
     if (outcome.reason === 'not_found')
