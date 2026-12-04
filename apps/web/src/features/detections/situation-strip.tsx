@@ -285,13 +285,8 @@ function CompactSituation({ summary }: { summary: TowerSummary }) {
 
 function ExpandedSituation({ summary, stacked }: { summary: TowerSummary; stacked: boolean }) {
   const [params] = useSearchParams();
-  // Com a lista ao lado, a análise de baixo fica como está. Sem ela, o detalhe só existe na aba Lista: um ponto do radar
-  // aberto numa aba de análise volta para a lista.
-  const listParams = withChanges(
-    params,
-    { case: null, ...(!stacked && { analysis: null }) },
-    { keepPage: true },
-  );
+  // O detalhe abre numa janela por cima de qualquer aba (04/12/2026): a análise aberta fica como está.
+  const listParams = withChanges(params, { case: null }, { keepPage: true });
   const { mode } = useCasesContext();
   const links: RadarLinks = {
     finding: (id) => ({ search: selectionSearch(listParams, { kind: 'finding', id }) }),
