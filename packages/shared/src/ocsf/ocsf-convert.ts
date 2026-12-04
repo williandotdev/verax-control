@@ -346,10 +346,13 @@ function metadataOf(context: OcsfContext, cloud: boolean): OcsfMetadata {
   };
 }
 
-/** O link do item no painel (a tela Detecções com ele aberto), como nos avisos por e-mail. */
+/**
+ * O link do item no painel (a tela Detecções com ele aberto), como nos avisos por e-mail. A origem é só esquema, host e
+ * porta (`https://painel.example.com`), sem barra no fim.
+ */
 function panelLink(context: OcsfContext, param: 'alerta' | 'incidente', id: string): string | undefined {
   if (context.panelOrigin === undefined) return undefined;
-  return new URL(`/?${param}=${encodeURIComponent(id)}`, context.panelOrigin).href;
+  return `${context.panelOrigin.replace(/\/+$/, '')}/?${param}=${encodeURIComponent(id)}`;
 }
 
 const unique = (values: readonly string[]): string[] => [...new Set(values.filter((value) => value !== ''))];
