@@ -147,8 +147,9 @@ export const RADAR_WINDOW_HOURS = 24;
 export const RADAR_DETECTIONS_LIMIT = 100;
 
 /**
- * Setores do radar, no sentido horário a partir do topo: um quarto da volta para cada origem dos achados (as mesmas
- * fontes da "Saúde da coleta", menos a postura, que não gera achado).
+ * Setores do radar: as origens dos achados (as mesmas fontes da "Saúde da coleta", menos a postura, que não gera achado),
+ * para as contagens por origem. O painel não divide mais o círculo por elas: os pontos se espalham pela volta inteira, e
+ * a origem fica na dica do ponto e no resumo abaixo do radar.
  */
 export const RADAR_SECTORS = [
   'aws',
