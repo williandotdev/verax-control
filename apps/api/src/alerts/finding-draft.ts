@@ -14,6 +14,7 @@ import { awsAlertTitle } from './aws-rule-titles.js';
 import type { CloudWatchAlertOwner, WazuhCloudWatchAlert } from './cloudwatch-alert.js';
 import type { WebCorrelation } from '../weblogs/draft.js';
 import type { WebEvidence } from '../weblogs/evidence.js';
+import type { WafEvidence } from '../waf-insights/evidence.js';
 import type { AwsSource, WazuhAwsAlert } from './wazuh-alert.js';
 
 /**
@@ -89,10 +90,11 @@ export interface FindingDraft {
    */
   group?: string;
   /**
-   * Só nos ataques web pelos logs do ALB (`weblogs/`): a evidência selada, que fica no lugar do evento bruto e é gravada na
-   * transação do achado (`finding-evidence.ts`). Sem ela, a gravação é a de sempre, consulta por consulta.
+   * Só nos ataques web pelos logs do ALB (`weblogs/`, versão 1) e nas consultas agregadas do log do WAF (`waf-insights/`,
+   * versão 2): a evidência selada, que fica no lugar do evento bruto e é gravada na transação do achado
+   * (`finding-evidence.ts`). Sem ela, a gravação é a de sempre, consulta por consulta.
    */
-  evidence?: WebEvidence;
+  evidence?: WebEvidence | WafEvidence;
   /** Só neles: as chaves do ataque. Aceito e não gravado: o caso sai das colunas do achado (`cases/case-key.ts`). */
   correlation?: WebCorrelation;
   /**

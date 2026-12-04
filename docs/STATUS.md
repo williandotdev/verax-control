@@ -8734,3 +8734,42 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** o texto do console para `worker_refused` (`apps/console/src/features/tenants/labels.ts`) ainda
   fala só do `run.invoker` e do `ADMIN_SA_EMAIL` da GCP; poderia apontar para o log do cp-worker e para
   `OWNER_PRINCIPALS`.
+
+## Log do WAF de passagem: consultas agregadas na conta do cliente (04/12/2026)
+
+- **O que mudou:** o grupo `aws-waf-logs-*` do CloudWatch Logs autorizado passa a ser lido pela tarefa nova `waf-insights`
+  do worker, com consultas agregadas do CloudWatch Logs Insights (`StartQuery`/`GetQueryResults`) na conta do cliente: só
+  agregados saem de lá (contagens por JA4, rota mascarada, família de User-Agent, ação e regra gerenciada) e poucas amostras
+  mascaradas. Nenhuma linha do log é copiada (regra do responsável de 04/12/2026), e o Wazuh deixa de ler esses grupos.
+  Desenho em `docs/ARQUITETURA.md` ("Log do WAF de passagem").
+  - **Regras novas** (faixa 990700 a 990709, cada uma num cenário do catálogo): 990700 cliente de script com requisições
+    liberadas em rota da aplicação; 990701 sondagem de caminho sensível ou de administração liberada; 990702 a mesma JA4
+    espalhada em muitos endereços ou User-Agents; 990703 JA4 nova para o cliente em rota de autenticação ou sensível; 990704
+    enumeração de identificadores numa rota; 990705 regra gerenciada em contagem que deixou passar. E a 990603: a lista
+    `ja4` de IOCs (antes sem consumidor) vale nas regras `ioc_match`, no log do WAF.
+  - **Linha de base:** o tipo `waf_ja4` (resumo da impressão, aprendizado de 7 dias) diz a JA4 nova e a estabelecida.
+  - **Medidor:** o volume varrido fica à parte, como "analisado" (`AnalyzedUsageDay`), fora do `IngestUsage` e do
+    `IngestUsageDay`; `GET /v1/plan/analyzed` e o quadro "Analisado de passagem" em "Plano e uso", com a estimativa do custo.
+  - **Custo na conta do cliente:** US$ 0,005 por GB varrido, duas consultas por janela de 5 min (uns US$ 0,20 por dia com
+    20 GB/dia de log), teto de 300 GB varridos por fonte e dia (uns US$ 1,50), depois do qual as janelas são puladas e a
+    fonte fica com `waf_scan_budget`.
+  - **Permissão:** sem `logs:StartQuery` no papel (vem com a leitura da conta toda, outra fatia), a fonte fica
+    `permission_error` com a ação negada, com recuo de 15 min a 6 h.
+  - **Evidência:** versão 2 do `FindingEvidence` (`findingWafEvidenceSchema`), mostrada no detalhe do alerta no lugar do
+    evento bruto.
+- **Arquivos:** `apps/api/src/waf-insights/` (novo: consultas, cliente com trava, linhas, regras, detecções, evidência,
+  achado, linha de base, volume analisado, tarefa e testes), `apps/api/src/worker.ts`, `apps/api/src/aws/wazuh-sources.ts`,
+  `apps/api/src/alerts/` (`finding-draft.ts`, `finding-evidence.ts`, `severity-adjust.ts`), `apps/api/src/baseline/`,
+  `apps/api/src/detection-rules/` (`compile.ts`, `tenant-rules.ts`, `detection-rules.service.ts`), `apps/api/src/cases/`
+  (`case-key.ts`, `case-titles.ts`), `apps/api/src/findings/findings.service.ts`, `apps/api/src/plan/`,
+  `apps/api/src/common/prisma/tenant-scope.ts`, `prisma/schema.prisma` e a migration; `packages/shared/src/waf-insights.ts`
+  (novo), `finding-evidence.ts`, `detection-rules.ts`, `index.ts`; `apps/web/src/features/findings/` (`finding-evidence.tsx`,
+  `waf-evidence-labels.ts` novo, `finding-detail.tsx`), `apps/web/src/features/plan/plan-api.ts`,
+  `apps/web/src/pages/admin/plan-page.tsx`, `apps/web/src/pages/admin/detection-rules-page.tsx` e os mocks;
+  `detections/catalog/` (SC-0029 a SC-0032 novos, SC-0028); `apps/api/test/waf-insights.test.ts` (novo) e
+  `test/detection-coverage/repository-rules.ts`; `docs/ARQUITETURA.md`.
+- **Migration:** `20261209120000_waf_insights`, só acrescenta (a tabela `AnalyzedUsageDay` e o tipo `waf_ja4` no CHECK).
+  **Dependências novas:** nenhuma (o `@aws-sdk/client-cloudwatch-logs` já estava). **Infra e IAM:** nenhuma mudança aqui.
+- **Fica para depois:** a leitura de passagem do WAF que grava no S3 (o tipo `waf`, ainda pelo Wazuh), os logs das APIs
+  (17 a 34 GB/dia no cliente piloto) pelo mesmo caminho, e o teste com a conta de homologação (as consultas só rodaram
+  contra a AWS simulada).

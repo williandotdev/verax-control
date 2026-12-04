@@ -1,4 +1,10 @@
-import { type FindingDetail, type FindingWebEvidence, RAW_EVENT_RETENTION_DAYS } from '@verax/shared';
+import {
+  type FindingDetail,
+  type FindingWafEvidence,
+  type FindingWebEvidence,
+  RAW_EVENT_RETENTION_DAYS,
+  WAF_INSIGHTS_USD_PER_GB_SCANNED,
+} from '@verax/shared';
 import { Copy } from 'lucide-react';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { ErrorState, LoadingState } from '@/components/states';
@@ -14,6 +20,14 @@ import {
 } from '@/features/web-attacks/evidence-labels';
 import { webRuleText } from '@/features/web-attacks/web-logs-labels';
 import { formatCount, formatMinute, formatTimestamp, plural } from '@/lib/format';
+import {
+  WAF_EVIDENCE_COUNTERS,
+  wafActionText,
+  wafEvidenceNoteText,
+  wafManagedRuleText,
+  wafRouteKindText,
+  wafRuleText,
+} from './waf-evidence-labels';
 import { useFindingEvidence } from './findings-api';
 
 /**
@@ -298,8 +312,167 @@ export function EvidenceView({
   );
 }
 
-/** A seção da evidência no detalhe de um alerta do ALB. O nó de antes, que não tem a rota, fica sem ela. */
-export function FindingEvidenceSection({ finding }: { finding: Pick<FindingDetail, 'id'> }) {
+/** O volume em GB, com uma casa (o que a AWS cobra por GB varrido). */
+function gigabytes(bytes: number): string {
+  return `${(bytes / 1000 ** 3).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} GB`;
+}
+
+/**
+ * A evidência de um alerta do log do WAF lido de passagem (versão 2): as contagens que a consulta agregada trouxe da conta do
+ * cliente, a impressão JA4, a rota mascarada, a regra gerenciada e poucas amostras. Nenhuma linha do log saiu da AWS do
+ * cliente: as originais estão no grupo do CloudWatch Logs dele.
+ */
+export function WafEvidenceView({
+  evidence,
+  samplesPurgedAt,
+}: {
+  evidence: FindingWafEvidence;
+  samplesPurgedAt: string | null;
+}) {
+  const what = wafRuleText(evidence.ruleId);
+  const facts: [string, ReactNode][] = [];
+  if (evidence.ja4 !== null) facts.push(['Impressão TLS (JA4)', <code key="j">{evidence.ja4}</code>]);
+  if (evidence.client !== null) facts.push(['Endereço', <code key="c">{evidence.client}</code>]);
+  if (evidence.route !== null) {
+    const kind = wafRouteKindText(evidence.routeKind);
+    facts.push([
+      'Rota',
+      <Fragment key="r">
+        <code>{evidence.route}</code>
+        {kind !== null && <span className="block text-xs font-normal text-muted-foreground">{kind}</span>}
+      </Fragment>,
+    ]);
+  }
+  if (evidence.managedRule !== null)
+    facts.push(['Regra gerenciada', wafManagedRuleText(evidence.managedRule)]);
+  if (evidence.baseline.ja4SeenHours !== null) {
+    facts.push([
+      'Histórico da impressão',
+      `vista em ${plural(evidence.baseline.ja4SeenHours, 'hora', 'horas')}`,
+    ]);
+  } else if (evidence.ja4 !== null) {
+    facts.push([
+      'Histórico da impressão',
+      evidence.baseline.learning ? 'ainda aprendendo (menos de 7 dias)' : 'nunca vista neste ambiente',
+    ]);
+  }
+  facts.push(['Atividade', `${formatMinute(evidence.firstSeenAt)} a ${formatMinute(evidence.lastSeenAt)}`]);
+  facts.push([
+    'Janela analisada',
+    `${formatMinute(evidence.windowFrom)} a ${formatMinute(evidence.windowTo)}`,
+  ]);
+  facts.push(['Grupo do log', <code key="g">{evidence.logGroup}</code>]);
+  const counters = WAF_EVIDENCE_COUNTERS.filter(
+    ({ key }) => key === 'requests' || evidence.counters[key] > 0,
+  ).map(
+    ({ key, label }) =>
+      [label, `${evidence.truncated ? 'pelo menos ' : ''}${formatCount(evidence.counters[key])}`] as const,
+  );
+  const expired = samplesPurgedAt !== null;
+  const cost = (evidence.scannedBytes / 1000 ** 3) * WAF_INSIGHTS_USD_PER_GB_SCANNED;
+
+  return (
+    <div className="space-y-4">
+      {what !== null && <p className="text-sm">{what}</p>}
+      <Facts rows={facts} />
+      <Block title="Contagens da janela">
+        <Facts rows={counters} />
+      </Block>
+
+      {evidence.notes.length > 0 && (
+        <Block title="O que saber antes de concluir">
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            {evidence.notes.map((note) => (
+              <li key={note}>{wafEvidenceNoteText(note)}</li>
+            ))}
+          </ul>
+        </Block>
+      )}
+
+      {evidence.probeFamilies.length > 0 && (
+        <Block title="O que foi procurado">
+          <Chips label="Famílias de caminhos sensíveis" items={evidence.probeFamilies.map(probeFamilyText)} />
+        </Block>
+      )}
+
+      {evidence.routes.length > 0 && (
+        <Block title="Rotas e o que o WAF fez">
+          <Bars
+            label="Rotas, mascaradas, com a ação do WAF"
+            items={evidence.routes.map(({ path, action, requests, clients }) => ({
+              key: `${path}|${action}`,
+              name: (
+                <>
+                  <code>{path}</code> <span className="text-muted-foreground">({wafActionText(action)})</span>
+                </>
+              ),
+              count: requests,
+              note: `de ${plural(clients, 'endereço', 'endereços')}`,
+            }))}
+          />
+          <p className="text-xs text-muted-foreground">
+            As rotas são mascaradas antes de sair da sua conta: números e identificadores viram {'{num}'}. A
+            query string, os cabeçalhos e o corpo nunca são lidos.
+          </p>
+        </Block>
+      )}
+
+      {(evidence.userAgents.families.length > 0 || evidence.userAgents.sample !== null) && (
+        <Block title="Como se identificou (User-Agent)">
+          {evidence.userAgents.families.length > 0 && (
+            <Chips label="Famílias de User-Agent" items={evidence.userAgents.families.map(uaFamilyText)} />
+          )}
+          {evidence.userAgents.sample !== null && (
+            <p className="font-mono text-xs break-all">{evidence.userAgents.sample}</p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Quem ataca escolhe este texto: ele acusa ou descreve, e nunca inocenta.
+          </p>
+        </Block>
+      )}
+
+      {expired ? (
+        <p role="note" className="rounded-md border bg-foreground/[0.03] p-3 text-sm">
+          As amostras expiraram em {formatMinute(samplesPurgedAt)}: elas ficam {RAW_EVENT_RETENTION_DAYS}{' '}
+          dias. As contagens acima continuam. As linhas originais seguem no grupo {evidence.logGroup} do seu
+          CloudWatch Logs, pela sua retenção.
+        </p>
+      ) : (
+        evidence.samples.length > 0 && (
+          <Block title="Amostras, mascaradas">
+            <ul aria-label="Amostras das requisições" className="divide-y rounded-md border text-xs">
+              {evidence.samples.map((sample, index) => (
+                <li key={`${sample.at}|${index}`} className="space-y-0.5 px-3 py-1.5">
+                  <p className="font-mono break-all">{sample.path}</p>
+                  <p className="text-muted-foreground tabular-nums">
+                    {formatTimestamp(sample.at)} · {wafActionText(sample.action)}
+                    {sample.client !== null && <> · {sample.client}</>}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">
+              Para ver as linhas, abra o CloudWatch Logs Insights na sua conta, no grupo {evidence.logGroup},
+              no minuto de cada amostra. As amostras ficam {RAW_EVENT_RETENTION_DAYS} dias.
+            </p>
+          </Block>
+        )
+      )}
+
+      <p className="text-xs text-muted-foreground">
+        A consulta desta janela varreu {gigabytes(evidence.scannedBytes)} na sua conta da AWS (cerca de US${' '}
+        {cost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}, cobrados pela
+        AWS). Nenhuma linha do log saiu da sua conta.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * A seção da evidência no detalhe de um alerta do ALB ou do log do WAF lido de passagem. O nó de antes, que não tem a rota,
+ * fica sem ela.
+ */
+export function FindingEvidenceSection({ finding }: { finding: Pick<FindingDetail, 'id' | 'source'> }) {
   const id = useId();
   const query = useFindingEvidence(finding.id);
   if (query.data === null) return null;
@@ -316,9 +489,12 @@ export function FindingEvidenceSection({ finding }: { finding: Pick<FindingDetai
         )
       ) : query.data.evidence === null ? (
         <p className="text-sm text-muted-foreground">
-          Este alerta não tem evidência guardada. As linhas originais estão no seu S3, no bucket do log do
-          balanceador, no horário do alerta.
+          {finding.source === 'waf'
+            ? 'Este alerta não tem evidência guardada. As linhas originais estão no seu CloudWatch Logs, no grupo do log do WAF, no horário do alerta.'
+            : 'Este alerta não tem evidência guardada. As linhas originais estão no seu S3, no bucket do log do balanceador, no horário do alerta.'}
         </p>
+      ) : query.data.evidence.version === 2 ? (
+        <WafEvidenceView evidence={query.data.evidence} samplesPurgedAt={query.data.samplesPurgedAt} />
       ) : (
         <EvidenceView evidence={query.data.evidence} samplesPurgedAt={query.data.samplesPurgedAt} />
       )}

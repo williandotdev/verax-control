@@ -21,7 +21,8 @@ import {
 import { GCP_RULES } from '../../src/gcp/gcp-rules.js';
 import { WEB_RULES } from '../../src/weblogs/rules.js';
 import { DETECTION_RULE_LEVEL_MAX } from '@verax/shared';
-import { IOC_FINDING_SOURCES, TENANT_RULES } from '../../src/detection-rules/tenant-rules.js';
+import { IOC_FINDING_SOURCES, IOC_JA4_RULE, TENANT_RULES } from '../../src/detection-rules/tenant-rules.js';
+import { WAF_INSIGHTS_RULES } from '../../src/waf-insights/rules.js';
 
 /**
  * O inventário das regras de detecção do repositório (Cobertura de detecção, UC-1): o que o catálogo
@@ -89,7 +90,16 @@ const WORKER_MODULES = {
   cloudflareSecurity: 'apps/api/src/cloudflare/cloudflare-security-rules.ts',
   web: 'apps/api/src/weblogs/rules.ts',
   awsApi: 'apps/api/src/aws/findings/finding-rules.ts',
+  // O log do WAF lido de passagem: a tabela, as detecções e o achado.
+  wafInsights: 'apps/api/src/waf-insights/rules.ts',
 } as const;
+
+/** Os módulos das regras do log do WAF (a tabela não importa as detecções; o fecho começa nos três). */
+const WAF_INSIGHTS_MODULES = [
+  WORKER_MODULES.wafInsights,
+  'apps/api/src/waf-insights/detections.ts',
+  'apps/api/src/waf-insights/draft.ts',
+];
 
 /**
  * As regras por cliente (990600 a 990602): o detector é do código, e a configuração é dado do banco. A fingerprint sai dos
@@ -100,6 +110,7 @@ const TENANT_RULE_MODULES = [
   'apps/api/src/detection-rules/tenant-rules.ts',
   'apps/api/src/weblogs/detections.ts',
   'apps/api/src/detection-rules/ioc-findings.ts',
+  'apps/api/src/waf-insights/detections.ts',
 ];
 
 /** Os módulos que montam o achado do GuardDuty pela API: a regra do Wazuh, a severidade e o MITRE pelo tipo. */
@@ -241,6 +252,21 @@ export function repositoryRules(): Map<string, RepositoryRule> {
     () => 'alb',
     Object.entries(WEB_RULES).map(([id, rule]) => ({ id, ...rule })),
   );
+  // O log do WAF lido de passagem (990700 a 990705): o fecho da tabela, das detecções e do achado.
+  const wafModules = moduleClosure(WAF_INSIGHTS_MODULES, readRepoFile);
+  for (const [id, rule] of Object.entries(WAF_INSIGHTS_RULES)) {
+    const meta = { id, ...rule };
+    add({
+      id,
+      origin: 'worker',
+      source: 'waf',
+      level: rule.level,
+      findable: true,
+      tactics: rule.tactics,
+      techniques: rule.techniques,
+      fingerprint: workerRuleFingerprint(meta, wafModules),
+    });
+  }
   const awsApiSource = (id: string): FindingSource =>
     id.startsWith('99050') ? 'security_hub' : id.startsWith('99051') ? 'inspector' : 'access_analyzer';
   worker(WORKER_MODULES.awsApi, 'provider', awsApiSource, Object.values(AWS_FINDING_RULES));
@@ -254,6 +280,8 @@ export function repositoryRules(): Map<string, RepositoryRule> {
       origin: 'worker',
       source: 'alb',
       ...(id === '990602' && { source: IOC_FINDING_SOURCES[0], sources: IOC_FINDING_SOURCES }),
+      // A impressão JA4 de uma lista de IOCs é procurada no log do WAF lido de passagem.
+      ...(id === IOC_JA4_RULE && { source: 'waf' as const }),
       level: DETECTION_RULE_LEVEL_MAX,
       findable: true,
       tactics: [],
