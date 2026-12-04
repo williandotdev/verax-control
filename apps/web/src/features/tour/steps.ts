@@ -43,14 +43,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     path: '/',
     target: [tour('deteccoes-situacao')],
     title: 'Detecções: está tudo bem?',
-    body: 'A tela de entrada. Em cima, o mais grave agora; logo abaixo, a coleta, a nota de postura, as decisões pendentes e o radar das últimas 24 horas. No computador, o resumo fica numa coluna ao lado da lista; "Recolher" deixa só as contagens numa linha e a lista ocupa a largura toda.',
-  },
-  {
-    id: 'deteccoes-decisoes',
-    path: '/',
-    target: [tour('deteccoes-decisoes'), tour('deteccoes-situacao')],
-    title: 'O que decidir agora',
-    body: 'Cada cartão é uma decisão esperando alguém, com atalho para a lista já filtrada: incidentes sem responsável, casos e vulnerabilidades com alerta alto ou crítico, alertas fora dos casos e, para a Verax, alertas de contas não cadastradas. O botão da coleta, acima, abre a saúde de cada fonte.',
+    body: 'A tela de entrada. Em cima, o mais grave agora; logo abaixo, a coleta, a nota de postura e o radar das últimas 24 horas. No computador, o resumo fica numa coluna ao lado da lista; "Recolher" deixa só as contagens numa linha e a lista ocupa a largura toda.',
   },
   {
     id: 'deteccoes-radar',

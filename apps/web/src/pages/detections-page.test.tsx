@@ -347,7 +347,10 @@ describe('Detecções no celular (E-02)', () => {
     const items = within(rowsList).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent(/^Crítico: 1 incidente crítico abertoe 2 altos · 1 sem responsável$/);
     expect(within(items[0]!).getByRole('link')).toHaveAttribute('href', '/?visao=incidentes');
-    expect(within(rowsList).getByText(/alertas? altos? ou críticos? para validar$/)).toBeInTheDocument();
+    // O que validar leva aos críticos novos, os primeiros da fila.
+    expect(
+      within(rowsList).getByRole('link', { name: /alertas? altos? ou críticos? para validar$/ }),
+    ).toHaveAttribute('href', '/?status=new&severidade=critical');
     // A coleta parada continua à vista (R-13); a última linha abre o quadro.
     expect(within(rowsList).getByText('Coleta parada: GCP')).toBeInTheDocument();
     await userEvent.click(within(rowsList).getByRole('button', { name: /Postura 69 de 100/ }));
@@ -665,22 +668,22 @@ describe('Detecções: as explicações saem da frente (R-03)', () => {
 });
 
 describe('Detecções: o resumo da situação', () => {
-  it('o radar em destaque, o motivo em texto, as decisões com o atalho para a lista filtrada e a coleta numa gaveta', async () => {
-    const router = renderAt('/');
+  it('a manchete em destaque, a coleta numa gaveta, a postura e o radar', async () => {
+    renderAt('/');
     const strip = await screen.findByRole('region', { name: 'Situação agora' });
     const status = await within(strip).findByRole('status', { name: /^Situação: / });
-    // R-01: a frase completa para o leitor de tela; à vista, a manchete, e o resto nos botões e nas decisões logo abaixo.
+    // R-01: a frase completa para o leitor de tela; à vista, a manchete, e o resto nos botões logo abaixo.
     expect(status).toHaveAccessibleName(
       /^Situação: 1 incidente crítico aberto, 2 incidentes altos abertos, nota de postura 69, abaixo de 70 e coleta parada \(GCP\)\./,
     );
     expect(status).toHaveTextContent(/^1 incidente crítico aberto e 2 incidentes altos abertos$/);
     expect(status).toHaveAttribute('data-headline-severity', 'critical');
-    const decisions = within(strip).getByRole('region', { name: 'Decisões pendentes' });
-    // A ordem do quadro: a manchete, a coleta e a postura, as decisões e só então o radar.
+    // O bloco das decisões pendentes saiu (03/12/2026): a manchete, a coleta e a postura, e só então o radar.
+    expect(within(strip).queryByRole('region', { name: 'Decisões pendentes' })).toBeNull();
     const order = [
       status,
       within(strip).getByRole('button', { name: /Coleta parada: GCP/ }),
-      decisions,
+      within(strip).getByRole('link', { name: /Postura 69 de 100/ }),
       within(strip).getByRole('region', { name: 'Radar das últimas 24 horas' }),
     ];
     for (let i = 1; i < order.length; i += 1) {
@@ -688,10 +691,7 @@ describe('Detecções: o resumo da situação', () => {
         order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     }
-    expect(within(decisions).getByText('1 incidente sem responsável')).toBeInTheDocument();
-    expect(within(decisions).getByText(/alertas? altos? ou críticos? para validar$/)).toBeInTheDocument();
-    // Alerta sem dono é só do admin_verax.
-    expect(within(decisions).queryByText(/conta não cadastrada/)).toBeNull();
+    expect(strip).not.toHaveTextContent(/conta não cadastrada/);
     expect(within(strip).getByRole('link', { name: /Postura 69 de 100/ })).toHaveAttribute(
       'href',
       '/postura',
@@ -705,43 +705,6 @@ describe('Detecções: o resumo da situação', () => {
     expect(within(health).getAllByRole('listitem').length).toBeGreaterThanOrEqual(5);
     expect(within(health).getByText('Agentes online')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
-
-    await userEvent.click(within(decisions).getByRole('link', { name: 'Ver os incidentes' }));
-    await waitFor(() => expect(search(router).get('responsavel')).toBe('nenhum'));
-    expect(search(router).get('visao')).toBe('incidentes');
-    expect(await screen.findByRole('table', { name: /^Incidentes do cliente/ })).toBeInTheDocument();
-  });
-
-  it('R-02: "Ver os críticos" e "Ver os altos" abrem exatamente o que o cartão conta', async () => {
-    const router = renderAt('/');
-    const strip = await screen.findByRole('region', { name: 'Situação agora' });
-    const decisions = await within(strip).findByRole('region', { name: 'Decisões pendentes' }, SLOW);
-    const card = within(decisions).getByText(/alertas? altos? ou críticos? para validar$/);
-    // O texto começa pelo nome da severidade, só para leitor de tela ("Alto: ").
-    const counted = Number.parseInt((card.textContent ?? '').split(': ').at(-1) ?? '', 10);
-    // O total que a API devolve para cada fila (a lista o mostra na paginação, quando há linhas).
-    const totals = new Map<string, number>();
-    server.events.on('response:mocked', ({ request, response }) => {
-      const url = new URL(request.url);
-      if (!url.pathname.endsWith('/v1/findings') || url.searchParams.get('status') !== 'new') return;
-      const severity = url.searchParams.get('severity');
-      if (severity === null) return;
-      void response
-        .clone()
-        .json()
-        .then((body: { total: number }) => totals.set(severity, body.total));
-    });
-    const totalOf = async (name: string, severity: string) => {
-      await userEvent.click(within(decisions).getByRole('link', { name }));
-      await waitFor(() => expect(search(router).get('severidade')).toBe(severity));
-      expect(search(router).get('status')).toBe('new');
-      await waitFor(() => expect(totals.has(severity)).toBe(true), SLOW);
-      return totals.get(severity) ?? -1;
-    };
-    const critical = await totalOf('Ver os críticos', 'critical');
-    const high = await totalOf('Ver os altos', 'high');
-    server.events.removeAllListeners();
-    expect(critical + high).toBe(counted);
   });
 
   it('24.321 alertas para validar e nenhum incidente: nada de "Tudo calmo", aberto ou recolhido (nó novo ou de antes)', async () => {
@@ -756,10 +719,6 @@ describe('Detecções: o resumo da situação', () => {
       expect(await within(strip).findByRole('status', { name: /^Situação: / })).toHaveTextContent(
         /^24\.321 alertas altos ou críticos para validar\. Coleta ativa em 2 de 2 fontes/,
       );
-      const decisions = within(strip).getByRole('region', { name: 'Decisões pendentes' });
-      expect(
-        within(decisions).getByText('24.321 alertas altos ou críticos para validar'),
-      ).toBeInTheDocument();
       expect(strip).not.toHaveTextContent(/calmo/i);
 
       await userEvent.click(within(strip).getByRole('button', { name: /Recolher/ }));

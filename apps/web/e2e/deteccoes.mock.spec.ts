@@ -76,7 +76,6 @@ test.describe('tela Detecções (modo mock)', () => {
             name: /coleta parada \(GCP\)\. \d+ alertas altos ou críticos para validar\.$/,
           }),
         ).toBeVisible();
-        await expect(strip.getByRole('region', { name: 'Decisões pendentes' })).toBeVisible();
         await expect(strip.getByRole('region', { name: 'Radar das últimas 24 horas' })).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page);
@@ -445,15 +444,18 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     await expect(page.locator('main')).toBeFocused();
   });
 
-  test('R-01: a manchete vem antes das decisões, e as decisões antes do radar', async ({ page }) => {
+  test('R-01: a manchete vem antes da coleta, e a coleta antes do radar; sem o bloco das decisões', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page);
     const strip = page.getByRole('region', { name: 'Situação agora' });
     const headline = await strip.getByRole('status', { name: /^Situação: / }).boundingBox();
-    const decisions = await strip.getByRole('region', { name: 'Decisões pendentes' }).boundingBox();
+    const collection = await strip.getByRole('button', { name: /^Coleta parada: GCP/ }).boundingBox();
     const radar = await strip.getByRole('region', { name: 'Radar das últimas 24 horas' }).boundingBox();
-    expect(headline?.y ?? 0).toBeLessThan(decisions?.y ?? 0);
-    expect(decisions?.y ?? 0).toBeLessThan(radar?.y ?? 0);
+    expect(headline?.y ?? 0).toBeLessThan(collection?.y ?? 0);
+    expect(collection?.y ?? 0).toBeLessThan(radar?.y ?? 0);
+    await expect(strip.getByRole('region', { name: 'Decisões pendentes' })).toHaveCount(0);
     await expect(strip.getByRole('status', { name: /^Situação: / })).toHaveText(
       '1 incidente crítico aberto e 2 incidentes altos abertos',
     );
