@@ -1,10 +1,9 @@
 name: Imagem do plano de controle
 
 # Publica a imagem do plano de controle (apps/control-plane, com o console apps/console) no registro do GitHub
-# (ghcr.io/<dono>/<repositório>/control-plane), uma versão por commit da main, com a atestação de origem. Desde a saída da
-# GCP (02/12/2026), é dela que o servidor do plano de controle na AWS (infra/aws/envs/control-plane, CP_PLATFORM=aws)
-# sobe os três papéis (cp-public, cp-admin e cp-worker). O caminho antigo (Artifact Registry da GCP, pelo
-# plano-controle.yml) fica como está até a GCP ser desligada.
+# (ghcr.io/<dono>/<repositório>/control-plane), uma versão por commit da main, com a atestação de origem. O servidor do
+# plano de controle na AWS (infra/aws/envs/control-plane, CP_PLATFORM=aws) sobe os três papéis (cp-public, cp-admin e
+# cp-worker) da imagem no ECR da conta, que o plano-controle.yml publica e implanta; esta, no GHCR, é a cópia pública.
 #
 # Mesmo desenho do imagens.yml: o job `construir` roda o `docker build` sem permissão de publicar e entrega a imagem como
 # artefato; o job `publicar`, no environment `imagens` (só a main), carrega exatamente essa imagem, publica no GHCR e

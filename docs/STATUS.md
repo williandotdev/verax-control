@@ -8584,3 +8584,32 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   vai para o alto da tela, como no computador.
 - **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
   e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).
+
+## Implantação do plano de controle na AWS pelo workflow, sem a GCP ⚠️ altera `.github/`, IAM e `infra/` (04/12/2026)
+
+- **Por quê:** o `plano-controle.yml` ainda publicava no Artifact Registry e implantava no Cloud Run, e falhava em todo
+  push na `main` (a GCP está bloqueada). O plano de controle roda na VM da conta Verax Plataforma
+  (`infra/aws/envs/control-plane`) e era implantado à mão (`deploy.sh <tag>` pelo Session Manager).
+- **Workflow:** o job `construir` faz o build do mesmo `apps/control-plane/Dockerfile` sem credencial nenhuma e entrega a
+  imagem como artefato (molde do `imagem-plano-controle.yml`); o job `implantar`, no environment `control-plane`, entra na
+  AWS pelo OIDC, publica no ECR com a tag do commit (12 caracteres; com a tag já publicada, numa execução repetida, vai a
+  imagem do ECR), atesta o digest (`attest-build-provenance`) e roda o `deploy.sh <tag>` da VM pelo Run Command
+  (`scripts/cp-deploy-ssm.sh`, que manda o `scripts/cp-deploy-vm.sh` com o `AWS-RunShellScript` e espera o fim). Na VM, a
+  versão só conta como no ar com cp-public, cp-admin e cp-worker na imagem nova e o HEALTHCHECK da imagem saudável; senão,
+  o `deploy.sh` roda com a tag que estava no ar (lida do `.env` antes). Depois, o `/health` de `conta.` e `admin.`
+  (10 tentativas); se falhar, a versão anterior volta pelo mesmo caminho. O resumo da execução diz o que falhou e se a
+  versão anterior voltou. Saem o gcloud, o WIF e o Cloud Run; o Terraform da GCP fica.
+- **IAM:** papel `verax-cp-deployer` (`envs/control-plane/deployer.tf`), aceito só do token deste repositório e do dono
+  (pelos IDs), do environment `control-plane`, da `main` e do `plano-controle.yml`, com o provedor OIDC da conta. Só o
+  envio ao repositório do ECR do plano (e o `DescribeImages`), o `ssm:SendCommand` só no `AWS-RunShellScript` e só na VM
+  do plano, e o acompanhamento do comando. Saídas `deploy_role_arn` e `github_environment`.
+- **Para ligar (responsável):** `apply` do `envs/control-plane` e, no environment `control-plane` do GitHub, as
+  variáveis `AWS_CP_DEPLOY_ROLE_ARN`, `CP_ECR_REPOSITORY` e `CP_INSTANCE_ID` (`terraform output github_environment`).
+  Sem elas, o workflow só avisa. As variáveis da GCP do mesmo environment podem sair.
+- **Testes:** `terraform test` do `envs/control-plane` (provider simulado: as condições do token uma a uma, a política
+  exata e a saída), `fmt`, `validate`, tflint, Checkov e Trivy da pasta; actionlint, zizmor e shellcheck; o
+  `cp-deploy-vm.sh` com `docker`, `deploy.sh` e `sleep` falsos (implantação, primeira implantação, versão que não fica
+  saudável com e sem volta, `deploy.sh` que falha e volta que também falha) e o `cp-deploy-ssm.sh` com o `aws` falso
+  (sucesso, falha com e sem volta, a saída da VM sem virar comando do workflow, instância e tag fora do formato).
+- **Fica para depois:** um documento próprio do SSM (`verax-cp-deploy`, com a tag como parâmetro conferido) no lugar do
+  `AWS-RunShellScript`, que tiraria do papel a possibilidade de rodar qualquer comando como root na VM.

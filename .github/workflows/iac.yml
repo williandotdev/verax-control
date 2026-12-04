@@ -124,6 +124,10 @@ jobs:
           # só HTTPS com TLS 1.2, os cabeçalhos do build em todo caminho e o papel preso ao painel.yml, à main e ao
           # environment painel.
           terraform -chdir=infra/aws/envs/demo test
+          # O plano de controle na AWS: o papel do plano-controle.yml preso ao repositório e ao dono pelos IDs, ao environment
+          # control-plane, à main e ao arquivo do workflow; a política só com o envio ao ECR do plano, o AWS-RunShellScript só
+          # na VM do plano e o acompanhamento do comando.
+          terraform -chdir=infra/aws/envs/control-plane test
           # Os segredos do plano de controle e os dos nós nascem vazios: nenhuma versão de segredo (regional ou não) passa
           # pelo Terraform, nem pelo estado de um tenant. Só a declaração do recurso conta; um comentário que cite o nome
           # não dispara.
@@ -165,7 +169,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh infra/aws/modules/node/ssm-agent.sh scripts/demo-deploy-s3.sh infra/aws/envs/control-plane/user-data.sh infra/aws/envs/control-plane/app/*.sh
+        run: shellcheck -x -S style infra/node/bin/*.sh infra/node/tests/*.sh scripts/node-release.sh scripts/test-node-release.sh infra/aws/modules/node/ssm-agent.sh scripts/demo-deploy-s3.sh scripts/cp-deploy-ssm.sh scripts/cp-deploy-vm.sh infra/aws/envs/control-plane/user-data.sh infra/aws/envs/control-plane/app/*.sh
       - name: Versão do nó (verificador do host, pacote, manifesto e assinatura com o KMS simulado)
         # Chaves descartáveis geradas no teste (nenhuma privada no repositório). O verificador recusa manifesto
         # adulterado ou cortado, chave errada e assinatura cortada, sem gh e sem rede; o pacote sai igual byte a byte do
