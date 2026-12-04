@@ -4,7 +4,9 @@ import { PROVISIONING_REQUIRED, PROVISIONING_WORKER_REQUIRED, ROLE_ONLY } from '
 import { ConfigValidationError, loadConfig } from './load-config.js';
 
 const validEnv = { ROLE: 'public', NODE_ENV: 'development' };
-const validProductionEnv = { ROLE: 'worker', NODE_ENV: 'production' };
+/** Os responsáveis (fictícios): obrigatórios no cp-worker e no cp-admin. */
+const owners = { OWNER_PRINCIPALS: 'responsavel@verax.example' };
+const validProductionEnv = { ROLE: 'worker', NODE_ENV: 'production', ...owners };
 
 /** Chaves falsas montadas em partes para o gitleaks não as ver como chaves reais. */
 const testKey = ['rk', 'test', 'chaveDeTeste1234567890'].join('_');
@@ -111,7 +113,20 @@ describe('loadConfig (CP-01)', () => {
   it('sem ROLE o processo não sobe; papel desconhecido é recusado', () => {
     expect(problemsOf({ NODE_ENV: 'development' })).toEqual(['ROLE: obrigatória e não definida']);
     expect(problemsOf({ ...validEnv, ROLE: 'operador' })).toEqual(['ROLE: deve ser public, worker ou admin']);
-    expect(loadConfig({ ...validEnv, ROLE: 'worker' }).ROLE).toBe('worker');
+    expect(loadConfig({ ...validEnv, ...owners, ROLE: 'worker' }).ROLE).toBe('worker');
+  });
+
+  it('OWNER_PRINCIPALS: obrigatória no cp-worker e no cp-admin, em todas as plataformas; o cp-public não precisa', () => {
+    // O cp-worker confere nela o e-mail de quem chama direto e o `actor` que o console manda: sem ela, recusaria toda
+    // operação do responsável em silêncio (403), como na AWS em 04/12/2026.
+    expect(problemsOf({ ROLE: 'worker', NODE_ENV: 'production' })).toEqual([
+      'OWNER_PRINCIPALS: obrigatória e não definida',
+    ]);
+    expect(problemsOf({ ROLE: 'worker', NODE_ENV: 'production', OWNER_PRINCIPALS: ' , ' })).toEqual([
+      'OWNER_PRINCIPALS: deve ter ao menos um item',
+    ]);
+    expect(loadConfig(validProductionEnv).OWNER_PRINCIPALS).toEqual(['responsavel@verax.example']);
+    expect(loadConfig(validEnv).OWNER_PRINCIPALS).toBeUndefined();
   });
 
   it('TRUST_PROXY_HOPS: 1 por padrão (o front end do Cloud Run), nunca 0 em produção', () => {
@@ -223,6 +238,7 @@ describe('loadConfig (CP-01)', () => {
     const worker = {
       ROLE: 'worker',
       NODE_ENV: 'development',
+      ...owners,
       PROVISIONING_ENABLED: 'true',
       NODES_PROJECT_ID: 'projeto-dos-nos-demo',
       NODES_REGION: 'southamerica-east1',
@@ -495,7 +511,7 @@ describe('loadConfig (CP-01)', () => {
         CLOUDFLARE_OAUTH_CLIENT_ID: 'appdetestedemo01',
         CLOUDFLARE_OAUTH_SCOPES: 'account-settings.read, zone.read,analytics.read,offline_access',
       };
-      const roles = [validEnv, { ROLE: 'worker', NODE_ENV: 'development' }, adminEnv];
+      const roles = [validEnv, { ROLE: 'worker', NODE_ENV: 'development', ...owners }, adminEnv];
 
       it('desligada por padrão nos três papéis; ligada, os três recebem o mesmo', () => {
         for (const env of roles) {
@@ -789,9 +805,9 @@ describe('CP_PLATFORM=aws (o plano de controle fora da GCP)', () => {
 
   it('os três papéis sobem sem nada da GCP nem da Stripe', () => {
     expect(loadConfig({ ...base, ROLE: 'public' }, () => undefined).CP_PLATFORM).toBe('aws');
-    expect(loadConfig({ ...base, ...workerKeys, ROLE: 'worker' }, () => undefined).WORKER_URL).toBe(
-      'http://cp-worker:8080',
-    );
+    expect(
+      loadConfig({ ...base, ...workerKeys, ...owners, ROLE: 'worker' }, () => undefined).WORKER_URL,
+    ).toBe('http://cp-worker:8080');
     const admin = loadConfig(
       {
         ...base,
@@ -804,7 +820,7 @@ describe('CP_PLATFORM=aws (o plano de controle fora da GCP)', () => {
     expect(admin.ADMIN_SECRETS_PROJECT_ID).toBeUndefined();
   });
 
-  it('exige o banco, a URL do worker, a chave interna e, no worker, as três chaves públicas', () => {
+  it('exige o banco, a URL do worker, a chave interna e, no worker, as três chaves públicas e os responsáveis', () => {
     // A carga troca a mensagem de uma variável ausente por "obrigatória e não definida" (só o nome, nunca valor).
     expect(problemsOf({ NODE_ENV: 'production', CP_PLATFORM: 'aws', ROLE: 'worker' })).toEqual([
       'DATABASE_URL: obrigatória e não definida',
@@ -813,9 +829,20 @@ describe('CP_PLATFORM=aws (o plano de controle fora da GCP)', () => {
       'INTERNAL_PUBLIC_KEY_PUBLIC: obrigatória e não definida',
       'INTERNAL_PUBLIC_KEY_ADMIN: obrigatória e não definida',
       'INTERNAL_PUBLIC_KEY_WORKER: obrigatória e não definida',
+      'OWNER_PRINCIPALS: obrigatória e não definida',
+    ]);
+    // O incidente de 04/12/2026: o cp-worker com tudo, menos /verax-cp/worker/OWNER_PRINCIPALS. Agora não sobe.
+    expect(problemsOf({ ...base, ...workerKeys, ROLE: 'worker' })).toEqual([
+      'OWNER_PRINCIPALS: obrigatória e não definida',
     ]);
     expect(
-      problemsOf({ ...base, ...workerKeys, ROLE: 'worker', INTERNAL_PUBLIC_KEY_ADMIN: privateKey }),
+      problemsOf({
+        ...base,
+        ...workerKeys,
+        ...owners,
+        ROLE: 'worker',
+        INTERNAL_PUBLIC_KEY_ADMIN: privateKey,
+      }),
     ).toEqual(['INTERNAL_PUBLIC_KEY_ADMIN: deve ser uma chave pública Ed25519 (SPKI em DER base64 ou PEM)']);
   });
 

@@ -12,6 +12,14 @@
 #   /verax-cp/admin/<VARIÁVEL>       só o cp-admin            -> .env.admin
 #   /verax-cp/worker/<VARIÁVEL>      só o cp-worker           -> .env.worker
 # Cada valor ocupa uma linha só (chaves em base64url ou JWK de uma linha, nunca PEM com quebras).
+#
+# Os responsáveis vão nos DOIS papéis, com a mesma lista (e-mails separados por vírgula):
+#   /verax-cp/admin/OWNER_PRINCIPALS     quem entra no console
+#   /verax-cp/worker/OWNER_PRINCIPALS    quem o cp-worker aceita como responsável: o `actor` de toda operação pedida
+#                                        pelo console (frota, clientes, revelação...) tem de estar nela
+# Sem a do worker, o cp-worker não sobe (desde 04/12/2026; antes, subia e recusava o console com 403). Pessoa nova
+# no console: acrescente nas duas e rode o deploy.sh de novo; só na do admin, o console abre e o cp-worker recusa
+# (log `worker_caller_refused`, `reason: actor_not_owner`).
 set -euo pipefail
 
 tag=${1:?uso: deploy.sh <tag> [--so-env]}

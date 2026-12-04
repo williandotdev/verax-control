@@ -8700,6 +8700,41 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
 
+## cp-worker exige OWNER_PRINCIPALS e diz por que recusa o console ⚠️ altera `infra/` (só comentário e docs) (04/12/2026)
+
+- **Por quê (produção, 04/12/2026):** na AWS, o cp-worker subiu sem `OWNER_PRINCIPALS` (o parâmetro do SSM existia só
+  em `/verax-cp/admin/`, e o `deploy.sh` grava cada papel a partir de `/verax-cp/<papel>/`). Toda operação pedida pelo
+  console (`/internal/fleet/releases`, `/internal/fleet/inventory`, promover, e as dos clientes) voltava 403, porque o
+  `actor` nunca está numa lista vazia; o console mostrava só "O cp-worker recusou o console", e o cp-worker não registrava
+  o motivo (o 403 só ia ao log em `debug`). Corrigido à mão em produção com `/verax-cp/worker/OWNER_PRINCIPALS`.
+- **Partida:** `OWNER_PRINCIPALS` passa a ser obrigatória também com `ROLE=worker`, nas duas plataformas (o worker
+  confere o `actor` na GCP e na AWS); sem ela, o contêiner não sobe (`OWNER_PRINCIPALS: obrigatória e não definida`) e a
+  implantação volta à versão anterior. O cp-public continua sem ela.
+- **Log:** `requireOwnerActor` (`internal/worker-caller.ts`) troca o `ownerActorOf` + 403 repetido nos oito controladores
+  das operações do responsável (frota, ciclo de vida, revelação, comando de instalação, instalação, provisionar, retomar, senha do SMTP
+  dos nós) e registra cada recusa como a guarda já fazia: `event=worker_caller_refused`, `route` e `reason`
+  (`actor_not_owner`, `actor_missing`, `caller_not_console`, `owner_principals_unconfigured`, `caller_unknown`), nunca o
+  e-mail. A resposta continua 403 `actor_not_owner`.
+- **GCP:** o Terraform já põe `OWNER_PRINCIPALS` no cp-worker a partir de `owner_principals`; com a lista vazia e
+  `services_enabled = true`, o cp-worker agora não sobe (antes, subia e recusava as operações do responsável). O GUIA
+  (passo 2) diz isso; nenhuma mudança no Terraform.
+- **Arquivos:** `apps/control-plane/src/common/config/env.schema.ts`, `src/internal/worker-caller.ts`, os controladores
+  das rotas do responsável (`fleet/internal-fleet.controller.ts`, `lifecycle/lifecycle.controller.ts`,
+  `internal/internal-access.controller.ts`, `enrollment/internal-enrollment.controller.ts`,
+  `provisioning/{installation,node-mail,provisioning-resume,provisioning-start}.ts`), `.env.example`; testes
+  (`load-config.test.ts`, `worker-caller.test.ts`, `test/fleet-worker.test.ts` e os que sobem um worker sem a lista);
+  `scripts/test-control-plane-image.sh` (o worker com a lista, e sem ela não sobe);
+  `infra/aws/envs/control-plane/app/deploy.sh` (só o comentário) e `README.md`, `infra/gcp/GUIA.md`,
+  `docs/runbooks/console-do-responsavel.md` (seção 1.2 nova, com os motivos do log, e chamadas nas seções 7 e 10).
+- **Testes:** `pnpm --filter @verax/control-plane test` e `typecheck`; o log da recusa conferido pelo app inteiro do
+  worker (rota e motivo, sem o e-mail de quem não é responsável nem o da conta do console).
+- **Dependências novas:** nenhuma.
+- **Teste manual:** nada a fazer em produção (o parâmetro já existe). Na próxima pessoa nova no console, gravar nas duas
+  listas do SSM e rodar o `deploy.sh <tag>`.
+- **Fica para depois:** o texto do console para `worker_refused` (`apps/console/src/features/tenants/labels.ts`) ainda
+  fala só do `run.invoker` e do `ADMIN_SA_EMAIL` da GCP; poderia apontar para o log do cp-worker e para
+  `OWNER_PRINCIPALS`.
+
 ## Log do WAF de passagem: consultas agregadas na conta do cliente (04/12/2026)
 
 - **O que mudou:** o grupo `aws-waf-logs-*` do CloudWatch Logs autorizado passa a ser lido pela tarefa nova `waf-insights`
