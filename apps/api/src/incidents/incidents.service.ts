@@ -2,7 +2,6 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type Author,
   compareSeverity,
-  type FindingSeverity,
   type Incident,
   type IncidentAttach,
   type IncidentCreate,
