@@ -35,10 +35,11 @@ export function awsReaderRoleArn(accountId: string): string {
  * O modelo 1 não tem etiqueta. O 2 trouxe a descoberta das fontes e as três autorizações do cliente. O 3 lista também
  * `<prefixo>/AWSLogs/<conta>/` (o log do ALB gravado com um prefixo) e liga o log do ALB pelo painel. O 4 aceita o nó na
  * AWS (o papel dele com o ExternalId desta conta, ao lado da conta de serviço do nó no Google, agora opcional) e traz a
- * autorização da saúde da operação (`runtime`). Um papel de modelo anterior aparece como desatualizado
+ * autorização da saúde da operação (`runtime`). O 5 lê as regras das Web ACLs e as listas de IPs do WAF (a tela
+ * Bloqueios; só leitura, a escrita no WAF segue negada). Um papel de modelo anterior aparece como desatualizado
  * (`isAwsTemplateOutdated`), e a etiqueta de um modelo mais novo que este código é lida pelo que ela tem de conhecido.
  */
-export const AWS_READER_TEMPLATE_VERSION = 4;
+export const AWS_READER_TEMPLATE_VERSION = 5;
 
 /**
  * O que o papel pode fazer, como a etiqueta `verax-control:capabilities` dele diz:

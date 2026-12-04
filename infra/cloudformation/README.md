@@ -13,8 +13,9 @@ etiquetar e a saúde da operação (métricas e o estado dos serviços). Cada au
 seção "O que cada permissão libera" diz, uma a uma, o que o papel passa a ler e o que ele continua sem poder fazer.
 
 Nada que já existe na conta é alterado: trilhas, destinos de log, buckets, assinaturas e políticas continuam como
-estão, e o **WAF nunca é tocado**. O Verax Control não liga nenhum serviço na sua conta. A trilha do CloudTrail e o
-export do GuardDuty só são criados se você pedir na pilha (o padrão é não).
+estão, e o **WAF nunca é alterado**: desde o modelo 5, o papel lê as regras das Web ACLs e as listas de IPs que elas
+usam (a tela Bloqueios do painel), e toda escrita no WAF continua negada. O Verax Control não liga nenhum serviço na sua
+conta. A trilha do CloudTrail e o export do GuardDuty só são criados se você pedir na pilha (o padrão é não).
 
 O conector anterior, com papel e ExternalId (`verax-control-connector.yaml`), está **obsoleto**: não use em contas
 novas (seção no fim).
@@ -145,7 +146,8 @@ objeto de bucket nem dado de banco, e não liga, desliga nem altera nada.
 | Detectores do GuardDuty e para onde exportam                      | `guardduty:ListDetectors`, `guardduty:GetDetector`, `guardduty:ListPublishingDestinations`, `guardduty:DescribePublishingDestination`                                                                                                                                                                                                                                                                                           |
 | Se o Security Hub, o Inspector e o Access Analyzer estão ativos   | `securityhub:DescribeHub`, `inspector2:BatchGetAccountStatus`, `access-analyzer:ListAnalyzers`                                                                                                                                                                                                                                                                                                                                  |
 | VPCs e flow logs                                                  | `ec2:DescribeVpcs`, `ec2:DescribeFlowLogs`                                                                                                                                                                                                                                                                                                                                                                                      |
-| Web ACLs do WAF e para onde vai o log de cada uma (não as regras) | `wafv2:ListWebACLs`, `wafv2:ListLoggingConfigurations`, `wafv2:GetLoggingConfiguration`                                                                                                                                                                                                                                                                                                                                         |
+| Web ACLs do WAF e para onde vai o log de cada uma                 | `wafv2:ListWebACLs`, `wafv2:ListLoggingConfigurations`, `wafv2:GetLoggingConfiguration`                                                                                                                                                                                                                                                                                                                                         |
+| As regras das Web ACLs e as listas de IP que elas usam (modelo 5) | `wafv2:GetWebACL` e `wafv2:GetIPSet`: nome, prioridade e ação de cada regra, os IPs de cada lista que uma regra usa e as impressões digitais de TLS (JA4/JA3) que ela compara, para a tela Bloqueios. Só leitura; os grupos de regras não são lidos                                                                                                                                                                             |
 | Balanceadores e o log de acesso deles                             | `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeLoadBalancerAttributes`                                                                                                                                                                                                                                                                                                                             |
 | O AWS Config (gravador e entrega)                                 | `config:DescribeConfigurationRecorders`, `config:DescribeConfigurationRecorderStatus`, `config:DescribeDeliveryChannels`                                                                                                                                                                                                                                                                                                        |
 | Grupos do CloudWatch Logs: nome, tamanho, retenção e etiquetas    | `logs:DescribeLogGroups`, `logs:ListTagsForResource`                                                                                                                                                                                                                                                                                                                                                                            |
@@ -715,7 +717,7 @@ Por isso os parâmetros ficam como estão escritos aqui: um por bloco, com `Type
 
 O que muda ao mexer nas permissões:
 
-- a versão do modelo (`verax-control:template`, hoje `4`) sobe quando o nó precisa distinguir o papel novo do antigo;
+- a versão do modelo (`verax-control:template`, hoje `5`, com a leitura das regras e das listas do WAF) sobe quando o nó precisa distinguir o papel novo do antigo;
   o painel a compara com `AWS_READER_TEMPLATE_VERSION`;
 - as ações de cada autorização têm espelho em `packages/shared/src/read-keys.ts` (o usuário IAM da VM própria do
   cliente usa as mesmas), e um teste compara os dois com o `verax-control-reader.policy.json`;

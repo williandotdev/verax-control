@@ -20,6 +20,7 @@ import { createPlanHandlers } from './plan-handlers';
 import { createPostureHandlers } from './posture';
 import type { TriageScenario } from './triage-engine';
 import { createUnownedHandlers, demoUnownedAlerts } from './unowned-handlers';
+import { createWafBlocksHandlers } from './waf-blocks-handlers';
 import { createWebTrafficHandlers, type MockTrafficMode } from './web-traffic';
 
 /** Estado em memória do modo mock: quem está logado e qual cliente está selecionado. */
@@ -156,6 +157,7 @@ export function createHandlers(state: MockState) {
     ...createPlanHandlers(state, admin),
     ...createWebTrafficHandlers(state),
     ...createDetectionRulesHandlers(state),
+    ...createWafBlocksHandlers(state, findings),
     http.get(url('/v1/me'), () =>
       state.me
         ? HttpResponse.json(state.me)
