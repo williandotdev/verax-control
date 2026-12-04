@@ -182,6 +182,7 @@ describe('quem mandou as suspeitas de um país', () => {
     answer(() => list([origin({ latestAlertId: null, alerts: 0 })]));
     const created: unknown[] = [];
     server.use(
+      http.get(`${API_URL}/v1/csrf-token`, () => HttpResponse.json({ token: 't' })),
       http.post(`${API_URL}/v1/web-logs/trusted-sources`, async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>;
         created.push(body);

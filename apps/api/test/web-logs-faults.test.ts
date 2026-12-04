@@ -217,8 +217,14 @@ describe('tarefa web-logs: falhas do S3, arquivos hostis e limites', () => {
         expect(await h.requests(site)).toBe(417);
         expect((await h.traffic(site)).find((row) => row.country === 'US')).toMatchObject({
           requests: 15,
-          flagged: 15,
+          flagged: 0,
+          loginFailures: 15,
         });
+        // A lista de origens do mapa também conta cada linha uma vez.
+        const origins = await prisma.webSuspectOrigin.findMany({ where: { sourceId: site.sourceId } });
+        expect(origins.map(({ origin, lines, loginFailures }) => ({ origin, lines, loginFailures }))).toEqual(
+          [{ origin: '198.51.100.7', lines: 15, loginFailures: 15 }],
+        );
       },
     );
 

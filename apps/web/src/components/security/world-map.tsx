@@ -1009,7 +1009,9 @@ const OriginTable = memo(function OriginTable({
         role="region"
         aria-label={`Tabela: ${title}`}
         tabIndex={0}
-        className="mt-2 max-h-96 overflow-auto rounded-md border"
+        // `relative`: o texto só para leitor de tela (absoluto) do número clicável fica dentro da rolagem da tabela, e
+        // não alarga a página no celular.
+        className="relative mt-2 max-h-96 overflow-auto rounded-md border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>

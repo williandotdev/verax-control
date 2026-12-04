@@ -115,7 +115,7 @@ export function SuspectOrigins({ scope, window, country, onClose }: SuspectOrigi
         </div>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <X aria-hidden />
-          Fechar<span className="sr-only"> a lista de {placeName(country)}</span>
+          Fechar <span className="sr-only">a lista de {placeName(country)}</span>
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -271,8 +271,7 @@ function OriginItem({ origin, canExpect }: { origin: WebSuspectOrigin; canExpect
           onClick={() => setOpen(!open)}
         >
           {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-          {open ? 'Esconder' : 'Detalhes e ações'}
-          <span className="sr-only"> de {origin.origin}</span>
+          {open ? 'Esconder' : 'Detalhes e ações'} <span className="sr-only">de {origin.origin}</span>
         </Button>
       </div>
       {open && (
