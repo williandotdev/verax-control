@@ -8745,7 +8745,7 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `infra/wazuh/docker-compose.yml` (só o comentário: no EC2 legado a configuração já muda pela label, que recria o
   contêiner), `infra/wazuh/scripts/ci-test.sh`, `infra/node/tests/wazuh-apply-test.sh`,
   `infra/node/tests/aws-node-test.sh`, `infra/wazuh/tests/test_render_manager_config.py`, `infra/wazuh/README.md`,
-  `docs/ARQUITETURA.md`.
+  `docs/ARQUITETURA.md`, `docs/runbooks/homologacao-onboarding-aws.md` (H-26).
 - **Dependências novas:** nenhuma. **IAM:** nenhum.
 - **No nó já instalado:** a versão nova do pacote sobe o manager num contêiner novo no primeiro `wazuh-up`, e a
   conferência do timer acerta o que estiver diferente em até 15 min.
