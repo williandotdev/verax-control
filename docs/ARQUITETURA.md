@@ -3422,6 +3422,81 @@ _(Etapa 2, 03/12/2026. Nasce desligado: `WAF_BLOCKING=false` no nó e o interrup
   `20261208110000_waf_blocking` (três tabelas, uma entrada aberta por conta, endereço e modo por índice parcial). Só
   acrescentam.
 
+### Degraus automáticos (3 e 4): desenho, nasce desligado
+
+_(03/12/2026: o desenho e o esqueleto. O motor puro (a decisão por regra, o disjuntor, o canário e a promoção) está no
+código e testado; a ligação com as detecções e a escrita automática ficam para quando o degrau 2 tiver rodado num
+cliente de verdade.)_
+
+#### Os degraus
+
+| Degrau | O que acontece                                                     | Quem decide                         | Padrão    |
+| ------ | ------------------------------------------------------------------ | ----------------------------------- | --------- |
+| 1      | O IP entra na lista da Verax; a regra do cliente só conta (Count). | Pessoa (botão, etapa 2)             | —         |
+| 2      | O IP entra na lista de bloqueio; a regra do cliente bloqueia.      | Pessoa (botão, etapa 2)             | —         |
+| 3      | O IP entra na lista de desafio (`verax-desafio-*`) sozinho.        | Regra de detecção, com as travas    | desligado |
+| 4      | O IP entra na lista de bloqueio sozinho.                           | Regra de alta confiança, com travas | desligado |
+
+O desafio é uma segunda lista porque o IP set não carrega ação: a pilha `verax-control-blocker` já cria
+`verax-desafio-v4` e `verax-desafio-v6`, e o cliente cria uma segunda regra, com a ação Challenge, apontando para elas
+(depois das liberações por lista de IPs, como a de bloqueio). A mecânica de escrita (`LockToken`, prazo, teto, travas,
+desfazer) é a mesma do bloqueio; muda só o `mode` da entrada (`challenge`).
+
+#### Configuração por regra de detecção
+
+`WafAutomationRule` (por cliente e regra): `mode` = `off` | `shadow` | `challenge` | `block`, `since` (desde quando no
+modo), `updatedBy`. Padrão `off`, e o recurso inteiro ainda depende de `WAF_BLOCKING` no nó e do interruptor do
+cliente.
+
+- `shadow` ("teria bloqueado"): o motor decide e só registra (`WafAutomationDecision`, com as travas e o motivo). Nada
+  é escrito no WAF.
+- `challenge` e `block`: a entrada nasce `pending` com `automatic = true`, e a tarefa `waf-block` escreve como no
+  degrau 2.
+
+**Quem pode sair da sombra (`AUTOMATION_ELIGIBLE_RULES`):** só regras de alta confiança com um IP único por trás.
+Hoje, uma: a força bruta por IP numa rota de login (`990405`), com o limiar alto (o dobro do limiar do alerta) e o
+cliente direto (não CDN, não proxy). A distribuída (`990407`), as de varredura e as de ferramenta ficam em sombra no
+máximo: muito falso positivo possível (scanners de segurança contratados, monitoração) e pouco dano por IP. Uma regra
+nova entra na lista por PR, com o motivo.
+
+#### Travas próprias do automático (além das do degrau 2)
+
+- **IP compartilhado:** nunca automático (o sinal só leva à sombra).
+- **Disjuntor:** acima de `WAF_AUTO_MAX_PER_HOUR` ações automáticas por hora por cliente (padrão 20), o automático
+  para sozinho (`WafAutomationBreaker.openedAt`), registra na auditoria e avisa (`waf_block_breaker`). Volta só com
+  ação humana (o botão "Religar o automático" de quem aprova). Um bug de detecção que dispara 1.000 bloqueios põe no
+  máximo 20 IPs na lista; os outros 980 viram decisões recusadas pelo disjuntor.
+- **Canário:** depois de cada leva automática, a tarefa compara, nos dados do ALB (`WebTrafficSlot`), as respostas
+  2xx da janela seguinte (15 min) com as da janela anterior do mesmo tamanho. Queda acima de `WAF_AUTO_CANARY_DROP`
+  (padrão 30%), com volume mínimo (200 requisições na janela anterior), desfaz a leva inteira (`removalReason =
+canary`) e abre o disjuntor. Sem dados do ALB para o cliente (a fonte não autorizada, sem tráfego), o automático só
+  fica em sombra: sem canário, sem escrita automática.
+- **Prazo:** o mesmo escalonado (15 min, 1 h, 24 h); o automático nunca passa de 1 h sem pessoa.
+
+#### Promoção de degrau
+
+Exige `WAF_AUTO_PROMOTION_DAYS` (padrão 7) dias no degrau anterior sem falso positivo: nenhuma entrada do degrau
+desfeita por pessoa com o motivo "falso positivo", nenhuma desfeita pelo canário, nenhum disjuntor aberto. A tela
+mostra a métrica por regra (dias no degrau, decisões, desfeitas, disjuntor) e o botão "Promover", que é ação humana
+(quem aprova bloqueios), registrada na auditoria. Não há promoção automática.
+
+#### O que o esqueleto entrega agora
+
+- `apps/api/src/waf-blocks/automation.ts`: o motor puro: `decideAutomation` (modo da regra, elegibilidade, travas,
+  sinal de compartilhado, disjuntor), `CircuitBreaker` (a contagem por hora e a abertura), `canaryVerdict` (a queda de
+  2xx entre as janelas) e `promotionStatus` (os dias sem falso positivo).
+- Os testes, entre eles o de "um bug de detecção dispara 1.000 bloqueios": o disjuntor segura em 20, abre, e o resto é
+  recusado até a ação humana.
+- Nada liga o motor: nenhuma tarefa o chama, nenhuma tabela nova, nenhuma rota. A configuração por regra e as tabelas
+  entram no PR que ligar a sombra.
+
+#### Próximos passos (em ordem)
+
+1. Tabelas (`WafAutomationRule`, `WafAutomationDecision`, `WafAutomationBreaker`) e a tela de configuração por regra
+   (só `off` e `shadow`).
+2. O motor ligado às detecções do ALB (`990405`), em sombra, com o canário calculado e mostrado (sem agir).
+3. Depois de 7 dias de sombra limpa num cliente, `challenge`; depois, `block` só na `990405`.
+
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 
 _(fase 2, PR-16: no código; o aceite é um achado crítico de teste no nó da Verax, com o SMTP ligado. PR-17': a
