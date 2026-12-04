@@ -8699,3 +8699,36 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
+
+## Independência do motor de detecção: desenho e inventário (04/12/2026)
+
+- **Por quê:** decisão do responsável de 04/12/2026, depois da conferência sobre o Wazuh 5.0 (só a `v5.0.0-rc3`, que
+  quebra as regras XML, a correlação, o `wazuh-alerts-*` e a coleta da AWS): o Wazuh fica na 4.14.x e vira peça
+  trocável. Este PR é só documentação e não muda comportamento nenhum; ele orienta os PRs da fase 2.
+- **Desenho** (`docs/ARQUITETURA.md`, seção nova "Independência do motor de detecção"): o evento de detecção interno
+  (campos, ID Verax congelado com o número de hoje, severidade do catálogo, a referência do motor sem decidir nada e a
+  regra de mapeamento), o adaptador por motor em `apps/api/src/detection/engines/`, o catálogo com um arquivo por regra e
+  os IDs dela no motor, a correlação no produto (onde cada tipo de `if_*` e de contagem vai parar), o Sigma como fonte das
+  detecções novas da AWS com conversão própria para o XML da 4.x, o OCSF só como vocabulário e exportação, o coletor
+  próprio da AWS no worker (no molde do ALB, com a saída no avaliador do produto) e a ordem de migração em 9 PRs. Na
+  tabela de faixas de ID, a nota de que os números são IDs Verax.
+- **Inventário** (`docs/inventario-do-motor.md`, novo), conferido no código da `main` em `e3bfbf47`:
+  - as 44 regras XML da Verax: 7 com contagem (80252, 80255, 80443, 100400, 100401, 100503 e 100512; quatro delas com a
+    base abaixo do corte do nó, que só saem do motor junto com o coletor próprio), 26 na cadeia de mães do CloudTrail
+    (2 delas de silêncio), 7 refinamentos e 4 presas ao `<location>` do módulo; nenhuma com `different_*`;
+  - os pontos da API, do nó e dos testes que leem `wazuh-alerts-*` ou campos do motor;
+  - a API do Wazuh: o único uso de produção de um caminho que some na 5.0 é o medidor de volume
+    (`GET /manager/daemons/stats`, tarefa `wazuh-usage`), anterior à regra; ele sai com o coletor próprio;
+  - o que depende de `rule.id` e `rule.level`: o corte por nível, a severidade pelo nível, o ID com 6 dígitos no banco e
+    nos contratos (o UUID da 5.0 não cabe; daí o ID Verax congelado) e 16 tabelas de IDs do motor no código de
+    produção, mais o inventário do teste da cobertura e os cenários;
+  - a 80250 (chamada da AWS com erro, nível 5) vira achado baixo e não está no catálogo.
+- **Lista "não fazer"** na ARQUITETURA. O `CLAUDE.md` não foi alterado: o texto curto da regra está no corpo do PR, para o
+  responsável aplicar ou autorizar.
+- **Arquivos:** `docs/ARQUITETURA.md`, `docs/inventario-do-motor.md` (novo) e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `prettier --check` nos três arquivos; um script de conferência (fora do repositório) leu as 224 referências
+  e contagens do inventário no código e não achou divergência. Nenhum código mudou.
+- **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
+  texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
+  passagem, em andamento); a regra no `CLAUDE.md`.
