@@ -6,7 +6,7 @@
 -- - `Finding.closeReason`, `TriageOperation.closeReason` e `TriageOperationItem.previousCloseReason`: o motivo do
 --   fechamento (legítimo ou resolvido), de um alerta só ou em massa, e o que o desfazer devolve.
 --
--- Só acrescenta: colunas que aceitam nulo e CHECKs. A imagem anterior do nó continua funcionando neste esquema (a volta de
+-- Só acrescenta: colunas que aceitam nulo, CHECKs e um gatilho. A imagem anterior do nó continua funcionando neste esquema (a volta de
 -- versão não desfaz migrations): ela não conhece as colunas, grava a linha sem elas (nulas) e não as lê. Por isso o CHECK
 -- do motivo confere só a lista, e não o status: a imagem anterior reabre um alerta fechado sem limpar o motivo, e a
 -- gravação dela não pode falhar. Quem limpa o motivo ao reabrir é o código desta versão.
@@ -47,5 +47,28 @@ ALTER TABLE "TriageOperation" ADD CONSTRAINT "TriageOperation_close_reason_check
     AND "action" = 'status'
   )
 ) NOT VALID;
+
+-- Alerta confirmado como ameaça volta à severidade da regra (decisão de 03/12/2026): ao entrar num incidente, se a da regra
+-- é maior que a ajustada (o desfecho tinha rebaixado), a severidade do alerta volta a ela. Nunca abaixa. No banco, e não no
+-- código, para valer em todo caminho que põe o alerta num incidente (promover, anexar, a triagem em massa, a imagem anterior
+-- do nó). O gatilho é BEFORE: as contagens dos casos (gatilhos AFTER) e o resumo do incidente, lido depois, já veem a
+-- severidade nova.
+CREATE FUNCTION "finding_confirmed_severity"() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+  IF NEW."incidentId" IS NOT NULL AND OLD."incidentId" IS NULL AND NEW."baseSeverity" IS NOT NULL
+    AND array_position(ARRAY['low', 'medium', 'high', 'critical'], NEW."baseSeverity"::text)
+      > array_position(ARRAY['low', 'medium', 'high', 'critical'], NEW."severity"::text) THEN
+    NEW."severity" := NEW."baseSeverity";
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER "finding_confirmed_severity"
+  BEFORE UPDATE OF "incidentId" ON "Finding"
+  FOR EACH ROW EXECUTE FUNCTION "finding_confirmed_severity"();
 
 COMMIT;

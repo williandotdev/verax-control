@@ -108,10 +108,6 @@ test.describe('casos desligados (modo mock)', () => {
         - button "Buscar"
       - text: Período
       - combobox "Período"
-      - text: Severidade
-      - combobox "Severidade"
-      - text: Status
-      - combobox "Status"
       - button "Mais filtros"
     `);
     // Sem os casos, nada entre os filtros e a lista (o histórico das operações em massa não aparece).
@@ -312,11 +308,20 @@ test.describe('casos (modo mock): os fluxos', () => {
         .getByRole('button', { name: /^Abrir o caso/ })
         .first(),
     ).toHaveAccessibleName(/^Abrir o caso: Senha de console/);
-    await page.getByRole('combobox', { name: 'Situação' }).selectOption('treated');
+    // A linha dos filtros: a busca, o período e "Mais filtros"; o resto vale no "Aplicar" da janela.
+    await page.getByRole('button', { name: 'Mais filtros' }).click();
+    let more = page.getByRole('dialog', { name: 'Mais filtros' });
+    await more.getByRole('combobox', { name: 'Situação' }).selectOption('treated');
+    await expect(more.getByRole('combobox', { name: 'Severidade' })).toHaveCount(0);
+    await more.getByRole('button', { name: 'Aplicar' }).click();
     await expect(page).toHaveURL(/estado=tratados/);
-    await expect(page.getByRole('combobox', { name: 'Severidade' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Limpar filtros' }).click();
-    await page.getByRole('combobox', { name: 'Severidade' }).selectOption('low');
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('button', { name: 'Limpar filtros' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Mais filtros' }).click();
+    more = page.getByRole('dialog', { name: 'Mais filtros' });
+    await more.getByRole('combobox', { name: 'Severidade' }).selectOption('low');
+    await more.getByRole('button', { name: 'Aplicar' }).click();
     await expect(page).toHaveURL(/\/\?severidade=low$/);
     await page.getByRole('button', { name: /^Abrir o caso: Chamadas negadas/ }).click();
     const aside = page.getByRole('complementary', { name: /^Chamadas negadas/ });

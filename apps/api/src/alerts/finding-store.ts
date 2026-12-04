@@ -283,7 +283,7 @@ export class FindingStore {
       if (count === 1) return this.settle(tx, db, effective, draft.sourceEventId, exception, now, scoped);
       // A chave já existe. Só o GuardDuty traz a versão do achado, que diz se é a mesma ou uma nova.
       if (draft.recurrence) {
-        return this.recur(tx, db, effective, draft.recurrence, exception, now, scoped, adjusted);
+        return this.recur(tx, db, effective, draft.recurrence, exception, now, scoped, adjusted, signals);
       }
       // Os achados de estado da API da AWS trazem a versão também, e ela só atualiza o que já existe.
       if (draft.revision) return this.revise(tx, db, draft, draft.revision, signals);
@@ -544,6 +544,7 @@ export class FindingStore {
     now: Date,
     scoped: ActiveScopedException | null,
     adjusted: AdjustedSeverity,
+    signals: readonly SeveritySignal[],
   ): Promise<PersistOutcome> {
     const original = await db.finding.findUnique({
       where: { source_sourceEventId: { source: draft.source, sourceEventId: draft.sourceEventId } },
@@ -554,7 +555,16 @@ export class FindingStore {
     const latest = await db.finding.findFirstOrThrow({
       where: { OR: [{ id: original.id }, { chainKey: recurrence.chainKey }] },
       orderBy: [{ lastSeenAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, status: true, lastSeenAt: true },
+      select: {
+        id: true,
+        status: true,
+        lastSeenAt: true,
+        severity: true,
+        baseSeverity: true,
+        severityReasons: true,
+        incidentId: true,
+        caseId: true,
+      },
     });
     const seenAt = new Date(recurrence.lastSeenAt);
     if (latest.lastSeenAt === null) {
@@ -563,12 +573,18 @@ export class FindingStore {
         data: { lastSeenAt: seenAt, chainKey: recurrence.chainKey },
         select: { id: true },
       });
-      if (!isTriaged(latest.status)) await this.saveEvidence(tx, draft, latest.id);
+      if (!isTriaged(latest.status)) {
+        await this.saveEvidence(tx, draft, latest.id);
+        await this.reassess(db, draft, latest, signals);
+      }
       return 'duplicate' as const;
     }
     if (seenAt <= latest.lastSeenAt) {
       const sameVersion = seenAt.getTime() === latest.lastSeenAt.getTime();
-      if (sameVersion && !isTriaged(latest.status)) await this.saveEvidence(tx, draft, latest.id);
+      if (sameVersion && !isTriaged(latest.status)) {
+        await this.saveEvidence(tx, draft, latest.id);
+        await this.reassess(db, draft, latest, signals);
+      }
       return 'duplicate' as const;
     }
     if (!isTriaged(latest.status)) {
@@ -578,6 +594,7 @@ export class FindingStore {
         select: { id: true },
       });
       await this.saveEvidence(tx, draft, latest.id);
+      await this.reassess(db, draft, latest, signals);
       return 'duplicate' as const;
     }
     // Alerta de um item só da versão (a chave base leva o IP; a da cadeia, não) com exceção: não fala pela versão.
@@ -594,6 +611,66 @@ export class FindingStore {
     });
     if (count === 0) return 'duplicate' as const;
     return this.settle(tx, db, draft, recurrence.sourceEventId, exception, now, scoped);
+  }
+
+  /**
+   * O alerta ainda não triado que absorveu a versão nova (GuardDuty, ALB, as correlações por hora) refaz o ajuste com os
+   * sinais dela (a evidência nova pode ter um 2xx que antes não havia, ou um bloqueio que antes não havia), sobre a
+   * severidade da regra que o alerta já tinha. No alerta que já está num incidente, a severidade nunca cai. Se subiu, o aviso sai
+   * agora, como na versão nova de um achado de estado (`revise`). Sem mudança, nenhuma escrita.
+   */
+  private async reassess(
+    db: ScopedDb,
+    draft: FindingDraft,
+    latest: {
+      id: string;
+      status: FindingStatus;
+      severity: FindingDraft['severity'];
+      baseSeverity: FindingDraft['severity'] | null;
+      severityReasons: Prisma.JsonValue;
+      incidentId: string | null;
+      caseId: string | null;
+    },
+    signals: readonly SeveritySignal[],
+  ): Promise<void> {
+    const inIncident = latest.incidentId !== null;
+    // A severidade da regra que o alerta já tinha (sem ajuste gravado, a dele): a versão nova muda os sinais, não a regra.
+    const base = latest.baseSeverity ?? latest.severity;
+    const next = adjustSeverity(base, signals, { logSource: draft.logSource, inIncident });
+    const severity =
+      inIncident && SEVERITY_RANK[next.severity] < SEVERITY_RANK[latest.severity]
+        ? latest.severity
+        : next.severity;
+    const reasons = next.reasons.length > 0;
+    const baseSeverity = reasons ? next.baseSeverity : null;
+    const stored = reasons ? next.reasons : null;
+    // Sem mudança (a mesma versão relida, ou os mesmos sinais), nenhuma escrita: a releitura não toca o alerta.
+    if (
+      severity === latest.severity &&
+      baseSeverity === latest.baseSeverity &&
+      reasonsKey(stored) === reasonsKey(latest.severityReasons)
+    ) {
+      return;
+    }
+    await db.finding.update({
+      where: { id: latest.id },
+      data: {
+        severity,
+        baseSeverity,
+        severityReasons: stored === null ? Prisma.DbNull : (stored as unknown as Prisma.InputJsonArray),
+      },
+      select: { id: true },
+    });
+    const rose = SEVERITY_RANK[severity] > SEVERITY_RANK[latest.severity];
+    if (rose && !isVulnerabilityFinding(draft)) {
+      const pending = latest.status === 'new' || latest.status === 'investigating';
+      await this.notices.enqueue(db, {
+        tenantId: draft.tenantId,
+        id: latest.id,
+        severity,
+        outsideCases: latest.caseId === null || inIncident || !pending,
+      });
+    }
   }
 
   /** Na dúvida, o evento não é de ninguém (T5.2): a fila guarda o motivo e o mínimo para a triagem. */
@@ -617,6 +694,17 @@ export class FindingStore {
     }
     return byTenant;
   }
+}
+
+/** Os motivos como texto comparável (o banco devolve o JSON com as chaves em outra ordem). */
+function reasonsKey(value: unknown): string {
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((item) => {
+      const reason = item as Partial<Record<'code' | 'direction' | 'text', unknown>>;
+      return `${String(reason.code)}|${String(reason.direction)}|${String(reason.text)}`;
+    })
+    .join(';');
 }
 
 /** Concessão no banco: um worker por vez em cada sync. Vence sozinha se o worker morrer no meio. */

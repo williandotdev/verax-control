@@ -11,13 +11,13 @@ import {
   isMassTriageRole,
   MAX_ACTIVE_TRIAGE_OPERATIONS,
   MAX_INCIDENT_FINDINGS_PER_REQUEST,
-  MAX_TRIAGE_ALERTS,
   MAX_TRIAGE_AUTHORS,
   MAX_UNDO_ALL_OPERATIONS,
   type Paginated,
   TRIAGE_ALERTS_PER_DAY,
   TRIAGE_ALERTS_PER_OPERATION,
   TRIAGE_AUTHORS_DAYS,
+  TRIAGE_CHUNK_ALERTS,
   TRIAGE_EMPTY_CODE,
   TRIAGE_INCIDENT_RESOLVED_CODE,
   TRIAGE_NOT_ACTIVE_CODE,
@@ -33,7 +33,6 @@ import {
   TRIAGE_SCOPE_CHANGED_CODE,
   TRIAGE_STILL_ACTIVE_CODE,
   TRIAGE_SYNC_ALERTS,
-  TRIAGE_TOO_LARGE_CODE,
   TRIAGE_UNDO_EXPIRED_CODE,
   type TriageAuthors,
   type TriageFilter,
@@ -71,6 +70,7 @@ import {
 import {
   actionableIds,
   EMPTY_RUN,
+  FROZEN_KEYS,
   freezeOperation,
   frozenSlice,
   type Frozen,
@@ -106,7 +106,8 @@ import {
 /** Os limites da triagem em massa e o relógio dela. */
 export interface TriageLimits {
   syncAlerts: number;
-  maxAlerts: number;
+  /** O tamanho da parte de uma operação grande (`TRIAGE_CHUNK_ALERTS`). */
+  chunkAlerts: number;
   maxActive: number;
   alertsPerOperation: number;
   alertsPerDay: number;
@@ -116,7 +117,7 @@ export interface TriageLimits {
 }
 export const DEFAULT_TRIAGE_LIMITS: TriageLimits = {
   syncAlerts: TRIAGE_SYNC_ALERTS,
-  maxAlerts: MAX_TRIAGE_ALERTS,
+  chunkAlerts: TRIAGE_CHUNK_ALERTS,
   maxActive: MAX_ACTIVE_TRIAGE_OPERATIONS,
   alertsPerOperation: TRIAGE_ALERTS_PER_OPERATION,
   alertsPerDay: TRIAGE_ALERTS_PER_DAY,
@@ -246,7 +247,7 @@ export class TriageOperationsService {
     const tenantId = this.prisma.scopeTenantId();
     // Sem o conjunto congelado, que pode ter dezenas de milhares de ids.
     const targets = await this.prisma.db().$queryRaw<{ id: string; target: unknown }[]>`
-      SELECT o."id"::text AS "id", o."target" - 'ids' AS "target"
+      SELECT o."id"::text AS "id", o."target" - ${FROZEN_KEYS}::text[] AS "target"
       FROM "TriageOperation" AS o
       WHERE o."tenantId" = ${tenantId}::uuid AND o."id" = ANY(${rows.map((row) => row.id)}::uuid[])`;
     const byId = new Map(targets.map((row) => [row.id, row.target]));
@@ -310,7 +311,7 @@ export class TriageOperationsService {
       request: input.target,
       scope,
       anchorCaseId: scope.kind === 'cases' && scope.caseIds.length === 1 ? (scope.caseIds[0] ?? null) : null,
-      max: this.limits.maxAlerts,
+      chunk: this.limits.chunkAlerts,
     });
     this.assertScope(input, frozen);
     await this.assertQuota(auth, db, frozen, now);
@@ -335,6 +336,7 @@ export class TriageOperationsService {
         excludedCritical: frozen.excludedCritical,
         reason: input.reason ?? null,
         sync,
+        ...(frozen.matched > this.limits.chunkAlerts && { chunkAlerts: this.limits.chunkAlerts }),
       },
     });
     return { status: sync ? HttpStatus.CREATED : HttpStatus.ACCEPTED, operation: await this.get(auth, id) };
@@ -369,13 +371,6 @@ export class TriageOperationsService {
     input: Exclude<TriageOperationCreate, { action: 'undo_all_of' }>,
     { matched, excludedCritical }: Frozen,
   ): void {
-    if (matched > this.limits.maxAlerts) {
-      throw conflict(
-        `São alertas demais para uma operação (o máximo é ${this.limits.maxAlerts}). Estreite o filtro.`,
-        TRIAGE_TOO_LARGE_CODE,
-        { max: this.limits.maxAlerts },
-      );
-    }
     if (matched === 0) {
       throw conflict(
         excludedCritical > 0
@@ -549,7 +544,7 @@ export class TriageOperationsService {
           AND o."expectedCount" = ${request.expectedCount}::integer
           AND o."reason" IS NOT DISTINCT FROM ${request.reason}::text
           AND o."createdById" IS NOT DISTINCT FROM ${auth.userId}::text
-          AND o."target" - 'ids' - 'run' = ${JSON.stringify(request.target)}::jsonb AS "same"
+          AND o."target" - ${FROZEN_KEYS}::text[] - 'run' = ${JSON.stringify(request.target)}::jsonb AS "same"
       FROM "TriageOperation" AS o
       WHERE o."tenantId" = ${tenantId}::uuid AND o."requestId" = ${requestId}::uuid`;
     if (row === undefined) return null;

@@ -27,17 +27,10 @@ import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { NARROW_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { formatCount, formatDuration, formatList, formatRelative, plural } from '@/lib/format';
-import {
-  allCollecting,
-  COLLECTION_SOURCE_LABELS,
-  collectionProof,
-  proofSentence,
-  stalledPhrase,
-} from './tower-collection';
+import { COLLECTION_SOURCE_LABELS, collectionProof, proofSentence } from './tower-collection';
 import {
   casePhrase,
   countsByCase,
-  pendingCasesNote,
   situationHeadline,
   towerReason,
   uncoveredPhrase,
@@ -56,8 +49,8 @@ import {
 
 /**
  * O resumo da situação no topo da tela Detecções (o que era a Torre, enxuto): o radar das últimas 24 horas em
- * destaque, o motivo numa linha de texto, as decisões pendentes e a saúde da coleta num indicador (o detalhe numa
- * gaveta). Sem o semáforo (descontinuado em 17/11/2026): o radar e as decisões dizem a situação. Recolhível, para a
+ * destaque, o motivo numa linha de texto e a saúde da coleta num indicador (o detalhe numa gaveta). Sem o semáforo
+ * (descontinuado em 17/11/2026): a manchete e o radar dizem a situação. Recolhível, para a
  * lista subir; a escolha fica neste navegador, por pessoa. No celular, começa recolhido: só as contagens.
  * No computador, fica numa coluna, com a lista ao lado (`stacked`).
  */
@@ -71,7 +64,7 @@ export function SituationStrip({
   /** Aberto ou recolhido (`useStripPreference`). */
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
-  /** Numa coluna só, ao lado da lista: o radar em cima e as decisões embaixo. */
+  /** Numa coluna só, ao lado da lista. */
   stacked?: boolean;
 }) {
   const { mode, loading } = useCasesContext();
@@ -243,11 +236,12 @@ function MobileSituation({ summary, onMore }: { summary: TowerSummary; onMore: (
         />
         <MobileRow
           severity={score === null ? 'low' : scoreSeverity(score, { warning: warningBelow, critical: 40 })}
-          title={[
-            ...(score === null ? [] : [`Postura ${score} de 100`]),
-            ...(summary.radar ? ['radar'] : []),
-            'decisões',
-          ].join(' · ')}
+          title={
+            [
+              ...(score === null ? [] : [`Postura ${score} de 100`]),
+              ...(summary.radar ? ['radar'] : []),
+            ].join(' · ') || 'Ver o resumo'
+          }
           onClick={onMore}
           expands
         />
@@ -309,15 +303,11 @@ function ExpandedSituation({ summary, stacked }: { summary: TowerSummary; stacke
   };
   return (
     <div className="space-y-4">
-      {/* R-01: a resposta em destaque, depois a coleta e a postura, as decisões e só então o radar. */}
+      {/* R-01: a resposta em destaque, depois a coleta e a postura e só então o radar. */}
       <Headline summary={summary} />
       <div className="flex flex-wrap gap-2">
         <CollectionIndicator summary={summary} />
         <PostureChip posture={summary.posture} />
-      </div>
-      {/* Contêiner: as decisões ficam em duas colunas só quando há largura para isso. */}
-      <div className="@container min-w-0">
-        <PendingDecisions summary={summary} />
       </div>
       {summary.radar && (
         <section
@@ -337,7 +327,7 @@ function ExpandedSituation({ summary, stacked }: { summary: TowerSummary; stacke
 
 /**
  * A manchete da situação: o mais grave, com o ícone da severidade, na letra maior da tela depois do título. O que ela não
- * repete (a coleta parada, a postura, os alertas para validar) está logo abaixo, nos botões e nas decisões; o leitor de
+ * repete (a coleta parada, a postura) está logo abaixo, nos botões; o leitor de
  * tela ouve a frase completa, como antes.
  */
 function Headline({ summary }: { summary: TowerSummary }) {
@@ -366,7 +356,7 @@ interface DecisionLink {
   to: To;
 }
 
-/** Um cartão de decisão. Com os casos, o texto e os destinos dependem do resumo. */
+/** Uma decisão pendente no resumo do celular. Com os casos, o texto e o destino dependem do resumo. */
 interface DecisionCard {
   severity: Severity;
   title: (count: number, summary: TowerSummary) => string;
@@ -423,82 +413,6 @@ const DECISIONS: Readonly<Record<PendingDecisionKind, DecisionCard>> = {
     links: () => [{ action: 'Ver a fila', to: '/alertas-sem-dono?periodo=7d' }],
   },
 };
-
-/** As decisões pendentes, uma por linha, com o atalho para a lista já filtrada. */
-function PendingDecisions({ summary }: { summary: TowerSummary }) {
-  const proof = collectionProof(summary);
-  return (
-    <section data-tour="deteccoes-decisoes" aria-labelledby="deteccoes-decisoes" className="space-y-2">
-      <h3 id="deteccoes-decisoes" className="text-sm font-semibold">
-        Decisões pendentes
-      </h3>
-      {summary.pendingDecisions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {summary.light === 'green' && allCollecting(proof)
-            ? 'Tudo calmo: nada para decidir agora.'
-            : 'Nenhuma decisão pendente: tudo o que pedia uma decisão já foi tratado.'}
-          {proof && proof.stalled.length > 0 && ` Mas há ${stalledPhrase(proof)}: veja a saúde da coleta.`}
-        </p>
-      ) : (
-        <ul className="grid gap-2 @xl:grid-cols-2">
-          {summary.pendingDecisions.map((decision) => {
-            const content = DECISIONS[decision.kind];
-            const links = content.links(summary);
-            const { icon: Icon, tone, surface } = SEVERITY_STYLES[content.severity];
-            return (
-              <li
-                key={decision.kind}
-                className={cn(
-                  'flex items-center justify-between gap-3 rounded-md border px-3 py-2',
-                  // Os textos e os botões dos casos são mais longos: na tela estreita, o botão vai para baixo.
-                  summary.cases && 'flex-wrap gap-y-2',
-                  surface,
-                )}
-              >
-                <span
-                  className={cn(
-                    'flex min-w-0 items-center gap-2 text-sm font-medium',
-                    summary.cases && 'flex-1 basis-32',
-                  )}
-                >
-                  <Icon aria-hidden className={cn('size-4 shrink-0', tone)} />
-                  <span className="sr-only">{SEVERITY_STYLES[content.severity].label}: </span>
-                  {content.title(decision.count, summary)}
-                </span>
-                {links.length === 1 ? (
-                  <DecisionButton link={links[0]} />
-                ) : (
-                  <span className="flex shrink-0 flex-col items-stretch gap-1.5">
-                    {links.map((link) => (
-                      <DecisionButton key={link.action} link={link} />
-                    ))}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {summary.cases && (
-        <p className="text-xs text-muted-foreground">
-          {pendingCasesNote(summary.cases, new Date(summary.generatedAt))}
-        </p>
-      )}
-    </section>
-  );
-}
-
-function DecisionButton({ link }: { link: DecisionLink | undefined }) {
-  if (!link) return null;
-  return (
-    <Link
-      to={link.to}
-      className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'shrink-0 max-sm:min-h-11')}
-    >
-      {link.action}
-    </Link>
-  );
-}
 
 /** A nota de postura num selo pequeno, com o link para a Postura cloud. */
 function PostureChip({ posture }: { posture: TowerSummary['posture'] }) {

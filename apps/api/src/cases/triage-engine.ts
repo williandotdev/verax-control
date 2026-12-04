@@ -13,6 +13,7 @@ import {
   applyStatus,
   countItems,
   EMPTY_RUN,
+  freezeNextChunk,
   frozenSlice,
   hasOtherAlerts,
   itemSlice,
@@ -20,6 +21,7 @@ import {
   lockFindings,
   lockIncident,
   lockOperation,
+  pointCasesAt,
   reopenCases,
   resolveIncident,
   revert,
@@ -220,7 +222,10 @@ interface Step {
   more: boolean;
 }
 
-/** Grava o andamento do lote e, no último, o fim da operação, na mesma transação. */
+/**
+ * Grava o andamento do lote e, no último, o fim da operação, na mesma transação. Na operação em partes, o último lote de
+ * uma parte congela a seguinte, e a operação continua; o que saiu do alvo no meio do caminho conta como pulado.
+ */
 async function advance(
   tx: Prisma.TransactionClient,
   audit: AuditService,
@@ -239,16 +244,37 @@ async function advance(
     changed: operation.changed + step.changed,
     skipped: operation.skipped + step.skipped,
   };
-  if (failed.length >= TRIAGE_MAX_FAILED && step.more) {
+  // A parte acabou: o que falta do total confirmado vai na parte seguinte, se a operação é em partes.
+  const left = step.more || run.chunk === null ? 0 : Math.max(0, next.matched - next.changed - next.skipped);
+  if (failed.length >= TRIAGE_MAX_FAILED && (step.more || left > 0)) {
     await finish(tx, audit, next, 'too_many_failures', now, undone);
-  } else if (step.more) {
-    await saveProgress(tx, tenantId, operation.id, { ...next, state: 'running', now });
+  } else if (step.more || (left > 0 && (await nextChunk(tx, next, Math.min(left, run.chunk ?? left))))) {
+    const cursor = step.more ? next.cursor : '0';
+    await saveProgress(tx, tenantId, operation.id, { ...next, cursor, state: 'running', now });
     if (input.isolate) await saveRun(tx, tenantId, operation.id, run, { keepIds: true });
     return { gone: false, seen: step.seen.length, changed: step.changed, finished: false };
   } else {
-    await finish(tx, audit, next, failed.length > 0 ? 'failed_alerts' : null, now, undone);
+    const done = { ...next, skipped: next.skipped + left };
+    await finish(tx, audit, done, failed.length > 0 ? 'failed_alerts' : null, now, undone);
   }
   return { gone: false, seen: step.seen.length, changed: step.changed, finished: true };
+}
+
+/**
+ * Congela a parte seguinte. No `promote` de casos inteiros, os casos dela também passam a apontar para o incidente, como os
+ * da primeira. Falso se não sobrou alerta no alvo.
+ */
+async function nextChunk(
+  tx: Prisma.TransactionClient,
+  operation: LockedOperation,
+  limit: number,
+): Promise<boolean> {
+  const { frozen, wholeCases } = await freezeNextChunk(tx, operation, limit);
+  if (frozen === 0) return false;
+  if (operation.action === 'promote' && wholeCases && operation.incidentId !== null) {
+    await pointCasesAt(tx, operation.tenantId, operation.id, operation.incidentId);
+  }
+  return true;
 }
 
 async function stopped(

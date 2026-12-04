@@ -457,6 +457,17 @@ async function main(): Promise<void> {
         budgetMs: inventory.AWS_INVENTORY_BUDGET_MS,
         run: (signal) => sync.runOnce(signal),
       });
+      // Bloqueios do WAF (só leitura): as Web ACLs, os IP sets e as regras de JA4/JA3 de cada conta, pela mesma sessão e
+      // pelos clientes da descoberta (a trava de só leitura em toda chamada).
+      const wafBlocks = await import('./waf-blocks/waf-blocks-job.js');
+      const { sdkDiscoveryClients: wafClients } = await import('./aws/discovery/sdk-clients.js');
+      const waf = new wafBlocks.WafBlocksSync(prisma, aws.credentials, wafClients);
+      tasks.push({
+        name: wafBlocks.WAF_BLOCKS_SYNC,
+        intervalMs: wafBlocks.WAF_BLOCKS_TICK_MS,
+        budgetMs: wafBlocks.WAF_BLOCKS_BUDGET_MS,
+        run: (signal) => waf.runOnce(signal),
+      });
       // Descoberta das fontes de log (onboarding self-service): pela mesma sessão, só com chamadas de leitura. Os
       // clientes dos serviços que ela lê (CloudWatch Logs, WAF, Security Hub, Inspector...) só são carregados aqui.
       if (awsOnboarding) {

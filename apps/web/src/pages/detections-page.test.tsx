@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
+import { filterBy, openMoreFilters } from '@/test/filters';
 import { DEMO_TENANTS, demoMe, demoTower } from '@/mocks/fixtures';
 import { DEMO_INCIDENTS } from '@/mocks/findings-fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
@@ -203,34 +204,71 @@ describe('Detecções: a lista', () => {
     expect(await screen.findByRole('table', { name: 'Alertas do cliente' })).toBeInTheDocument();
   });
 
-  it('um filtro só: severidade, status, busca e "mais filtros", tudo na URL, e "Limpar filtros"', async () => {
+  it('a linha dos filtros: a busca com a lupa, o período e "Mais filtros", que só vale no "Aplicar"; e "Limpar filtros"', async () => {
     const router = renderAt('/?visao=achados');
     await rows();
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'critical');
+    const bar = screen.getByRole('search').parentElement as HTMLElement;
+    // Na linha, só a busca, o período e o botão; o resto fica na janela.
+    expect(within(bar).getByLabelText('Período')).toBeInTheDocument();
+    expect(within(bar).getByRole('button', { name: 'Mais filtros' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Severidade')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull();
+    const more = screen.getByRole('button', { name: 'Mais filtros' });
+    expect(more).toHaveAttribute('aria-haspopup', 'dialog');
+
+    // A janela mexe num rascunho: o Esc fecha sem mudar nada, e o foco volta ao botão.
+    let dialog = await openMoreFilters();
+    await userEvent.selectOptions(within(dialog).getByLabelText('Status'), 'new');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Mais filtros' })).toBeNull());
+    expect(more).toHaveFocus();
+    expect(search(router).get('status')).toBeNull();
+    // "Cancelar" também; e a janela reabre com os valores de agora, sem o rascunho de antes.
+    dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Status')).toHaveValue('');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Severidade'), 'critical');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(search(router).get('severidade')).toBeNull();
+
+    await filterBy({ Severidade: 'critical' });
     await waitFor(() => expect(search(router).get('severidade')).toBe('critical'));
     await waitFor(async () => {
       for (const row of await rows()) expect(row).toHaveTextContent('Crítico');
     });
+    expect(screen.getByRole('button', { name: 'Mais filtros, 1 filtro em uso' })).toHaveTextContent(
+      /^Mais filtros\s*· 1/,
+    );
 
+    // A busca vale no Enter (ou na lupa, dentro do campo).
     await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar' }), 'CloudTrail{Enter}');
     await waitFor(() => expect(search(router).get('busca')).toBe('CloudTrail'));
     await waitFor(async () => {
       for (const row of await rows()) expect(row.textContent?.toLowerCase()).toContain('cloudtrail');
     });
+    expect(within(screen.getByRole('search')).getByRole('button', { name: 'Buscar' })).toBeInTheDocument();
 
-    const more = screen.getByRole('button', { name: 'Mais filtros' });
-    expect(more).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(more);
-    await userEvent.selectOptions(screen.getByLabelText('Tática do MITRE'), 'Defense Evasion');
+    // Técnica fora do padrão segura o "Aplicar": o campo diz o que falta e nada muda.
+    dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Severidade')).toHaveValue('critical');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Tática do MITRE'), 'Defense Evasion');
+    await userEvent.type(within(dialog).getByLabelText('Técnica do MITRE'), 'xyz');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
+    expect(within(dialog).getByText('Use o formato T1078 ou T1078.004.')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Técnica do MITRE')).toHaveFocus();
+    expect(search(router).get('tatica')).toBeNull();
+    // No formato, o Enter no campo aplica tudo de uma vez.
+    await userEvent.clear(within(dialog).getByLabelText('Técnica do MITRE'));
+    await userEvent.type(within(dialog).getByLabelText('Técnica do MITRE'), 't1562.008{Enter}');
     await waitFor(() => expect(search(router).get('tatica')).toBe('Defense Evasion'));
-    // Técnica fora do padrão é recusada no próprio campo.
-    await userEvent.type(screen.getByLabelText('Técnica do MITRE'), 'xyz');
-    await userEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
-    expect(screen.getByText('Use o formato T1078 ou T1078.004.')).toBeInTheDocument();
-    expect(search(router).get('tecnica')).toBeNull();
+    expect(search(router).get('tecnica')).toBe('T1562.008');
+    expect(screen.queryByRole('dialog', { name: 'Mais filtros' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Mais filtros/ })).toHaveAccessibleName(
+      'Mais filtros, 3 filtros em uso',
+    );
 
     await userEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
     await waitFor(() => expect(search(router).toString()).toBe('visao=achados'));
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).toBeNull();
   });
 
   it('o período personalizado pede as duas datas e filtra pelo intervalo', async () => {
@@ -291,10 +329,11 @@ describe('Detecções: a lista de alertas por gravidade (E-06)', () => {
       .slice(1)
       .map((row) => order.findIndex((label) => row.textContent?.includes(label)));
     expect(severities).toEqual([...severities].sort((a, b) => a - b));
-    expect(screen.getByLabelText('Ordem')).toHaveValue('severidade');
+    const dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Ordem')).toHaveValue('severidade');
     // Sem os casos, o filtro de tipo só tem a vulnerabilidade, que vem da regra do alerta e fica fora da lista sem tipo.
     expect(
-      within(screen.getByLabelText('Tipo'))
+      within(within(dialog).getByLabelText('Tipo'))
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['Todos, sem vulnerabilidades', 'Vulnerabilidade']);
@@ -313,8 +352,10 @@ describe('Detecções: a lista de alertas por gravidade (E-06)', () => {
       SLOW,
     );
     expect(asked.every((search) => search.includes('type=vulnerability'))).toBe(true);
-    expect(await screen.findByLabelText('Tipo', {}, SLOW)).toHaveValue('vulnerabilidade');
-    expect(screen.getByLabelText('Tipo')).toHaveAccessibleDescription(/risco mapeado, não ataque/);
+    await screen.findByRole('button', { name: /^Mais filtros/ }, SLOW);
+    const dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Tipo')).toHaveValue('vulnerabilidade');
+    expect(within(dialog).getByLabelText('Tipo')).toHaveAccessibleDescription(/risco mapeado, não ataque/);
     server.events.removeAllListeners();
   });
 
@@ -347,7 +388,10 @@ describe('Detecções no celular (E-02)', () => {
     const items = within(rowsList).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent(/^Crítico: 1 incidente crítico abertoe 2 altos · 1 sem responsável$/);
     expect(within(items[0]!).getByRole('link')).toHaveAttribute('href', '/?visao=incidentes');
-    expect(within(rowsList).getByText(/alertas? altos? ou críticos? para validar$/)).toBeInTheDocument();
+    // O que validar leva aos críticos novos, os primeiros da fila.
+    expect(
+      within(rowsList).getByRole('link', { name: /alertas? altos? ou críticos? para validar$/ }),
+    ).toHaveAttribute('href', '/?status=new&severidade=critical');
     // A coleta parada continua à vista (R-13); a última linha abre o quadro.
     expect(within(rowsList).getByText('Coleta parada: GCP')).toBeInTheDocument();
     await userEvent.click(within(rowsList).getByRole('button', { name: /Postura 69 de 100/ }));
@@ -355,20 +399,23 @@ describe('Detecções no celular (E-02)', () => {
     window.localStorage.clear();
   });
 
-  it('os filtros ficam atrás de "Filtros", com o CSV; os ativos viram etiquetas que dá para remover', async () => {
+  it('os filtros na mesma linha, que quebra: a busca em cima, o período e "Mais filtros" embaixo; o CSV no alto', async () => {
     phone();
     const router = renderAt('/?severidade=critical&status=new');
-    const chip = await screen.findByRole('button', { name: /^Severidade: Crítico/ }, SLOW);
-    expect(screen.queryByLabelText('Severidade')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Status: Novo/ })).toBeInTheDocument();
-    await userEvent.click(chip);
+    const more = await screen.findByRole('button', { name: 'Mais filtros, 2 filtros em uso' }, SLOW);
+    expect(screen.getByRole('searchbox', { name: 'Buscar' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Período')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Exportar CSV/ })).toBeInTheDocument();
+    // Sem a folha "Filtros" nem as etiquetas de antes.
+    expect(screen.queryByRole('button', { name: /^Filtros/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Severidade: Crítico/ })).toBeNull();
+    await userEvent.click(more);
+    const dialog = await screen.findByRole('dialog', { name: 'Mais filtros' });
+    expect(within(dialog).getByLabelText('Severidade')).toHaveValue('critical');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Severidade'), '');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
     await waitFor(() => expect(search(router).get('severidade')).toBeNull());
     expect(search(router).get('status')).toBe('new');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Filtros (1)' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Filtros' });
-    expect(within(sheet).getByLabelText('Severidade')).toBeInTheDocument();
-    expect(within(sheet).getByRole('button', { name: /Exportar CSV/ })).toBeInTheDocument();
     window.localStorage.clear();
   });
 });
@@ -667,22 +714,22 @@ describe('Detecções: as explicações saem da frente (R-03)', () => {
 });
 
 describe('Detecções: o resumo da situação', () => {
-  it('o radar em destaque, o motivo em texto, as decisões com o atalho para a lista filtrada e a coleta numa gaveta', async () => {
-    const router = renderAt('/');
+  it('a manchete em destaque, a coleta numa gaveta, a postura e o radar', async () => {
+    renderAt('/');
     const strip = await screen.findByRole('region', { name: 'Situação agora' });
     const status = await within(strip).findByRole('status', { name: /^Situação: / });
-    // R-01: a frase completa para o leitor de tela; à vista, a manchete, e o resto nos botões e nas decisões logo abaixo.
+    // R-01: a frase completa para o leitor de tela; à vista, a manchete, e o resto nos botões logo abaixo.
     expect(status).toHaveAccessibleName(
       /^Situação: 1 incidente crítico aberto, 2 incidentes altos abertos, nota de postura 69, abaixo de 70 e coleta parada \(GCP\)\./,
     );
     expect(status).toHaveTextContent(/^1 incidente crítico aberto e 2 incidentes altos abertos$/);
     expect(status).toHaveAttribute('data-headline-severity', 'critical');
-    const decisions = within(strip).getByRole('region', { name: 'Decisões pendentes' });
-    // A ordem do quadro: a manchete, a coleta e a postura, as decisões e só então o radar.
+    // O bloco das decisões pendentes saiu (03/12/2026): a manchete, a coleta e a postura, e só então o radar.
+    expect(within(strip).queryByRole('region', { name: 'Decisões pendentes' })).toBeNull();
     const order = [
       status,
       within(strip).getByRole('button', { name: /Coleta parada: GCP/ }),
-      decisions,
+      within(strip).getByRole('link', { name: /Postura 69 de 100/ }),
       within(strip).getByRole('region', { name: 'Radar das últimas 24 horas' }),
     ];
     for (let i = 1; i < order.length; i += 1) {
@@ -690,10 +737,7 @@ describe('Detecções: o resumo da situação', () => {
         order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     }
-    expect(within(decisions).getByText('1 incidente sem responsável')).toBeInTheDocument();
-    expect(within(decisions).getByText(/alertas? altos? ou críticos? para validar$/)).toBeInTheDocument();
-    // Alerta sem dono é só do admin_verax.
-    expect(within(decisions).queryByText(/conta não cadastrada/)).toBeNull();
+    expect(strip).not.toHaveTextContent(/conta não cadastrada/);
     expect(within(strip).getByRole('link', { name: /Postura 69 de 100/ })).toHaveAttribute(
       'href',
       '/postura',
@@ -707,43 +751,6 @@ describe('Detecções: o resumo da situação', () => {
     expect(within(health).getAllByRole('listitem').length).toBeGreaterThanOrEqual(5);
     expect(within(health).getByText('Agentes online')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
-
-    await userEvent.click(within(decisions).getByRole('link', { name: 'Ver os incidentes' }));
-    await waitFor(() => expect(search(router).get('responsavel')).toBe('nenhum'));
-    expect(search(router).get('visao')).toBe('incidentes');
-    expect(await screen.findByRole('table', { name: /^Incidentes do cliente/ })).toBeInTheDocument();
-  });
-
-  it('R-02: "Ver os críticos" e "Ver os altos" abrem exatamente o que o cartão conta', async () => {
-    const router = renderAt('/');
-    const strip = await screen.findByRole('region', { name: 'Situação agora' });
-    const decisions = await within(strip).findByRole('region', { name: 'Decisões pendentes' }, SLOW);
-    const card = within(decisions).getByText(/alertas? altos? ou críticos? para validar$/);
-    // O texto começa pelo nome da severidade, só para leitor de tela ("Alto: ").
-    const counted = Number.parseInt((card.textContent ?? '').split(': ').at(-1) ?? '', 10);
-    // O total que a API devolve para cada fila (a lista o mostra na paginação, quando há linhas).
-    const totals = new Map<string, number>();
-    server.events.on('response:mocked', ({ request, response }) => {
-      const url = new URL(request.url);
-      if (!url.pathname.endsWith('/v1/findings') || url.searchParams.get('status') !== 'new') return;
-      const severity = url.searchParams.get('severity');
-      if (severity === null) return;
-      void response
-        .clone()
-        .json()
-        .then((body: { total: number }) => totals.set(severity, body.total));
-    });
-    const totalOf = async (name: string, severity: string) => {
-      await userEvent.click(within(decisions).getByRole('link', { name }));
-      await waitFor(() => expect(search(router).get('severidade')).toBe(severity));
-      expect(search(router).get('status')).toBe('new');
-      await waitFor(() => expect(totals.has(severity)).toBe(true), SLOW);
-      return totals.get(severity) ?? -1;
-    };
-    const critical = await totalOf('Ver os críticos', 'critical');
-    const high = await totalOf('Ver os altos', 'high');
-    server.events.removeAllListeners();
-    expect(critical + high).toBe(counted);
   });
 
   it('24.321 alertas para validar e nenhum incidente: nada de "Tudo calmo", aberto ou recolhido (nó novo ou de antes)', async () => {
@@ -758,10 +765,6 @@ describe('Detecções: o resumo da situação', () => {
       expect(await within(strip).findByRole('status', { name: /^Situação: / })).toHaveTextContent(
         /^24\.321 alertas altos ou críticos para validar\. Coleta ativa em 2 de 2 fontes/,
       );
-      const decisions = within(strip).getByRole('region', { name: 'Decisões pendentes' });
-      expect(
-        within(decisions).getByText('24.321 alertas altos ou críticos para validar'),
-      ).toBeInTheDocument();
       expect(strip).not.toHaveTextContent(/calmo/i);
 
       await userEvent.click(within(strip).getByRole('button', { name: /Recolher/ }));

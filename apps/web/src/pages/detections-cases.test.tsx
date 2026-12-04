@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
+import { filterBy, openMoreFilters } from '@/test/filters';
 import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
@@ -140,8 +141,9 @@ describe('o tipo do alerta (E-06)', () => {
     expect(
       casePath('/v1/findings?').every((path) => !path.includes('type=') || path.includes('sort=severity')),
     ).toBe(true);
-    expect(screen.getByLabelText('Tipo')).toHaveValue('vulnerabilidade');
-    expect(screen.getByLabelText('Tipo')).toHaveAccessibleDescription(
+    const dialog = await openMoreFilters();
+    expect(within(dialog).getByLabelText('Tipo')).toHaveValue('vulnerabilidade');
+    expect(within(dialog).getByLabelText('Tipo')).toHaveAccessibleDescription(
       /risco mapeado, não ataque.*caso do alerta/,
     );
   });
@@ -249,24 +251,32 @@ describe('a lista de casos', () => {
   it('os filtros vão para a URL e para a API; a severidade some com os tratados', async () => {
     const router = renderAt('/');
     await casesTable();
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'medium');
+    await filterBy({ Severidade: 'medium' });
     await waitFor(() => expect(search(router).get('severidade')).toBe('medium'));
     await waitFor(() => expect(casePath('severity=medium').at(-1)).toMatch(/state=pending/));
-    await userEvent.selectOptions(screen.getByLabelText('Situação'), 'treated');
+    // Na janela, os tratados tiram a severidade na hora; vale no "Aplicar".
+    const dialog = await openMoreFilters();
+    await userEvent.selectOptions(within(dialog).getByLabelText('Situação'), 'treated');
+    expect(within(dialog).queryByLabelText('Severidade')).toBeNull();
+    expect(search(router).get('estado')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
     await waitFor(() => expect(search(router).get('estado')).toBe('tratados'));
     expect(search(router).get('severidade')).toBeNull();
-    expect(screen.queryByLabelText('Severidade')).toBeNull();
     // Tratado não se seleciona.
     await within(await casesTable()).findAllByRole('button', { name: /^Abrir o caso: Ataques web/ }, SLOW);
     expect(screen.queryByRole('checkbox')).toBeNull();
-    await userEvent.selectOptions(screen.getByLabelText('Fila'), 'posture');
+    await filterBy({ Fila: 'posture' });
     await waitFor(() => expect(search(router).get('fila')).toBe('postura'));
+    expect(screen.getByRole('button', { name: /^Mais filtros/ })).toHaveAccessibleName(
+      'Mais filtros, 2 filtros em uso',
+    );
+    // O "Limpar filtros" tira os filtros; a fila fica.
     await userEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
     await waitFor(() => expect(search(router).toString()).toBe('fila=postura'));
     expect(
       await screen.findAllByRole('button', { name: /^Abrir o caso: Controle de segurança/ }, SLOW),
     ).not.toHaveLength(0);
-    await userEvent.selectOptions(screen.getByLabelText('Ordem'), 'volume');
+    await filterBy({ Ordem: 'volume' });
     await waitFor(() => expect(search(router).get('ordem')).toBe('volume'));
   });
 
@@ -384,22 +394,27 @@ describe('a fila de vulnerabilidades', () => {
   it('por recurso, por conta e sem agrupar (a lista corrida, com todas as situações)', async () => {
     const router = renderAt('/?visao=vulnerabilidades');
     await groupsTable();
-    await userEvent.selectOptions(screen.getByLabelText('Agrupar por'), 'resource');
+    // Agrupada, a linha não tem o período (a API agrupa sem ele).
+    expect(screen.queryByLabelText('Período')).toBeNull();
+    await filterBy({ 'Agrupar por': 'resource' });
     await waitFor(() => expect(search(router).get('agrupar')).toBe('recurso'));
     expect(
       await screen.findByRole('button', { name: /^Abrir os casos do grupo: i-0a1b2c3d4e5f67890/ }, SLOW),
     ).toBeInTheDocument();
-    // Agrupada, só o que tem pendência.
+    // Agrupada, só o que tem pendência; sem agrupar (no rascunho mesmo), todas as situações.
+    const dialog = await openMoreFilters();
     expect(
-      within(screen.getByLabelText('Situação'))
+      within(within(dialog).getByLabelText('Situação'))
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['Pendentes', 'Em análise']);
-    await userEvent.selectOptions(screen.getByLabelText('Agrupar por'), 'none');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Agrupar por'), 'none');
+    expect(within(within(dialog).getByLabelText('Situação')).getAllByRole('option')).toHaveLength(4);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Aplicar' }));
     expect(
       await screen.findByRole('table', { name: 'Casos de vulnerabilidade do cliente' }, SLOW),
     ).toBeInTheDocument();
-    expect(within(screen.getByLabelText('Situação')).getAllByRole('option')).toHaveLength(4);
+    expect(screen.getByLabelText('Período')).toBeInTheDocument();
   });
 
   it(
@@ -473,7 +488,7 @@ describe('as linhas da busca anterior, enquanto a nova não vem', () => {
     const page = () => screen.getByRole('checkbox', { name: 'Selecionar os casos desta página' });
     expect(page()).toBeEnabled();
     const release = hold('/v1/cases');
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'high');
+    await filterBy({ Severidade: 'high' });
     const all = await screen.findByRole('button', { name: /^Selecionar (o|os) .*do filtro$/ });
     expect(all).toBeDisabled();
     expect(page()).toBeDisabled();
@@ -489,7 +504,7 @@ describe('as linhas da busca anterior, enquanto a nova não vem', () => {
     const page = () => screen.getByRole('checkbox', { name: 'Selecionar os alertas desta página' });
     expect(page()).toBeEnabled();
     const release = hold('/v1/findings');
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'high');
+    await filterBy({ Severidade: 'high' });
     await waitFor(() => expect(page()).toBeDisabled());
     for (const box of screen.getAllByRole('checkbox', { name: /^Selecionar: / })) expect(box).toBeDisabled();
     release();
@@ -501,7 +516,7 @@ describe('as linhas da busca anterior, enquanto a nova não vem', () => {
     await groupsTable();
     expect(await screen.findByRole('button', { name: /^Tratar ?o grupo openssl$/ })).toBeEnabled();
     const release = hold('/v1/cases/groups');
-    await userEvent.selectOptions(screen.getByLabelText('Agrupar por'), 'Recurso');
+    await filterBy({ 'Agrupar por': 'Recurso' });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /^Tratar ?o grupo openssl$/ })).toBeDisabled(),
     );
@@ -548,7 +563,7 @@ describe('a triagem em massa dos casos', () => {
     renderAt('/');
     await check(/^Selecionar: Login do usuário root/);
     expect(bar()).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'high');
+    await filterBy({ Severidade: 'high' });
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Ações em lote' })).toBeNull());
   });
 
@@ -765,7 +780,7 @@ describe('a triagem em massa dos casos', () => {
     renderAt('/');
     await casesTable();
     expect(screen.queryByRole('button', { name: /do filtro$/ })).toBeNull();
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'medium');
+    await filterBy({ Severidade: 'medium' });
     const all = await screen.findByRole('button', { name: /^Selecionar os \d+ casos do filtro$/ }, SLOW);
     const bodies = recordBodies();
     await userEvent.click(all);
