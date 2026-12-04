@@ -201,7 +201,8 @@ describe('sync dos alertas das fontes autorizadas: flow logs da VPC e CloudWatch
         chainKey: key,
         lastSeenAt: new Date('2026-11-01T09:00:00.000Z'),
         logSource: 'vpc_flow',
-        severity: 'medium',
+        // O grupo de segurança rejeitou as conexões (REJECT): um degrau abaixo da regra.
+        severity: 'low',
         status: 'new',
         title: 'Possível varredura de rede vinda do mesmo endereço',
         eventName: 'REJECT',
@@ -219,7 +220,9 @@ describe('sync dos alertas das fontes autorizadas: flow logs da VPC e CloudWatch
       });
       expect(findings.find((finding) => finding.rawEventId === insistence.id)).toMatchObject({
         sourceEventId: `wazuh/${cloud.accountId}/vpc:203.0.113.50:100401`,
-        severity: 'high',
+        // Rejeitada pelo grupo de segurança: um degrau abaixo da regra (alta).
+        severity: 'medium',
+        baseSeverity: 'high',
         title: 'Insistência em porta de administração remota vinda do mesmo endereço',
         ruleId: '100401',
         mitreTechniques: ['T1110'],
@@ -316,7 +319,8 @@ describe('sync dos alertas das fontes autorizadas: flow logs da VPC e CloudWatch
       expect(items.find((item) => item.accountId === cloud.accountId)).toMatchObject({
         source: 'vpc_flow',
         eventName: 'REJECT',
-        severity: 'medium',
+        // O grupo de segurança rejeitou as conexões (REJECT): um degrau abaixo da regra.
+        severity: 'low',
         title: 'Possível varredura de rede vinda do mesmo endereço',
       });
       const ofB = (await list(adminB.cookie).expect(200)).body as { items: unknown[] };

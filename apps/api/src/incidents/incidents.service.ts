@@ -1,13 +1,14 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import type {
-  Author,
-  Incident,
-  IncidentAttach,
-  IncidentCreate,
-  IncidentDetail,
-  IncidentListQuery,
-  IncidentUpdate,
-  Paginated,
+import {
+  type Author,
+  compareSeverity,
+  type Incident,
+  type IncidentAttach,
+  type IncidentCreate,
+  type IncidentDetail,
+  type IncidentListQuery,
+  type IncidentUpdate,
+  type Paginated,
 } from '@verax/shared';
 import { lockTenantFindings } from '../alerts/finding-store.js';
 import { AuditContext } from '../common/audit/audit-context.service.js';
@@ -196,7 +197,9 @@ export class IncidentsService {
    */
   async open(auth: RequestAuth, input: IncidentCreate): Promise<{ id: string; details: AuditDetails }> {
     const { db, tenantId } = await this.lockedScope();
-    const findings = await this.freeFindings(db, input.findingIds);
+    // A severidade de cada alerta já como ele fica no incidente: a da regra, se o desfecho a tinha rebaixado (o gatilho
+    // `finding_confirmed_severity` faz o mesmo no banco ao gravar o `incidentId`).
+    const findings = (await this.freeFindings(db, input.findingIds)).map(confirmedSeverity);
     if (input.assigneeId) await this.assertAssignee(auth, input.assigneeId);
     const data = incidentSummaryData(findings, await this.protectedItems(db));
     const { id } = await db.incident.create({
@@ -350,10 +353,10 @@ export class IncidentsService {
   private async freeFindings(
     db: Prisma.TransactionClient,
     ids: readonly string[],
-  ): Promise<IncidentFindingRow[]> {
+  ): Promise<(IncidentFindingRow & { baseSeverity: FindingSeverity | null })[]> {
     const rows = await db.finding.findMany({
       where: { id: { in: [...ids] } },
-      select: { ...incidentFindingSelect, incidentId: true },
+      select: { ...incidentFindingSelect, incidentId: true, baseSeverity: true },
     });
     if (rows.length !== ids.length) throw new ApiError(HttpStatus.NOT_FOUND, FINDING_NOT_FOUND);
     if (rows.some((row) => row.incidentId !== null)) {
@@ -388,6 +391,15 @@ export class IncidentsService {
 }
 
 /** O resumo que a auditoria guarda antes e depois de uma mudança de alertas. */
+/** A severidade do alerta confirmado como ameaça: a da regra, se for maior que a ajustada pelo desfecho. Nunca abaixa. */
+function confirmedSeverity<T extends { severity: FindingSeverity; baseSeverity: FindingSeverity | null }>(
+  row: T,
+): T {
+  return row.baseSeverity !== null && compareSeverity(row.baseSeverity, row.severity) > 0
+    ? { ...row, severity: row.baseSeverity }
+    : row;
+}
+
 function summaryOf(data: { severity: FindingSeverity; riskScore: number; findingCount: number }) {
   return { severity: data.severity, riskScore: data.riskScore, findingCount: data.findingCount };
 }

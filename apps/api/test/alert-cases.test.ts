@@ -14,6 +14,7 @@ import { RetentionJob } from '../src/retention/retention-job.js';
 import { DAY_MS } from '../src/retention/retention-policy.js';
 import { createSignedInUser, createTenant, withCsrf } from './support/auth-helpers.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
+import { closeBody } from './support/close-reason.js';
 
 /**
  * A base dos casos e da triagem em massa (migration `20261127120000_alert_cases`), no banco real: as contagens dos
@@ -532,7 +533,7 @@ describe('casos: contagens, chaves por cliente e escopo', () => {
 
       await write('patch', `/v1/findings/${a}/status`, { status: 'investigating' }).expect(200);
       expect(await counters(caseId)).toMatchObject({ newCount: 4, investigatingCount: 1, pendingHigh: 5 });
-      await write('patch', `/v1/findings/${a}/status`, { status: 'resolved' }).expect(200);
+      await write('patch', `/v1/findings/${a}/status`, closeBody('resolved')).expect(200);
       expect(await counters(caseId)).toMatchObject({ newCount: 4, resolvedCount: 1, pendingHigh: 4 });
 
       const created = await write('post', '/v1/incidents', { findingIds: [b, c] }).expect(201);
@@ -543,7 +544,7 @@ describe('casos: contagens, chaves por cliente e escopo', () => {
       await write('delete', `/v1/incidents/${incidentId}/findings/${c}`).expect(200);
       expect(await counters(caseId)).toMatchObject({ incidentCount: 2, newCount: 2 });
       await write('patch', `/v1/incidents/${incidentId}`, { status: 'resolved' }).expect(200);
-      await write('patch', `/v1/findings/${e}/status`, { status: 'legitimate' }).expect(200);
+      await write('patch', `/v1/findings/${e}/status`, closeBody('legitimate')).expect(200);
       expect(await counters(caseId)).toEqual({
         ...ZERO,
         pending: true,
@@ -583,7 +584,7 @@ describe('casos: contagens, chaves por cliente e escopo', () => {
       });
       const results = await Promise.all([
         ...ids.map((id, index) =>
-          write('patch', `/v1/findings/${id}/status`, { status: STATUSES[index % 4] }).then(
+          write('patch', `/v1/findings/${id}/status`, closeBody(STATUSES[index % 4] ?? 'new')).then(
             (response) => response.status,
           ),
         ),

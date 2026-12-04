@@ -1,16 +1,17 @@
-import { type ScopedExceptionSeverity, severityWithin } from '@verax/shared';
+import { higherSeverity, type ScopedExceptionSeverity, severityWithin } from '@verax/shared';
 import { boundedCaseGroup } from '../cases/case-key.js';
 import { isVulnerabilityFinding } from '../cases/vulnerability-finding.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
 import { scopeToTenant } from '../common/prisma/tenant-scope.js';
-import type {
-  CloudProvider,
-  FindingStatus,
+import {
+  type CloudProvider,
+  type FindingStatus,
   Prisma,
-  UnownedReason as DbUnownedReason,
+  type UnownedReason as DbUnownedReason,
 } from '../generated/prisma/client.js';
 import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import { AlertNotices } from '../notifications/finding-notices.js';
+import { type ContainmentSource, containmentSignal } from './containment.js';
 import type { ActiveException } from './exception-match.js';
 import type { FindingDraft } from './finding-draft.js';
 import { type EvidenceOutcome, saveFindingEvidence } from './finding-evidence.js';
@@ -19,6 +20,17 @@ import {
   matchingScopedException,
   type ScopedExceptionSource,
 } from './scoped-exception-match.js';
+import {
+  type AdjustedSeverity,
+  adjustSeverity,
+  CONSOLE_LOGIN_BURST_RULE,
+  CONSOLE_LOGIN_FAILURE_RULE,
+  isConsoleLoginSuccess,
+  LOGIN_FAILURE_WINDOW_MS,
+  loginAfterFailuresSignal,
+  outcomeSignals,
+  type SeveritySignal,
+} from './severity-adjust.js';
 
 /**
  * Gravação comum aos syncs de alertas (Wazuh e GCP): o achado (o alerta a validar), o uso da exceção, o aviso por e-mail,
@@ -62,13 +74,18 @@ const SEVERITY_RANK: Readonly<Record<FindingDraft['severity'], number>> = {
 /**
  * A exceção que marca o alerta novo como esperado: a de usuário, IP ou recurso (`exceptionId`) ou, sem ela, a ampla
  * (`scopedExceptionId`, casos, PR-9). Nunca as duas.
+ *
+ * `adjusted`: a severidade ajustada pelo desfecho (`severity-adjust.ts`). Com motivos, a linha leva a da regra
+ * (`baseSeverity`) e os motivos; sem ela, a severidade é a do draft, como sempre.
  */
 export function findingRow(
   draft: FindingDraft,
   exception: ActiveException | null,
   scoped: Pick<ActiveScopedException, 'id'> | null = null,
+  adjusted: AdjustedSeverity | null = null,
 ) {
   const wide = exception === null ? scoped : null;
+  const reasons = adjusted !== null && adjusted.reasons.length > 0 ? adjusted : null;
   return {
     tenantId: draft.tenantId,
     accountId: draft.accountId,
@@ -83,7 +100,12 @@ export function findingRow(
         ? new Date(draft.revision.lastSeenAt)
         : null,
     chainKey: draft.recurrence?.chainKey ?? null,
-    severity: draft.severity,
+    severity: adjusted?.severity ?? draft.severity,
+    // Só com motivo: sem ajuste nenhum, as colunas ficam nulas (e a severidade da regra é a do alerta).
+    ...(reasons !== null && {
+      baseSeverity: reasons.baseSeverity,
+      severityReasons: reasons.reasons as unknown as Prisma.InputJsonArray,
+    }),
     // A exceção marca o achado como esperado já na chegada: ele não entra na fila de triagem.
     status: exception || wide ? ('legitimate' as const) : ('new' as const),
     ruleId: draft.ruleId,
@@ -166,16 +188,23 @@ export interface FindingStoreOptions {
    * origem dele é procurado nelas, e o que casa vira o achado 990602. Sem elas, o de sempre.
    */
   iocs?: IocWatch;
+  /**
+   * O sinal de contenção ("o IP já está bloqueado no WAF do cliente", `containment.ts`), da frente "Bloqueios do WAF + XDR".
+   * Sem ele, a severidade ajustada usa só o que o alerta traz e o banco sabe.
+   */
+  containment?: ContainmentSource;
 }
 
 /** As opções do `FindingStore` que um coletor repassa: as exceções amplas e as listas de IOCs, quando existem. */
 export function storeOptions(options: {
   scopedExceptions?: ScopedExceptionSource | undefined;
   iocs?: IocWatch | undefined;
+  containment?: ContainmentSource | undefined;
 }): FindingStoreOptions {
   return {
     ...(options.scopedExceptions !== undefined && { scopedExceptions: options.scopedExceptions }),
     ...(options.iocs !== undefined && { iocs: options.iocs }),
+    ...(options.containment !== undefined && { containment: options.containment }),
   };
 }
 
@@ -228,23 +257,72 @@ export class FindingStore {
     now: Date,
     authorize?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<PersistOutcome> {
+    // Os sinais do desfecho que não pedem o banco do alerta: o que o próprio evento traz e, fora da transação (uma consulta
+    // que pode demorar ou falhar), a contenção do IP.
+    const signals = await this.outsideSignals(draft, now);
+    // A exceção ampla compara com a mais grave das duas severidades: o desfecho que rebaixa não faz caber nela um alerta
+    // que, pela regra, ficaria de fora.
+    const early = adjustSeverity(draft.severity, signals, { logSource: draft.logSource });
     // Fora da transação: a leitura das exceções amplas que falha não aborta a gravação do alerta, que entra na fila.
-    const scoped = exception === null ? await this.scopedFor(draft, now) : null;
+    const scoped =
+      exception === null
+        ? await this.scopedFor({ ...draft, severity: higherSeverity(draft.severity, early.severity) }, now)
+        : null;
     return this.prisma.$transaction(async (tx) => {
       await authorize?.(tx);
       await lockTenantFindings(tx, draft.tenantId);
       const db = scopeToTenant(tx, draft.tenantId);
+      const adjusted = await this.adjust(db, draft, signals);
+      // Daqui em diante, a severidade do alerta é a ajustada: o aviso e a reincidência a usam.
+      const effective: FindingDraft = { ...draft, severity: adjusted.severity };
       const { count } = await db.finding.createMany({
-        data: [findingRow(draft, exception, scoped)],
+        data: [findingRow(draft, exception, scoped, adjusted)],
         skipDuplicates: true,
       });
-      if (count === 1) return this.settle(tx, db, draft, draft.sourceEventId, exception, now, scoped);
+      if (count === 1) return this.settle(tx, db, effective, draft.sourceEventId, exception, now, scoped);
       // A chave já existe. Só o GuardDuty traz a versão do achado, que diz se é a mesma ou uma nova.
-      if (draft.recurrence) return this.recur(tx, db, draft, draft.recurrence, exception, now, scoped);
+      if (draft.recurrence) {
+        return this.recur(tx, db, effective, draft.recurrence, exception, now, scoped, adjusted, signals);
+      }
       // Os achados de estado da API da AWS trazem a versão também, e ela só atualiza o que já existe.
-      if (draft.revision) return this.revise(tx, db, draft, draft.revision);
+      if (draft.revision) return this.revise(tx, db, draft, draft.revision, signals);
       return 'duplicate' as const;
     });
+  }
+
+  /** Os sinais que vêm do próprio alerta e, se a fonte existe, da contenção do IP. Nunca lança. */
+  private async outsideSignals(draft: FindingDraft, now: Date): Promise<SeveritySignal[]> {
+    const signals = outcomeSignals(draft);
+    const contained = await containmentSignal(this.options.containment, draft.tenantId, draft.sourceIp, now);
+    return contained === null ? signals : [...signals, contained];
+  }
+
+  /**
+   * A severidade ajustada, com os sinais de fora e o que só o banco do cliente sabe: o login no console que deu certo
+   * depois de falhas do mesmo IP (as falhas que viraram alerta, na hora anterior ao login). A consulta só roda no alerta de
+   * login com sucesso (raro) e lê pelo índice do cliente e do horário.
+   */
+  private async adjust(
+    db: ScopedDb,
+    draft: FindingDraft,
+    signals: SeveritySignal[],
+  ): Promise<AdjustedSeverity> {
+    const all = [...signals];
+    if (isConsoleLoginSuccess(draft) && draft.sourceIp !== null) {
+      const at = new Date(draft.occurredAt);
+      const window = { gte: new Date(at.getTime() - LOGIN_FAILURE_WINDOW_MS), lte: at };
+      const [failures, bursts] = await Promise.all([
+        db.finding.count({
+          where: { sourceIp: draft.sourceIp, ruleId: CONSOLE_LOGIN_FAILURE_RULE, occurredAt: window },
+        }),
+        db.finding.count({
+          where: { sourceIp: draft.sourceIp, ruleId: CONSOLE_LOGIN_BURST_RULE, occurredAt: window },
+        }),
+      ]);
+      const signal = loginAfterFailuresSignal(failures, bursts);
+      if (signal !== null) all.unshift(signal);
+    }
+    return adjustSeverity(draft.severity, all, { logSource: draft.logSource });
   }
 
   /**
@@ -289,11 +367,12 @@ export class FindingStore {
   private async revise(
     tx: Prisma.TransactionClient,
     db: ScopedDb,
-    draft: FindingDraft,
+    revised: FindingDraft,
     revision: NonNullable<FindingDraft['revision']>,
+    signals: readonly SeveritySignal[],
   ): Promise<PersistOutcome> {
     const current = await db.finding.findUnique({
-      where: { source_sourceEventId: { source: draft.source, sourceEventId: draft.sourceEventId } },
+      where: { source_sourceEventId: { source: revised.source, sourceEventId: revised.sourceEventId } },
       select: {
         id: true,
         lastSeenAt: true,
@@ -307,6 +386,12 @@ export class FindingStore {
       },
     });
     if (!current) return 'duplicate' as const;
+    // A severidade nova da origem, ajustada pelo desfecho; no alerta que já está num incidente, nunca para baixo.
+    const adjusted = adjustSeverity(revised.severity, signals, {
+      logSource: revised.logSource,
+      inIncident: current.incidentId !== null,
+    });
+    const draft: FindingDraft = { ...revised, severity: adjusted.severity };
     const seenAt = new Date(revision.lastSeenAt);
     const eventName = draft.evidence && { eventName: draft.eventName?.slice(0, 256) ?? null };
     if (current.lastSeenAt !== null && seenAt <= current.lastSeenAt) {
@@ -330,7 +415,15 @@ export class FindingStore {
       where: { id: current.id },
       data: {
         lastSeenAt: seenAt,
-        ...(severityChanged && { severity: draft.severity, ruleLevel: draft.ruleLevel }),
+        ...(severityChanged && {
+          severity: draft.severity,
+          ruleLevel: draft.ruleLevel,
+          baseSeverity: adjusted.reasons.length > 0 ? adjusted.baseSeverity : null,
+          severityReasons:
+            adjusted.reasons.length > 0
+              ? (adjusted.reasons as unknown as Prisma.InputJsonArray)
+              : Prisma.DbNull,
+        }),
         ...(current.ruleId !== draft.ruleId && { ruleId: draft.ruleId }),
         ...(current.title !== title && { title }),
         ...(reopened && { status, scopedExceptionId: null }),
@@ -446,6 +539,8 @@ export class FindingStore {
     exception: ActiveException | null,
     now: Date,
     scoped: ActiveScopedException | null,
+    adjusted: AdjustedSeverity,
+    signals: readonly SeveritySignal[],
   ): Promise<PersistOutcome> {
     const original = await db.finding.findUnique({
       where: { source_sourceEventId: { source: draft.source, sourceEventId: draft.sourceEventId } },
@@ -456,7 +551,16 @@ export class FindingStore {
     const latest = await db.finding.findFirstOrThrow({
       where: { OR: [{ id: original.id }, { chainKey: recurrence.chainKey }] },
       orderBy: [{ lastSeenAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, status: true, lastSeenAt: true },
+      select: {
+        id: true,
+        status: true,
+        lastSeenAt: true,
+        severity: true,
+        baseSeverity: true,
+        severityReasons: true,
+        incidentId: true,
+        caseId: true,
+      },
     });
     const seenAt = new Date(recurrence.lastSeenAt);
     if (latest.lastSeenAt === null) {
@@ -465,12 +569,18 @@ export class FindingStore {
         data: { lastSeenAt: seenAt, chainKey: recurrence.chainKey },
         select: { id: true },
       });
-      if (!isTriaged(latest.status)) await this.saveEvidence(tx, draft, latest.id);
+      if (!isTriaged(latest.status)) {
+        await this.saveEvidence(tx, draft, latest.id);
+        await this.reassess(db, draft, latest, signals);
+      }
       return 'duplicate' as const;
     }
     if (seenAt <= latest.lastSeenAt) {
       const sameVersion = seenAt.getTime() === latest.lastSeenAt.getTime();
-      if (sameVersion && !isTriaged(latest.status)) await this.saveEvidence(tx, draft, latest.id);
+      if (sameVersion && !isTriaged(latest.status)) {
+        await this.saveEvidence(tx, draft, latest.id);
+        await this.reassess(db, draft, latest, signals);
+      }
       return 'duplicate' as const;
     }
     if (!isTriaged(latest.status)) {
@@ -480,6 +590,7 @@ export class FindingStore {
         select: { id: true },
       });
       await this.saveEvidence(tx, draft, latest.id);
+      await this.reassess(db, draft, latest, signals);
       return 'duplicate' as const;
     }
     // Alerta de um item só da versão (a chave base leva o IP; a da cadeia, não) com exceção: não fala pela versão.
@@ -487,7 +598,7 @@ export class FindingStore {
     const { count } = await db.finding.createMany({
       data: [
         {
-          ...findingRow(draft, exception, scoped),
+          ...findingRow(draft, exception, scoped, adjusted),
           sourceEventId: recurrence.sourceEventId,
           recurrenceOfId: original.id,
         },
@@ -496,6 +607,66 @@ export class FindingStore {
     });
     if (count === 0) return 'duplicate' as const;
     return this.settle(tx, db, draft, recurrence.sourceEventId, exception, now, scoped);
+  }
+
+  /**
+   * O alerta ainda não triado que absorveu a versão nova (GuardDuty, ALB, as correlações por hora) refaz o ajuste com os
+   * sinais dela (a evidência nova pode ter um 2xx que antes não havia, ou um bloqueio que antes não havia), sobre a
+   * severidade da regra que o alerta já tinha. No alerta que já está num incidente, a severidade nunca cai. Se subiu, o aviso sai
+   * agora, como na versão nova de um achado de estado (`revise`). Sem mudança, nenhuma escrita.
+   */
+  private async reassess(
+    db: ScopedDb,
+    draft: FindingDraft,
+    latest: {
+      id: string;
+      status: FindingStatus;
+      severity: FindingDraft['severity'];
+      baseSeverity: FindingDraft['severity'] | null;
+      severityReasons: Prisma.JsonValue;
+      incidentId: string | null;
+      caseId: string | null;
+    },
+    signals: readonly SeveritySignal[],
+  ): Promise<void> {
+    const inIncident = latest.incidentId !== null;
+    // A severidade da regra que o alerta já tinha (sem ajuste gravado, a dele): a versão nova muda os sinais, não a regra.
+    const base = latest.baseSeverity ?? latest.severity;
+    const next = adjustSeverity(base, signals, { logSource: draft.logSource, inIncident });
+    const severity =
+      inIncident && SEVERITY_RANK[next.severity] < SEVERITY_RANK[latest.severity]
+        ? latest.severity
+        : next.severity;
+    const reasons = next.reasons.length > 0;
+    const baseSeverity = reasons ? next.baseSeverity : null;
+    const stored = reasons ? next.reasons : null;
+    // Sem mudança (a mesma versão relida, ou os mesmos sinais), nenhuma escrita: a releitura não toca o alerta.
+    if (
+      severity === latest.severity &&
+      baseSeverity === latest.baseSeverity &&
+      reasonsKey(stored) === reasonsKey(latest.severityReasons)
+    ) {
+      return;
+    }
+    await db.finding.update({
+      where: { id: latest.id },
+      data: {
+        severity,
+        baseSeverity,
+        severityReasons: stored === null ? Prisma.DbNull : (stored as unknown as Prisma.InputJsonArray),
+      },
+      select: { id: true },
+    });
+    const rose = SEVERITY_RANK[severity] > SEVERITY_RANK[latest.severity];
+    if (rose && !isVulnerabilityFinding(draft)) {
+      const pending = latest.status === 'new' || latest.status === 'investigating';
+      await this.notices.enqueue(db, {
+        tenantId: draft.tenantId,
+        id: latest.id,
+        severity,
+        outsideCases: latest.caseId === null || inIncident || !pending,
+      });
+    }
   }
 
   /** Na dúvida, o evento não é de ninguém (T5.2): a fila guarda o motivo e o mínimo para a triagem. */
@@ -519,6 +690,17 @@ export class FindingStore {
     }
     return byTenant;
   }
+}
+
+/** Os motivos como texto comparável (o banco devolve o JSON com as chaves em outra ordem). */
+function reasonsKey(value: unknown): string {
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((item) => {
+      const reason = item as Partial<Record<'code' | 'direction' | 'text', unknown>>;
+      return `${String(reason.code)}|${String(reason.direction)}|${String(reason.text)}`;
+    })
+    .join(';');
 }
 
 /** Concessão no banco: um worker por vez em cada sync. Vence sozinha se o worker morrer no meio. */

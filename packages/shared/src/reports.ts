@@ -3,6 +3,7 @@ import { ALERT_EXCEPTION_FIELDS } from './alert-exceptions.js';
 import { casesRequestShape } from './cases.js';
 import { CLOUD_PROVIDERS, cloudAccountRefSchema } from './cloud-accounts.js';
 import {
+  type CloseReason,
   FINDING_SEVERITIES,
   FINDING_STATUSES,
   type FindingSeverity,
@@ -43,6 +44,7 @@ export const REPORT_KINDS = [
   'incidents',
   'coverage',
   'exceptions',
+  'quality',
 ] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 
@@ -226,6 +228,64 @@ export const exceptionsReportSchema = z.strictObject({
 });
 export type ExceptionsReport = z.infer<typeof exceptionsReportSchema>;
 
+/**
+ * Sugestão de exceção da qualidade das regras: a mesma regra com o mesmo IP, usuário ou recurso fechada como falso positivo
+ * `RULE_QUALITY_SUGGEST_MIN` vezes ou mais nos últimos `RULE_QUALITY_SUGGEST_DAYS` dias (contados do fim da janela). Só
+ * sugere: quem cria a exceção é uma pessoa, pelo caminho de sempre.
+ */
+export const RULE_QUALITY_SUGGEST_MIN = 3;
+export const RULE_QUALITY_SUGGEST_DAYS = 14;
+export const MAX_RULE_QUALITY_SUGGESTIONS = 20;
+
+const percent = z.number().int().min(0).max(100).nullable();
+
+/**
+ * Qualidade das regras (03/12/2026): por regra, o volume do período, quantos alertas foram fechados e com que motivo, a
+ * taxa de falso positivo e de verdadeiro positivo e a mediana do tempo até a triagem; mais as sugestões de exceção. O
+ * verdadeiro positivo soma o fechado como tratado ou contido e o que entrou num incidente. As taxas são sobre os alertas
+ * com desfecho conhecido (`decided`): os fechados com motivo e os de incidente. O fechado antes dos motivos (ou pela
+ * exceção na chegada) não entra na taxa. Rota nova (`GET /v1/reports/quality`): o nó de antes responde 400 (o tipo do
+ * relatório é uma lista fechada), e o painel esconde o quadro.
+ */
+export const qualityReportSchema = z.strictObject({
+  ...window,
+  items: z
+    .array(
+      z.strictObject({
+        ruleId: z.string().max(6),
+        title: z.string().max(500),
+        findings: count,
+        /** Alertas com a severidade ajustada pelo desfecho: rebaixados e elevados. */
+        lowered: count,
+        raised: count,
+        decided: count,
+        falsePositive: count,
+        expected: count,
+        duplicate: count,
+        truePositive: count,
+        falsePositivePercent: percent,
+        truePositivePercent: percent,
+        medianMinutesToTriage: minutes,
+      }),
+    )
+    .max(100),
+  suggestions: z
+    .array(
+      z.strictObject({
+        ruleId: z.string().max(6),
+        title: z.string().max(500),
+        field: z.enum(ALERT_EXCEPTION_FIELDS),
+        value: z.string().max(256),
+        falsePositives: count,
+        lastSeenAt: z.iso.datetime(),
+      }),
+    )
+    .max(MAX_RULE_QUALITY_SUGGESTIONS),
+  /** A regra da sugestão, para a tela dizer. */
+  suggestRule: z.strictObject({ min: count, days: count }),
+});
+export type QualityReport = z.infer<typeof qualityReportSchema>;
+
 export const reportSchemas = {
   summary: summaryReportSchema,
   mitre: mitreReportSchema,
@@ -234,6 +294,7 @@ export const reportSchemas = {
   incidents: incidentsReportSchema,
   coverage: coverageReportSchema,
   exceptions: exceptionsReportSchema,
+  quality: qualityReportSchema,
 } as const satisfies Record<ReportKind, z.ZodType>;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -258,6 +319,10 @@ export interface ReportFinding {
   mitreTechniques: readonly string[];
   incidentId: string | null;
   exceptionId: string | null;
+  /** O motivo do fechamento (03/12/2026). Sem ele (antes dos motivos), o alerta fechado fica fora das taxas. */
+  closeReason?: CloseReason | null;
+  /** A severidade da regra, quando o desfecho a ajustou; null ou ausente quando não. */
+  baseSeverity?: FindingSeverity | null;
 }
 
 export interface ReportIncident {
@@ -743,3 +808,154 @@ export function exceptionsReport(
 ): ExceptionsReport {
   return foldFindings(exceptionsFold(exceptions, window), findings);
 }
+
+/** A mediana de uma lista (vazia: null), arredondada ao minuto. */
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const value =
+    sorted.length % 2 === 1 ? sorted[middle] : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+  return Math.round(value ?? 0);
+}
+
+const percentOf = (part: number, whole: number): number | null =>
+  whole === 0 ? null : Math.round((part / whole) * 100);
+
+/** Os campos do alerta que a sugestão de exceção compara, na ordem da preferência: IP, usuário, recurso. */
+const SUGGEST_FIELDS = [
+  ['ip', 'sourceIp'],
+  ['user', 'actorUser'],
+  ['resource', 'resource'],
+] as const;
+
+/**
+ * A qualidade das regras no período (`qualityReportSchema`). `existing`: as exceções que já existem, na chave
+ * `<regra>|<campo>|<valor>`, para a sugestão não repetir uma delas.
+ */
+export function qualityFold(
+  window: ReportWindow,
+  existing: ReadonlySet<string> = new Set(),
+): FindingsFold<QualityReport> {
+  interface RuleTally {
+    title: string;
+    findings: number;
+    lowered: number;
+    raised: number;
+    decided: number;
+    falsePositive: number;
+    expected: number;
+    duplicate: number;
+    truePositive: number;
+    triage: number[];
+  }
+  const rules = new Map<string, RuleTally>();
+  const suggestFrom = new Date(Date.parse(window.to) - RULE_QUALITY_SUGGEST_DAYS * DAY_MS).toISOString();
+  const candidates = new Map<
+    string,
+    {
+      ruleId: string;
+      field: (typeof ALERT_EXCEPTION_FIELDS)[number];
+      value: string;
+      count: number;
+      last: string;
+    }
+  >();
+  return {
+    add(finding) {
+      if (!inWindow(finding.occurredAt, window)) return;
+      const rule = rules.get(finding.ruleId) ?? {
+        title: finding.title,
+        findings: 0,
+        lowered: 0,
+        raised: 0,
+        decided: 0,
+        falsePositive: 0,
+        expected: 0,
+        duplicate: 0,
+        truePositive: 0,
+        triage: [],
+      };
+      rules.set(finding.ruleId, rule);
+      rule.findings += 1;
+      const base = finding.baseSeverity ?? null;
+      if (base !== null && base !== finding.severity) {
+        if (SEVERITY_RANK[finding.severity] < SEVERITY_RANK[base]) rule.lowered += 1;
+        else rule.raised += 1;
+      }
+      if (finding.triagedAt !== null) rule.triage.push(minutesBetween(finding.createdAt, finding.triagedAt));
+      const reason = finding.closeReason ?? null;
+      const closed = finding.status === 'legitimate' || finding.status === 'resolved';
+      if (finding.incidentId !== null) {
+        rule.decided += 1;
+        rule.truePositive += 1;
+      } else if (closed && reason !== null) {
+        rule.decided += 1;
+        if (reason === 'false_positive') rule.falsePositive += 1;
+        else if (reason === 'expected') rule.expected += 1;
+        else if (reason === 'duplicate') rule.duplicate += 1;
+        else rule.truePositive += 1;
+      }
+      if (!closed || reason !== 'false_positive' || finding.occurredAt < suggestFrom) return;
+      for (const [field, column] of SUGGEST_FIELDS) {
+        const value = finding[column];
+        if (value === null || value.length > 256) continue;
+        const key = `${finding.ruleId}|${field}|${value}`;
+        if (existing.has(key)) continue;
+        const known = candidates.get(key) ?? { ruleId: finding.ruleId, field, value, count: 0, last: '' };
+        known.count += 1;
+        if (finding.occurredAt > known.last) known.last = finding.occurredAt;
+        candidates.set(key, known);
+      }
+    },
+    result: () => ({
+      ...window,
+      items: topCounts(rules, (rule) => rule.findings, 100).map(([ruleId, rule]) => ({
+        ruleId,
+        title: rule.title.slice(0, 500),
+        findings: rule.findings,
+        lowered: rule.lowered,
+        raised: rule.raised,
+        decided: rule.decided,
+        falsePositive: rule.falsePositive,
+        expected: rule.expected,
+        duplicate: rule.duplicate,
+        truePositive: rule.truePositive,
+        falsePositivePercent: percentOf(rule.falsePositive, rule.decided),
+        truePositivePercent: percentOf(rule.truePositive, rule.decided),
+        medianMinutesToTriage: median(rule.triage),
+      })),
+      suggestions: [...candidates.values()]
+        .filter((candidate) => candidate.count >= RULE_QUALITY_SUGGEST_MIN)
+        .sort(
+          (a, b) =>
+            b.count - a.count ||
+            b.last.localeCompare(a.last) ||
+            a.ruleId.localeCompare(b.ruleId) ||
+            a.value.localeCompare(b.value),
+        )
+        .slice(0, MAX_RULE_QUALITY_SUGGESTIONS)
+        .map((candidate) => ({
+          ruleId: candidate.ruleId,
+          title: (rules.get(candidate.ruleId)?.title ?? '').slice(0, 500),
+          field: candidate.field,
+          value: candidate.value,
+          falsePositives: candidate.count,
+          lastSeenAt: candidate.last,
+        })),
+      suggestRule: { min: RULE_QUALITY_SUGGEST_MIN, days: RULE_QUALITY_SUGGEST_DAYS },
+    }),
+  };
+}
+
+export function qualityReport(
+  findings: Iterable<ReportFinding>,
+  window: ReportWindow,
+  existing?: ReadonlySet<string>,
+): QualityReport {
+  return foldFindings(qualityFold(window, existing), findings);
+}
+
+/** A chave de uma exceção para `qualityFold`. */
+export const exceptionKey = (ruleId: string, field: string, value: string): string =>
+  `${ruleId}|${field}|${value}`;

@@ -1509,6 +1509,8 @@ describe('Exceções (T7.5)', { timeout: FORM_TIMEOUT }, () => {
     );
     const panel = await screen.findByRole('dialog');
     await userEvent.click(within(panel).getByRole('button', { name: 'É esperado (falso positivo)' }));
+    await userEvent.click(within(panel).getByRole('radio', { name: /^Esperado ou autorizado/ }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Confirmar' }));
     const offer = (await within(panel).findByText('Criar exceção para alertas iguais?')).closest(
       'form',
     ) as HTMLFormElement;

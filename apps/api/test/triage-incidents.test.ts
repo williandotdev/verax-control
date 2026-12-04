@@ -70,12 +70,14 @@ describe('triagem em massa: incidentes', () => {
     ...statusRequest(target, expectedCount),
     action: 'promote',
     status: undefined,
+    closeReason: undefined,
     ...overrides,
   });
   const attach = (incidentId: string, target: object, expectedCount: number, overrides: object = {}) => ({
     ...statusRequest(target, expectedCount),
     action: 'attach',
     status: undefined,
+    closeReason: undefined,
     incidentId,
     ...overrides,
   });

@@ -1,6 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  CLOSE_REASONS,
+  type CloseReason,
   coverageFold,
+  exceptionKey,
   entitiesFold,
   exceptionsFold,
   type FindingsFold,
@@ -12,6 +15,7 @@ import {
   type ReportIncident,
   type ReportKind,
   type ReportWindow,
+  qualityFold,
   rulesFold,
   summaryFold,
   type SummaryReport,
@@ -45,6 +49,8 @@ const findingSelect = {
   mitreTechniques: true,
   incidentId: true,
   exceptionId: true,
+  closeReason: true,
+  baseSeverity: true,
 } as const satisfies Prisma.FindingSelect;
 
 const incidentSelect = {
@@ -68,9 +74,14 @@ const KEYSET_ORDER = [
 type FindingRow = Prisma.FindingGetPayload<{ select: typeof findingSelect }>;
 type IncidentRow = Prisma.IncidentGetPayload<{ select: typeof incidentSelect }>;
 
+/** O motivo do fechamento gravado, se é um que esta versão conhece. */
+const knownCloseReason = (value: string | null): CloseReason | null =>
+  value !== null && (CLOSE_REASONS as readonly string[]).includes(value) ? (value as CloseReason) : null;
+
 export function toReportFinding(row: FindingRow): ReportFinding {
   return {
     ...row,
+    closeReason: knownCloseReason(row.closeReason),
     source: row.logSource,
     occurredAt: row.occurredAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
@@ -233,6 +244,14 @@ export class ReportsService {
             window,
           ),
         );
+      }
+      case 'quality': {
+        // As exceções que já existem (ativas ou não): a sugestão não repete uma delas.
+        const exceptions = await this.prisma.scoped().alertException.findMany({
+          select: { ruleId: true, field: true, value: true },
+        });
+        const existing = new Set(exceptions.map((row) => exceptionKey(row.ruleId, row.field, row.value)));
+        return this.foldFindings(window, qualityFold(window, existing));
       }
     }
   }

@@ -1,9 +1,13 @@
 import {
   type Author,
+  CLOSE_REASON_REQUIRED_CODE,
+  type CloseReason,
+  closeReasonFits,
   type FindingDetail,
   type FindingStatus,
   FINDING_SEVERITIES,
   hasPermission,
+  isClosingStatus,
   isMassTriageRole,
   MAX_ACTIVE_TRIAGE_OPERATIONS,
   type Me,
@@ -35,6 +39,7 @@ import {
   type TriageTargetView,
 } from '@verax/shared';
 import { type DemoCases, isPending } from './case-store';
+import { demoCloseReason, setDemoCloseReason } from './finding-assessment';
 
 /**
  * A triagem em massa da demonstração, com as regras da API: conjunto congelado, críticos só com a inclusão, motivo, cotas do
@@ -73,6 +78,8 @@ interface Operation {
   content: string;
   action: TriageAction;
   status: FindingStatus | null;
+  /** O motivo do fechamento (só em `status`, quando ele fecha os alertas). */
+  closeReason?: CloseReason | null;
   incidentId: string | null;
   includeCritical: boolean;
   excludedCritical: number;
@@ -97,7 +104,10 @@ interface Operation {
   stopped: boolean;
   startedAt: number | null;
   /** O que cada alerta mudado era antes. */
-  items: Map<string, { status: FindingStatus; incidentId: string | null; at: number }>;
+  items: Map<
+    string,
+    { status: FindingStatus; closeReason?: CloseReason | null; incidentId: string | null; at: number }
+  >;
 }
 
 /** Uma recusa da API: status, código e os números dela. */
@@ -211,8 +221,14 @@ export class DemoTriage {
         operation.skipped += 1;
         return;
       }
-      operation.items.set(id, { status: finding.status, incidentId: finding.incidentId, at: now });
+      operation.items.set(id, {
+        status: finding.status,
+        closeReason: demoCloseReason(finding),
+        incidentId: finding.incidentId,
+        at: now,
+      });
       finding.status = before.status;
+      setDemoCloseReason(finding, before.status, before.closeReason);
       finding.incidentId = before.incidentId;
     } else {
       if (
@@ -223,9 +239,16 @@ export class DemoTriage {
         operation.skipped += 1;
         return;
       }
-      operation.items.set(id, { status: finding.status, incidentId: finding.incidentId, at: now });
-      if (operation.action === 'status' && operation.status !== null) finding.status = operation.status;
-      else finding.incidentId = operation.incidentId;
+      operation.items.set(id, {
+        status: finding.status,
+        closeReason: demoCloseReason(finding),
+        incidentId: finding.incidentId,
+        at: now,
+      });
+      if (operation.action === 'status' && operation.status !== null) {
+        finding.status = operation.status;
+        setDemoCloseReason(finding, operation.status, operation.closeReason ?? null);
+      } else finding.incidentId = operation.incidentId;
     }
     this.lastOperation.set(id, operation.id);
     operation.changed += 1;
@@ -334,6 +357,14 @@ export class DemoTriage {
     }
     const closing =
       input.action === 'status' && (input.status === 'legitimate' || input.status === 'resolved');
+    const closeReason = input.action === 'status' ? (input.closeReason ?? null) : null;
+    if (
+      input.action === 'status' &&
+      isClosingStatus(input.status) &&
+      (closeReason === null || !closeReasonFits(input.status, closeReason))
+    ) {
+      throw new TriageRefusal(400, 'Escolha o motivo do fechamento.', CLOSE_REASON_REQUIRED_CODE);
+    }
     if (closing && frozen.length > 1 && input.reason === undefined) {
       throw new TriageRefusal(400, 'Explique o motivo.', TRIAGE_REASON_REQUIRED_CODE);
     }
@@ -347,6 +378,7 @@ export class DemoTriage {
       content,
       action: input.action,
       status: wanted,
+      closeReason,
       incidentId:
         input.action === 'promote'
           ? this.world.openIncident(author)
@@ -783,6 +815,7 @@ function summaryOf(operation: Operation): TriageOperationView {
     id: operation.id,
     action: operation.action,
     status: operation.status,
+    ...(operation.closeReason != null && { closeReason: operation.closeReason }),
     state: operation.state,
     reason: operation.reason,
     author: operation.author,

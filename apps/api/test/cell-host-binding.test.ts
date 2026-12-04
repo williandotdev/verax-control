@@ -40,7 +40,7 @@ const INVALID_CREDENTIALS = { code: 'INVALID_EMAIL_OR_PASSWORD', message: 'Inval
 const WRITE_BODIES: Readonly<Record<string, object>> = {
   'patch /v1/users/:id': { status: 'disabled' },
   'patch /v1/cloud-accounts/:id': { status: 'inactive' },
-  'patch /v1/findings/:id/status': { status: 'resolved' },
+  'patch /v1/findings/:id/status': { status: 'resolved', closeReason: 'contained' },
   'post /v1/findings/:id/comments': { body: 'Comentário vindo de A' },
   'patch /v1/incidents/:id': { status: 'resolved' },
   'patch /v1/protected-resources/:id': { reason: 'Alterado por A' },

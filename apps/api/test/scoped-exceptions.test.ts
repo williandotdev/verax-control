@@ -16,6 +16,7 @@ import { createTenant } from './support/auth-helpers.js';
 import { cleanCases, insertFinding } from './support/cases.js';
 import { createApp } from './support/create-app.js';
 import { caseWith, type Operator, operatorFor, patch, post, read, trail } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 /**
  * Exceções amplas a partir de um caso (casos, PR-9): a API (prévia, criar, listar, revogar, o rascunho do caso e o lote de
@@ -464,7 +465,7 @@ describe('exceções amplas (CASES_MODE=on)', () => {
       expect(await store.persist(first, null, new Date())).toBe('excepted');
       const { id } = await row(tenantId, first.sourceEventId);
       await patch(app, admin, `/v1/findings/${id}/status`, { status: 'investigating' }).expect(200);
-      await patch(app, admin, `/v1/findings/${id}/status`, { status: 'legitimate' }).expect(200);
+      await patch(app, admin, `/v1/findings/${id}/status`, closeBody('legitimate')).expect(200);
       await store.persist(
         { ...first, severity: 'high', revision: { lastSeenAt: at(10_000) } },
         null,

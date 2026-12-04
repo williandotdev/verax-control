@@ -17,6 +17,7 @@ import {
   STATUSES,
   watchedLogger,
 } from './support/cases.js';
+import { closeBody } from './support/close-reason.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
 
 /**
@@ -69,7 +70,7 @@ describe('case-assign com a API em uso', () => {
     const triage = async () => {
       const statuses: number[] = [];
       for (const [index, id] of ids.entries()) {
-        const body = { status: STATUSES[index % 4], ...(index % 5 === 0 && { comment: 'visto' }) };
+        const body = closeBody(STATUSES[index % 4] ?? 'new', index % 5 === 0 ? { comment: 'visto' } : {});
         statuses.push((await write('patch', `/v1/findings/${id}/status`, body)).status);
       }
       return statuses;

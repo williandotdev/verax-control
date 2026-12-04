@@ -11,13 +11,13 @@ import {
   isMassTriageRole,
   MAX_ACTIVE_TRIAGE_OPERATIONS,
   MAX_INCIDENT_FINDINGS_PER_REQUEST,
-  MAX_TRIAGE_ALERTS,
   MAX_TRIAGE_AUTHORS,
   MAX_UNDO_ALL_OPERATIONS,
   type Paginated,
   TRIAGE_ALERTS_PER_DAY,
   TRIAGE_ALERTS_PER_OPERATION,
   TRIAGE_AUTHORS_DAYS,
+  TRIAGE_CHUNK_ALERTS,
   TRIAGE_EMPTY_CODE,
   TRIAGE_INCIDENT_RESOLVED_CODE,
   TRIAGE_NOT_ACTIVE_CODE,
@@ -26,11 +26,13 @@ import {
   TRIAGE_QUEUE_FULL_CODE,
   TRIAGE_QUOTA_CODE,
   TRIAGE_REASON_REQUIRED_CODE,
+  CLOSE_REASON_REQUIRED_CODE,
+  closeReasonFits,
+  isClosingStatus,
   TRIAGE_REQUEST_REUSED_CODE,
   TRIAGE_SCOPE_CHANGED_CODE,
   TRIAGE_STILL_ACTIVE_CODE,
   TRIAGE_SYNC_ALERTS,
-  TRIAGE_TOO_LARGE_CODE,
   TRIAGE_UNDO_EXPIRED_CODE,
   type TriageAuthors,
   type TriageFilter,
@@ -68,6 +70,7 @@ import {
 import {
   actionableIds,
   EMPTY_RUN,
+  FROZEN_KEYS,
   freezeOperation,
   frozenSlice,
   type Frozen,
@@ -103,7 +106,8 @@ import {
 /** Os limites da triagem em massa e o relógio dela. */
 export interface TriageLimits {
   syncAlerts: number;
-  maxAlerts: number;
+  /** O tamanho da parte de uma operação grande (`TRIAGE_CHUNK_ALERTS`). */
+  chunkAlerts: number;
   maxActive: number;
   alertsPerOperation: number;
   alertsPerDay: number;
@@ -113,7 +117,7 @@ export interface TriageLimits {
 }
 export const DEFAULT_TRIAGE_LIMITS: TriageLimits = {
   syncAlerts: TRIAGE_SYNC_ALERTS,
-  maxAlerts: MAX_TRIAGE_ALERTS,
+  chunkAlerts: TRIAGE_CHUNK_ALERTS,
   maxActive: MAX_ACTIVE_TRIAGE_OPERATIONS,
   alertsPerOperation: TRIAGE_ALERTS_PER_OPERATION,
   alertsPerDay: TRIAGE_ALERTS_PER_DAY,
@@ -243,7 +247,7 @@ export class TriageOperationsService {
     const tenantId = this.prisma.scopeTenantId();
     // Sem o conjunto congelado, que pode ter dezenas de milhares de ids.
     const targets = await this.prisma.db().$queryRaw<{ id: string; target: unknown }[]>`
-      SELECT o."id"::text AS "id", o."target" - 'ids' AS "target"
+      SELECT o."id"::text AS "id", o."target" - ${FROZEN_KEYS}::text[] AS "target"
       FROM "TriageOperation" AS o
       WHERE o."tenantId" = ${tenantId}::uuid AND o."id" = ANY(${rows.map((row) => row.id)}::uuid[])`;
     const byId = new Map(targets.map((row) => [row.id, row.target]));
@@ -273,11 +277,14 @@ export class TriageOperationsService {
     if (needsIncidentWrite(input.action) && !hasPermission(auth.role, 'incidents:write')) {
       throw new ForbiddenException();
     }
+    // Sem conferir ainda: o pedido repetido vem antes, e a conferência fica com as outras do pedido (`assertScope`).
+    const closeReason = input.action === 'status' ? (input.closeReason ?? null) : null;
     await this.assertFilterWithinPlan(input.target);
     await lockTenantTriage(tx, tenantId);
     const request: RequestColumns = {
       action: input.action,
       status: input.action === 'status' ? input.status : null,
+      closeReason,
       // Ao promover, o incidente ainda não existe.
       incidentId: input.action === 'attach' ? input.incidentId : null,
       includeCritical: input.includeCritical,
@@ -304,7 +311,7 @@ export class TriageOperationsService {
       request: input.target,
       scope,
       anchorCaseId: scope.kind === 'cases' && scope.caseIds.length === 1 ? (scope.caseIds[0] ?? null) : null,
-      max: this.limits.maxAlerts,
+      chunk: this.limits.chunkAlerts,
     });
     this.assertScope(input, frozen);
     await this.assertQuota(auth, db, frozen, now);
@@ -319,6 +326,7 @@ export class TriageOperationsService {
       after: {
         action: input.action,
         ...(input.action === 'status' && { status: input.status }),
+        ...(closeReason !== null && { closeReason }),
         ...(input.action === 'attach' && { incidentId: input.incidentId }),
         target: auditTarget(input.target),
         cutoffAt: now.toISOString(),
@@ -328,6 +336,7 @@ export class TriageOperationsService {
         excludedCritical: frozen.excludedCritical,
         reason: input.reason ?? null,
         sync,
+        ...(frozen.matched > this.limits.chunkAlerts && { chunkAlerts: this.limits.chunkAlerts }),
       },
     });
     return { status: sync ? HttpStatus.CREATED : HttpStatus.ACCEPTED, operation: await this.get(auth, id) };
@@ -362,13 +371,6 @@ export class TriageOperationsService {
     input: Exclude<TriageOperationCreate, { action: 'undo_all_of' }>,
     { matched, excludedCritical }: Frozen,
   ): void {
-    if (matched > this.limits.maxAlerts) {
-      throw conflict(
-        `São alertas demais para uma operação (o máximo é ${this.limits.maxAlerts}). Estreite o filtro.`,
-        TRIAGE_TOO_LARGE_CODE,
-        { max: this.limits.maxAlerts },
-      );
-    }
     if (matched === 0) {
       throw conflict(
         excludedCritical > 0
@@ -385,6 +387,7 @@ export class TriageOperationsService {
         { count: matched, excludedCritical },
       );
     }
+    assertCloseReason(input);
     if (
       input.action === 'status' &&
       (input.status === 'legitimate' || input.status === 'resolved') &&
@@ -535,12 +538,13 @@ export class TriageOperationsService {
       SELECT o."id"::text AS "id",
         o."action" = ${request.action}::text
           AND o."status"::text IS NOT DISTINCT FROM ${request.status}::text
+          AND o."closeReason" IS NOT DISTINCT FROM ${request.closeReason}::text
           AND (o."action" = 'promote' OR o."incidentId" IS NOT DISTINCT FROM ${request.incidentId}::uuid)
           AND o."includeCritical" = ${request.includeCritical}::boolean
           AND o."expectedCount" = ${request.expectedCount}::integer
           AND o."reason" IS NOT DISTINCT FROM ${request.reason}::text
           AND o."createdById" IS NOT DISTINCT FROM ${auth.userId}::text
-          AND o."target" - 'ids' - 'run' = ${JSON.stringify(request.target)}::jsonb AS "same"
+          AND o."target" - ${FROZEN_KEYS}::text[] - 'run' = ${JSON.stringify(request.target)}::jsonb AS "same"
       FROM "TriageOperation" AS o
       WHERE o."tenantId" = ${tenantId}::uuid AND o."requestId" = ${requestId}::uuid`;
     if (row === undefined) return null;
@@ -776,6 +780,7 @@ export class TriageOperationsService {
     const repeated = await this.repeated(auth, tenantId, input.requestId, {
       action: 'undo_all_of',
       status: null,
+      closeReason: null,
       incidentId: null,
       includeCritical: true,
       expectedCount: 0,
@@ -917,11 +922,27 @@ export class TriageOperationsService {
 interface RequestColumns {
   action: string;
   status: 'new' | 'investigating' | 'legitimate' | 'resolved' | null;
+  closeReason: string | null;
   incidentId: string | null;
   includeCritical: boolean;
   expectedCount: number;
   reason: string | null;
   target: object;
+}
+
+/**
+ * O motivo do fechamento do pedido: obrigatório (e do status) quando ele fecha os alertas. Conferido com as outras regras do
+ * pedido (`assertScope`), na transação: a recusa desfaz a operação gravada.
+ */
+function assertCloseReason(input: Exclude<TriageOperationCreate, { action: 'undo_all_of' }>): void {
+  if (input.action !== 'status' || !isClosingStatus(input.status)) return;
+  if (input.closeReason === undefined || !closeReasonFits(input.status, input.closeReason)) {
+    throw new ApiError(
+      HttpStatus.BAD_REQUEST,
+      'Escolha o motivo do fechamento que cabe no status.',
+      CLOSE_REASON_REQUIRED_CODE,
+    );
+  }
 }
 
 const requestReused = (): ApiError =>

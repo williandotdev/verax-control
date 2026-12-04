@@ -108,10 +108,6 @@ test.describe('casos desligados (modo mock)', () => {
         - button "Buscar"
       - text: Período
       - combobox "Período"
-      - text: Severidade
-      - combobox "Severidade"
-      - text: Status
-      - combobox "Status"
       - button "Mais filtros"
     `);
     // Sem os casos, nada entre os filtros e a lista (o histórico das operações em massa não aparece).
@@ -169,6 +165,7 @@ test.describe('casos (modo mock): acessibilidade', () => {
           .click();
         const bulk = dialog(page, 'Tratar: 2 casos');
         await bulk.getByRole('radio', { name: /^Legítimo/ }).check();
+        await bulk.getByRole('radio', { name: /^Falso positivo/ }).check();
         await expect(bulk.getByText('1 caso toca a lista de proteção')).toBeVisible();
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page, 'diálogo');
@@ -311,11 +308,20 @@ test.describe('casos (modo mock): os fluxos', () => {
         .getByRole('button', { name: /^Abrir o caso/ })
         .first(),
     ).toHaveAccessibleName(/^Abrir o caso: Senha de console/);
-    await page.getByRole('combobox', { name: 'Situação' }).selectOption('treated');
+    // A linha dos filtros: a busca, o período e "Mais filtros"; o resto vale no "Aplicar" da janela.
+    await page.getByRole('button', { name: 'Mais filtros' }).click();
+    let more = page.getByRole('dialog', { name: 'Mais filtros' });
+    await more.getByRole('combobox', { name: 'Situação' }).selectOption('treated');
+    await expect(more.getByRole('combobox', { name: 'Severidade' })).toHaveCount(0);
+    await more.getByRole('button', { name: 'Aplicar' }).click();
     await expect(page).toHaveURL(/estado=tratados/);
-    await expect(page.getByRole('combobox', { name: 'Severidade' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Limpar filtros' }).click();
-    await page.getByRole('combobox', { name: 'Severidade' }).selectOption('low');
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('button', { name: 'Limpar filtros' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Mais filtros' }).click();
+    more = page.getByRole('dialog', { name: 'Mais filtros' });
+    await more.getByRole('combobox', { name: 'Severidade' }).selectOption('low');
+    await more.getByRole('button', { name: 'Aplicar' }).click();
     await expect(page).toHaveURL(/\/\?severidade=low$/);
     await page.getByRole('button', { name: /^Abrir o caso: Chamadas negadas/ }).click();
     const aside = page.getByRole('complementary', { name: /^Chamadas negadas/ });
@@ -382,6 +388,8 @@ test.describe('casos (modo mock): os fluxos', () => {
     const bulk = dialog(page, 'Tratar: 2 casos');
     const confirm = bulk.getByRole('button', { name: 'Marcar 2 alertas como legítimos' });
     await expect(confirm).toBeDisabled();
+    await bulk.getByRole('radio', { name: /^Esperado ou autorizado/ }).check();
+    await expect(confirm).toBeDisabled();
     await bulk.getByLabel('Motivo (obrigatório)').fill('Janela de manutenção.');
     await confirm.click();
     const outcome = dialog(page, 'Legítimo: 2 casos');
@@ -413,6 +421,7 @@ test.describe('casos (modo mock): os fluxos', () => {
     await page.getByRole('button', { name: 'Tratar o grupo openssl' }).click();
     const bulk = dialog(page, 'Tratar: pacote openssl');
     await bulk.getByRole('radio', { name: /^Resolvido/ }).check();
+    await bulk.getByRole('radio', { name: /^Verdadeiro positivo/ }).check();
     await bulk.getByLabel('Motivo (obrigatório)').fill('Imagem base atualizada.');
     await expect(bulk.getByRole('button', { name: 'Marcar 212 alertas como resolvidos' })).toBeEnabled();
     await bulk.getByRole('checkbox', { name: /^Incluir também os 3 alertas críticos/ }).check();
@@ -548,6 +557,7 @@ test.describe('casos (modo mock): os fluxos', () => {
       .click();
     const bulk = dialog(page, 'Tratar: grupo arn:aws:s3:::loja-exemplo-relatorios');
     await bulk.getByRole('radio', { name: /^Resolvido/ }).check();
+    await bulk.getByRole('radio', { name: /^Verdadeiro positivo/ }).check();
     await bulk.getByRole('button', { name: 'Marcar 1 alerta como resolvido' }).click();
     await closeDialog(dialog(page, /^Resolvido: grupo/));
     await expect(aside.getByRole('region', { name: 'Operações em massa' })).toContainText(

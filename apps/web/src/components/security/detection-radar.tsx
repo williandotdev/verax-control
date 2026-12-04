@@ -245,9 +245,8 @@ export function DetectionRadar({
         compact ? 'items-start' : 'lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start',
       )}
     >
-      <div
-        className={cn('brand-surface rounded-panel p-3 sm:p-4', compact && 'mx-auto w-full max-w-[28rem]')}
-      >
+      {/* Sem fundo, mas com a mesma folga de antes: os rótulos dos setores, nos cantos, não passam da borda. */}
+      <div className={cn('p-3 sm:p-4', compact && 'mx-auto w-full max-w-[28rem]')}>
         <RadarScope
           points={points}
           counts={radar.bySector}
@@ -699,8 +698,9 @@ interface BlipProps {
 
 /**
  * Um ponto do radar. Memorizado: a varredura não redesenha nada, e a dica só redesenha os dois pontos que mudam de
- * estado. A área de toque (32 unidades, uns 24 px no celular) é maior que a marca; o anel da cor do fundo separa a marca da cunha da varredura e
- * dos vizinhos (contraste da marca sempre contra o fundo do radar).
+ * estado. A área de toque (32 unidades, uns 24 px no celular) é maior que a marca; o anel no navy da marca separa a marca da
+ * cunha da varredura e dos vizinhos. No escuro, o preenchimento dá o contraste contra o fundo do radar; no claro, as cores
+ * claras (alto e médio) contam com o anel.
  */
 const BlipMark = memo(function BlipMark({
   point,
@@ -816,11 +816,18 @@ function RadarLegend({
             <li key={severity} className="flex items-center gap-1.5">
               <svg aria-hidden width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
                 {shape === 'circle' ? (
-                  <circle cx={c} cy={c} r={radius} className={SEVERITY_MARKS[severity].fill} />
+                  <circle
+                    cx={c}
+                    cy={c}
+                    r={radius}
+                    className={`${SEVERITY_MARKS[severity].fill} stroke-brand`}
+                    strokeWidth={1.25}
+                  />
                 ) : (
                   <polygon
                     points={shapePoints(shape, c, c, radius)}
-                    className={SEVERITY_MARKS[severity].fill}
+                    className={`${SEVERITY_MARKS[severity].fill} stroke-brand`}
+                    strokeWidth={1.25}
                     strokeLinejoin="round"
                   />
                 )}

@@ -51,6 +51,7 @@ import {
   triageJob,
   undo,
 } from './support/triage.js';
+import { closeBody } from './support/close-reason.js';
 
 /** Um gerador fixo (mulberry32): as misturas rodam iguais em toda execução. */
 function random(seed: number): () => number {
@@ -236,9 +237,12 @@ describe('triagem em massa com escritas ao mesmo tempo', () => {
           const [id] = await someIds(next, 1);
           if (id === undefined) continue;
           note(
-            await patch(app, who, `/v1/findings/${id}/status`, {
-              status: STATUSES[Math.floor(next() * 4)] as FindingStatus,
-            }),
+            await patch(
+              app,
+              who,
+              `/v1/findings/${id}/status`,
+              closeBody(STATUSES[Math.floor(next() * 4)] as FindingStatus),
+            ),
             200,
             404,
           );
@@ -282,7 +286,7 @@ describe('triagem em massa com escritas ao mesmo tempo', () => {
           const existing = open[Math.floor(next() * open.length)]?.id;
           const action =
             existing === undefined || next() < 0.4
-              ? { action: 'promote', status: undefined }
+              ? { action: 'promote', status: undefined, closeReason: undefined }
               : { action: 'attach', status: undefined, incidentId: existing };
           const made = await post(
             app,
@@ -450,6 +454,7 @@ describe('triagem em massa com escritas ao mesmo tempo', () => {
             ...statusRequest({ caseIds: [promotable.caseId] }, 1),
             action: 'promote',
             status: undefined,
+            closeReason: undefined,
           }).then((row) => row.changed),
       ],
       [
@@ -624,7 +629,9 @@ describe('triagem em massa com escritas ao mesmo tempo', () => {
         patch: async () => {
           const row = pick(await findings());
           if (row)
-            await patch(app, who, `/v1/findings/${row.id}/status`, { status: pick(STATUSES) }).expect(200);
+            await patch(app, who, `/v1/findings/${row.id}/status`, closeBody(pick(STATUSES) ?? 'new')).expect(
+              200,
+            );
         },
         severity: async () => {
           const row = pick(await findings());

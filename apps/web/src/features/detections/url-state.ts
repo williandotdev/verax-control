@@ -366,6 +366,14 @@ export function activeFilterCount(params: URLSearchParams): number {
     .length;
 }
 
+/** Quantas destas chaves estão na URL (o contador do "Mais filtros"). */
+export function countParams(
+  params: URLSearchParams,
+  keys: readonly (keyof typeof DETECTION_PARAMS)[],
+): number {
+  return keys.filter((key) => params.get(DETECTION_PARAMS[key])).length;
+}
+
 /**
  * A URL com as mudanças: `null` tira o parâmetro. Mudar um filtro, a visão ou a ordem volta para a primeira página
  * (a não ser com `keepPage`).
