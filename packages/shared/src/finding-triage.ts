@@ -6,6 +6,8 @@ import {
   type FindingSeverity,
   type FindingStatus,
 } from './findings.js';
+import { noveltySchema } from './tenant-baseline.js';
+import { ipReputationSchema } from './ip-reputation.js';
 
 /**
  * Triagem mais certeira (03/12/2026): a severidade ajustada pelo desfecho do evento e o motivo de quem fecha o alerta.
@@ -33,6 +35,13 @@ export type SeveritySignalDirection = (typeof SEVERITY_SIGNAL_DIRECTIONS)[number
  * - `login_after_failures`: login bem-sucedido depois de várias falhas do mesmo IP.
  * - `edge_mitigated`: o Cloudflare barrou ou desafiou as requisições na borda.
  * - `ip_contained`: o IP já está numa lista de bloqueio do WAF do cliente (o sinal de contenção, quando ligado).
+ * - `first_seen_country`, `first_seen_asn`, `first_seen_user`, `first_seen_agent`: novo para este cliente (o histórico do
+ *   cliente, `tenant-baseline.ts`): o país ou a rede de um login no console, o usuário agindo de IP externo, o User-Agent
+ *   numa rota de login.
+ * - `volume_above_baseline`: o volume do ataque passa do normal deste cliente no mesmo horário (os últimos 7 dias).
+ * - `ip_blocklisted`: o IP de um alerta de ataque está numa lista pública de redes criminosas (`ip-reputation.ts`).
+ * - `ip_tor`: o IP de um alerta de ataque era uma saída da rede Tor na data da tabela.
+ * - `ip_shared`: o IP de um alerta de ataque é de operadora móvel ou residencial (possível CGNAT); só informa.
  */
 export const SEVERITY_SIGNALS = [
   'waf_blocked',
@@ -43,6 +52,14 @@ export const SEVERITY_SIGNALS = [
   'login_after_failures',
   'edge_mitigated',
   'ip_contained',
+  'first_seen_country',
+  'first_seen_asn',
+  'first_seen_user',
+  'first_seen_agent',
+  'volume_above_baseline',
+  'ip_blocklisted',
+  'ip_tor',
+  'ip_shared',
 ] as const;
 export type SeveritySignalCode = (typeof SEVERITY_SIGNALS)[number];
 
@@ -89,6 +106,10 @@ export const findingAssessmentSchema = z.strictObject({
   baseSeverity: z.enum(FINDING_SEVERITIES),
   reasons: z.array(severityReasonSchema).max(MAX_SEVERITY_REASONS),
   closeReason: closeReasonSchema.nullable(),
+  /** O que é novo para este cliente (`tenant-baseline.ts`), só quando há: o nó de antes não manda. */
+  novelty: noveltySchema.optional(),
+  /** A reputação do IP de origem (`ip-reputation.ts`); ausente sem IP, sem nada a dizer e no nó de antes. */
+  reputation: ipReputationSchema.optional(),
 });
 export type FindingAssessment = z.infer<typeof findingAssessmentSchema>;
 

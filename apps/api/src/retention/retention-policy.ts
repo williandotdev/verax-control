@@ -1,4 +1,5 @@
 import { PLAN_LIMIT_BOUNDS, RAW_EVENT_RETENTION_DAYS } from '@verax/shared';
+import { BASELINE_RETENTION_DAYS } from '../baseline/baseline-kinds.js';
 import { trafficHourCutoff, trafficSlotCutoff } from '../weblogs/store/web-traffic-store.js';
 
 /**
@@ -135,6 +136,14 @@ export function webLogCutoffs(now: Date): WebLogCutoffs {
     trafficHours: trafficHourCutoff(now),
     engineState: daysBefore(now, WEB_ENGINE_STATE_RETENTION_DAYS),
   };
+}
+
+/**
+ * O histórico do cliente (a linha de base): sai o valor não visto, e o tipo parado, desde antes deste corte. Igual para todo
+ * plano (o menor prazo de histórico).
+ */
+export function baselineCutoff(now: Date): Date {
+  return daysBefore(now, BASELINE_RETENTION_DAYS);
 }
 
 /** Prazo guardado entre execuções (`RetentionState`). `null` em `appliedDays` é sem limite. */

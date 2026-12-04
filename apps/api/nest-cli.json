@@ -4,6 +4,6 @@
   "compilerOptions": {
     "tsConfigPath": "tsconfig.build.json",
     "deleteOutDir": true,
-    "assets": ["geo/data/*.bin.gz"]
+    "assets": ["geo/data/*.bin.gz", "reputation/data/*.bin.gz"]
   }
 }

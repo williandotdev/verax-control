@@ -169,6 +169,9 @@ model Tenant {
   webEngineStates          WebEngineState[]
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
+  /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
+  baselineTracks           TenantBaselineTrack[]
+  baselineValues           TenantBaseline[]
   /// Regras de detecção por cliente e as listas delas.
   detectionRules           DetectionRule[]
   detectionLists           DetectionList[]
@@ -177,6 +180,10 @@ model Tenant {
   wafReads                 WafRead[]
   wafLists                 WafList[]
   wafListEntries           WafListEntry[]
+  /// Bloqueio de IP no WAF com aprovação: o interruptor, a pilha de cada conta e os IPs que a Verax pôs nas listas dela.
+  wafBlockSettings         WafBlockSettings?
+  wafBlockers              WafBlocker[]
+  wafBlocks                WafBlock[]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -436,6 +443,8 @@ model CloudAccount {
   webLogObjects            WebLogObject[]
   wafReads                 WafRead[]
   wafLists                 WafList[]
+  wafBlockers              WafBlocker[]
+  wafBlocks                WafBlock[]
 
   @@unique([provider, accountId])
   /// Alvo da chave estrangeira composta da `CloudCredential`: a credencial é sempre do mesmo cliente da conta.
@@ -1663,6 +1672,10 @@ enum NotificationKind {
   plan_usage
   /// O pedido de confirmação ao contato de escalonamento (D8): o worker gera o link de uso único no envio.
   escalation_confirmation
+  /// Um IP aprovado entrou na lista de bloqueio da Verax no WAF do cliente.
+  waf_block_applied
+  /// A escrita de um IP aprovado na lista da Verax falhou de vez (nada ficou na lista).
+  waf_block_failed
 }
 
 /// O contato de escalonamento e um aviso crítico (D8): recebeu (`sent`), não recebeu porque passou do limite de e-mails
@@ -2220,6 +2233,46 @@ model WebTrafficHour {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Histórico do cliente, a linha de base (`src/baseline`): o que já foi visto nos alertas de cada cliente (o país e a rede
+// dos logins no console, o usuário agindo de IP externo, o User-Agent nas rotas de login), para dizer "novo para este
+// cliente". Só códigos curtos (país, ASN) e resumos SHA-256 cortados (usuário, User-Agent); nenhuma linha bruta. Só o
+// sistema grava; o expurgo apaga o que não é visto há 90 dias.
+// ---------------------------------------------------------------------------------------------------
+
+/// Desde quando o cliente aprende um tipo (`kind`, CHECK): a primeira observação, pelo relógio do servidor. Nada daquele tipo
+/// é "novo" antes de 14 dias daqui. Sai com o cliente, ou parada há 90 dias (e os valores com ela).
+model TenantBaselineTrack {
+  tenantId   String           @db.Uuid
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  kind       String           @db.VarChar(24)
+  startedAt  DateTime         @db.Timestamptz(3)
+  /// A última observação do tipo (gravada no máximo uma vez por hora).
+  lastSeenAt DateTime         @db.Timestamptz(3)
+  values     TenantBaseline[]
+
+  @@id([tenantId, kind])
+}
+
+/// Um valor já visto de um tipo: o país (`BR`), a rede (`AS64500`) ou o resumo (32 hexadecimais, com o cliente e o tipo
+/// no que é resumido). Teto por cliente e tipo conferido na gravação (`baseline/baseline-kinds.ts`).
+model TenantBaseline {
+  tenantId    String              @db.Uuid
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  kind        String              @db.VarChar(24)
+  /// Chave estrangeira composta (cliente e tipo), em cascata.
+  track       TenantBaselineTrack @relation(fields: [tenantId, kind], references: [tenantId, kind], onDelete: Cascade, onUpdate: Restrict)
+  value       String              @db.VarChar(64)
+  firstSeenAt DateTime            @db.Timestamptz(3)
+  lastSeenAt  DateTime            @db.Timestamptz(3)
+  /// Em quantas horas diferentes foi visto (a gravação conta no máximo uma vez por hora).
+  seenHours   Int                 @default(1)
+
+  @@id([tenantId, kind, value])
+  /// O teto e o expurgo: os valores de um tipo pela última vez em que foram vistos.
+  @@index([tenantId, kind, lastSeenAt])
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Regras de detecção por cliente (`src/detection-rules`): os detectores são do produto, e o que é de cada cliente (a
 // rota, o limite, os endereços de uma lista de IOCs) é dado, cadastrado pela equipe da Verax e relido pelo worker a cada
 // passagem. Nenhuma expressão regular do cliente. As chaves estrangeiras levam o cliente, e todas são em cascata.
@@ -2375,4 +2428,76 @@ model WafListEntry {
 
   @@index([listId, tenantId])
   @@index([tenantId, removedAt])
+}
+
+/// O interruptor do bloqueio com aprovação, por cliente (nasce desligado; o do nó é `WAF_BLOCKING`).
+model WafBlockSettings {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @unique @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy String?  @db.VarChar(64)
+}
+
+/// A pilha do bloqueio (`verax-control-blocker`) de cada conta, como a tarefa `waf-block` a leu: o papel e a etiqueta
+/// com a região, o escopo e os IDs das listas da Verax. Relida de hora em hora.
+model WafBlocker {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @db.Uuid
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cloudAccountId String       @db.Uuid
+  cloudAccount   CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// `ready`, `missing` (o papel não existe ou não confia no nó) ou `error`.
+  state          String       @db.VarChar(16)
+  /// O valor da etiqueta `verax-control:waf-sets`, como veio (conferido por `parseBlockerSetsTag`).
+  setsTag        String?      @db.VarChar(256)
+  /// O código do erro; nunca a mensagem da AWS.
+  error          String?      @db.VarChar(64)
+  checkedAt      DateTime     @db.Timestamptz(3)
+
+  @@unique([cloudAccountId])
+  @@index([tenantId])
+}
+
+/// Um IP que a Verax pôs (ou vai pôr) numa lista dela no WAF do cliente, com quem aprovou, o prazo e o resultado. Só uma
+/// entrada aberta por conta, endereço e modo (índice parcial, na migration).
+model WafBlock {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  tenantId          String       @db.Uuid
+  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cloudAccountId    String       @db.Uuid
+  cloudAccount      CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// O endereço único na forma da lista (`203.0.113.7/32`, `2001:db8::1/128`).
+  entry             String       @db.VarChar(64)
+  /// `IPV4` ou `IPV6`.
+  ipVersion         String       @db.VarChar(8)
+  /// `block` ou `challenge` (a lista da Verax em que entra).
+  mode              String       @default("block") @db.VarChar(16)
+  /// `pending`, `active`, `removing`, `removed` ou `failed` (`WAF_BLOCK_STATES`).
+  state             String       @db.VarChar(16)
+  /// O alerta de origem (sem chave estrangeira: o alerta sai no expurgo, o registro do bloqueio fica).
+  findingId         String?      @db.Uuid
+  ruleId            String?      @db.VarChar(16)
+  /// O resumo do alerta e dos sinais no momento da aprovação.
+  evidence          Json         @default("{}")
+  /// As travas avaliadas na aprovação.
+  guards            Json         @default("[]")
+  automatic         Boolean      @default(false)
+  sharedConfirmed   Boolean      @default(false)
+  approvedBy        String?      @db.VarChar(64)
+  approvedAt        DateTime     @db.Timestamptz(3)
+  durationMinutes   Int
+  expiresAt         DateTime     @db.Timestamptz(3)
+  appliedAt         DateTime?    @db.Timestamptz(3)
+  /// `expired`, `undo`, `undo_all`, `canary` ou `breaker`.
+  removalReason     String?      @db.VarChar(16)
+  removedBy         String?      @db.VarChar(64)
+  removedAt         DateTime?    @db.Timestamptz(3)
+  attempts          Int          @default(0)
+  lastError         String?      @db.VarChar(64)
+
+  @@index([tenantId, state])
+  @@index([cloudAccountId, state])
+  @@index([tenantId, entry])
 }

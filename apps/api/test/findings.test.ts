@@ -388,6 +388,49 @@ describe('achados (T5.4 e T5.5)', () => {
       await call(analystB).get(`/v1/findings/${finding.id}/assessment`).expect(404);
     });
 
+    it('a avaliação diz o que é novo para o cliente, só quando há (o histórico dele)', async () => {
+      const finding = await insertFinding(tenantA);
+      await prisma.finding.update({
+        where: { id: finding.id },
+        data: {
+          severity: 'high',
+          baseSeverity: 'medium',
+          severityReasons: [
+            {
+              code: 'first_seen_country',
+              direction: 'up',
+              text: 'Primeiro login no console deste cliente vindo deste país (US).',
+            },
+            {
+              code: 'volume_above_baseline',
+              direction: 'info',
+              text: 'Volume acima do normal deste cliente.',
+            },
+            {
+              code: 'first_seen_asn',
+              direction: 'info',
+              text: 'Primeiro login no console deste cliente vindo desta rede (AS64500).',
+            },
+          ],
+        },
+      });
+      const assessment = findingAssessmentSchema.parse(
+        (await call(readerA).get(`/v1/findings/${finding.id}/assessment`).expect(200)).body,
+      );
+      expect(assessment.novelty).toEqual(['country', 'network']);
+      expect(assessment.reasons.map(({ code }) => code)).toEqual([
+        'first_seen_country',
+        'volume_above_baseline',
+        'first_seen_asn',
+      ]);
+      // Sem novidade, o campo não vai (o painel de antes recusaria o campo).
+      const plain = await insertFinding(tenantA);
+      const body = (await call(readerA).get(`/v1/findings/${plain.id}/assessment`).expect(200))
+        .body as object;
+      expect(body).not.toHaveProperty('novelty');
+      await call(analystB).get(`/v1/findings/${finding.id}/assessment`).expect(404);
+    });
+
     it('comentário avulso: 201, autor da sessão, auditado', async () => {
       const finding = await insertFinding(tenantA);
       const response = await call(analystA)

@@ -8498,6 +8498,25 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** requisições barradas por IP (o log do WAF agregado); listar os IP sets sem regra
   (`ListIPSets`, fora pela folga da política).
 
+## Bloqueios do WAF, etapa 2: "Bloquear IP" com aprovação (03/12/2026) ⚠️ altera `infra/`
+
+- **Arquivos:** `infra/cloudformation/verax-control-blocker.yaml` (pilha nova, opcional), `tests/test_blocker.py`,
+  `README.md`; `infra/node/bin/start.sh` e `node.conf.example` (`WAF_BLOCKING`, `WAF_BLOCK_MAX_ENTRIES`,
+  `WAF_BLOCK_NEVER`); `packages/shared/src/waf-blocking.ts`; `apps/api/src/waf-blocks/` (travas, regra da Verax,
+  escrita com `LockToken`, tarefa `waf-block`, rotas), `aws/{web-identity,assume-role-credentials}.ts` (`roleArnOf`),
+  `common/config/waf-blocking.ts`, `notifications/` e `mail/templates.ts` (dois avisos), `worker.ts`, o schema e duas
+  migrations; `apps/web/src/features/waf-blocks/` (o botão, a seção da Verax em Bloqueios), `confirm-dialog.tsx`
+  (`confirmDisabled`) e a demonstração.
+- **Dependências:** nenhuma.
+- **Testes:** unitários (travas, escrita com conflito e trava de comando, regra da Verax, contrato), integração com
+  Postgres (`test/waf-blocking.test.ts`: interruptor, travas, IP compartilhado, aprovação só de administradores,
+  escrita só nas listas da Verax com conflito, conferência, prazo escalonado, desfazer e desfazer tudo, falha
+  definitiva, auditoria, avisos e A/B), pilha (`unittest`, cfn-lint) e e2e (`bloqueio-aprovacao.mock.spec.ts`).
+- **Definição de pronto:** critérios ✔ · testes ✔ · lint e tipos ✔ · sem dependência nova ✔ · regras de segurança ✔
+- **Teste manual:** num cliente de teste, criar a pilha `verax-control-blocker`, colar a regra (Count) na Web ACL,
+  `WAF_BLOCKING=true` no node.conf, ligar em Bloqueios, aprovar um IP de teste num alerta e conferir a lista
+  `verax-bloqueio-v4` no console; desfazer.
+
 ## Triagem mais certeira, parte 1: severidade pelo desfecho e motivo do fechamento ⚠️ altera o banco (migration) (03/12/2026)
 
 - **O que mudou:** a severidade do alerta passa a ser a ajustada pelo desfecho do evento, com a da regra guardada e o
@@ -8613,3 +8632,70 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   (sucesso, falha com e sem volta, a saída da VM sem virar comando do workflow, instância e tag fora do formato).
 - **Fica para depois:** um documento próprio do SSM (`verax-cp-deploy`, com a tag como parâmetro conferido) no lugar do
   `AWS-RunShellScript`, que tiraria do papel a possibilidade de rodar qualquer comando como root na VM.
+
+## Triagem mais certeira, parte 3: histórico do cliente (linha de base) ⚠️ altera o banco (migration) (03/12/2026)
+
+- **O que mudou:** o nó lembra o que já apareceu nos alertas de cada cliente, e o alerta que traz algo nunca visto ganha o
+  motivo "novo para este cliente" na severidade ajustada da parte 1; nos ataques de volume do ALB, o volume da janela é
+  comparado com a mesma hora dos 7 dias anteriores. Desenho em `docs/ARQUITETURA.md` ("Histórico do cliente: a linha de
+  base").
+  - **Tipos:** país e rede (ASN) do login no console com sucesso, usuário da AWS agindo de IP externo, User-Agent nas rotas
+    de login do ALB. Sinais novos: `first_seen_country`, `first_seen_asn`, `first_seen_user`, `first_seen_agent` e
+    `volume_above_baseline`. Decisão do responsável (03/12/2026): sozinhos, só informam (o motivo aparece, a severidade não
+    muda, nenhum e-mail a mais); com outro sinal de ataque que eleva no mesmo alerta, confirmam e elevam como sinal forte
+    (`baseline/corroborate.ts`).
+  - **Guardas:** 14 dias de aprendizado por tipo e cliente; teto por cliente e tipo; nada impede a gravação do alerta (a
+    linha de base roda fora da transação e não lança); o histórico de um cliente nunca vale para outro (resumos com o
+    cliente, leitura pelo escopo dele).
+  - **Painel:** `novelty` opcional em `GET /v1/findings/:id/assessment` e "Novo para este cliente" no detalhe do alerta.
+- **Arquivos:** `apps/api/src/baseline/` (novo: `baseline-kinds.ts`, `tenant-baseline.ts`, `volume-baseline.ts`,
+  `ip-network.ts` e os testes), `apps/api/src/alerts/finding-store.ts`, `apps/api/src/findings/findings.service.ts`,
+  `apps/api/src/retention/` (`retention-job.ts`, `retention-policy.ts`), `apps/api/src/common/prisma/tenant-scope.ts`,
+  `prisma/schema.prisma` e a migration; `packages/shared/src/tenant-baseline.ts` (novo), `finding-triage.ts`, `index.ts`;
+  `apps/web/src/features/findings/` (`finding-novelty.tsx` novo, `finding-assessment.tsx`), o mock da avaliação; testes novos
+  (`test/tenant-baseline.test.ts`, unitários, e2e mock) e ajustados (`findings.test.ts`, `aws-onboarding-migration.test.ts`);
+  `docs/ARQUITETURA.md`, `docs/retencao-de-dados.md`.
+- **Migration:** `20261208120000_tenant_baseline`, só acrescenta (duas tabelas, em cascata com o cliente); **revisar linha a
+  linha antes do merge**. **Dependências novas:** nenhuma.
+- **Ligar a rede (ASN) quando a parte 2 entrar:** em `apps/api/src/baseline/ip-network.ts`,
+  `export const defaultIpNetwork: IpNetworkLookup | undefined = lookupIpNetwork;` (com o import de
+  `../reputation/ip-reputation.js`).
+- **Fica para depois:** a mediana por rota da 990407 (`RuleContext.baselines`, os limites continuam fixos), o volume do
+  Cloudflare (sem agregado por hora), JA4 (o log do ALB não traz) e a novidade no caso (só no alerta).
+
+## Triagem mais certeira, parte 2: reputação de IP offline (03/12/2026)
+
+- **O que mudou:** o nó passa a saber, de cada endereço, o ASN e a operadora, o tipo de rede (hospedagem, residencial,
+  móvel) e se ele está na Spamhaus DROP ou é saída do Tor, com listas embutidas na versão e consulta só em memória (nenhum
+  endereço sai do nó). Desenho em `docs/ARQUITETURA.md` ("Reputação de endereço IP").
+  - **Severidade:** em alerta de ataque (WAF, ALB, Cloudflare, flow logs, ou táticas de acesso inicial, credenciais e
+    reconhecimento), IP na DROP (`ip_blocklisted`) ou saída do Tor (`ip_tor`) elevam, fracos (no máximo até alto); IP de
+    operadora móvel ou residencial (`ip_shared`) só informa (possível CGNAT).
+  - **Detalhe do alerta:** "Reputação do IP de origem" (listas, rede, tipo e o aviso de IP compartilhado), pela avaliação
+    (`GET /v1/findings/:id/assessment`, campo novo `reputation`); na demonstração também.
+  - **Para as outras frentes:** `ipReputation`, `isLikelySharedIp` e `lookupIpNetwork` em `apps/api/src/reputation/ip-reputation.ts`.
+- **Licenças:** `origin-asn` (PDDL), Spamhaus DROP (gratuita para qualquer uso, com crédito e o (c) junto dos dados) e Tor
+  (CC0) entram; FireHOL level1 (DShield não comercial, fullbogons sem licença de redistribuição), Feodo (vazia) e SSL
+  Blacklist (descontinuada) ficam de fora. Registro em `apps/api/src/reputation/data/README.md`.
+- **Medições** (Windows, Node 24): carga de 150 a 340 ms, 9,4 MB fora do heap e cerca de 12 MB de RSS por processo; 0,7 a 1,6
+  milhão de consultas por segundo pelo texto. Arquivo de 2,5 MB.
+- **Arquivos:** `apps/api/src/reputation/` (novo: tabela, formato, tipo de rede, sinais, leitura, dados e testes),
+  `scripts/update-ip-reputation.mjs` e `scripts/bench-ip-reputation.mjs` (novos), `apps/api/src/alerts/finding-store.ts` e
+  `apps/api/src/findings/findings.service.ts` (uma linha cada), `apps/api/nest-cli.json` (o arquivo de dados na imagem),
+  `packages/shared/src/ip-reputation.ts` (novo) e `finding-triage.ts` (três sinais e o campo `reputation`),
+  `apps/web/src/features/findings/finding-reputation.tsx` (novo) e `finding-detail.tsx`, os mocks da demonstração
+  (`ip-reputation.ts` novo, `finding-assessment.ts`), `apps/api/test/finding-reputation.test.ts` e
+  `apps/web/e2e/reputacao.mock.spec.ts` (novos); `docs/ARQUITETURA.md`.
+- **Fora:** a reputação no detalhe do caso (pediria rota nova). **Migration:** nenhuma. **Dependências novas:** nenhuma.
+
+## Bloqueios do WAF, etapa 3: degraus automáticos, esqueleto desligado (03/12/2026)
+
+- **Arquivos:** `apps/api/src/waf-blocks/automation.ts` e o teste; a seção "Degraus automáticos (3 e 4)" em
+  `docs/ARQUITETURA.md`.
+- **Dependências:** nenhuma.
+- **Testes:** `automation.test.ts` (desligado e sombra; só a `990405` com o dobro do limiar sai da sombra; IP
+  compartilhado, travas e sem canário ficam em sombra; o bug que dispara 1.000 bloqueios para no teto do disjuntor e só
+  volta com ação humana; a janela deslizante; o canário; a promoção).
+- **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
+- **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
+  em sombra com o canário calculado, e só depois os modos de escrita.

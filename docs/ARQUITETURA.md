@@ -2509,6 +2509,143 @@ ser a ajustada, com o porquê.
   `FindingStore.recur`) refaz o ajuste com os sinais dela, sobre a severidade da regra que ele já tinha (num incidente, nunca para baixo; sem mudança, nenhuma escrita); se subiu, avisa como o
   `revise`.
 
+## Histórico do cliente: a linha de base (`apps/api/src/baseline/`)
+
+_(decisão de 03/12/2026: alertas e casos mais certeiros. Parte 3 de 3; depende da parte 1, "Severidade pelo desfecho e
+motivo do fechamento")_
+
+O que é normal para um cliente não é normal para outro. O nó passa a lembrar o que já apareceu nos alertas de cada cliente,
+e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na severidade ajustada.
+
+- **O que se aprende é o que vira alerta.** O nó não guarda os eventos que não casam com regra nenhuma; a linha de base sai
+  dos alertas que chegam ao `FindingStore.persist` (todos os coletores). "Novo" quer dizer "nunca tinha aparecido nos alertas
+  deste cliente desde que o tipo começou a aprender, e nos últimos 90 dias".
+- **Tipos** (`baseline-kinds.ts`, CHECK no banco):
+
+  | Tipo             | De onde                                                                | Guardado             | Sinal                |
+  | ---------------- | ---------------------------------------------------------------------- | -------------------- | -------------------- |
+  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country` |
+  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`     |
+  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`    |
+  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`   |
+
+  O resumo é SHA-256 do cliente, do tipo e do valor normalizado, cortado em 32 hexadecimais: o mesmo usuário em dois clientes
+  dá dois valores, e o valor nunca é guardado. Normalização: o papel assumido perde o nome da sessão (cada sessão seria
+  "nova"); o User-Agent fica minúsculo, sem versões (cada número vira `0`) e sem espaços repetidos (sem amostra, as famílias
+  reconhecidas). IP externo: fora das faixas privadas, de loopback, link-local, CGNAT e multicast (o `AWS Internal` e os nomes de
+  serviço do CloudTrail não são IP). JA4 não entra: o log do ALB lido pelo nó não o traz.
+
+- **Sozinho, só informa; combinado, confirma** (decisão de 03/12/2026, `baseline/corroborate.ts`): "novo" e o volume acima do
+  normal não provam nada sozinhos (viagem, troca de operadora, usuário recém-criado, campanha de marketing). Sem outro sinal de
+  ataque que eleva, o motivo aparece ("novo para este cliente", "volume acima do normal deste cliente") e a severidade não
+  muda: nenhum e-mail a mais. Com outro sinal de ataque que eleva no mesmo alerta (login depois de falhas, requisição que o
+  WAF deixou passar, login bem-sucedido durante a força bruta, desafio resolvido em massa e, com a parte 2, IP em lista de
+  bloqueio ou saída do Tor), o histórico confirma e eleva como sinal forte: o alerta sobe um degrau (um só, pelas regras da
+  parte 1) e pode chegar a crítico.
+- **Janela de aprendizado:** cada tipo de cada cliente começa a aprender na primeira observação (`TenantBaselineTrack.startedAt`,
+  pelo relógio do servidor, como os casos); nos 14 dias seguintes, nada daquele tipo é "novo". O tipo parado há 90 dias sai no
+  expurgo e recomeça.
+- **Volume acima do normal** (`volume-baseline.ts`, sem tabela nova): nos ataques de volume do ALB (990404, 990405, 990407), a
+  contagem da janela do alerta, por hora, contra a mesma hora dos 7 dias anteriores do mesmo balanceador, no tráfego por país
+  que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged`) na força bruta, as
+  respostas 4xx na enumeração. O normal é o maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal
+  `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
+  do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
+  balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
+  rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
+  guarda); o Cloudflare fica de fora (não há agregado por hora dele).
+- **Onde e quanto custa:** no `FindingStore.persistOne`, antes da transação do alerta (`TenantBaseline.assess`: os tipos e os
+  valores pela chave primária, a contagem do teto só para o valor desconhecido; no volume, a fonte, a primeira hora guardada, a
+  soma das 7 horas e o multiplicador) e depois dela (`learn`: a última vez visto gravada no máximo uma vez por hora, e o valor
+  novo). Só nos alertas que observam algo; os outros não fazem consulta nenhuma a mais.
+- **Nunca impede a gravação do alerta:** as duas etapas rodam fora da transação e não lançam: a leitura que falha volta sem
+  sinal, a gravação que falha só deixa de aprender (`onError` avisa a etapa). Aprender só depois do alerta gravado faz a
+  releitura de um alerta que falhou no meio ainda o ver como novo. `FindingStoreOptions.baseline: null` desliga.
+- **Teto por cliente e tipo** (conferido na gravação): 300 países, 2.000 redes, 5.000 usuários e 2.000 User-Agents. Cheio, o
+  valor desconhecido não é gravado nem dito novo.
+- **Tabelas** (migration `20261208120000_tenant_baseline`, só acrescenta): `TenantBaselineTrack` (cliente, tipo, `startedAt`,
+  `lastSeenAt`) e `TenantBaseline` (cliente, tipo, valor de 2 a 64 letras e algarismos, primeira e última vez, `seenHours`).
+  Chaves em cascata (o cliente que sai leva tudo); só o sistema grava (`SYSTEM_WRITTEN_MODELS`); no escopo do cliente, só
+  leitura e só do próprio cliente.
+- **Expurgo:** o valor não visto há 90 dias e o tipo parado há 90 dias (com os valores dele), para todo plano (o menor
+  histórico: a linha de base nunca lembra mais do que os alertas de onde saiu); na trilha, `baseline`, só quando sai algum.
+- **Painel:** `GET /v1/findings/:id/assessment` ganha `novelty` (`country`, `network`, `user`, `agent`), tirado dos motivos e
+  só quando há; o detalhe do alerta mostra "Novo para este cliente: ..." acima dos motivos. O caso não muda (o contrato dele é
+  estrito, e os motivos já estão em cada alerta).
+- **Rede (ASN):** vem da reputação de IP (parte 2, `reputation/ip-reputation.ts#lookupIpNetwork`) por injeção
+  (`FindingStoreOptions.ipNetwork` ou, para todos os coletores, `defaultIpNetwork` em `baseline/ip-network.ts`). Sem ela, o tipo
+  `login_asn` não roda.
+- **Diferença de versão:** a imagem anterior não conhece as tabelas: não grava, não lê e não expurga; o que houver fica parado.
+  O painel novo num nó de antes não recebe `novelty` (o campo é opcional). O painel de antes num nó novo recusa, pelo schema
+  estrito, a avaliação de um alerta com motivo novo (só nele: a seção não aparece, como com os códigos da parte 1).
+
+## Reputação de endereço IP (`apps/api/src/reputation/`)
+
+_(decisão de 03/12/2026: alertas e casos mais certeiros, parte 2 de 3. Listas públicas embutidas na versão do nó, como a
+tabela de países)_
+
+Uma tabela embutida diz, de um endereço, o sistema autônomo (ASN) e a operadora, o tipo de rede e as listas públicas em que
+ele aparece. A consulta é uma busca binária síncrona em arrays na memória: nenhum endereço sai do nó.
+
+- **Fontes** (registro, licença, atualização e tamanho em `apps/api/src/reputation/data/README.md`):
+
+  | Fonte                                                   | O que dá                                       | Licença                                                                             |
+  | ------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+  | `origin-asn` (sapics/ip-location-db, de BGP e dos RIRs) | ASN e organização de cada faixa                | Domínio público (PDDL)                                                              |
+  | Spamhaus DROP (`drop_v4.json`, `drop_v6.json`)          | Redes sequestradas ou de operadores criminosos | Gratuita para qualquer uso, com crédito à Spamhaus e a data e o (c) junto dos dados |
+  | Saídas do Tor (`torbulkexitlist`)                       | Endereços de saída da rede Tor no dia          | Dados do Tor Metrics, CC0                                                           |
+
+  A EDROP faz parte da DROP desde 10/04/2024. **De fora:** FireHOL level1 (soma de listas sem licença própria; a DShield,
+  dentro dela, é CC BY-NC-SA, não comercial; a parte de licença clara é a própria DROP), Feodo Tracker (CC0, mas com 1
+  endereço desde março de 2026), a SSL Blacklist (descontinuada) e as bases de ASN da MaxMind e da DB-IP (licença própria
+  ou atribuição em toda tela).
+
+- **O que entra na imagem:** `ip-reputation.bin.gz` (2,5 MB) e `ip-reputation-meta.ts` (data, SHA-256 de cada fonte e do
+  arquivo, a data e o (c) de cada lista). O `nest build` copia o primeiro para `dist` (`assets` do `nest-cli.json`).
+- **Formato** (`ip-reputation-format.ts`): quatro tabelas de fronteiras (ASN e listas, IPv4 e IPv6 por /64), montadas pelo
+  mesmo `buildV4`/`buildV6` da tabela de países (os reservados ficam de fora, qualquer que seja a fonte), e os nomes das
+  organizações num buffer só, decodificados na consulta (até 4.096 guardados). As listas são bits (DROP é o 1, Tor o 2): uma
+  saída do Tor numa rede da DROP tem os dois.
+- **Carga:** uma vez por processo, na primeira consulta (`sharedIpReputation()`), síncrona: confere o SHA-256 e a estrutura
+  inteira. Medido no Windows, Node 24: 150 a 340 ms (descompressão de 6,4 MB e conferência), 9,4 MB em arrays fora do heap do
+  V8, menos de 0,1 MB no heap e cerca de 12 MB a mais de RSS. A API e o worker carregam cada um a sua. Se não abrir, a
+  falha fica guardada (não tenta de novo) e tudo segue sem reputação; a leitura avisa no log uma vez.
+- **Consulta:** de 0,7 a 1,6 milhão por segundo pelo texto (`reputationOf`); de 2,7 a 12 milhões pelo caminho numérico. O
+  IPv4 mapeado e o NAT64 valem pelo IPv4. Sem nada a dizer (reservado, fora da base, texto que não é endereço): null.
+- **Tipo de rede** (`network-type.ts`): nenhuma base pública com licença que permita embutir classifica os ASNs. A regra é
+  nossa: uma lista curta de ASNs conferida à mão (nuvens, hospedagens, operadoras do Brasil e de fora) e, sem ela, palavras do
+  nome da organização (hospedagem antes de móvel antes de residencial). Na versão de 03/12/2026: 1.681 ASNs de hospedagem,
+  583 móveis, 10.666 residenciais e 83.769 sem como dizer (`unknown`). Residencial e móvel dão `sharedIpPossible`.
+- **Na severidade** (`reputation-signals.ts`, no `FindingStore.outsideSignals`, sem banco): só em **alerta de ataque** (as
+  fontes `waf`, `alb`, `cloudflare_waf` e `vpc_flow`, ou as táticas do MITRE de acesso inicial, credenciais e
+  reconhecimento):
+
+  | Sinal            | Quando                                        | Efeito                                             |
+  | ---------------- | --------------------------------------------- | -------------------------------------------------- |
+  | `ip_blocklisted` | IP numa rede da DROP                          | eleva, fraco (no máximo até alto)                  |
+  | `ip_tor`         | IP de saída do Tor na data da tabela          | eleva, fraco (no máximo até alto)                  |
+  | `ip_shared`      | IP de operadora móvel ou provedor residencial | só informa: possível CGNAT, bloquear atinge outros |
+
+  Com a tabela de mais de 90 dias, as listas não dão sinal (só aparecem no detalhe). O texto tem só a data da tabela: o nome
+  da organização, que vem do registro do ASN, fica fora dos motivos. O WAF que barrou (forte, rebaixa) e a DROP (fraco, eleva)
+  no mesmo alerta se anulam, com os dois motivos.
+
+- **Na leitura:** `GET /v1/findings/:id/assessment` ganha `reputation` (listas, ASN, operadora, tipo de rede,
+  `sharedIpPossible` e a data), calculada na hora, sem coluna nova; ausente sem IP ou sem nada a dizer. O detalhe do alerta
+  mostra "Reputação do IP de origem" logo depois dos campos, com o aviso de IP compartilhado e o crédito das fontes.
+- **Para as outras frentes** (`ip-reputation.ts`, nunca lançam): `ipReputation(ip)`, `isLikelySharedIp(ip)` (para a frente
+  "Bloqueios do WAF + XDR" não bloquear CGNAT) e `lookupIpNetwork(ip): { asn, org, network } | null` (para o histórico do
+  cliente, "ASN novo para este cliente").
+- **Diferença de versão:** só acrescenta, sem migration. O painel novo num nó de antes: a avaliação vem sem `reputation`, e a
+  seção não aparece. O painel aberto de antes num nó novo: o schema estrito de antes recusa a avaliação com `reputation` (a
+  seção "Severidade e desfecho" some até recarregar a aba). O nó de antes que lê um alerta gravado pelo novo descarta os
+  motivos `ip_*` (fora da lista dele) e avisa no log.
+- **Fora desta parte:** a reputação no detalhe do caso (os IPs do caso), que pediria uma rota nova; a lista da DROP de ASNs
+  (`asndrop.json`); bases comerciais de proxy e VPN.
+- **Atualização:** a cada versão do nó, com `scripts/update-ip-reputation.mjs` (offline, lê os arquivos já baixados; os
+  mesmos arquivos dão os mesmos bytes). Cada atualização soma cerca de 2,5 MB ao histórico do git. Benchmark:
+  `scripts/bench-ip-reputation.mjs`.
+
 ## Casos: agrupamento dos alertas (`apps/api/src/cases/`)
 
 _(partes 1 a 8: o banco, a chave, a atribuição, a leitura e a triagem em massa pela API, a tela, o e-mail, e os números na
@@ -3440,6 +3577,124 @@ do cliente.
   coletado e uma contagem por IP e `terminatingRuleId` com a ação BLOCK; o log hoje vai para o Wazuh, sem essa
   agregação. Fica para o passo seguinte.
 
+### Bloqueio de IP com aprovação (degraus 1 e 2)
+
+_(Etapa 2, 03/12/2026. Nasce desligado: `WAF_BLOCKING=false` no nó e o interruptor do cliente desligado.)_
+
+- **A pilha à parte (`infra/cloudformation/verax-control-blocker.yaml`):** quatro IP sets só da Verax
+  (`verax-bloqueio-v4/-v6`, `verax-desafio-v4/-v6`) e o papel `verax-control-blocker`, com a confiança do papel de
+  leitura e a política `VeraxControlBlocker` (também o limite): `wafv2:GetIPSet` e `wafv2:UpdateIPSet` só nos quatro
+  ARNs, `iam:GetRole` só no próprio papel, e negação explícita do resto do WAF, do IAM e de fora do IP do nó. A etiqueta
+  `verax-control:waf-sets` diz a região, o escopo e os IDs das listas. **Por que outra pilha e não um parâmetro da de
+  leitura:** a política de leitura está no limite de tamanho do teste (a folga de 500 caracteres) e o template no limite
+  de bytes do `TemplateBody` (a folga de 2.000), e o papel de leitura fica sem escrita nenhuma (a promessa do README).
+- **As credenciais:** outra instância do provedor de sessões (`WebIdentityCredentials` ou `AssumeRoleCredentials` com
+  `roleArnOf: awsBlockerRoleArn`), só com `WAF_BLOCKING=true`. Na VM própria (usuário IAM), não existe.
+- **A aprovação (API):** `GET /v1/findings/:id/waf-block` (a prévia: as travas, o degrau, o prazo, "já bloqueado por")
+  e `POST` (a aprovação, `findings:triage` e o papel: `admin_verax` com o cliente escolhido ou `admin_cliente`;
+  `canApproveWafBlock`). O serviço reavalia as travas na aprovação e grava a entrada `pending` (`WafBlock`), com o
+  alerta de origem, as travas, os sinais e o prazo, e a auditoria (`waf_block.approve`). `GET /v1/waf-blocks/verax`,
+  `POST /v1/waf-blocks/verax/:id/undo`, `POST /v1/waf-blocks/verax/undo-all` e `GET`/`PATCH /v1/waf-blocks/settings`
+  (o interruptor do cliente, `WafBlockSettings`).
+- **As travas (`block-guards.ts`, uma a uma na tela):** o nó e o cliente ligados; a pilha pronta; a regra da Verax na
+  Web ACL; o alerta com um IP único (a força bruta distribuída `990407` não tem botão); endereço único (`/32`,
+  `/128`); público (privadas, CGNAT, loopback, link-local, multicast e reservadas recusadas; as de documentação não,
+  porque não são roteáveis); fora das liberações do cliente, das listas "não bloquear", das faixas de CDN (CloudFront,
+  Cloudflare), de `WAF_BLOCK_NEVER` (os IPs de saída da Verax, health checks) e das fontes confiáveis; o teto
+  (`WAF_BLOCK_MAX_ENTRIES`, padrão 500); e o sinal de IP compartilhado (3 usuários distintos em 7 dias, 4 famílias de
+  navegador ou 5 logins bem-sucedidos), que pede a confirmação explícita e limita o prazo a 15 min. O IP que já está
+  numa lista de bloqueio do cliente não ganha botão ("já bloqueado por").
+- **O prazo:** 15 min, 1 h na segunda vez em 30 dias, 24 h do terceiro em diante.
+- **A escrita (tarefa `waf-block` do worker, a cada minuto):** relê a pilha de hora em hora; por conta e lista,
+  `GetIPSet` e `UpdateIPSet` com o `LockToken`, nova tentativa em `WAFOptimisticLockException` (até 5), somando o que
+  entra e tirando só o que sai: o que outra escrita pôs fica. As ativas que sumiram (a pilha atualizada recria a lista
+  vazia) voltam. Vencidas e desfeitas saem. Uma trava no cliente (`veraxSetsOnly`) recusa, antes da rede, qualquer
+  comando que não seja esses dois ou que aponte para outra lista. Estados, auditoria do sistema (`waf_block.applied`,
+  `.expired`, `.removed`, `.failed`, `.canceled`) e avisos (`waf_block_applied`, `waf_block_failed`, para quem
+  administra) numa transação depois da escrita. Depois de 5 falhas, a entrada vira `failed`.
+- **O degrau e a posição (`verax-rules.ts`):** a leitura da etapa 1 já traz as regras; a regra que usa a lista da Verax
+  dá o degrau (Count, Challenge, Block). Ela precisa vir depois das liberações por lista de IPs (`allowRulesAfter`, o
+  aviso vermelho) e antes das liberações amplas por país (`broadAllowsBefore`). O painel gera o JSON da regra
+  (`wafVeraxRuleJson`, começando com Count) com a prioridade sugerida.
+- **Migrations:** `20261208100000_waf_block_notices` (os dois valores do enum, fora de transação) e
+  `20261208110000_waf_blocking` (três tabelas, uma entrada aberta por conta, endereço e modo por índice parcial). Só
+  acrescentam.
+
+### Degraus automáticos (3 e 4): desenho, nasce desligado
+
+_(03/12/2026: o desenho e o esqueleto. O motor puro (a decisão por regra, o disjuntor, o canário e a promoção) está no
+código e testado; a ligação com as detecções e a escrita automática ficam para quando o degrau 2 tiver rodado num
+cliente de verdade.)_
+
+#### Os degraus
+
+| Degrau | O que acontece                                                     | Quem decide                         | Padrão    |
+| ------ | ------------------------------------------------------------------ | ----------------------------------- | --------- |
+| 1      | O IP entra na lista da Verax; a regra do cliente só conta (Count). | Pessoa (botão, etapa 2)             | —         |
+| 2      | O IP entra na lista de bloqueio; a regra do cliente bloqueia.      | Pessoa (botão, etapa 2)             | —         |
+| 3      | O IP entra na lista de desafio (`verax-desafio-*`) sozinho.        | Regra de detecção, com as travas    | desligado |
+| 4      | O IP entra na lista de bloqueio sozinho.                           | Regra de alta confiança, com travas | desligado |
+
+O desafio é uma segunda lista porque o IP set não carrega ação: a pilha `verax-control-blocker` já cria
+`verax-desafio-v4` e `verax-desafio-v6`, e o cliente cria uma segunda regra, com a ação Challenge, apontando para elas
+(depois das liberações por lista de IPs, como a de bloqueio). A mecânica de escrita (`LockToken`, prazo, teto, travas,
+desfazer) é a mesma do bloqueio; muda só o `mode` da entrada (`challenge`).
+
+#### Configuração por regra de detecção
+
+`WafAutomationRule` (por cliente e regra): `mode` = `off` | `shadow` | `challenge` | `block`, `since` (desde quando no
+modo), `updatedBy`. Padrão `off`, e o recurso inteiro ainda depende de `WAF_BLOCKING` no nó e do interruptor do
+cliente.
+
+- `shadow` ("teria bloqueado"): o motor decide e só registra (`WafAutomationDecision`, com as travas e o motivo). Nada
+  é escrito no WAF.
+- `challenge` e `block`: a entrada nasce `pending` com `automatic = true`, e a tarefa `waf-block` escreve como no
+  degrau 2.
+
+**Quem pode sair da sombra (`AUTOMATION_ELIGIBLE_RULES`):** só regras de alta confiança com um IP único por trás.
+Hoje, uma: a força bruta por IP numa rota de login (`990405`), com o limiar alto (o dobro do limiar do alerta) e o
+cliente direto (não CDN, não proxy). A distribuída (`990407`), as de varredura e as de ferramenta ficam em sombra no
+máximo: muito falso positivo possível (scanners de segurança contratados, monitoração) e pouco dano por IP. Uma regra
+nova entra na lista por PR, com o motivo.
+
+#### Travas próprias do automático (além das do degrau 2)
+
+- **IP compartilhado:** nunca automático (o sinal só leva à sombra).
+- **Disjuntor:** acima de `WAF_AUTO_MAX_PER_HOUR` ações automáticas por hora por cliente (padrão 20), o automático
+  para sozinho (`WafAutomationBreaker.openedAt`), registra na auditoria e avisa (`waf_block_breaker`). Volta só com
+  ação humana (o botão "Religar o automático" de quem aprova). Um bug de detecção que dispara 1.000 bloqueios põe no
+  máximo 20 IPs na lista; os outros 980 viram decisões recusadas pelo disjuntor.
+- **Canário:** depois de cada leva automática, a tarefa compara, nos dados do ALB (`WebTrafficSlot`), as respostas
+  2xx da janela seguinte (15 min) com as da janela anterior do mesmo tamanho. Queda acima de `WAF_AUTO_CANARY_DROP`
+  (padrão 30%), com volume mínimo (200 requisições na janela anterior), desfaz a leva inteira (`removalReason =
+canary`) e abre o disjuntor. Sem dados do ALB para o cliente (a fonte não autorizada, sem tráfego), o automático só
+  fica em sombra: sem canário, sem escrita automática.
+- **Prazo:** o mesmo escalonado (15 min, 1 h, 24 h); o automático nunca passa de 1 h sem pessoa.
+
+#### Promoção de degrau
+
+Exige `WAF_AUTO_PROMOTION_DAYS` (padrão 7) dias no degrau anterior sem falso positivo: nenhuma entrada do degrau
+desfeita por pessoa com o motivo "falso positivo", nenhuma desfeita pelo canário, nenhum disjuntor aberto. A tela
+mostra a métrica por regra (dias no degrau, decisões, desfeitas, disjuntor) e o botão "Promover", que é ação humana
+(quem aprova bloqueios), registrada na auditoria. Não há promoção automática.
+
+#### O que o esqueleto entrega agora
+
+- `apps/api/src/waf-blocks/automation.ts`: o motor puro: `decideAutomation` (modo da regra, elegibilidade, travas,
+  sinal de compartilhado, disjuntor), `CircuitBreaker` (a contagem por hora e a abertura), `canaryVerdict` (a queda de
+  2xx entre as janelas) e `promotionStatus` (os dias sem falso positivo).
+- Os testes, entre eles o de "um bug de detecção dispara 1.000 bloqueios": o disjuntor segura em 20, abre, e o resto é
+  recusado até a ação humana.
+- Nada liga o motor: nenhuma tarefa o chama, nenhuma tabela nova, nenhuma rota. A configuração por regra e as tabelas
+  entram no PR que ligar a sombra.
+
+#### Próximos passos (em ordem)
+
+1. Tabelas (`WafAutomationRule`, `WafAutomationDecision`, `WafAutomationBreaker`) e a tela de configuração por regra
+   (só `off` e `shadow`).
+2. O motor ligado às detecções do ALB (`990405`), em sombra, com o canário calculado e mostrado (sem agir).
+3. Depois de 7 dias de sombra limpa num cliente, `challenge`; depois, `block` só na `990405`.
+
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 
 _(fase 2, PR-16: no código; o aceite é um achado crítico de teste no nó da Verax, com o SMTP ligado. PR-17': a
@@ -3972,6 +4227,7 @@ retenção própria de 30 dias (política ISM, `infra/wazuh/README.md`).
   | Postura                                                                  | Varreduras e reprovações pelo prazo do plano; a varredura mais recente de cada conta fica sempre                                                                                                                                                                                                                                                      |
   | Inventário                                                               | 30 dias; o retrato mais recente de cada conta fica sempre                                                                                                                                                                                                                                                                                             |
   | Ataques web pelos logs do ALB                                            | As amostras e os ponteiros das evidências, 30 dias depois da última atividade (os agregados ficam com o achado); os objetos já tratados, 10 dias; o tráfego por país, 48 h em intervalos de 5 minutos, que passam para as horas, e 35 dias por hora; o resumo do dia de uma fonte que não é mais coletada, ou parado há 3 dias. Não dependem do plano |
+  | Histórico do cliente (a linha de base)                                   | O valor não visto há 90 dias e o tipo parado há 90 dias (com os valores; o tipo recomeça a aprender). Não depende do plano: 90 dias é o menor histórico. Na trilha (`baseline`), só quando sai algum                                                                                                                                                  |
   | Fila sem dono                                                            | 90 dias                                                                                                                                                                                                                                                                                                                                               |
   | Avisos por e-mail                                                        | Enviados, com falha ou pulados, sem mudança há 90 dias (a chave de deduplicação não deixa o aviso sair de novo nesse tempo); o pendente fica, e o de um incidente ou achado que sai vai junto. As horas de avisos (o resumo resolvido e a hora só de contagem, PR-17'), pelo mesmo prazo                                                              |
   | Sessões, links, tentativas de login, códigos TOTP usados e limite por IP | Vencidos há mais de um dia (as janelas vão de 2 minutos a 12 horas). Os links do contato de escalonamento (D8) não passam por aqui: os vencidos saem a cada e-mail novo ao contato, e os de um endereço anterior na troca; o limite por IP dos links, na chamada seguinte, depois de um dia                                                           |
