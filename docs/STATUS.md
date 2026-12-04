@@ -8628,3 +8628,15 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   (`ip-reputation.ts` novo, `finding-assessment.ts`), `apps/api/test/finding-reputation.test.ts` e
   `apps/web/e2e/reputacao.mock.spec.ts` (novos); `docs/ARQUITETURA.md`.
 - **Fora:** a reputação no detalhe do caso (pediria rota nova). **Migration:** nenhuma. **Dependências novas:** nenhuma.
+
+## Bloqueios do WAF, etapa 3: degraus automáticos, esqueleto desligado (03/12/2026)
+
+- **Arquivos:** `apps/api/src/waf-blocks/automation.ts` e o teste; a seção "Degraus automáticos (3 e 4)" em
+  `docs/ARQUITETURA.md`.
+- **Dependências:** nenhuma.
+- **Testes:** `automation.test.ts` (desligado e sombra; só a `990405` com o dobro do limiar sai da sombra; IP
+  compartilhado, travas e sem canário ficam em sombra; o bug que dispara 1.000 bloqueios para no teto do disjuntor e só
+  volta com ação humana; a janela deslizante; o canário; a promoção).
+- **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
+- **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
+  em sombra com o canário calculado, e só depois os modos de escrita.
