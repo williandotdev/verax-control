@@ -117,6 +117,12 @@ export interface WazuhSourceMarker {
   ingestedAt: Date | null;
   /** O horário do evento mais recente: o do nome do objeto (ou o dia dele), ou o do último evento do grupo. */
   eventAt: Date | null;
+  /**
+   * O horário mais avançado entre todas as leituras da fonte (cada região de uma trilha tem a dela; `eventAt` é só o da
+   * que o módulo leu por último). Enquanto o módulo guarda os marcadores, só anda para a frente: o módulo só acrescenta
+   * objetos lidos e apaga os mais antigos. Se voltar, os marcadores não são mais os de antes (`resumePoint`).
+   */
+  newestEventAt: Date | null;
   /** S3: o último objeto lido e a região dele, para a conferência de fonte parada. */
   lastKey: string | null;
   region: string | null;
@@ -180,24 +186,23 @@ export function findWazuhMarker(progress: WazuhProgress, ref: WazuhMarkerRef): W
     if (status === 'locked' || status === 'error') return UNKNOWN;
     const entry = entries.find((item) => item.region === ref.region && item.logGroup === ref.logGroup);
     if (entry === undefined) return truncated ? UNKNOWN : { known: true, marker: null };
+    // O grupo tem uma linha só no sinal (o evento mais recente entre os streams dele).
+    const eventAt = entry.endTime === null ? null : new Date(entry.endTime);
     return {
       known: true,
-      marker: {
-        ingestedAt: null,
-        eventAt: entry.endTime === null ? null : new Date(entry.endTime),
-        lastKey: null,
-        region: ref.region,
-      },
+      marker: { ingestedAt: null, eventAt, newestEventAt: eventAt, lastKey: null, region: ref.region },
     };
   }
   const { status, truncated, entries } = progress.s3;
   if (status === 'locked' || status === 'error') return UNKNOWN;
   let latest: { entry: WazuhS3Progress; time: number } | null = null;
+  let newest = Number.NEGATIVE_INFINITY;
   for (const entry of entries) {
     if (entry.table !== ref.table || entry.bucketPath !== ref.bucketPath) continue;
     if (ref.accountId !== null && entry.accountId !== ref.accountId) continue;
     if (ref.regions !== null && (entry.region === null || !ref.regions.includes(entry.region))) continue;
     if (ref.flowLogId !== null && entry.flowLogId !== ref.flowLogId) continue;
+    newest = Math.max(newest, objectEventTime(entry).getTime());
     // O mais recente pelo horário da leitura; no empate, a maior chave.
     const time = Date.parse(entry.processedAt);
     if (
@@ -214,6 +219,7 @@ export function findWazuhMarker(progress: WazuhProgress, ref: WazuhMarkerRef): W
     marker: {
       ingestedAt: new Date(latest.time),
       eventAt: objectEventTime(latest.entry),
+      newestEventAt: new Date(newest),
       lastKey: latest.entry.lastKey,
       region: latest.entry.region,
     },

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { parseWazuhProgress, type WazuhProgress } from './wazuh-progress.js';
 import {
   deriveSourceHealth,
+  restartResume,
+  resumeDay,
+  resumePoint,
   type SourceHealthContext,
   stallQuestion,
   WAZUH_STALL_AFTER_MS,
@@ -40,6 +43,7 @@ function row(overrides: Partial<WazuhSourceRow> = {}): WazuhSourceRow {
     origin: 'discovered',
     authorizedAt: new Date('2026-11-20T15:00:00.000Z'),
     collectFrom: COLLECT_FROM,
+    resumeFrom: null,
     state: 'authorized',
     stateCode: 'awaiting_collector',
     stateSince: new Date('2026-11-20T15:00:00.000Z'),
@@ -565,6 +569,14 @@ describe('saúde das fontes lidas pelo Wazuh (onboarding self-service da AWS)', 
       );
     });
 
+    it('com o ponto de retomada, pergunta só pelos dias de onde a leitura recomeça', () => {
+      const waiting = { state: 'waiting_events', stateCode: null, stateSince: new Date(old(3)) };
+      const source = planned({ ...waiting, resumeFrom: new Date('2026-11-23T00:00:00.000Z') });
+      expect(stallQuestion(source, context('ok'))?.prefixes).toEqual([
+        `AWSLogs/${ACCOUNT}/CloudTrail/sa-east-1/2026/11/23/${ACCOUNT}_CloudTrail_sa-east-1_`,
+      ]);
+    });
+
     it('nunca pergunta pelo que não é contínuo, pelo que não foi aplicado, nem sem saber do marcador', () => {
       const stale = progress({
         s3: [
@@ -591,6 +603,157 @@ describe('saúde das fontes lidas pelo Wazuh (onboarding self-service da AWS)', 
       expect(stallQuestion(trail, context('ok', null))).toBeNull();
       expect(stallQuestion(trail, context('ok', progress({ status: 'locked' })))).toBeNull();
       expect(stallQuestion(trail, context('ok', reading(old(5))))).not.toBeNull();
+    });
+  });
+
+  describe('a retomada: sem o marcador do módulo, a leitura recomeça do dia do último evento lido', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const DAY_23 = new Date('2026-11-23T00:00:00.000Z');
+    /** A fonte que já leu: o último evento às 11:50 do dia 23, lido às 11:55. */
+    const read: Partial<WazuhSourceRow> = {
+      state: 'collecting',
+      stateCode: null,
+      lastEventAt: new Date('2026-11-23T11:50:00.000Z'),
+      lastIngestedAt: new Date('2026-11-23T11:55:00.000Z'),
+      lagSeconds: 300,
+    };
+    /** A chave de um objeto da trilha gravado em `at` (ao minuto, como a AWS o nomeia). */
+    const keyAt = (at: Date): string => trailKey(`${at.toISOString().slice(0, 16).replace(/[-:]/g, '')}Z`);
+    const at = (now: Date, node: WazuhNodeState, signal: WazuhProgress | null): SourceHealthContext => ({
+      now,
+      node,
+      progress: signal,
+    });
+
+    it('o dia do último evento lido, com a folga da virada do dia, e nunca antes de onde a leitura já começa', () => {
+      expect(resumeDay(row(read), NOW)).toEqual(DAY_23);
+      // Nos primeiros 30 min do dia, o dia anterior: o objeto dos últimos minutos de ontem ainda pode chegar.
+      const early = row({ ...read, lastEventAt: new Date('2026-11-23T00:20:00.000Z') });
+      expect(resumeDay(early, NOW)).toEqual(new Date('2026-11-22T00:00:00.000Z'));
+      // Sem o horário do evento, o da leitura.
+      expect(resumeDay(row({ ...read, lastEventAt: null }), NOW)).toEqual(DAY_23);
+      // Um evento com o relógio de quem o gravou adiantado não passa de agora.
+      expect(resumeDay(row({ ...read, lastEventAt: new Date('2026-11-26T08:00:00.000Z') }), NOW)).toEqual(
+        DAY_23,
+      );
+      // A fonte que nunca leu nada começa do início da coleta.
+      expect(resumeDay(row(), NOW)).toBeNull();
+      // Não é depois do início da coleta (o último evento é do primeiro dia, ou de uma autorização anterior).
+      expect(resumeDay(row({ ...read, lastEventAt: new Date('2026-11-20T09:00:00.000Z') }), NOW)).toBeNull();
+      expect(resumeDay(row({ ...read, lastEventAt: new Date('2026-10-02T09:00:00.000Z') }), NOW)).toBeNull();
+      // Só anda para a frente: o ponto já gravado (igual ou depois) fica.
+      expect(resumeDay(row({ ...read, resumeFrom: DAY_23 }), NOW)).toBeNull();
+      expect(resumeDay(row({ ...read, resumeFrom: new Date('2026-11-24T00:00:00.000Z') }), NOW)).toBeNull();
+      expect(resumeDay(row({ ...read, resumeFrom: new Date('2026-11-21T00:00:00.000Z') }), NOW)).toEqual(
+        DAY_23,
+      );
+      // A linha do cadastro anterior sem início próprio (vale o da conta): o ponto gravado também segura.
+      const legacy = row({ ...KINDS.legacy, ...read, collectFrom: null, resumeFrom: DAY_23 });
+      expect(resumeDay(legacy, NOW)).toBeNull();
+    });
+
+    it('não depende do relógio: com a leitura parada, o dia vira quantas vezes for e o resultado é o mesmo', () => {
+      for (let days = 0; days <= 30; days += 1) {
+        expect(resumeDay(row(read), new Date(NOW.getTime() + days * DAY_MS))).toEqual(DAY_23);
+      }
+    });
+
+    it('antes de o manager subir ou reiniciar: toda fonte da lista que já leu algo, de todo tipo, sem olhar o marcador', () => {
+      for (const kind of Object.keys(KINDS)) {
+        expect(restartResume(planned(read, kind), NOW)).toEqual({ from: DAY_23, reason: 'manager_restart' });
+      }
+      // A que nunca leu, a que já está no ponto e a que ficou de fora da lista não mudam.
+      expect(restartResume(planned(), NOW)).toBeNull();
+      expect(restartResume(planned({ ...read, resumeFrom: DAY_23 }), NOW)).toBeNull();
+      const outside = planned({ ...read, details: { bucket: 'trilha-da-conta', organizationTrail: true } });
+      expect(outside.outcome.included).toBe(false);
+      expect(restartResume(outside, NOW)).toBeNull();
+    });
+
+    it('com o módulo guardando os marcadores, nunca há motivo: o ponto e a lista ficam os mesmos dia após dia', () => {
+      let current = row({ ...read, resumeFrom: DAY_23 });
+      for (let days = 1; days <= 10; days += 1) {
+        const now = new Date(NOW.getTime() + days * DAY_MS);
+        const signal = progress({
+          s3: [
+            {
+              lastKey: keyAt(new Date(now.getTime() - 10 * 60_000)),
+              processedAt: new Date(now.getTime() - 5 * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            },
+          ],
+        });
+        const source = planned(current);
+        expect(resumePoint(source, at(now, 'ok', signal))).toBeNull();
+        // A linha acompanha a leitura, como a tarefa a grava; o ponto de retomada, não.
+        const next = deriveSourceHealth(source, at(now, 'ok', signal));
+        expect(next.state).toBe('collecting');
+        current = { ...current, ...next };
+      }
+      expect(current.lastEventAt?.getTime()).toBeGreaterThan(NOW.getTime() + 9 * DAY_MS);
+      expect(current.resumeFrom).toEqual(DAY_23);
+    });
+
+    it('o módulo sem o marcador da fonte que já leu (o volume perdido ou novo): o dia do último evento, uma vez só', () => {
+      const source = planned(read);
+      // O banco do módulo sem a fonte, ou nem criado ainda (o volume novo).
+      for (const signal of [progress(), progress({ status: 'missing' })]) {
+        expect(resumePoint(source, context('ok', signal))).toEqual({
+          from: DAY_23,
+          reason: 'marker_missing',
+        });
+      }
+      // Gravado o ponto, nada muda de novo enquanto o módulo relê o dia, nem com o dia virando: um reinício só.
+      const resumed = planned({ ...read, resumeFrom: DAY_23 });
+      for (let days = 0; days <= 3; days += 1) {
+        expect(
+          resumePoint(resumed, at(new Date(NOW.getTime() + days * DAY_MS), 'ok', progress())),
+        ).toBeNull();
+      }
+    });
+
+    it('o grupo do CloudWatch Logs sem o marcador também recomeça do dia do último evento', () => {
+      const group = planned(read, 'cloudwatch_log_group');
+      expect(resumePoint(group, context('ok', progress({ groups: [] })))).toEqual({
+        from: DAY_23,
+        reason: 'marker_missing',
+      });
+      const endTime = Date.parse('2026-11-23T11:50:00Z');
+      expect(resumePoint(group, context('ok', progress({ groups: [{ endTime }] })))).toBeNull();
+    });
+
+    it('o marcador mais avançado da fonte é de antes do último evento lido (o volume voltou de uma cópia antiga)', () => {
+      const copy = {
+        lastKey: keyAt(new Date('2026-11-18T09:00:00.000Z')),
+        processedAt: '2026-11-18T09:05:00Z',
+      };
+      expect(resumePoint(planned(read), context('ok', progress({ s3: [copy] })))).toEqual({
+        from: DAY_23,
+        reason: 'marker_behind',
+      });
+      // Com a parte do S3 cortada, o mais avançado pode ter ficado de fora: não se sabe.
+      expect(resumePoint(planned(read), context('ok', progress({ s3: [copy], truncated: true })))).toBeNull();
+      // O marcador de hoje cedo, depois da virada: não está atrás.
+      const today = {
+        lastKey: keyAt(new Date('2026-11-23T00:40:00.000Z')),
+        processedAt: '2026-11-23T00:45:00Z',
+      };
+      expect(resumePoint(planned(read), context('ok', progress({ s3: [today] })))).toBeNull();
+    });
+
+    it('sem saber do marcador, nada muda: sem o sinal, o banco do módulo travado, o token parado, a lista pendente', () => {
+      const source = planned(read);
+      expect(resumePoint(source, context('ok', null))).toBeNull();
+      expect(resumePoint(source, context('ok', progress({ status: 'locked' })))).toBeNull();
+      expect(resumePoint(source, context('ok', progress({ status: 'error' })))).toBeNull();
+      // A parte cortada sem a fonte: o marcador pode estar no que ficou de fora.
+      expect(resumePoint(source, context('ok', progress({ truncated: true })))).toBeNull();
+      expect(resumePoint(source, context('aws_token_stale', progress()))).toBeNull();
+      const pending = planned({ ...read, state: 'configuring', stateCode: 'awaiting_apply' });
+      expect(resumePoint(pending, context('pending', progress()))).toBeNull();
+      // A que nunca leu nada não tem de onde retomar.
+      expect(
+        resumePoint(planned({ state: 'waiting_events', stateCode: null }), context('ok', progress())),
+      ).toBeNull();
     });
   });
 });

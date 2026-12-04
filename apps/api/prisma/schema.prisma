@@ -650,6 +650,10 @@ model AwsSource {
   /// O dia a partir do qual a fonte é coletada: o da autorização (na linha de um bucket cadastrado, o `ingestFrom` da
   /// conta).
   collectFrom         DateTime?    @db.Date
+  /// O ponto de retomada da leitura pelo Wazuh do nó (`aws/wazuh-source-health.ts`): o dia do último evento lido, gravado
+  /// antes de o manager subir ou reiniciar com uma lista nova, ou quando o módulo perde o marcador da fonte. Quando é
+  /// depois do `collectFrom`, a leitura recomeça dele. Só anda para a frente, e nunca porque o dia virou.
+  resumeFrom          DateTime?    @db.Date
   state               String       @db.VarChar(24)
   stateCode           String?      @db.VarChar(64)
   stateSince          DateTime     @default(now()) @db.Timestamptz(3)

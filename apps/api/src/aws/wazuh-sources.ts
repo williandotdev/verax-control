@@ -36,6 +36,12 @@ import { sourceDetails } from './onboarding/onboarding-view.js';
  * - Cada fonte lê só o que é dela: a pasta da conta e as regiões (a trilha de organização, com o ID da organização), o
  *   caminho de uma Web ACL, um grupo de logs por nome. A coleta começa no dia da autorização (`collectFrom`), sem
  *   histórico.
+ * - **A retomada** (`resumeFrom`): o `only_logs_after` só vale quando o módulo não tem o marcador da fonte, e o
+ *   marcador mora no volume do manager. Sem ele (o nó trocou de máquina, o volume se perdeu), a leitura recomeçaria do
+ *   início da coleta e traria de novo tudo o que já entrou. Por isso a fonte que já leu algo guarda o dia de onde
+ *   recomeçar, e a lista sai com o mais recente dos dois (`wazuhReadFrom`). Quem grava o ponto de retomada é a saúde das
+ *   fontes (`wazuh-source-health.ts`), e só quando há motivo: a lista vira a geração, e cada mudança dela reinicia o
+ *   manager. O horário do último evento (`lastEventAt`), que anda a cada leitura, nunca entra na lista.
  *
  * A fonte que não dá para ler como está fica de fora da lista, com o motivo (`WazuhSourceExclusionCode`), em vez de
  * derrubar a lista inteira no gerador: um nome com caractere que o módulo recusa, uma região que ele não conhece, a
@@ -120,7 +126,10 @@ export type WazuhBucketType = 'cloudtrail' | 'vpcflow' | 'guardduty' | 'waf';
 export interface WazuhS3Entry {
   type: WazuhBucketType;
   bucket: string;
-  /** O `only_logs_after` do Wazuh (`2026-NOV-01`): o dia em que a coleta da fonte começa. */
+  /**
+   * O `only_logs_after` do Wazuh (`2026-NOV-01`): o dia em que a coleta da fonte começa ou, depois dele, o ponto de
+   * retomada (`wazuhReadFrom`).
+   */
   onlyLogsAfter: string;
   /** O bucket do cadastro anterior: a configuração de sempre. */
   legacy?: true;
@@ -191,6 +200,7 @@ export const WAZUH_SOURCE_SELECT = {
   origin: true,
   authorizedAt: true,
   collectFrom: true,
+  resumeFrom: true,
   state: true,
   stateCode: true,
   stateSince: true,
@@ -257,6 +267,20 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 export function wazuhDate(day: Date): string {
   const month = MONTHS[day.getUTCMonth()] ?? 'JAN';
   return `${String(day.getUTCFullYear()).padStart(4, '0')}-${month}-${String(day.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * O dia de onde o módulo lê uma fonte quando não tem o marcador dela: o início da coleta (`collectFrom`; na linha do
+ * cadastro anterior sem ele, o da conta) ou, quando é depois dele, o ponto de retomada (`resumeFrom`). Null sem início
+ * da coleta. O ponto de retomada de uma autorização anterior (antes do início de agora) não vale.
+ */
+export function wazuhReadFrom(
+  row: Pick<WazuhSourceRow, 'collectFrom' | 'resumeFrom'>,
+  accountStart: Date | null = null,
+): Date | null {
+  const start = row.collectFrom ?? accountStart;
+  if (start === null) return null;
+  return row.resumeFrom !== null && row.resumeFrom.getTime() > start.getTime() ? row.resumeFrom : start;
 }
 
 // --- De cada fonte à entrada dela na lista e ao marcador do módulo ---
@@ -413,8 +437,8 @@ function awsLogsObjects(
 function planLegacy(row: WazuhSourceRow, account: WazuhAccountRow): Planned {
   const type = LEGACY_TYPE[row.kind];
   const bucket = sourceDetails(row.details).bucket ?? row.name;
-  // O início da coleta é o da conta; a linha o acompanha (`syncLegacyAwsSources`).
-  const from = row.collectFrom ?? account.ingestFrom;
+  // O início da coleta é o da conta; a linha o acompanha (`syncLegacyAwsSources`). Depois dele, o ponto de retomada.
+  const from = wazuhReadFrom(row, account.ingestFrom);
   if (type === undefined || !validBucket(bucket) || from === null) return excluded('invalid_details');
   if (type === 'waf' && !bucket.startsWith('aws-waf-logs-')) return excluded('invalid_details');
   return {
@@ -441,8 +465,9 @@ function planLegacy(row: WazuhSourceRow, account: WazuhAccountRow): Planned {
 /** A entrada e o marcador de uma fonte descoberta, ou o motivo de ela ficar de fora. */
 function planDiscovered(row: WazuhSourceRow, account: WazuhAccountRow): Planned {
   const details = sourceDetails(row.details);
-  if (row.collectFrom === null) return excluded('invalid_details');
-  const onlyLogsAfter = wazuhDate(row.collectFrom);
+  const from = wazuhReadFrom(row);
+  if (from === null) return excluded('invalid_details');
+  const onlyLogsAfter = wazuhDate(from);
   const accountId = account.accountId;
 
   if (row.kind === 'cloudwatch_log_group') {
@@ -628,7 +653,8 @@ function claimLogGroups(rows: readonly WazuhAccountRow[]): Map<string, string> {
 /**
  * A lista que o gerador recebe e o que a coleta faz com cada fonte, só com o que está nas linhas: a mesma entrada dá
  * sempre a mesma lista (e a mesma geração). Nada aqui depende do estado que a própria coleta grava (`configuring`,
- * `collecting`, o motivo de uma fonte de fora), para a lista não oscilar.
+ * `collecting`, o motivo de uma fonte de fora) nem dos horários de cada leitura, para a lista não oscilar. Do que a
+ * coleta grava, só o ponto de retomada entra, e ele só muda com motivo (`resumePoint`).
  */
 export function planWazuhSources(rows: readonly WazuhAccountRow[]): WazuhPlan {
   const sources: PlannedWazuhSource[] = [];
