@@ -51,8 +51,8 @@ const RULE_LABELS: Partial<Record<FindingDetail['source'], string>> = {
 };
 
 /**
- * Detalhe do alerta (tela Detecções, no painel ao lado da lista): no topo, "O que aconteceu" (o alerta explicado em
- * português, `finding-explanation.tsx`); depois, os campos, o MITRE, o incidente ou a validação
+ * Detalhe do alerta (tela Detecções, na janela do detalhe, `detail-modal.tsx`): no topo, "O que aconteceu" (o alerta
+ * explicado em português, `finding-explanation.tsx`); depois, os campos, o MITRE, o incidente ou a validação
  * (promover a incidente, anexar a um incidente aberto), a triagem com a exceção, os comentários e o evento bruto. O alerta
  * dos logs do ALB não tem evento bruto (nenhuma linha do log fica guardada): no lugar dele, a evidência.
  */
