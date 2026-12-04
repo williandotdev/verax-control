@@ -29,6 +29,7 @@ import { formatRelative, formatTimestamp } from '@/lib/format';
 import { FindingAssessmentSection } from './finding-assessment';
 import { FindingEvidenceSection } from './finding-evidence';
 import { FindingExplanationSection } from './finding-explanation';
+import { FindingReputationSection } from './finding-reputation';
 import { FindingStatusBadge } from './finding-status-badge';
 import { useAddFindingComment, useCreateAlertException, useUpdateFindingStatus } from './findings-api';
 import { CLOSE_REASON_LABELS, FINDING_STATUS_LABELS } from './labels';
@@ -130,6 +131,7 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
             </div>
           ))}
       </dl>
+      <FindingReputationSection finding={finding} />
 
       {mitre.length > 0 && (
         <section aria-label="MITRE ATT&CK" className="space-y-1">
