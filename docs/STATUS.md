@@ -8699,3 +8699,33 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
+
+## Nós e agentes no Wazuh 4.14.11, só versão final da 4.14.x ⚠️ altera `infra/` (04/12/2026)
+
+- **Pedido (decisão do responsável, 04/12/2026):** ficar no Wazuh 4.14.x e preparar o caminho para a 5.0 (o caminho
+  oficial 4.14 → 5.0 exige os agentes já na 4.14.x); nada de RC. Desenho e impacto em `docs/ARQUITETURA.md`, seção
+  "Versão do Wazuh".
+- **O que mudou:**
+  - manager e indexer 4.14.9 → **4.14.11** nas duas compose, com o digest do índice multiarquitetura conferido no
+    registro (manager `5294323d…`, indexer `d7ebaad7…`; amd64 e arm64);
+  - agente das instâncias do cliente 4.14.9 → 4.14.11, dos pacotes de produção (`packages.wazuh.com/4.x`), com o SHA-512
+    publicado pela Wazuh, conferido no download de cada um dos cinco pacotes (deb amd64 e arm64, rpm x86_64 e aarch64,
+    msi);
+  - trava contra RC e 5.x: `infra/wazuh/tests/test_wazuh_version.py` (todo CI) e, no `ci-test.sh`, a versão que as
+    imagens rodam e o manager construído com os pacotes de produção (`WAZUH_PACKAGES_SOURCE=production`);
+  - `UPGRADE_FROM` do `ci-test.sh`: 4.14.8 → 4.14.9, com o digest que estava em produção.
+- **Notas de versão (4.14.10 e 4.14.11) conferidas contra o código:** nenhuma mudança exige ajuste nas regras XML da
+  Verax, no gerador da configuração, no `export-aws-progress.py`, nos testes do `wazuh-logtest` nem na API do manager
+  que usamos. Mudam o comportamento, para melhor: o CloudTrail e o ALB entregues fora de ordem passam a ser lidos, o
+  GuardDuty de várias regiões no mesmo bucket deixa de ler só a última região, e objetos acima de 512 MiB são pulados em
+  vez de lidos inteiros na memória. **Na primeira leitura depois da atualização:** um bucket movimentado reenvia uma vez
+  parte dos dois últimos dias (os achados não duplicam, mas o medidor de GB/dia conta o reenvio naquele dia), e as
+  regiões do GuardDuty que ficaram para trás são lidas do último objeto de cada uma ou do `only_logs_after`.
+- **Arquivos:** `infra/wazuh/docker-compose.yml`, `infra/node/compose.wazuh.yaml`, `infra/wazuh/scripts/ci-test.sh`,
+  `infra/wazuh/tests/test_wazuh_version.py` (novo), `infra/wazuh/README.md`, `packages/shared/src/agents.ts` e
+  `agents.test.ts`, `docs/ARQUITETURA.md` (seção nova "Versão do Wazuh", agentes e limites conhecidos da coleta).
+- **Dependências:** as imagens do Wazuh e os pacotes do agente (4.14.9 → 4.14.11). Os PRs do Dependabot #130
+  (indexer) e #131 (manager), para a 4.14.10, ficam superados por este.
+- **Fica para depois:** atualizar os agentes já instalados (4.14.9 segue aceito; no RPM o script não atualiza); o
+  `ignore` da 5.x no `dependabot.yml` (fora deste PR, que não mexe em `.github/`); testar num bucket real se a trilha de
+  conta e a de organização no mesmo bucket deixaram de dividir o marcador.
