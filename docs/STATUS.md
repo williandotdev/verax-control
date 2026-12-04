@@ -8507,5 +8507,7 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **O que testar à mão:** abrir um alerta "WAF bloqueou..." na demonstração (rebaixado, com a regra visível); marcar um
   alerta como legítimo (pede o motivo); tratar casos em massa como resolvidos (pede o motivo; desfazer devolve); análise
   "Regras" (qualidade e sugestões).
-- **Riscos:** o alerta absorvido pela versão nova (`recur`) não recalcula o ajuste; promover a incidente não devolve a
-  severidade da regra; o painel aberto de antes recusa fechar sem motivo até recarregar.
+- **Decisões do responsável (03/12/2026, no mesmo PR):** promover a incidente devolve a severidade da regra quando ela é
+  maior (gatilho `finding_confirmed_severity` na mesma migration; nunca abaixa); o alerta não triado que absorve a versão
+  nova refaz o ajuste com os sinais dela. Testes em `finding-outcome.test.ts`; incidentes, ALB e gravação repetidos sem falha.
+- **Riscos:** o painel aberto de antes recusa fechar sem motivo até recarregar.

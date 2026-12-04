@@ -2502,8 +2502,12 @@ ser a ajustada, com o porquê.
   mostra só a severidade), a qualidade responde 400 (a seção não aparece) e o pedido com `closeReason` é recusado (400) até o
   nó ser atualizado. O painel aberto de antes num nó novo: fechar sem o motivo é recusado até a aba ser recarregada; a
   operação em massa com motivo traz `closeReason`, que o schema de antes recusa (só nela).
-- **Fora desta parte:** o alerta absorvido pela versão nova (GuardDuty e ALB ainda não triados, `FindingStore.recur`) não
-  recalcula o ajuste; promover a incidente não devolve a severidade da regra.
+- **Confirmação e versão nova (decisões de 03/12/2026):** o alerta que entra num incidente volta à severidade da regra se
+  ela for maior que a ajustada (uma pessoa julgou ameaça; o rebaixamento pelo desfecho não pode esconder), e nunca abaixa:
+  gatilho `finding_confirmed_severity` (BEFORE UPDATE de `incidentId`), em todo caminho, e o mesmo cálculo no resumo do
+  incidente que nasce. O alerta ainda não triado que absorve a versão nova (GuardDuty, ALB, correlações por hora,
+  `FindingStore.recur`) refaz o ajuste com os sinais dela (num incidente, nunca para baixo); se subiu, avisa como o
+  `revise`.
 
 ## Casos: agrupamento dos alertas (`apps/api/src/cases/`)
 
