@@ -253,8 +253,10 @@ function storedScope(stored: unknown): { scope: TriageScope; wholeCases: boolean
 
 /**
  * A parte seguinte de uma operação em partes, no lugar da que acabou: o mesmo alvo, o mesmo corte e a mesma ordem, sem os
- * alertas que a operação já mudou e os que o banco não deixou gravar. O cursor volta ao começo com quem chama, na mesma
- * transação. Devolve quantos alertas entraram (nenhum: não há mais o que fazer).
+ * alertas que a operação já mudou (pela marca no próprio alerta, sem ler os itens: com milhares deles, a junção sem
+ * estatística fresca levava dezenas de segundos) e sem os que o banco não deixou gravar. O alerta que alguém devolveu à mão
+ * pode voltar a uma parte, e aí conta como pulado: o item dele já existe, e ele não muda duas vezes. O cursor volta ao
+ * começo com quem chama, na mesma transação. Devolve quantos alertas entraram (nenhum: não há mais o que fazer).
  */
 export async function freezeNextChunk(
   tx: Tx,
@@ -276,10 +278,7 @@ export async function freezeNextChunk(
         WHERE ${pendingInScope(tenantId, { ...operation, scope: stored.scope })}
           AND (${operation.includeCritical}::boolean OR f."severity" <> 'critical')
           AND f."id" <> ALL(${operation.run.failed}::uuid[])
-          AND NOT EXISTS (
-            SELECT 1 FROM "TriageOperationItem" AS i
-            WHERE i."operationId" = ${id}::uuid AND i."findingId" = f."id" AND i."tenantId" = ${tenantId}::uuid
-          )
+          AND f."triageOpId" IS DISTINCT FROM ${id}::uuid
       ) AS k
       ORDER BY ${BY_PRIORITY}
       LIMIT ${limit}::integer

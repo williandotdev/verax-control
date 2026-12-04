@@ -8522,3 +8522,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   corte fora, conferência contra o total, saída do alvo no meio, cancelar no meio e desfazer, desfazer a cadeia inteira,
   falha de um alerta numa parte do meio e o continuar, filtro com os casos da confirmação e pedido repetido, promover em
   partes), `triage-requests.test.ts` (sem teto, cadeia dentro da requisição) e `bulk.test.ts` do painel.
+- **Medição** (`CASES_BENCH=1 CASES_BENCH_ALERTS=72000`, 1.200 casos, 200 mil alertas a mais, coletor gravando, na
+  máquina de desenvolvimento): o pedido de status de 72 mil levou 1,3 s (o de promover, 1,9 s), dentro dos 6 s; o
+  status em 144 lotes, com o lock do cliente no máximo 0,8 s (a parte seguinte é congelada dentro de um lote). A
+  primeira versão excluía os já mudados lendo os itens (`NOT EXISTS`) e passou dos 20 s do comando; a parte seguinte
+  agora exclui pela marca do alerta (`triageOpId`).
