@@ -92,8 +92,6 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
       {/* O IP de origem no WAF do cliente: já barrado (contido), ou numa lista de liberação. Útil na triagem. */}
       <FindingContainmentBadge findingId={finding.id} ip={finding.actor.ip} />
       <FindingAssessmentSection finding={finding} />
-      {/* Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). */}
-      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
 
       <FindingExplanationSection finding={finding} />
       {/* E-03: a decisão num quadro só, logo depois de "O que aconteceu" (no alerta do balanceador, antes da evidência). */}
@@ -116,6 +114,11 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
           canCreateException={can('alert_exceptions:write')}
         />
       )}
+      {/*
+        Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). Logo depois da
+        decisão, por ser uma resposta, e abaixo dela: carrega depois e não empurra "O que você decide?" para fora da tela.
+      */}
+      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {fields
