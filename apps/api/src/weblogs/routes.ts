@@ -8,8 +8,19 @@ import { normalizePath } from './path.js';
  * da PR-2 e a tela, da PR-8.
  *
  * `ignore` só diz que a rota **não é de login**. Não cala sonda, enumeração nem o 990403.
+ *
+ * `sensitive` é a rota de dinheiro ou de gestão (saldo, saque, conciliação, estorno, relatórios): também não é de login (os
+ * códigos não valem nela), e o acesso fora do padrão dela vira o 990412 (`api-rules.ts`). Como o `ignore`, não cala nada.
  */
-export const WEB_ROUTE_KINDS = ['login', 'mfa', 'reset', 'signup', 'api_token', 'ignore'] as const;
+export const WEB_ROUTE_KINDS = [
+  'login',
+  'mfa',
+  'reset',
+  'signup',
+  'api_token',
+  'ignore',
+  'sensitive',
+] as const;
 export type WebRouteKind = (typeof WEB_ROUTE_KINDS)[number];
 
 export const MAX_ROUTES = 50;

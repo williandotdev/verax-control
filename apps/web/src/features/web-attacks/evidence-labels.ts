@@ -104,6 +104,7 @@ const ROUTE_KIND_TEXTS: Readonly<Record<string, string>> = {
   signup: 'cadastro',
   api_token: 'emissão de token de API',
   ignore: 'não é login',
+  sensitive: 'sensível (dinheiro ou gestão)',
 };
 const ROUTE_SEMANTICS_TEXTS: Readonly<Record<string, string>> = {
   declared: 'declarada por você',
