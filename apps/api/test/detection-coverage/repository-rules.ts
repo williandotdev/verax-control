@@ -127,8 +127,21 @@ export function xmlRuleFiles(): { name: string; text: string }[] {
     .map((name) => ({ name, text: readRepoFile(`${RULES_DIR}${name}`) ?? '' }));
 }
 
+/**
+ * O leitor de uma chamada de `repositoryRules`, com memória: os fechos dos módulos se sobrepõem (o mesmo arquivo entra em
+ * vários), e cada arquivo é lido do disco uma vez só.
+ */
+function cachedRepoReader(): (path: string) => string | undefined {
+  const cache = new Map<string, string | undefined>();
+  return (path) => {
+    if (!cache.has(path)) cache.set(path, readRepoFile(path));
+    return cache.get(path);
+  };
+}
+
 export function repositoryRules(): Map<string, RepositoryRule> {
   const image = managerImage();
+  const read = cachedRepoReader();
   const rules = new Map<string, RepositoryRule>();
   const add = (rule: RepositoryRule) => {
     if (rules.has(rule.id)) throw new Error(`regra em duas origens: ${rule.id}`);
@@ -196,7 +209,7 @@ export function repositoryRules(): Map<string, RepositoryRule> {
   }
 
   // GuardDuty: a regra de fábrica que o achado leva pelo bucket e pela API. O MITRE sai do tipo de cada achado.
-  const guardDutyModules = moduleClosure(GUARDDUTY_MODULES, readRepoFile);
+  const guardDutyModules = moduleClosure(GUARDDUTY_MODULES, read);
   const guardDuty = new Set(
     [0, 5, 8].flatMap((severity) =>
       [undefined, GUARDDUTY_PORT_PROBE].map((action) => guardDutyWazuhRule(severity, action)),
@@ -228,7 +241,7 @@ export function repositoryRules(): Map<string, RepositoryRule> {
       enabled?: boolean;
     })[],
   ) => {
-    const modules = moduleClosure([entry], readRepoFile);
+    const modules = moduleClosure([entry], read);
     for (const meta of metas) {
       add({
         id: meta.id,
@@ -253,7 +266,7 @@ export function repositoryRules(): Map<string, RepositoryRule> {
     Object.entries(WEB_RULES).map(([id, rule]) => ({ id, ...rule })),
   );
   // O log do WAF lido de passagem (990700 a 990705): o fecho da tabela, das detecções e do achado.
-  const wafModules = moduleClosure(WAF_INSIGHTS_MODULES, readRepoFile);
+  const wafModules = moduleClosure(WAF_INSIGHTS_MODULES, read);
   for (const [id, rule] of Object.entries(WAF_INSIGHTS_RULES)) {
     const meta = { id, ...rule };
     add({
@@ -272,7 +285,7 @@ export function repositoryRules(): Map<string, RepositoryRule> {
   worker(WORKER_MODULES.awsApi, 'provider', awsApiSource, Object.values(AWS_FINDING_RULES));
 
   // As regras por cliente: o endereço de IOC num alerta leva a fonte do alerta (`IOC_FINDING_SOURCES`).
-  const tenantModules = moduleClosure(TENANT_RULE_MODULES, readRepoFile);
+  const tenantModules = moduleClosure(TENANT_RULE_MODULES, read);
   for (const [id, rule] of Object.entries(TENANT_RULES)) {
     const meta = { id, title: rule.title, level: DETECTION_RULE_LEVEL_MAX };
     add({

@@ -3541,7 +3541,7 @@ aplicação pelas métricas, a sincronização das regras pelo console e o templ
 
 ## Log do WAF de passagem (`apps/api/src/waf-insights/`)
 
-_(04/12/2026. Migration `20261209120000_waf_insights`, só acrescenta. Regra do responsável: a Verax nunca guarda nem faz
+_(04/12/2026. Migration `20261209150000_waf_insights`, só acrescenta. Regra do responsável: a Verax nunca guarda nem faz
 backup do log bruto do cliente; só o alerta, o incidente, o risco e a evidência mínima que o explica.)_
 
 O log do WAF é onde o ataque às APIs aparece: a impressão TLS (`ja4Fingerprint`, `ja3Fingerprint`), o User-Agent, a rota, o
@@ -3627,8 +3627,8 @@ uma consulta que falhou já varreu também entra (foi cobrado). Fica 400 dias.
 
 **O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
 WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
-dia. **Teto:** 300 GB varridos por fonte e dia (uns US$ 1,50); passado dele, as janelas do resto do dia são puladas, contadas, e a
-fonte fica com o código `waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`,
+dia. **Teto:** 400 GB varridos por fonte e dia (uns US$ 2), para caber o pico (uns 336 GB varridos): o dia do ataque é o que
+mais importa ver. Passado dele, as janelas do resto do dia são puladas, contadas, e a fonte fica com o código `waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`,
 quadro "Analisado de passagem") e em cada evidência.
 
 **A saúde da fonte** (a mesma das fontes lidas por API, `finding-health.ts`): `collecting` com a última janela lida;

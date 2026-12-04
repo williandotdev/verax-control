@@ -72,11 +72,12 @@ export const WAF_INSIGHTS_MAX_LAG_MS = 6 * 60 * 60 * 1000;
 /** A primeira janela de uma fonte é no máximo de 1 h antes (nada de histórico). */
 export const WAF_INSIGHTS_FIRST_LOOKBACK_MS = 60 * 60 * 1000;
 /**
- * O teto de volume varrido por fonte e dia (calendário de Brasília): 300 GB, uns US$ 1,50 por dia na conta do cliente com
- * as duas consultas. Passado dele, as janelas do resto do dia são puladas (contadas em `skipped`), e a fonte fica com o
+ * O teto de volume varrido por fonte e dia (calendário de Brasília): 400 GB, uns US$ 2 por dia na conta do cliente. Cabe o
+ * pico visto no cliente piloto (168 GB de log num dia, uns 336 GB varridos com as duas consultas): o dia do ataque é o que
+ * mais importa ver. Passado dele, as janelas do resto do dia são puladas (contadas em `skipped`), e a fonte fica com o
  * código `waf_scan_budget`.
  */
-export const WAF_INSIGHTS_DAILY_SCAN_BYTES = 300 * 1000 ** 3;
+export const WAF_INSIGHTS_DAILY_SCAN_BYTES = 400 * 1000 ** 3;
 /** Recuo depois de uma falha passageira e depois de uma recusa (cada tentativa recusada é uma linha no CloudTrail). */
 export const WAF_INSIGHTS_BACKOFF: Readonly<Backoff> = { baseMs: 5 * 60 * 1000, maxMs: 60 * 60 * 1000 };
 export const WAF_INSIGHTS_REFUSAL_BACKOFF: Readonly<Backoff> = {
@@ -214,7 +215,7 @@ interface RunContext {
  *    `permission_error` com a ação negada (`logs:StartQuery`, o papel sem a permissão); `source_missing` sem o grupo; o
  *    resto, `ingestion_error` na terceira falha seguida (`throttled`, `query_rejected`, `query_timeout` ou o nome do erro).
  *
- * O teto do dia (300 GB varridos por fonte) limita o custo na conta do cliente. O relatório só tem contagens e códigos.
+ * O teto do dia (400 GB varridos por fonte) limita o custo na conta do cliente. O relatório só tem contagens e códigos.
  */
 export class WafInsights {
   private readonly audit: AuditService;
