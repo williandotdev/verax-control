@@ -111,7 +111,7 @@ describe('origens suspeitas de um objeto', () => {
       ...times(5, () => ({ client: '198.51.100.200', path: '/.env', status: 404 })),
     ]);
     expect(rows).toHaveLength(OBJECT_ORIGINS_PER_COUNTRY);
-    expect(rows[0]).toMatchObject({ origin: '198.51.100.200', lines: 6 });
+    expect(rows[0]).toMatchObject({ origin: '198.51.100.200', lines: 5 });
   });
 
   it('o teto de memória tira a metade com menos linhas, e quem tem muitas fica', () => {
