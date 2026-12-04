@@ -8498,3 +8498,28 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `features/reports/` (`rule-quality.tsx` novo), os mocks da demonstração; testes novos e ajustados; `docs/ARQUITETURA.md`.
 - **Migration:** `20261207120000_finding_outcome`, só acrescenta (cinco colunas que aceitam nulo e três CHECKs `NOT VALID`);
   **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
+
+## Triagem mais certeira, parte 2: reputação de IP offline (03/12/2026)
+
+- **O que mudou:** o nó passa a saber, de cada endereço, o ASN e a operadora, o tipo de rede (hospedagem, residencial,
+  móvel) e se ele está na Spamhaus DROP ou é saída do Tor, com listas embutidas na versão e consulta só em memória (nenhum
+  endereço sai do nó). Desenho em `docs/ARQUITETURA.md` ("Reputação de endereço IP").
+  - **Severidade:** em alerta de ataque (WAF, ALB, Cloudflare, flow logs, ou táticas de acesso inicial, credenciais e
+    reconhecimento), IP na DROP (`ip_blocklisted`) ou saída do Tor (`ip_tor`) elevam, fracos (no máximo até alto); IP de
+    operadora móvel ou residencial (`ip_shared`) só informa (possível CGNAT).
+  - **Detalhe do alerta:** "Reputação do IP de origem" (listas, rede, tipo e o aviso de IP compartilhado), pela avaliação
+    (`GET /v1/findings/:id/assessment`, campo novo `reputation`); na demonstração também.
+  - **Para as outras frentes:** `ipReputation`, `isLikelySharedIp` e `lookupIpNetwork` em `apps/api/src/reputation/ip-reputation.ts`.
+- **Licenças:** `origin-asn` (PDDL), Spamhaus DROP (gratuita para qualquer uso, com crédito e o (c) junto dos dados) e Tor
+  (CC0) entram; FireHOL level1 (DShield não comercial, fullbogons sem licença de redistribuição), Feodo (vazia) e SSL
+  Blacklist (descontinuada) ficam de fora. Registro em `apps/api/src/reputation/data/README.md`.
+- **Medições** (Windows, Node 24): carga de 150 a 340 ms, 9,4 MB fora do heap e cerca de 12 MB de RSS por processo; 0,7 a 1,6
+  milhão de consultas por segundo pelo texto. Arquivo de 2,5 MB.
+- **Arquivos:** `apps/api/src/reputation/` (novo: tabela, formato, tipo de rede, sinais, leitura, dados e testes),
+  `scripts/update-ip-reputation.mjs` e `scripts/bench-ip-reputation.mjs` (novos), `apps/api/src/alerts/finding-store.ts` e
+  `apps/api/src/findings/findings.service.ts` (uma linha cada), `apps/api/nest-cli.json` (o arquivo de dados na imagem),
+  `packages/shared/src/ip-reputation.ts` (novo) e `finding-triage.ts` (três sinais e o campo `reputation`),
+  `apps/web/src/features/findings/finding-reputation.tsx` (novo) e `finding-detail.tsx`, os mocks da demonstração
+  (`ip-reputation.ts` novo, `finding-assessment.ts`), `apps/api/test/finding-reputation.test.ts` e
+  `apps/web/e2e/reputacao.mock.spec.ts` (novos); `docs/ARQUITETURA.md`.
+- **Fora:** a reputação no detalhe do caso (pediria rota nova). **Migration:** nenhuma. **Dependências novas:** nenhuma.

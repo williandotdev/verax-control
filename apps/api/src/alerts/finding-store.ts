@@ -11,6 +11,7 @@ import {
 } from '../generated/prisma/client.js';
 import type { IocWatch } from '../detection-rules/ioc-findings.js';
 import { AlertNotices } from '../notifications/finding-notices.js';
+import { reputationSignals } from '../reputation/reputation-signals.js';
 import { type ContainmentSource, containmentSignal } from './containment.js';
 import type { ActiveException } from './exception-match.js';
 import type { FindingDraft } from './finding-draft.js';
@@ -290,9 +291,12 @@ export class FindingStore {
     });
   }
 
-  /** Os sinais que vêm do próprio alerta e, se a fonte existe, da contenção do IP. Nunca lança. */
+  /**
+   * Os sinais que vêm do próprio alerta, da reputação do IP (listas embutidas, em memória: `reputation/`) e, se a fonte
+   * existe, da contenção do IP. Nunca lança.
+   */
   private async outsideSignals(draft: FindingDraft, now: Date): Promise<SeveritySignal[]> {
-    const signals = outcomeSignals(draft);
+    const signals = [...outcomeSignals(draft), ...reputationSignals(draft, now)];
     const contained = await containmentSignal(this.options.containment, draft.tenantId, draft.sourceIp, now);
     return contained === null ? signals : [...signals, contained];
   }
