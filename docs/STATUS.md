@@ -8498,3 +8498,14 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `features/reports/` (`rule-quality.tsx` novo), os mocks da demonstração; testes novos e ajustados; `docs/ARQUITETURA.md`.
 - **Migration:** `20261207120000_finding_outcome`, só acrescenta (cinco colunas que aceitam nulo e três CHECKs `NOT VALID`);
   **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
+- **Testes:** API com Postgres 18 (banco de teste próprio): suíte inteira rodada; as falhas eram testes que fechavam alertas
+  sem motivo e expectativas de severidade do Cloudflare e dos flow logs (agora conferindo também a da regra), todas
+  corrigidas e os arquivos afetados repetidos sem falha (`finding-outcome` e `severity-adjust` novos; triagem em massa,
+  casos, avisos, migrations, syncs). `@verax/shared`: `finding-triage.test.ts`. Painel: unitários das telas afetadas e e2e
+  mock (`triagem`, `casos`, `mock-coverage`, `deteccoes`: 56 ok). Typecheck dos três pacotes, eslint dos arquivos
+  alterados, prettier e gitleaks limpos. Falha só por carga da máquina: timeout de hook em `aws-keyless-migration`.
+- **O que testar à mão:** abrir um alerta "WAF bloqueou..." na demonstração (rebaixado, com a regra visível); marcar um
+  alerta como legítimo (pede o motivo); tratar casos em massa como resolvidos (pede o motivo; desfazer devolve); análise
+  "Regras" (qualidade e sugestões).
+- **Riscos:** o alerta absorvido pela versão nova (`recur`) não recalcula o ajuste; promover a incidente não devolve a
+  severidade da regra; o painel aberto de antes recusa fechar sem motivo até recarregar.
