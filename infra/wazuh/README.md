@@ -1,6 +1,6 @@
 # Wazuh do Verax Control
 
-Bundle do Wazuh single-node (manager e indexer 4.14.9, sem dashboard). Roda em dois lugares:
+Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em dois lugares:
 
 - **Nó de cliente na GCP (perfil `standard`, fase 2):** o caminho atual. O `infra/node/compose.wazuh.yaml` sobe o
   Wazuh no mesmo projeto do Compose da aplicação, com a configuração e os scripts daqui, que o `deploy.sh` do nó
