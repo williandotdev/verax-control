@@ -8585,7 +8585,6 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
   e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).
 
-
 ## Triagem mais certeira, parte 3: histórico do cliente (linha de base) ⚠️ altera o banco (migration) (03/12/2026)
 
 - **O que mudou:** o nó lembra o que já apareceu nos alertas de cada cliente, e o alerta que traz algo nunca visto ganha o
