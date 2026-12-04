@@ -396,6 +396,48 @@ describe('cardinalidade', () => {
     expect(of(feed(lines, { limits }).evaluate().drafts, '990406')).toHaveLength(1);
   });
 
+  describe('a senha redefinida (990406 rebaixada) não vira saída para o atacante', () => {
+    const at = (minute: number, second = 0): number => T0 - SLOT + minute * 60_000 + second * 1000;
+    const reset = (client: string, time: number): LineSpec => ({
+      client,
+      method: 'POST',
+      path: '/api/recover-password',
+      status: 200,
+      time,
+    });
+    const levelOf = (harness: Harness): number[] =>
+      of(harness.evaluate().drafts, '990406').map((draft) => draft.ruleLevel);
+    const attack = [
+      ...times(30, () => login(ATTACKER, 401, { time: at(1) })),
+      reset(ATTACKER, at(1, 30)),
+      login(ATTACKER, 302, { time: at(2) }),
+    ];
+
+    it('com a série de 10 s, a recuperação depois das falhas rebaixa', () => {
+      expect(levelOf(feed(attack))).toEqual([4]);
+    });
+
+    it('sem lugar para a série, as falhas aproximadas não são explicadas: erra para mais', () => {
+      const limits = { ...DEFAULT_LIMITS, maxSeries: 0 };
+      expect(levelOf(feed(attack, { limits }))).toEqual([10]);
+    });
+
+    it('encher as marcas de recuperação com outros endereços só deixa de rebaixar, e a memória tem teto', () => {
+      const limits = { ...DEFAULT_LIMITS, maxResetMarks: 500 };
+      const flood = times(20_000, (i) => reset(visitor(i), at(0)));
+      const harness = feed([...flood, ...attack], { limits });
+      expect(harness.engine.usage.resetMarks).toBe(500);
+      expect(levelOf(harness)).toEqual([10]);
+    });
+
+    it('as marcas saem da memória com o slot', () => {
+      const harness = feed(attack);
+      expect(harness.engine.usage.resetMarks).toBe(1);
+      harness.evaluate(T0 + 90 * 60_000);
+      expect(harness.engine.usage.resetMarks).toBe(0);
+    });
+  });
+
   it('amostras têm teto, e o achado sai sem elas', () => {
     const limits = { ...DEFAULT_LIMITS, maxDetails: 5 };
     const harness = feed(times(50, (i) => failures(20, visitor(i))).flat(), { limits });

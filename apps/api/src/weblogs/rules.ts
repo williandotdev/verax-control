@@ -576,13 +576,13 @@ function loginHit(
     eventName: string;
     weight: number;
     techniques: readonly string[];
-    note?: EvidenceNote;
+    notes?: readonly EvidenceNote[];
   },
 ): WebHit {
   const totals = pairTotals(pair);
   const notes = new Set<EvidenceNote>();
   if (nat) notes.add('nat_like');
-  if (parts.note !== undefined) notes.add(parts.note);
+  for (const note of parts.notes ?? []) notes.add(note);
   return {
     rule,
     level: parts.level,
@@ -659,7 +659,7 @@ function bruteForceHits(
             eventName: `muitas tentativas numa rota de login: ${attempts} em 15 min (a rota não distingue falha de sucesso)`,
             weight: attempts,
             techniques,
-            note: 'volume_only',
+            notes: ['volume_only'],
           }),
         );
       }
@@ -667,14 +667,26 @@ function bruteForceHits(
   }
 }
 
-/** Passos de 10 s com falha que chegou à aplicação, em ordem, e os candidatos a sucesso. */
-function timelineOf(pair: LoginPair): { steps: number[]; counts: number[]; successes: number[] } {
+interface Timeline {
+  /** Passos de 10 s com falha que chegou à aplicação, em ordem, e as falhas de cada um. */
+  steps: number[];
+  counts: number[];
+  /** Quantas das falhas do passo estão nele por aproximação (a célula sem série). */
+  vague: number[];
+  /** Os candidatos a sucesso. */
+  successes: number[];
+}
+
+/** As falhas e os sucessos de um par em passos de 10 s. */
+function timelineOf(pair: LoginPair): Timeline {
   const byStep = new Map<number, number>();
+  const vagueByStep = new Map<number, number>();
   const successes: number[] = [];
   for (const { slot, cell } of pair.cells) {
     const base = Math.floor(slot.startMs / SERIES_STEP_MS);
-    const add = (step: number, count: number): void => {
+    const add = (step: number, count: number, vague = false): void => {
       byStep.set(base + step, (byStep.get(base + step) ?? 0) + count);
+      if (vague) vagueByStep.set(base + step, (vagueByStep.get(base + step) ?? 0) + count);
     };
     if (cell.series >= 0) {
       for (let step = 0; step < SERIES_STEPS; step += 1) {
@@ -683,7 +695,7 @@ function timelineOf(pair: LoginPair): { steps: number[]; counts: number[]; succe
       }
     } else if (cell.open > cell.early.length) {
       // Sem série (o teto): as falhas contam todas no passo da primeira tentativa.
-      add(Math.floor(cell.first / SERIES_STEP_MS), cell.open);
+      add(Math.floor(cell.first / SERIES_STEP_MS), cell.open, true);
     } else {
       for (const offset of cell.early) add(Math.floor(offset / SERIES_STEP_MS), 1);
     }
@@ -692,28 +704,82 @@ function timelineOf(pair: LoginPair): { steps: number[]; counts: number[]; succe
     }
   }
   const steps = [...byStep.keys()].sort((a, b) => a - b);
-  return { steps, counts: steps.map((step) => byStep.get(step) ?? 0), successes };
+  return {
+    steps,
+    counts: steps.map((step) => byStep.get(step) ?? 0),
+    vague: steps.map((step) => vagueByStep.get(step) ?? 0),
+    successes,
+  };
+}
+
+/** Os passos de 10 s em que o cliente passou pela recuperação de senha, nos slots da janela (`Slot.resets`). */
+function resetStepsOf(client: ClientRef, slots: readonly Slot[]): number[] {
+  const steps: number[] = [];
+  for (const slot of slots) {
+    const mark = slot.resets.get(client.key);
+    if (mark === undefined) continue;
+    const base = Math.floor(slot.startMs / SERIES_STEP_MS);
+    steps.push(base + Math.floor(mark.first / SERIES_STEP_MS), base + Math.floor(mark.last / SERIES_STEP_MS));
+  }
+  return steps;
+}
+
+interface FailuresBefore {
+  /** As falhas anteriores ao sucesso de mais falhas; 0 se nenhum sucesso vale. */
+  failures: number;
+  /**
+   * Entre os sucessos com `limit` falhas antes ou mais, o maior número de falhas que a recuperação de senha não explica: as
+   * que vieram depois da última passagem por ela antes do sucesso (todas, sem passagem). As do mesmo passo de 10 s da
+   * passagem contam como anteriores a ela; as que estão no passo por aproximação (sem série), nunca.
+   */
+  unexplained: number;
 }
 
 /**
  * Falhas anteriores ao sucesso (na janela, que tem 60 min), se a última foi até 10 min antes; 0 se não. As falhas do mesmo passo de 10 s do
  * sucesso contam como anteriores: ninguém erra dez vezes em 10 s e acerta à mão.
  */
-function failuresBefore(timeline: ReturnType<typeof timelineOf>): number {
-  let best = 0;
+function failuresBefore(timeline: Timeline, resets: readonly number[], limit: number): FailuresBefore {
+  const best: FailuresBefore = { failures: 0, unexplained: 0 };
   for (const success of timeline.successes) {
+    const reset = resets.reduce((last, step) => (step <= success && step > last ? step : last), -Infinity);
     let count = 0;
+    let after = 0;
     let last = -Infinity;
     timeline.steps.forEach((step, i) => {
       if (step > success) return;
-      count += timeline.counts[i] ?? 0;
+      const failures = timeline.counts[i] ?? 0;
+      count += failures;
+      after += step > reset ? failures : (timeline.vague[i] ?? 0);
       last = step;
     });
-    if (success - last <= THRESHOLDS.successGapSteps) best = Math.max(best, count);
+    if (success - last > THRESHOLDS.successGapSteps) continue;
+    best.failures = Math.max(best.failures, count);
+    if (count >= limit) best.unexplained = Math.max(best.unexplained, after);
   }
   return best;
 }
 
+/** O cliente usou ferramenta de ataque ou sondou caminho sensível na janela: não é quem esqueceu a senha. */
+function probedOrTooled(client: ClientRef, slots: readonly Slot[]): boolean {
+  return slots.some((slot) => {
+    const entry = slot.clients.get(client.key);
+    return entry !== undefined && (entry.tool > 0 || entry.probes > 0);
+  });
+}
+
+/**
+ * Falhas de login e depois sucesso, do mesmo cliente na mesma rota (60 min). Alta; crítica com 50 falhas ou mais e até 3
+ * sucessos.
+ *
+ * **Senha redefinida:** quem errou, passou pela recuperação de senha (`Slot.resets`) e entrou esqueceu a senha, e não a
+ * adivinhou: o achado desce dois degraus (crítica para média, alta para baixa) e leva a nota `password_reset`, em vez de
+ * sumir. Calar seria dar ao atacante um jeito de apagar o achado: pedir a recuperação de senha custa uma requisição. O
+ * rebaixamento só vale se a recuperação veio depois das falhas (as que vieram depois dela não chegam ao limite), se a
+ * própria rota não é de recuperação (a força bruta no código de redefinição continua alta) e se o cliente não usou
+ * ferramenta de ataque nem sondou caminho sensível na janela. A 990405 (força bruta) não muda: quem passa de 20 falhas em
+ * 15 min aparece nela de qualquer jeito.
+ */
 function failuresThenSuccessHits(
   view: WindowView,
   multiplier: number,
@@ -733,18 +799,24 @@ function failuresThenSuccessHits(
       const nat = natKeys.has(key);
       const limit = (base: number): number =>
         scaled(base, multiplier, route.multiplier, nat ? THRESHOLDS.natFactor : 1);
-      if (successes === 0 || open < limit(THRESHOLDS.successFailures)) continue;
-      const failures = failuresBefore(timelineOf(pair));
-      if (failures < limit(THRESHOLDS.successFailures)) continue;
+      const threshold = limit(THRESHOLDS.successFailures);
+      if (successes === 0 || open < threshold) continue;
+      const resets = route.reset ? [] : resetStepsOf(pair.client, view.long);
+      const { failures, unexplained } = failuresBefore(timelineOf(pair), resets, threshold);
+      if (failures < threshold) continue;
       const critical =
         failures >= limit(THRESHOLDS.successFailuresCritical) && successes <= THRESHOLDS.successesCritical;
+      const reset = unexplained < threshold && !probedOrTooled(pair.client, view.long);
+      // Dois degraus abaixo: crítica para média, alta para baixa.
+      const level = reset ? (critical ? 7 : 4) : critical ? 12 : 10;
+      const counted = `${plural(failures, 'falha', 'falhas')} de login e depois ${plural(successes, 'sucesso', 'sucessos')} na mesma rota, em 60 min`;
       hits.push(
         loginHit(view, view.long, '990406', group, meaning, pair, nat, {
-          level: critical ? 12 : 10,
-          eventName: `${plural(failures, 'falha', 'falhas')} de login e depois ${plural(successes, 'sucesso', 'sucessos')} na mesma rota, em 60 min`,
+          level,
+          eventName: reset ? `${counted}, com a recuperação de senha entre as falhas e o sucesso` : counted,
           weight: failures,
           techniques: WEB_RULES['990406'].techniques,
-          note: 'valid_account_possible',
+          notes: reset ? ['valid_account_possible', 'password_reset'] : ['valid_account_possible'],
         }),
       );
     }
