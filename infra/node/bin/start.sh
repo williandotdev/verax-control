@@ -1095,8 +1095,9 @@ pull_images() { # [--base]
 # Wazuh do perfil standard (verax-wazuh.service), depois da pilha da aplicação (o painel fica no ar antes; a tarefa
 # `wazuh` do worker só registra o erro até o indexer subir). Mesma sequência do infra/wazuh/scripts/ci-test.sh:
 # certificados (só na primeira vez), usuários do indexer com o hash das senhas, indexer, configuração de segurança,
-# retenção e snapshot, configuração do manager, manager e o teste de fumaça. Os scripts do pacote chamam o Compose
-# deste mesmo projeto pelas variáveis COMPOSE_*. Os arquivos de ambiente são os do `up` (o serviço exige o verax-node).
+# retenção e snapshot, configuração do manager, manager (num contêiner novo), a conferência do que ele lê e o teste de
+# fumaça. Os scripts do pacote chamam o Compose deste mesmo projeto pelas variáveis COMPOSE_*. Os arquivos de ambiente
+# são os do `up` (o serviço exige o verax-node).
 wazuh_up() {
   if ! standard; then
     echo 'O Wazuh só existe no perfil standard (NODE_PROFILE em /etc/verax/node.conf).' >&2
@@ -1128,7 +1129,15 @@ wazuh_up() {
   /opt/verax/bin/aws-token.sh ||
     echo 'AVISO: a credencial do Wazuh para a AWS não foi renovada agora; o verax-aws-token.timer tenta de novo.' >&2
   /opt/verax/bin/wazuh-apply.sh
-  compose up --detach --wait --wait-timeout 900 wazuh.manager
+  # O manager sempre num contêiner novo: o init da imagem só copia a configuração gerada para /var/ossec/etc quando roda
+  # inteiro, e no reinício do mesmo contêiner (o parado pelo wazuh-down, ou o de antes do reboot) ele para antes da
+  # cópia num nó sem grupos de agentes (infra/node/compose.wazuh.yaml). O indexer já está no ar e fica como está.
+  compose up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager
+  # A conferência do que ele lê (o wazuh-apply.sh de novo, agora com ele no ar): diferente da gerada, ele aplica de novo
+  # e, sem conseguir, grava o sinal de erro para o worker. Uma falha não para a partida: o resto (o usuário do medidor,
+  # o smoke test e a guarda do metadata) roda do mesmo jeito.
+  /opt/verax/bin/wazuh-apply.sh ||
+    echo 'AVISO: o manager subiu, mas a configuração dele não foi conferida (veja acima); o timer tenta de novo.' >&2
   # O usuário verax_stats da API do manager (só manager:read), que o worker usa no medidor (PR-V6): criado ou acertado
   # pela API, com o wazuh-wui; idempotente. Uma falha para a partida, como o smoke test.
   WAZUH_API_PASSWORD=$WAZUH_API_PASSWORD WAZUH_STATS_PASSWORD=$WAZUH_STATS_PASSWORD \

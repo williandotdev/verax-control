@@ -656,6 +656,19 @@ configuração do manager (H-11, H-15, H-22); o mesmo número nas execuções do
 sem grupo autorizado) depois de cada troca única; `unproven` só nos casos da H-15 (dois clientes), logo depois de o
 nó reiniciar (H-23) e depois de uma aplicação que derrubou o manager.
 
+### H-26. A configuração que o manager lê é a gerada
+
+Depois de uma autorização (H-11) e de uma revogação, e de novo depois de `sudo systemctl restart verax-wazuh`:
+
+```bash
+sudo journalctl -u verax-wazuh-apply -u verax-wazuh --since '-20 min' | grep -E 'lê a configuração gerada|não lê|AVISO|ERRO'
+```
+
+**Esperado:** "O manager lê a configuração gerada." em cada execução, o `applied` com `"status":"ok"`, e nenhum
+"AVISO: o manager subiu sem a configuração gerada" (a recuperação) nem "não lê". Até 04/12/2026, o manager seguia com a
+configuração da instalação depois de qualquer mudança de fonte, com o sinal ok (`infra/wazuh/README.md`, "Como a
+configuração chega ao manager").
+
 ## 5. Custos e limpeza
 
 Tudo o que este roteiro cria fica na **conta AWS de teste**. No fim da janela, apague:

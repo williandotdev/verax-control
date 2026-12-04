@@ -166,7 +166,10 @@ services:
       # A API do manager com o par do manager (da CA própria, nome wazuh.manager), instalado a cada partida pelo init
       # da imagem, antes dos daemons (fase 2, PR-V6; o mesmo do nó). O smoke test confere com a CA.
       - ./scripts/manager-api-tls.sh:/entrypoint-scripts/verax-api-tls.sh:ro
-      # O init da imagem copia /wazuh-config-mount para /var/ossec a cada partida (etc/ossec.conf gerado).
+      # O init da imagem copia /wazuh-config-mount para /var/ossec (etc/ossec.conf gerado) quando roda inteiro: num
+      # contêiner novo. No reinício do mesmo contêiner (o `restart: always`), ele pode parar antes da cópia (o volume
+      # var/multigroups vazio: infra/node/compose.wazuh.yaml); aqui a configuração só muda com a label
+      # verax.config-hash, que faz o Compose recriar o manager (scripts/deploy.sh), então o reinício relê a mesma.
       - manager-config:/wazuh-config-mount:ro
       - manager-aws:/root/.aws:ro
     healthcheck:

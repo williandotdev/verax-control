@@ -373,6 +373,11 @@ nothing_forbidden
 grep -q aws-token.sh "$state/wazuh.log" || fail "as sessões da AWS não foram renovadas antes do manager"
 grep -q wazuh-apply.sh "$state/wazuh.log" || fail "a configuração do manager não foi aplicada"
 grep -q 'exec -T wazuh.manager curl .*169.254.169.254' "$state/docker.log" || fail "não conferiu o metadata do manager"
+# O manager sempre num contêiner novo (o init da imagem só copia a configuração gerada assim), só ele, e o
+# wazuh-apply.sh de novo com ele no ar, para conferir o que ele lê.
+grep -q ' up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager$' "$state/docker.log" ||
+  fail "o manager não subiu num contêiner novo"
+[[ $(grep -c wazuh-apply.sh "$state/wazuh.log") == 2 ]] || fail "a configuração do manager não foi conferida depois da partida"
 
 # --- Backup ------------------------------------------------------------------------------------------------------------
 scenario='backup local e no S3, na pasta do nó, com a cifra padrão do bucket (sem --sse)'

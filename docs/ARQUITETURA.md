@@ -822,12 +822,30 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      subir (o `ossec.conf` e as regras); a região, que só vai para o profile, não o muda (o boto3 relê o arquivo a cada
      execução do módulo).
    - **A aplicação:** o `infra/node/bin/wazuh-apply.sh` lê a lista (numa variável: um erro do CLI nunca vira "nenhuma
-     conta"), passa ao gerador e só reinicia o manager quando o hash muda e ele está no ar. Espera o healthcheck por até
-     180 s; sem ele, a configuração anterior volta junto com os profiles da AWS dela (o gerador guarda os dois em `.prev`,
-     que o init da imagem não copia, e o token do Google não entra na troca), e o manager reinicia com ela, e a que falhou não é tentada de novo enquanto for a mesma. Indexer, banco, API e painel
-     seguem no ar. Roda pelo `verax-wazuh-apply.path` (o worker gravou uma geração nova), pelo timer de 15 min e pelo
-     `wazuh-up`, uma execução por vez (`flock`), com no máximo 5 partidas em 5 min (o timer cobre o resto e arma o
-     `.path` de novo).
+     conta"), passa ao gerador e só troca a configuração do manager quando o hash muda e ele está no ar. A troca é
+     sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps`), e não o reinício do mesmo: quem copia
+     a configuração gerada para `/var/ossec/etc` é o init da imagem, e no reinício do mesmo contêiner, num nó sem grupos
+     de agentes, ele sai com erro antes da cópia (o volume `var/multigroups` vazio e o `data_tmp` da imagem já apagado
+     na primeira partida; Wazuh 4.14.9). Até 04/12/2026 o script reiniciava o mesmo contêiner, e o manager seguia com a
+     configuração da instalação enquanto o sinal dizia ok. Espera o healthcheck por até 180 s; sem ele, a configuração
+     anterior volta junto com os profiles da AWS dela (o gerador guarda os dois em `.prev`, que o init da imagem não
+     copia, e o token do Google não entra na troca), o manager sobe com ela num contêiner novo, e a que falhou não é
+     tentada de novo enquanto for a mesma. Indexer, banco, API e painel seguem no ar. Roda pelo
+     `verax-wazuh-apply.path` (o worker gravou uma geração nova), pelo timer de 15 min e pelo `wazuh-up` (duas vezes:
+     antes de subir o manager, que lá também sobe sempre num contêiner novo, e depois, para conferir), uma execução por
+     vez (`flock`), com no máximo 5 partidas em 5 min (o timer cobre o resto e arma o `.path` de novo).
+   - **A conferência do que o manager lê:** saudável não basta. O job `manager-config-check` (o gerador com
+     `--effective`; os volumes da configuração gerada e do `/var/ossec/etc` do manager só leitura, sem rede, só com a
+     capability de ler) imprime o hash dos arquivos que o manager tem nos caminhos da configuração gerada, com a mesma
+     conta do hash do gerador (sem o `authd.pass`, sem seguir link, sem contar o que o manager tem a mais). O sinal só
+     diz ok com os dois iguais. Diferente depois da troca, uma recuperação que não depende do init: a mesma cópia, de
+     dentro do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`), e o reinício do mesmo contêiner, contado como outra
+     troca. Ainda diferente, o sinal de erro, e a configuração fica marcada (`unapplied`): enquanto a lista for a mesma,
+     as execuções seguintes só conferem, sem reiniciar em laço, até ela chegar ao manager (pelo
+     `systemctl restart verax-wazuh`) ou a lista mudar. A cada execução com a configuração que o manager deveria rodar,
+     a conferência é refeita sem reiniciar nada: o manager que subiu de novo por fora com o volume de antes é visto, e a configuração é
+     aplicada de novo, contada como duas trocas (a de fora, que ninguém contou, e a de agora). A conferência que não roda
+     nunca vira ok nem reinício.
    - **Os sinais, sem segredo**, em `/run/verax/wazuh-signal` (root e o grupo do worker, 1770; montada com escrita só
      no worker, em `WAZUH_SIGNAL_DIR`): a tarefa `wazuh-config` do worker (a cada 30 s) grava a `generation` (o SHA-256
      da lista que o CLI imprime) só quando ela muda; o host grava `applied` (`{generation, status ok|error, at}`),
@@ -1635,13 +1653,16 @@ um intervalo em que o manager rodou outra coisa. Por isso o host conta as trocas
 
 - **No host (`infra/node/bin/wazuh-apply.sh`):** um contador em `/var/lib/verax/wazuh-apply/seq`, no disco do nó (o
   `/run`, onde ficam os sinais, some no reboot), só de root. Ele aumenta **antes** de cada troca do que o manager
-  roda: o reinício com a configuração nova, o reinício da volta à anterior (a tentativa que derrubou o manager conta
-  duas) e a configuração deixada para a próxima partida dele, quando ele está parado. Sem troca (a mesma
-  configuração, o CLI ou o gerador com erro, a configuração que já tinha derrubado o manager e não é tentada de
-  novo), o número fica. Antes de reiniciar, o script esquece o hash do que o manager rodava: se ele parar entre o
-  reinício e o sinal, a execução seguinte reinicia de novo e conta outra troca. Sem o arquivo (a primeira execução,
-  o contador apagado ou estragado), ele recomeça da hora do host, em segundos, acima de qualquer valor já contado
-  (as trocas são muito menos que uma por segundo). O número vai em todo sinal `applied`, com ok ou com erro.
+  roda: o contêiner novo com a configuração nova, o da volta à anterior (a tentativa que derrubou o manager conta
+  duas), o reinício da recuperação (a troca que precisou dela também conta duas) e a configuração deixada para a
+  próxima partida dele, quando ele está parado. Quando a conferência acha o manager com outra configuração (ele subiu
+  de novo por fora com o volume de antes), conta a troca que ninguém contou e a de agora: duas, e a prova cai. Sem
+  troca (a mesma configuração conferida, o CLI ou o gerador com erro, a configuração que já tinha derrubado o manager
+  ou que não chegou a ele, e não é tentada de novo), o número fica. Antes da troca, o script esquece o hash do que o
+  manager rodava: se ele parar entre a troca e o sinal, a execução seguinte troca de novo e conta outra. Sem o arquivo
+  (a primeira execução, o contador apagado ou estragado), ele recomeça da hora do host, em segundos, acima de qualquer
+  valor já contado (as trocas são muito menos que uma por segundo). O número vai em todo sinal `applied`, com ok ou
+  com erro.
 - **No worker:** o registro guarda o último número visto (`appliedSeq`). A prova só continua com **o mesmo número**
   (nada foi trocado; valem as regras de antes: ok para uma geração conferida, ou erro de uma tentativa que nem chegou
   ao manager) ou com **o número seguinte, ok e uma geração conferida** (uma troca só, para uma lista que a tarefa
@@ -1684,11 +1705,13 @@ O sync só atribui o alerta cujo horário está **entre `since` mais 15 min e a 
   grupo, não perde nada com as próprias autorizações e revogações: cada uma é uma troca só, para uma geração
   conferida.
 - **O que a prova ainda supõe:** o host grava o sinal no fim de cada execução do `wazuh-apply.sh`. A execução
-  interrompida depois de reiniciar o manager e antes de gravar o sinal (o processo morto no meio, o Docker recusando
-  o reinício) deixa o sinal anterior no lugar até a execução seguinte (pelo timer, em até 15 min), que conta outra
-  troca: o salto aparece então, e a prova cai. Nesse intervalo a tarefa ainda vê o sinal antigo, e um alerta dos
-  primeiros minutos pode ser atribuído antes de o salto aparecer. É preciso, ao mesmo tempo, a interrupção e uma
-  lista que o worker não planejou.
+  interrompida depois de trocar o manager e antes de gravar o sinal (o processo morto no meio) deixa o sinal anterior
+  no lugar até a execução seguinte (pelo timer, em até 15 min), que conta outra troca: o salto aparece então, e a
+  prova cai. Nesse intervalo a tarefa ainda vê o sinal antigo, e um alerta dos primeiros minutos pode ser atribuído
+  antes de o salto aparecer. É preciso, ao mesmo tempo, a interrupção e uma lista que o worker não planejou. O Docker
+  que recusa o contêiner novo não é interrupção: o sinal sai com erro e com o número que já andou. E o sinal ok só sai
+  com a conferência do que o manager lê (até 04/12/2026, saía com o manager saudável lendo a configuração da
+  instalação: a prova se apoiava numa troca que não tinha acontecido).
 
 ### Limites conhecidos da coleta pelo Wazuh
 
