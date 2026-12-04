@@ -1,4 +1,7 @@
 import { higherSeverity, type ScopedExceptionSeverity, severityWithin } from '@verax/shared';
+import { corroborate } from '../baseline/corroborate.js';
+import { defaultIpNetwork, type IpNetworkLookup } from '../baseline/ip-network.js';
+import { NO_BASELINE, TenantBaseline } from '../baseline/tenant-baseline.js';
 import { boundedCaseGroup } from '../cases/case-key.js';
 import { isVulnerabilityFinding } from '../cases/vulnerability-finding.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
@@ -194,6 +197,13 @@ export interface FindingStoreOptions {
    * Sem ele, a severidade ajustada usa só o que o alerta traz e o banco sabe.
    */
   containment?: ContainmentSource;
+  /**
+   * O histórico do cliente (`baseline/`): "novo para este cliente" e o volume acima do normal, na severidade ajustada. Sem
+   * informar, o padrão (no banco do nó); null desliga.
+   */
+  baseline?: TenantBaseline | null;
+  /** A rede (ASN) do IP para o histórico padrão (a reputação de IP); sem ela, `defaultIpNetwork`. */
+  ipNetwork?: IpNetworkLookup;
 }
 
 /** As opções do `FindingStore` que um coletor repassa: as exceções amplas e as listas de IOCs, quando existem. */
@@ -210,11 +220,18 @@ export function storeOptions(options: {
 }
 
 export class FindingStore {
+  private readonly baseline: TenantBaseline | null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly notices: AlertNotices = new AlertNotices(),
     private readonly options: FindingStoreOptions = {},
-  ) {}
+  ) {
+    this.baseline =
+      options.baseline === undefined
+        ? new TenantBaseline(prisma, { ipNetwork: options.ipNetwork ?? defaultIpNetwork })
+        : options.baseline;
+  }
 
   /**
    * Achado, uso da exceção e aviso por e-mail na mesma transação: se algo falhar no meio, nada fica gravado, e a
@@ -260,7 +277,10 @@ export class FindingStore {
   ): Promise<PersistOutcome> {
     // Os sinais do desfecho que não pedem o banco do alerta: o que o próprio evento traz e, fora da transação (uma consulta
     // que pode demorar ou falhar), a contenção do IP.
-    const signals = await this.outsideSignals(draft, now);
+    // E o histórico do cliente (novo para ele, volume acima do normal), também fora; ele aprende depois do alerta gravado.
+    const baseline = (await this.baseline?.assess(draft, now)) ?? NO_BASELINE;
+    // Sozinho, o histórico só informa; com outro sinal de ataque, confirma (`baseline/corroborate.ts`).
+    const signals = corroborate([...(await this.outsideSignals(draft, now)), ...baseline.signals]);
     // A exceção ampla compara com a mais grave das duas severidades: o desfecho que rebaixa não faz caber nela um alerta
     // que, pela regra, ficaria de fora.
     const early = adjustSeverity(draft.severity, signals, { logSource: draft.logSource });
@@ -269,7 +289,7 @@ export class FindingStore {
       exception === null
         ? await this.scopedFor({ ...draft, severity: higherSeverity(draft.severity, early.severity) }, now)
         : null;
-    return this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction(async (tx) => {
       await authorize?.(tx);
       await lockTenantFindings(tx, draft.tenantId);
       const db = scopeToTenant(tx, draft.tenantId);
@@ -289,6 +309,8 @@ export class FindingStore {
       if (draft.revision) return this.revise(tx, db, draft, draft.revision, signals);
       return 'duplicate' as const;
     });
+    await baseline.learn();
+    return outcome;
   }
 
   /**
@@ -326,7 +348,7 @@ export class FindingStore {
       const signal = loginAfterFailuresSignal(failures, bursts);
       if (signal !== null) all.unshift(signal);
     }
-    return adjustSeverity(draft.severity, all, { logSource: draft.logSource });
+    return adjustSeverity(draft.severity, corroborate(all), { logSource: draft.logSource });
   }
 
   /**

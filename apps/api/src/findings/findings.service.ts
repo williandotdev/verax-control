@@ -27,6 +27,7 @@ import {
   severityReasonSchema,
   isClosingStatus,
   MAX_SEVERITY_REASONS,
+  noveltyOf,
 } from '@verax/shared';
 import { AuditContext } from '../common/audit/audit-context.service.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
@@ -368,13 +369,17 @@ export class FindingsService {
       },
     });
     if (!row) throw new ApiError(HttpStatus.NOT_FOUND, NOT_FOUND);
+    const reasons = this.parseReasons(id, row.severityReasons);
+    // O que é novo para o cliente (o histórico dele), só quando há: o painel de antes recusa o campo.
+    const novelty = noveltyOf(reasons);
     // A reputação do IP de origem, calculada agora (listas embutidas, em memória): nenhum endereço sai do nó.
     const reputation = findingReputation(row.sourceIp, this.logger);
     return {
       severity: row.severity,
       baseSeverity: row.baseSeverity ?? row.severity,
-      reasons: this.parseReasons(id, row.severityReasons),
+      reasons,
       closeReason: closeReasonOf(row.closeReason),
+      ...(novelty !== null && { novelty }),
       ...(reputation !== null && { reputation }),
     };
   }

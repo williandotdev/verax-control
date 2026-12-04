@@ -2509,6 +2509,76 @@ ser a ajustada, com o porquê.
   `FindingStore.recur`) refaz o ajuste com os sinais dela, sobre a severidade da regra que ele já tinha (num incidente, nunca para baixo; sem mudança, nenhuma escrita); se subiu, avisa como o
   `revise`.
 
+## Histórico do cliente: a linha de base (`apps/api/src/baseline/`)
+
+_(decisão de 03/12/2026: alertas e casos mais certeiros. Parte 3 de 3; depende da parte 1, "Severidade pelo desfecho e
+motivo do fechamento")_
+
+O que é normal para um cliente não é normal para outro. O nó passa a lembrar o que já apareceu nos alertas de cada cliente,
+e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na severidade ajustada.
+
+- **O que se aprende é o que vira alerta.** O nó não guarda os eventos que não casam com regra nenhuma; a linha de base sai
+  dos alertas que chegam ao `FindingStore.persist` (todos os coletores). "Novo" quer dizer "nunca tinha aparecido nos alertas
+  deste cliente desde que o tipo começou a aprender, e nos últimos 90 dias".
+- **Tipos** (`baseline-kinds.ts`, CHECK no banco):
+
+  | Tipo             | De onde                                                                | Guardado             | Sinal                |
+  | ---------------- | ---------------------------------------------------------------------- | -------------------- | -------------------- |
+  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country` |
+  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`     |
+  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`    |
+  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`   |
+
+  O resumo é SHA-256 do cliente, do tipo e do valor normalizado, cortado em 32 hexadecimais: o mesmo usuário em dois clientes
+  dá dois valores, e o valor nunca é guardado. Normalização: o papel assumido perde o nome da sessão (cada sessão seria
+  "nova"); o User-Agent fica minúsculo, sem versões (cada número vira `0`) e sem espaços repetidos (sem amostra, as famílias
+  reconhecidas). IP externo: fora das faixas privadas, de loopback, link-local, CGNAT e multicast (o `AWS Internal` e os nomes de
+  serviço do CloudTrail não são IP). JA4 não entra: o log do ALB lido pelo nó não o traz.
+
+- **Sozinho, só informa; combinado, confirma** (decisão de 03/12/2026, `baseline/corroborate.ts`): "novo" e o volume acima do
+  normal não provam nada sozinhos (viagem, troca de operadora, usuário recém-criado, campanha de marketing). Sem outro sinal de
+  ataque que eleva, o motivo aparece ("novo para este cliente", "volume acima do normal deste cliente") e a severidade não
+  muda: nenhum e-mail a mais. Com outro sinal de ataque que eleva no mesmo alerta (login depois de falhas, requisição que o
+  WAF deixou passar, login bem-sucedido durante a força bruta, desafio resolvido em massa e, com a parte 2, IP em lista de
+  bloqueio ou saída do Tor), o histórico confirma e eleva como sinal forte: o alerta sobe um degrau (um só, pelas regras da
+  parte 1) e pode chegar a crítico.
+- **Janela de aprendizado:** cada tipo de cada cliente começa a aprender na primeira observação (`TenantBaselineTrack.startedAt`,
+  pelo relógio do servidor, como os casos); nos 14 dias seguintes, nada daquele tipo é "novo". O tipo parado há 90 dias sai no
+  expurgo e recomeça.
+- **Volume acima do normal** (`volume-baseline.ts`, sem tabela nova): nos ataques de volume do ALB (990404, 990405, 990407), a
+  contagem da janela do alerta, por hora, contra a mesma hora dos 7 dias anteriores do mesmo balanceador, no tráfego por país
+  que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged`) na força bruta, as
+  respostas 4xx na enumeração. O normal é o maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal
+  `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
+  do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
+  balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
+  rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
+  guarda); o Cloudflare fica de fora (não há agregado por hora dele).
+- **Onde e quanto custa:** no `FindingStore.persistOne`, antes da transação do alerta (`TenantBaseline.assess`: os tipos e os
+  valores pela chave primária, a contagem do teto só para o valor desconhecido; no volume, a fonte, a primeira hora guardada, a
+  soma das 7 horas e o multiplicador) e depois dela (`learn`: a última vez visto gravada no máximo uma vez por hora, e o valor
+  novo). Só nos alertas que observam algo; os outros não fazem consulta nenhuma a mais.
+- **Nunca impede a gravação do alerta:** as duas etapas rodam fora da transação e não lançam: a leitura que falha volta sem
+  sinal, a gravação que falha só deixa de aprender (`onError` avisa a etapa). Aprender só depois do alerta gravado faz a
+  releitura de um alerta que falhou no meio ainda o ver como novo. `FindingStoreOptions.baseline: null` desliga.
+- **Teto por cliente e tipo** (conferido na gravação): 300 países, 2.000 redes, 5.000 usuários e 2.000 User-Agents. Cheio, o
+  valor desconhecido não é gravado nem dito novo.
+- **Tabelas** (migration `20261208120000_tenant_baseline`, só acrescenta): `TenantBaselineTrack` (cliente, tipo, `startedAt`,
+  `lastSeenAt`) e `TenantBaseline` (cliente, tipo, valor de 2 a 64 letras e algarismos, primeira e última vez, `seenHours`).
+  Chaves em cascata (o cliente que sai leva tudo); só o sistema grava (`SYSTEM_WRITTEN_MODELS`); no escopo do cliente, só
+  leitura e só do próprio cliente.
+- **Expurgo:** o valor não visto há 90 dias e o tipo parado há 90 dias (com os valores dele), para todo plano (o menor
+  histórico: a linha de base nunca lembra mais do que os alertas de onde saiu); na trilha, `baseline`, só quando sai algum.
+- **Painel:** `GET /v1/findings/:id/assessment` ganha `novelty` (`country`, `network`, `user`, `agent`), tirado dos motivos e
+  só quando há; o detalhe do alerta mostra "Novo para este cliente: ..." acima dos motivos. O caso não muda (o contrato dele é
+  estrito, e os motivos já estão em cada alerta).
+- **Rede (ASN):** vem da reputação de IP (parte 2, `reputation/ip-reputation.ts#lookupIpNetwork`) por injeção
+  (`FindingStoreOptions.ipNetwork` ou, para todos os coletores, `defaultIpNetwork` em `baseline/ip-network.ts`). Sem ela, o tipo
+  `login_asn` não roda.
+- **Diferença de versão:** a imagem anterior não conhece as tabelas: não grava, não lê e não expurga; o que houver fica parado.
+  O painel novo num nó de antes não recebe `novelty` (o campo é opcional). O painel de antes num nó novo recusa, pelo schema
+  estrito, a avaliação de um alerta com motivo novo (só nele: a seção não aparece, como com os códigos da parte 1).
+
 ## Reputação de endereço IP (`apps/api/src/reputation/`)
 
 _(decisão de 03/12/2026: alertas e casos mais certeiros, parte 2 de 3. Listas públicas embutidas na versão do nó, como a
@@ -4157,6 +4227,7 @@ retenção própria de 30 dias (política ISM, `infra/wazuh/README.md`).
   | Postura                                                                  | Varreduras e reprovações pelo prazo do plano; a varredura mais recente de cada conta fica sempre                                                                                                                                                                                                                                                      |
   | Inventário                                                               | 30 dias; o retrato mais recente de cada conta fica sempre                                                                                                                                                                                                                                                                                             |
   | Ataques web pelos logs do ALB                                            | As amostras e os ponteiros das evidências, 30 dias depois da última atividade (os agregados ficam com o achado); os objetos já tratados, 10 dias; o tráfego por país, 48 h em intervalos de 5 minutos, que passam para as horas, e 35 dias por hora; o resumo do dia de uma fonte que não é mais coletada, ou parado há 3 dias. Não dependem do plano |
+  | Histórico do cliente (a linha de base)                                   | O valor não visto há 90 dias e o tipo parado há 90 dias (com os valores; o tipo recomeça a aprender). Não depende do plano: 90 dias é o menor histórico. Na trilha (`baseline`), só quando sai algum                                                                                                                                                  |
   | Fila sem dono                                                            | 90 dias                                                                                                                                                                                                                                                                                                                                               |
   | Avisos por e-mail                                                        | Enviados, com falha ou pulados, sem mudança há 90 dias (a chave de deduplicação não deixa o aviso sair de novo nesse tempo); o pendente fica, e o de um incidente ou achado que sai vai junto. As horas de avisos (o resumo resolvido e a hora só de contagem, PR-17'), pelo mesmo prazo                                                              |
   | Sessões, links, tentativas de login, códigos TOTP usados e limite por IP | Vencidos há mais de um dia (as janelas vão de 2 minutos a 12 horas). Os links do contato de escalonamento (D8) não passam por aqui: os vencidos saem a cada e-mail novo ao contato, e os de um endereço anterior na troca; o limite por IP dos links, na chamada seguinte, depois de um dia                                                           |

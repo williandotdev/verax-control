@@ -8604,6 +8604,36 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
   e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).
 
+## Triagem mais certeira, parte 3: histórico do cliente (linha de base) ⚠️ altera o banco (migration) (03/12/2026)
+
+- **O que mudou:** o nó lembra o que já apareceu nos alertas de cada cliente, e o alerta que traz algo nunca visto ganha o
+  motivo "novo para este cliente" na severidade ajustada da parte 1; nos ataques de volume do ALB, o volume da janela é
+  comparado com a mesma hora dos 7 dias anteriores. Desenho em `docs/ARQUITETURA.md` ("Histórico do cliente: a linha de
+  base").
+  - **Tipos:** país e rede (ASN) do login no console com sucesso, usuário da AWS agindo de IP externo, User-Agent nas rotas
+    de login do ALB. Sinais novos: `first_seen_country`, `first_seen_asn`, `first_seen_user`, `first_seen_agent` e
+    `volume_above_baseline`. Decisão do responsável (03/12/2026): sozinhos, só informam (o motivo aparece, a severidade não
+    muda, nenhum e-mail a mais); com outro sinal de ataque que eleva no mesmo alerta, confirmam e elevam como sinal forte
+    (`baseline/corroborate.ts`).
+  - **Guardas:** 14 dias de aprendizado por tipo e cliente; teto por cliente e tipo; nada impede a gravação do alerta (a
+    linha de base roda fora da transação e não lança); o histórico de um cliente nunca vale para outro (resumos com o
+    cliente, leitura pelo escopo dele).
+  - **Painel:** `novelty` opcional em `GET /v1/findings/:id/assessment` e "Novo para este cliente" no detalhe do alerta.
+- **Arquivos:** `apps/api/src/baseline/` (novo: `baseline-kinds.ts`, `tenant-baseline.ts`, `volume-baseline.ts`,
+  `ip-network.ts` e os testes), `apps/api/src/alerts/finding-store.ts`, `apps/api/src/findings/findings.service.ts`,
+  `apps/api/src/retention/` (`retention-job.ts`, `retention-policy.ts`), `apps/api/src/common/prisma/tenant-scope.ts`,
+  `prisma/schema.prisma` e a migration; `packages/shared/src/tenant-baseline.ts` (novo), `finding-triage.ts`, `index.ts`;
+  `apps/web/src/features/findings/` (`finding-novelty.tsx` novo, `finding-assessment.tsx`), o mock da avaliação; testes novos
+  (`test/tenant-baseline.test.ts`, unitários, e2e mock) e ajustados (`findings.test.ts`, `aws-onboarding-migration.test.ts`);
+  `docs/ARQUITETURA.md`, `docs/retencao-de-dados.md`.
+- **Migration:** `20261208120000_tenant_baseline`, só acrescenta (duas tabelas, em cascata com o cliente); **revisar linha a
+  linha antes do merge**. **Dependências novas:** nenhuma.
+- **Ligar a rede (ASN) quando a parte 2 entrar:** em `apps/api/src/baseline/ip-network.ts`,
+  `export const defaultIpNetwork: IpNetworkLookup | undefined = lookupIpNetwork;` (com o import de
+  `../reputation/ip-reputation.js`).
+- **Fica para depois:** a mediana por rota da 990407 (`RuleContext.baselines`, os limites continuam fixos), o volume do
+  Cloudflare (sem agregado por hora), JA4 (o log do ALB não traz) e a novidade no caso (só no alerta).
+
 ## Triagem mais certeira, parte 2: reputação de IP offline (03/12/2026)
 
 - **O que mudou:** o nó passa a saber, de cada endereço, o ASN e a operadora, o tipo de rede (hospedagem, residencial,

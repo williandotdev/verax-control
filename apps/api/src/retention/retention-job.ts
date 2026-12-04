@@ -9,6 +9,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { fixedTenantPlans, type TenantPlans } from '../plan/tenant-plan.js';
 import { WebTrafficStore } from '../weblogs/store/web-traffic-store.js';
 import {
+  baselineCutoff,
   decideHistoryDays,
   type HistoryDecision,
   type RetentionCutoffs,
@@ -44,6 +45,11 @@ export interface TenantPurgeCounts {
   cases?: number;
   /** Operações de triagem em massa antigas, sem alerta nenhum. Só aparece quando saiu alguma. */
   triageOperations?: number;
+  /**
+   * O histórico do cliente (`baseline/`): os valores não vistos há 90 dias e os tipos parados há 90 dias. Só aparece quando
+   * saiu algum.
+   */
+  baseline?: number;
   postureScans: number;
   postureFailures: number;
   inventorySnapshots: number;
@@ -97,6 +103,7 @@ export interface RetentionReport {
     comments: number;
     cases?: number;
     triageOperations?: number;
+    baseline?: number;
     postureScans: number;
     postureFailures: number;
     inventorySnapshots: number;
@@ -189,7 +196,7 @@ class RunBudget {
   }
 }
 
-const emptyTenantCounts = (): Omit<TenantPurgeCounts, 'cases' | 'triageOperations'> => ({
+const emptyTenantCounts = (): Omit<TenantPurgeCounts, 'cases' | 'triageOperations' | 'baseline'> => ({
   incidents: 0,
   findings: 0,
   comments: 0,
@@ -545,6 +552,7 @@ export class RetentionJob {
         await this.purgeInventory(tenantId, common.inventory, counts, run);
         await this.purgeNotifications(tenantId, common.notifications, counts, run);
         await this.purgeWebLogs(tenantId, webLogs, now, counts, run);
+        await this.purgeBaseline(tenantId, baselineCutoff(now), counts, run);
       }
       await this.purgeUnowned(common.unowned, system, run);
       await this.purgeOperational(common.operational, system, run);
@@ -567,6 +575,7 @@ export class RetentionJob {
     }, emptyTenantCounts());
     const cases = runs.reduce((sum, { counts }) => sum + (counts.cases ?? 0), 0);
     const triageOperations = runs.reduce((sum, { counts }) => sum + (counts.triageOperations ?? 0), 0);
+    const baseline = runs.reduce((sum, { counts }) => sum + (counts.baseline ?? 0), 0);
     const days = new Set(runs.flatMap(({ plan }) => (plan === null ? [] : [plan.decision.days])));
     const withoutPlan = runs.filter(({ plan }) => plan === null).length;
     return {
@@ -580,6 +589,7 @@ export class RetentionJob {
         comments: totals.comments,
         ...(cases > 0 && { cases }),
         ...(triageOperations > 0 && { triageOperations }),
+        ...(baseline > 0 && { baseline }),
         postureScans: totals.postureScans,
         postureFailures: totals.postureFailures,
         inventorySnapshots: totals.inventorySnapshots,
@@ -1141,6 +1151,57 @@ export class RetentionJob {
       (deleted) => {
         counts.webEngineStates += deleted;
       },
+    );
+  }
+
+  /**
+   * 3e. O histórico do cliente (a linha de base, `baseline/`): o valor que não é visto há 90 dias e o tipo parado há 90 dias
+   * (com os valores dele, em cascata; ele recomeça a aprender). Não depende do plano: 90 dias é o menor prazo de histórico,
+   * e a linha de base nunca lembra mais do que os alertas de onde saiu. Só o sistema grava: pelo cliente base, com o
+   * `tenantId` em cada condição.
+   */
+  private async purgeBaseline(
+    tenantId: string,
+    cutoff: Date,
+    counts: TenantPurgeCounts,
+    run: RunBudget,
+  ): Promise<void> {
+    const record = (deleted: number): void => {
+      if (deleted > 0) counts.baseline = (counts.baseline ?? 0) + deleted;
+    };
+    const values: Prisma.TenantBaselineWhereInput = { tenantId, lastSeenAt: { lt: cutoff } };
+    await this.inBatches(
+      run,
+      () =>
+        this.prisma.tenantBaseline.findMany({
+          where: values,
+          select: { kind: true, value: true },
+          orderBy: { lastSeenAt: 'asc' },
+          take: this.batch,
+        }),
+      async (keys) =>
+        (
+          await this.prisma.tenantBaseline.deleteMany({
+            where: { ...values, OR: keys.map(({ kind, value }) => ({ kind, value })) },
+          })
+        ).count,
+      record,
+    );
+    const tracks: Prisma.TenantBaselineTrackWhereInput = { tenantId, lastSeenAt: { lt: cutoff } };
+    await this.inBatches(
+      run,
+      async () =>
+        (
+          await this.prisma.tenantBaselineTrack.findMany({
+            where: tracks,
+            select: { kind: true },
+            take: this.batch,
+          })
+        ).map((row) => row.kind),
+      async (kinds) =>
+        (await this.prisma.tenantBaselineTrack.deleteMany({ where: { ...tracks, kind: { in: kinds } } }))
+          .count,
+      record,
     );
   }
 

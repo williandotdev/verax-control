@@ -169,6 +169,9 @@ model Tenant {
   webEngineStates          WebEngineState[]
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
+  /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
+  baselineTracks           TenantBaselineTrack[]
+  baselineValues           TenantBaseline[]
   /// Regras de detecção por cliente e as listas delas.
   detectionRules           DetectionRule[]
   detectionLists           DetectionList[]
@@ -2227,6 +2230,46 @@ model WebTrafficHour {
 
   @@id([tenantId, sourceId, hourStart, country, clientClass])
   @@index([tenantId, hourStart])
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Histórico do cliente, a linha de base (`src/baseline`): o que já foi visto nos alertas de cada cliente (o país e a rede
+// dos logins no console, o usuário agindo de IP externo, o User-Agent nas rotas de login), para dizer "novo para este
+// cliente". Só códigos curtos (país, ASN) e resumos SHA-256 cortados (usuário, User-Agent); nenhuma linha bruta. Só o
+// sistema grava; o expurgo apaga o que não é visto há 90 dias.
+// ---------------------------------------------------------------------------------------------------
+
+/// Desde quando o cliente aprende um tipo (`kind`, CHECK): a primeira observação, pelo relógio do servidor. Nada daquele tipo
+/// é "novo" antes de 14 dias daqui. Sai com o cliente, ou parada há 90 dias (e os valores com ela).
+model TenantBaselineTrack {
+  tenantId   String           @db.Uuid
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  kind       String           @db.VarChar(24)
+  startedAt  DateTime         @db.Timestamptz(3)
+  /// A última observação do tipo (gravada no máximo uma vez por hora).
+  lastSeenAt DateTime         @db.Timestamptz(3)
+  values     TenantBaseline[]
+
+  @@id([tenantId, kind])
+}
+
+/// Um valor já visto de um tipo: o país (`BR`), a rede (`AS64500`) ou o resumo (32 hexadecimais, com o cliente e o tipo
+/// no que é resumido). Teto por cliente e tipo conferido na gravação (`baseline/baseline-kinds.ts`).
+model TenantBaseline {
+  tenantId    String              @db.Uuid
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  kind        String              @db.VarChar(24)
+  /// Chave estrangeira composta (cliente e tipo), em cascata.
+  track       TenantBaselineTrack @relation(fields: [tenantId, kind], references: [tenantId, kind], onDelete: Cascade, onUpdate: Restrict)
+  value       String              @db.VarChar(64)
+  firstSeenAt DateTime            @db.Timestamptz(3)
+  lastSeenAt  DateTime            @db.Timestamptz(3)
+  /// Em quantas horas diferentes foi visto (a gravação conta no máximo uma vez por hora).
+  seenHours   Int                 @default(1)
+
+  @@id([tenantId, kind, value])
+  /// O teto e o expurgo: os valores de um tipo pela última vez em que foram vistos.
+  @@index([tenantId, kind, lastSeenAt])
 }
 
 // ---------------------------------------------------------------------------------------------------

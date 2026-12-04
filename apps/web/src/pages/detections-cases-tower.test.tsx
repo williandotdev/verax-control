@@ -163,7 +163,9 @@ describe('versões diferentes do nó', () => {
     expect(screen.getByRole('group', { name: /^Radar de detecções/ })).toBeInTheDocument();
     await screen.findByText('Alertas no período', undefined, SLOW);
     expect(screen.queryByRole('heading', { name: 'Casos abertos no período' })).toBeNull();
-    expect(asked('/v1/tower')).toEqual(['GET /v1/tower?cases=true', 'GET /v1/tower']);
+    // Com a máquina carregada, a Torre pode ser pedida de novo (a atualização periódica): vale a ordem dos pedidos
+    // diferentes, primeiro com os casos e depois sem eles, e nunca outro.
+    expect([...new Set(asked('/v1/tower'))]).toEqual(['GET /v1/tower?cases=true', 'GET /v1/tower']);
     expect(asked('/v1/reports/summary')).toEqual([
       'GET /v1/reports/summary?period=30d&cases=true',
       'GET /v1/reports/summary?period=30d',

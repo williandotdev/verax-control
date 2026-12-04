@@ -83,6 +83,9 @@ export const TENANT_SCOPED_MODELS = [
   'wafBlockSettings',
   'wafBlocker',
   'wafBlock',
+  // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
+  'tenantBaselineTrack',
+  'tenantBaseline',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
@@ -100,10 +103,11 @@ const SCOPED = new Set<string>(TENANT_SCOPED_MODELS);
  * sistema (a pessoa só divide um, por `cases/case-split-store.ts`), e as contagens são dos gatilhos da tabela de alertas; a
  * pessoa trata os alertas. Nos ataques web pelos logs do ALB, o que sai da leitura: os objetos já tratados e o tráfego por
  * país (`weblogs/store/`), a evidência do achado (`alerts/finding-evidence.ts`) e o resumo do dia. E as zonas do
- * Cloudflare (`CloudflareZone`, o que o worker leu de cada uma). No escopo do cliente, só
+ * Cloudflare (`CloudflareZone`, o que o worker leu de cada uma). E o histórico do cliente (`baseline/`), que sai dos alertas
+ * gravados. No escopo do cliente, só
  * a leitura passa; a gravação é recusada mesmo que um service a tente, e quem grava usa o cliente base, fora do escopo
  * (`tenants/tenant-host.ts`, `plan/tenant-plan.ts`, `retention/`, `cell/`, `usage/`, `control-plane-sync/`, `cases/`,
- * `weblogs/store/`, `alerts/finding-evidence.ts`, `cloudflare/`).
+ * `weblogs/store/`, `alerts/finding-evidence.ts`, `cloudflare/`, `baseline/`).
  */
 export const SYSTEM_WRITTEN_MODELS = [
   'tenantHost',
@@ -126,6 +130,8 @@ export const SYSTEM_WRITTEN_MODELS = [
   'wafList',
   'wafListEntry',
   'wafBlocker',
+  'tenantBaselineTrack',
+  'tenantBaseline',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);
 const READ_OPERATIONS = new Set([
