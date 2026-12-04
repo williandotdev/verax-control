@@ -67,6 +67,8 @@ const runSchema = z.object({
   stop: stopSchema,
   /** No desfazer de um `promote`: o incidente foi resolvido no fim. */
   incidentResolved: z.boolean().nullable().catch(null),
+  /** Na operação em partes, o tamanho da parte: quando uma acaba, a seguinte é congelada. Null na de uma parte só. */
+  chunk: z.number().int().positive().nullable().catch(null),
 });
 export type TriageRun = z.infer<typeof runSchema>;
 
@@ -77,7 +79,14 @@ export const EMPTY_RUN: TriageRun = {
   failed: [],
   stop: null,
   incidentResolved: null,
+  chunk: null,
 };
+
+/**
+ * O conjunto congelado, no alvo gravado: `ids` (a parte da vez) e, numa operação em partes pelo filtro, `scopeCases` (os
+ * casos que o filtro alcançou na chegada do pedido: as partes seguintes não dependem do que os casos viraram depois).
+ */
+export const FROZEN_KEYS = ['ids', 'scopeCases'];
 
 /** O `run` do alvo gravado. O que não for do formato vale como o começo: nunca lança. */
 export function runOf(target: unknown): TriageRun {
@@ -110,6 +119,22 @@ function scopeWhere(tenantId: string, scope: TriageScope): Prisma.Sql {
   }
 }
 
+/** Os alertas do alvo que a operação alcança: chegaram até o corte, pendentes, fora de incidente e sem o status pedido. */
+function pendingInScope(
+  tenantId: string,
+  { cutoffAt, status, scope }: { cutoffAt: Date; status: FindingStatus | null; scope: TriageScope },
+): Prisma.Sql {
+  return Prisma.sql`f."tenantId" = ${tenantId}::uuid
+        AND f."createdAt" <= ${cutoffAt.toISOString()}::timestamptz
+        AND f."incidentId" IS NULL AND f."status" IN ('new', 'investigating')
+        AND (${status}::text IS NULL OR f."status"::text <> ${status}::text)
+        AND ${scopeWhere(tenantId, scope)}`;
+}
+
+/** A ordem dos lotes: os piores primeiro, e na ordem de chegada. */
+const BY_PRIORITY = Prisma.sql`CASE k."severity" WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+          k."createdAt", k."id"`;
+
 export interface FreezeInput {
   id: string;
   tenantId: string;
@@ -131,11 +156,12 @@ export interface FreezeInput {
   scope: TriageScope;
   /** O caso de que o alerta que o abriu vem primeiro (`promote` de um caso só). */
   anchorCaseId: string | null;
-  max: number;
+  /** O tamanho da parte: acima dele, a operação é em partes (`freezeNextChunk`). */
+  chunk: number;
 }
 
 export interface Frozen {
-  /** Passa de `max` em um quando o alvo é grande demais: quem chama desfaz. */
+  /** O total do alvo, de todas as partes. */
   matched: number;
   excludedCritical: number;
   cases: number;
@@ -144,43 +170,40 @@ export interface Frozen {
 
 /**
  * Cria a operação com o conjunto congelado, num comando só (um retrato só do banco): os alertas do alvo que chegaram até
- * `cutoffAt` e estão pendentes, os piores primeiro. O predicado de pendente é o mesmo do índice da fila dos casos.
+ * `cutoffAt` e estão pendentes, os piores primeiro. O predicado de pendente é o mesmo do índice da fila dos casos. As
+ * contagens são do alvo inteiro; os ids, só da primeira parte.
  */
 export async function freezeOperation(tx: Tx, input: FreezeInput): Promise<Frozen> {
-  const { tenantId } = input;
+  const { tenantId, chunk } = input;
   const at = input.now.toISOString();
   const [row] = await tx.$queryRaw<Frozen[]>`
     WITH chosen AS MATERIALIZED (
       SELECT f."id", f."severity", f."status", f."createdAt", f."caseId"
       FROM "Finding" AS f
-      WHERE f."tenantId" = ${tenantId}::uuid
-        AND f."createdAt" <= ${input.cutoffAt.toISOString()}::timestamptz
-        AND f."incidentId" IS NULL AND f."status" IN ('new', 'investigating')
-        AND (${input.status}::text IS NULL OR f."status"::text <> ${input.status}::text)
-        AND ${scopeWhere(tenantId, input.scope)}
+      WHERE ${pendingInScope(tenantId, input)}
+    ), eligible AS MATERIALIZED (
+      SELECT k.* FROM chosen AS k WHERE ${input.includeCritical}::boolean OR k."severity" <> 'critical'
     ), kept AS MATERIALIZED (
-      SELECT k.*, row_number() OVER (
+      SELECT k."id", row_number() OVER (
         ORDER BY
           COALESCE(k."id" = (
             SELECT c."anchorFindingId" FROM "AlertCase" AS c
             WHERE c."id" = ${input.anchorCaseId}::uuid AND c."tenantId" = ${tenantId}::uuid
           ), false) DESC,
-          CASE k."severity" WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
-          k."createdAt", k."id"
+          ${BY_PRIORITY}
       ) AS position
-      FROM chosen AS k
-      WHERE ${input.includeCritical}::boolean OR k."severity" <> 'critical'
+      FROM eligible AS k
       ORDER BY position
-      LIMIT ${input.max + 1}::integer
+      LIMIT ${chunk}::integer
     ), counted AS MATERIALIZED (
       SELECT
-        (SELECT count(*)::integer FROM kept) AS matched,
+        (SELECT count(*)::integer FROM eligible) AS matched,
         (SELECT count(*)::integer FROM chosen AS k
           WHERE NOT ${input.includeCritical}::boolean AND k."severity" = 'critical') AS excluded,
-        (SELECT count(DISTINCT k."caseId")::integer FROM kept AS k) AS cases,
+        (SELECT count(DISTINCT k."caseId")::integer FROM eligible AS k) AS cases,
         (SELECT COALESCE(jsonb_agg(jsonb_build_object('status', g."status", 'severity', g."severity", 'count', g.n)
             ORDER BY g."status", g."severity"), '[]'::jsonb)
-          FROM (SELECT k."status", k."severity", count(*)::integer AS n FROM kept AS k GROUP BY 1, 2) AS g) AS counts
+          FROM (SELECT k."status", k."severity", count(*)::integer AS n FROM eligible AS k GROUP BY 1, 2) AS g) AS counts
     ), stored AS (
       INSERT INTO "TriageOperation" (
         "id", "tenantId", "requestId", "action", "target", "status", "closeReason", "incidentId", "includeCritical",
@@ -188,9 +211,14 @@ export async function freezeOperation(tx: Tx, input: FreezeInput): Promise<Froze
       )
       SELECT ${input.id}::uuid, ${tenantId}::uuid, ${input.requestId}::uuid, ${input.action}::text,
         ${JSON.stringify(input.request)}::jsonb || jsonb_build_object(
-          'run', jsonb_build_object('excludedCritical', c.excluded),
+          'run', jsonb_build_object(
+            'excludedCritical', c.excluded,
+            'chunk', CASE WHEN c.matched > ${chunk}::integer THEN ${chunk}::integer END
+          ),
           'ids', COALESCE((SELECT jsonb_agg(k."id" ORDER BY k.position) FROM kept AS k), '[]'::jsonb)
-        ),
+        ) || CASE WHEN c.matched > ${chunk}::integer AND ${input.scope.kind === 'filter'}::boolean
+          THEN jsonb_build_object('scopeCases', (SELECT jsonb_agg(DISTINCT k."caseId") FROM eligible AS k))
+          ELSE '{}'::jsonb END,
         ${input.status}::text::"FindingStatus", ${input.closeReason}::text, ${input.incidentId}::uuid,
         ${input.includeCritical}::boolean,
         ${input.cutoffAt.toISOString()}::timestamptz, ${input.expectedCount}::integer, ${input.reason}::text, 'queued',
@@ -203,6 +231,68 @@ export async function freezeOperation(tx: Tx, input: FreezeInput): Promise<Froze
     FROM counted AS c, stored`;
   if (row === undefined) throw new Error('a operação não foi gravada');
   return row;
+}
+
+/** O alvo do pedido, como foi gravado, para as partes seguintes. */
+const storedScopeSchema = z.union([
+  z.object({ caseIds: z.array(z.uuid()).min(1), group: z.string().optional() }),
+  z.object({ findingIds: z.array(z.uuid()).min(1) }),
+  z.object({ filter: z.record(z.string(), z.unknown()), scopeCases: z.array(z.uuid()).min(1) }),
+]);
+
+/** O alvo de uma operação em partes, e se ele são casos inteiros (os que o `promote` aponta para o incidente). */
+function storedScope(stored: unknown): { scope: TriageScope; wholeCases: boolean } | null {
+  const parsed = storedScopeSchema.safeParse(stored);
+  if (!parsed.success) return null;
+  const target = parsed.data;
+  if ('findingIds' in target)
+    return { scope: { kind: 'findings', findingIds: target.findingIds }, wholeCases: false };
+  if ('scopeCases' in target) {
+    return { scope: { kind: 'cases', caseIds: target.scopeCases, group: null }, wholeCases: true };
+  }
+  const group = target.group ?? null;
+  return { scope: { kind: 'cases', caseIds: target.caseIds, group }, wholeCases: group === null };
+}
+
+/**
+ * A parte seguinte de uma operação em partes, no lugar da que acabou: o mesmo alvo, o mesmo corte e a mesma ordem, sem os
+ * alertas que a operação já mudou (pela marca no próprio alerta, sem ler os itens: com milhares deles, a junção sem
+ * estatística fresca levava dezenas de segundos) e sem os que o banco não deixou gravar. O alerta que alguém devolveu à mão
+ * pode voltar a uma parte, e aí conta como pulado: o item dele já existe, e ele não muda duas vezes. O cursor volta ao
+ * começo com quem chama, na mesma transação. Devolve quantos alertas entraram (nenhum: não há mais o que fazer).
+ */
+export async function freezeNextChunk(
+  tx: Tx,
+  operation: LockedOperation,
+  limit: number,
+): Promise<{ frozen: number; wholeCases: boolean }> {
+  const { tenantId, id } = operation;
+  const [row] = await tx.$queryRaw<{ request: unknown }[]>`
+    SELECT o."target" - 'ids' - 'run' AS "request" FROM "TriageOperation" AS o
+    WHERE o."id" = ${id}::uuid AND o."tenantId" = ${tenantId}::uuid`;
+  const stored = storedScope(row?.request);
+  if (stored === null) return { frozen: 0, wholeCases: false };
+  const [frozen] = await tx.$queryRaw<{ frozen: number }[]>`
+    WITH kept AS MATERIALIZED (
+      SELECT k."id", row_number() OVER (ORDER BY ${BY_PRIORITY}) AS position
+      FROM (
+        SELECT f."id", f."severity", f."createdAt"
+        FROM "Finding" AS f
+        WHERE ${pendingInScope(tenantId, { ...operation, scope: stored.scope })}
+          AND (${operation.includeCritical}::boolean OR f."severity" <> 'critical')
+          AND f."id" <> ALL(${operation.run.failed}::uuid[])
+          AND f."triageOpId" IS DISTINCT FROM ${id}::uuid
+      ) AS k
+      ORDER BY ${BY_PRIORITY}
+      LIMIT ${limit}::integer
+    )
+    UPDATE "TriageOperation" AS o
+    SET "target" = o."target" || jsonb_build_object(
+      'ids', COALESCE((SELECT jsonb_agg(k."id" ORDER BY k.position) FROM kept AS k), '[]'::jsonb)
+    )
+    WHERE o."id" = ${id}::uuid AND o."tenantId" = ${tenantId}::uuid
+    RETURNING jsonb_array_length(o."target" -> 'ids')::integer AS "frozen"`;
+  return { frozen: frozen?.frozen ?? 0, wholeCases: stored.wholeCases };
 }
 
 interface SeverityTally {
@@ -338,7 +428,7 @@ export async function lockOperation(
     SELECT o."id"::text AS "id", o."tenantId"::text AS "tenantId", o."action", o."status"::text AS "status",
       o."closeReason", o."incidentId"::text AS "incidentId", o."includeCritical", o."cutoffAt", o."state", o."cursor", o."matched",
       o."changed", o."skipped", o."undoOfId"::text AS "undoOfId", o."undoUntil", o."reason", o."createdById",
-      o."target" - 'ids' AS "target"
+      o."target" - ${FROZEN_KEYS}::text[] AS "target"
     FROM "TriageOperation" AS o
     WHERE o."id" = ${operationId}::uuid AND o."tenantId" = ${tenantId}::uuid
     FOR UPDATE`;
@@ -406,7 +496,7 @@ export async function saveProgress(
     WHERE "id" = ${operationId}::uuid AND "tenantId" = ${tenantId}::uuid`;
 }
 
-/** O `run` da operação; com `keepIds` falso, o conjunto congelado sai (ninguém mais precisa dele). */
+/** O `run` da operação; com `keepIds` falso, o conjunto congelado (`FROZEN_KEYS`) sai: ninguém mais precisa dele. */
 export async function saveRun(
   tx: Tx,
   tenantId: string,
@@ -416,7 +506,7 @@ export async function saveRun(
 ): Promise<void> {
   await tx.$executeRaw`
     UPDATE "TriageOperation"
-    SET "target" = (CASE WHEN ${keepIds}::boolean THEN "target" ELSE "target" - 'ids' END)
+    SET "target" = (CASE WHEN ${keepIds}::boolean THEN "target" ELSE "target" - ${FROZEN_KEYS}::text[] END)
         || jsonb_build_object('run', ${JSON.stringify(run)}::jsonb),
       "undoUntil" = CASE WHEN ${undoUntil !== undefined}::boolean THEN ${undoUntil?.toISOString() ?? null}::timestamptz
         ELSE "undoUntil" END

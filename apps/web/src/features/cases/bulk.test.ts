@@ -1,6 +1,7 @@
 import {
   type CaseSummary,
   type Finding,
+  TRIAGE_CHUNK_ALERTS,
   TRIAGE_EMPTY_CODE,
   TRIAGE_INCIDENT_RESOLVED_CODE,
   TRIAGE_QUEUE_FULL_CODE,
@@ -17,6 +18,7 @@ import {
   BULK_ACTIONS,
   bulkProblem,
   type BulkScope,
+  chunkNote,
   cleanReason,
   expectedCount,
   filterTarget,
@@ -241,14 +243,25 @@ describe('as regras da confirmação', () => {
     expect(cleanReason(`${'x'.repeat(499)}😀`).isWellFormed()).toBe(true);
   });
 
-  it('os limites: nada a fazer, o teto de uma operação e a cota de quem não administra', () => {
+  it('os limites: nada a fazer e a cota de quem não administra; quem administra não tem teto', () => {
     expect(limitProblem(0, 'admin_cliente')).toMatch(/Não há alerta pendente/);
     expect(limitProblem(2_000, 'analista_cliente')).toBeNull();
     expect(limitProblem(2_001, 'analista_cliente')).toMatch(/2\.000 alertas de uma vez, só um administrador/);
     expect(limitProblem(2_001, 'admin_cliente')).toBeNull();
     expect(limitProblem(2_001, 'admin_verax')).toBeNull();
     expect(limitProblem(50_000, 'admin_cliente')).toBeNull();
-    expect(limitProblem(50_001, 'admin_cliente')).toMatch(/máximo é 50\.000/);
+    expect(limitProblem(71_811, 'admin_cliente')).toBeNull();
+    expect(limitProblem(1_000_000, 'admin_verax')).toBeNull();
+    expect(limitProblem(71_811, 'analista_cliente')).toMatch(/só um administrador/);
+  });
+
+  it('acima da parte, avisa que a operação é tratada em partes', () => {
+    expect(TRIAGE_CHUNK_ALERTS).toBe(50_000);
+    expect(chunkNote(50_000)).toBeNull();
+    expect(chunkNote(71_811)).toMatch(
+      /^São mais de 50\.000 alertas: eles serão tratados em partes de até 50\.000/,
+    );
+    expect(chunkNote(71_811)).toMatch(/uma operação só, com um andamento, um cancelar e um desfazer/);
   });
 
   it('o aviso do teto da seleção diz quantos ficaram de fora', () => {
