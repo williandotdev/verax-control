@@ -76,6 +76,8 @@ export interface CreateAppOptions {
   nodePlatform?: 'gcp' | 'vm';
   /** Ataques web pelos logs do ALB (`AWS_WEB_LOGS_ENABLED`); sem informar, desligados (o padrão da versão é ligado). */
   awsWebLogs?: boolean;
+  /** Bloqueio no WAF com aprovação (`WAF_BLOCKING` e os ajustes); sem informar, desligado (como o padrão da versão). */
+  wafBlocking?: { enabled: boolean; never?: string; maxEntries?: number };
 }
 
 /**
@@ -109,6 +111,13 @@ export async function createApp(options: CreateAppOptions = {}): Promise<NestExp
     ...(options.nodePlatform !== undefined && { NODE_PLATFORM: options.nodePlatform }),
     CASES_MODE: options.casesMode ?? 'off',
     AWS_WEB_LOGS_ENABLED: String(options.awsWebLogs ?? false),
+    ...(options.wafBlocking !== undefined && {
+      WAF_BLOCKING: String(options.wafBlocking.enabled),
+      ...(options.wafBlocking.never !== undefined && { WAF_BLOCK_NEVER: options.wafBlocking.never }),
+      ...(options.wafBlocking.maxEntries !== undefined && {
+        WAF_BLOCK_MAX_ENTRIES: String(options.wafBlocking.maxEntries),
+      }),
+    }),
     ...(options.awsReader?.serviceAccountId !== undefined && {
       NODE_SA_UNIQUE_ID: options.awsReader.serviceAccountId,
     }),

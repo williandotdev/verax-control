@@ -900,6 +900,35 @@ render() {
       web_logs=(AWS_WEB_LOGS_ENABLED=false)
       ;;
   esac
+  # Bloqueio de IP no WAF com aprovação (WAF_BLOCKING): nasce desligado. A linha do node.conf é a escolha deste nó, o
+  # mesmo valor na API e no worker; fora do formato, desliga, com o aviso. O teto (WAF_BLOCK_MAX_ENTRIES, só dígitos) e a
+  # lista do que nunca é bloqueado (WAF_BLOCK_NEVER, faixas CIDR separadas por vírgula) só entram com o formato certo; a
+  # API e o worker conferem cada faixa de novo na partida.
+  local waf_blocking=()
+  case ${WAF_BLOCKING-sem linha} in
+    'sem linha') ;;
+    true | false) waf_blocking=("WAF_BLOCKING=$WAF_BLOCKING") ;;
+    *)
+      echo "AVISO: WAF_BLOCKING fora do formato em /etc/verax/node.conf (true ou false): o nó sobe com o bloqueio no" \
+        "WAF desligado." >&2
+      waf_blocking=(WAF_BLOCKING=false)
+      ;;
+  esac
+  if [[ -n ${WAF_BLOCK_MAX_ENTRIES-} ]]; then
+    if [[ $WAF_BLOCK_MAX_ENTRIES =~ ^[1-9][0-9]{0,3}$ ]]; then
+      waf_blocking+=("WAF_BLOCK_MAX_ENTRIES=$WAF_BLOCK_MAX_ENTRIES")
+    else
+      echo "AVISO: WAF_BLOCK_MAX_ENTRIES fora do formato em /etc/verax/node.conf (de 1 a 5000): vale o padrão." >&2
+    fi
+  fi
+  if [[ -n ${WAF_BLOCK_NEVER-} ]]; then
+    if [[ $WAF_BLOCK_NEVER =~ ^[0-9a-fA-F.:/,]{1,4000}$ ]]; then
+      waf_blocking+=("WAF_BLOCK_NEVER=$WAF_BLOCK_NEVER")
+    else
+      echo "AVISO: WAF_BLOCK_NEVER fora do formato em /etc/verax/node.conf (faixas CIDR separadas por vírgula): a" \
+        "lista fica vazia." >&2
+    fi
+  fi
   # Casos: o agrupamento dos alertas e a triagem em massa (CASES_MODE): a linha do node.conf é a escolha deste nó, o mesmo
   # valor na API e no worker. Sem ela, nada entra nos arquivos, e vale o padrão da versão instalada. Fora do formato (a linha
   # vazia também), desliga, com o aviso.
@@ -1003,6 +1032,7 @@ render() {
     "${egress[@]}" \
     "${aws_reader[@]}" \
     "${web_logs[@]}" \
+    "${waf_blocking[@]}" \
     "${cases[@]}" \
     "${turnstile[@]}" \
     "${agents_api[@]}" \
@@ -1022,6 +1052,7 @@ render() {
     "${egress[@]}" \
     "${aws_reader[@]}" \
     "${web_logs[@]}" \
+    "${waf_blocking[@]}" \
     "${cases[@]}" \
     "${wazuh_worker[@]}" \
     "${agents_worker[@]}" \

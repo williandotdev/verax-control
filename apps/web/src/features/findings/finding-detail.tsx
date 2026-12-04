@@ -23,6 +23,7 @@ import { AttachForm, PromoteDialog } from '@/features/incidents/incident-actions
 import { usePlanHistory } from '@/features/plan/plan-history';
 import { useMe } from '@/features/session/session';
 import { FindingContainmentBadge } from '@/features/waf-blocks/containment-badge';
+import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, formatTimestamp } from '@/lib/format';
 import { FindingAssessmentSection } from './finding-assessment';
@@ -113,6 +114,11 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
           canCreateException={can('alert_exceptions:write')}
         />
       )}
+      {/*
+        Bloquear o IP no WAF, com aprovação (só com o recurso ligado no servidor e um IP único no alerta). Logo depois da
+        decisão, por ser uma resposta, e abaixo dela: carrega depois e não empurra "O que você decide?" para fora da tela.
+      */}
+      <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {fields

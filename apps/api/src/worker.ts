@@ -1,4 +1,4 @@
-import { AWS_READER_AUDIENCE } from '@verax/shared';
+import { AWS_READER_AUDIENCE, awsBlockerRoleArn } from '@verax/shared';
 import { type Logger, pino } from 'pino';
 import { WazuhAgentsSync } from './agents/agents-sync.js';
 import { AgentAlertSync } from './alerts/agent-alert-sync.js';
@@ -32,6 +32,7 @@ import {
   CELL_USAGE_REPORTS_TASK,
   CellUsageReports,
 } from './cell/cell-usage-reports.js';
+import { AuditService } from './common/audit/audit.service.js';
 import { CloudflareAuditSync } from './cloudflare/cloudflare-audit-sync.js';
 import { CloudflareClient } from './cloudflare/cloudflare.client.js';
 import {
@@ -114,6 +115,11 @@ interface AwsConnectionSetup {
    * conferência e o inventário dividem as mesmas.
    */
   credentials: AwsReaderCredentials | null;
+  /**
+   * As sessões no papel do bloqueio no WAF (`verax-control-blocker`), com a mesma identidade do nó; null na VM própria
+   * (o usuário IAM não assume papel) e sem a identidade do nó.
+   */
+  blocker: AwsReaderCredentials | null;
   start(): Promise<void>;
 }
 
@@ -142,6 +148,7 @@ async function awsConnectionSetup(
       return {
         checker: new UnavailableAwsConnectionChecker(),
         credentials: null,
+        blocker: null,
         start: () => Promise.resolve(),
       };
     }
@@ -155,13 +162,14 @@ async function awsConnectionSetup(
       egressIps: config.NODE_EGRESS_IPS ?? [],
       logger,
     });
-    return { checker, credentials, start: () => Promise.resolve() };
+    return { checker, credentials, blocker: null, start: () => Promise.resolve() };
   }
   const serviceAccountId = config.NODE_SA_UNIQUE_ID;
   if (serviceAccountId === undefined) {
     return {
       checker: new UnavailableAwsConnectionChecker(),
       credentials: null,
+      blocker: null,
       start: () => Promise.resolve(),
     };
   }
@@ -180,6 +188,10 @@ async function awsConnectionSetup(
   return {
     checker,
     credentials,
+    // O papel do bloqueio no WAF: só com o recurso ligado no nó (o padrão é desligado).
+    blocker: config.WAF_BLOCKING
+      ? new identity.WebIdentityCredentials({ audience, idToken, logger, roleArnOf: awsBlockerRoleArn })
+      : null,
     start: async () => {
       if (!checker.simulatesPermissions) {
         logger.warn(
@@ -216,6 +228,10 @@ async function assumeRoleSetup(config: Readonly<WorkerEnv>, logger: Logger): Pro
   return {
     checker,
     credentials,
+    // O papel do bloqueio no WAF: só com o recurso ligado no nó (o padrão é desligado).
+    blocker: config.WAF_BLOCKING
+      ? new roles.AssumeRoleCredentials({ externalId, logger, roleArnOf: awsBlockerRoleArn })
+      : null,
     start: async () => {
       if (!checker.simulatesPermissions) {
         logger.warn(
@@ -488,6 +504,26 @@ async function main(): Promise<void> {
         const collect = new findings.AwsFindings(prisma, aws.credentials, sdkDiscoveryClients, {
           ...ingest,
         });
+        // Bloqueio de IP no WAF com aprovação: a única escrita da Verax no WAF do cliente, só nas listas da Verax (pilha
+        // verax-control-blocker), pelo papel do bloqueio. Só com WAF_BLOCKING=true no node.conf (o padrão é desligado).
+        if (aws.blocker !== null) {
+          const wafBlock = await import('./waf-blocks/waf-block-job.js');
+          const block = new wafBlock.WafBlockSync(
+            prisma,
+            aws.blocker,
+            wafBlock.sdkBlockerClients,
+            new AuditService(),
+            {
+              maxEntries: loaded.WAF_BLOCK_MAX_ENTRIES,
+            },
+          );
+          tasks.push({
+            name: wafBlock.WAF_BLOCK_SYNC,
+            intervalMs: wafBlock.WAF_BLOCK_TICK_MS,
+            budgetMs: wafBlock.WAF_BLOCK_BUDGET_MS,
+            run: (signal) => block.runOnce(signal),
+          });
+        }
         tasks.push({
           name: findings.AWS_FINDINGS_SYNC,
           intervalMs: findings.AWS_FINDINGS_TICK_MS,

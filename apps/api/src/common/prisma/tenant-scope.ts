@@ -79,6 +79,10 @@ export const TENANT_SCOPED_MODELS = [
   'wafRead',
   'wafList',
   'wafListEntry',
+  // O bloqueio com aprovação: o interruptor e as entradas a API grava (a pedido); a pilha lida, só o sistema.
+  'wafBlockSettings',
+  'wafBlocker',
+  'wafBlock',
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
@@ -125,6 +129,7 @@ export const SYSTEM_WRITTEN_MODELS = [
   'wafRead',
   'wafList',
   'wafListEntry',
+  'wafBlocker',
   'tenantBaselineTrack',
   'tenantBaseline',
 ] as const;

@@ -21,6 +21,7 @@ import {
   WAF_READ_STATE_LABELS,
   WAF_USAGE_LABELS,
 } from '@/features/waf-blocks/labels';
+import { VeraxBlocksSection } from '@/features/waf-blocks/verax-blocks-section';
 import { useWafBlocks, useWafOverview } from '@/features/waf-blocks/waf-blocks-api';
 import { formatRelative, formatTimestamp } from '@/lib/format';
 
@@ -231,6 +232,7 @@ export function WafBlocksPage() {
       {accounts.map((account) => (
         <AccountNotice key={account.accountId} account={account} />
       ))}
+      <VeraxBlocksSection />
       <DataTable
         caption="Valores das listas do WAF"
         columns={columns}

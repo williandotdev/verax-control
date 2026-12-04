@@ -387,6 +387,11 @@ export interface WebIdentityCredentialsOptions {
   sts?: StsForRegion;
   now?: () => Date;
   logger?: AwsLogger;
+  /**
+   * O papel de cada conta: o de leitura (o padrão) ou o do bloqueio no WAF (`awsBlockerRoleArn`, pilha
+   * `verax-control-blocker`), com a mesma identidade do nó e outra instância (outra sessão por conta).
+   */
+  roleArnOf?: (accountId: string) => string;
 }
 
 /**
@@ -422,6 +427,7 @@ export class WebIdentityCredentials implements AwsReaderCredentials {
   readonly #sts: StsForRegion;
   readonly #now: () => Date;
   readonly #logger: AwsLogger;
+  readonly #roleArnOf: (accountId: string) => string;
 
   constructor({
     audience,
@@ -429,6 +435,7 @@ export class WebIdentityCredentials implements AwsReaderCredentials {
     sts,
     now = () => new Date(),
     logger = SILENT,
+    roleArnOf = awsReaderRoleArn,
   }: WebIdentityCredentialsOptions) {
     if (!isWebIdentityAudience(audience)) throw new Error('audience do token do Google fora do formato');
     this.#audience = audience;
@@ -436,6 +443,7 @@ export class WebIdentityCredentials implements AwsReaderCredentials {
     this.#sts = sts ?? defaultSts;
     this.#now = now;
     this.#logger = logger;
+    this.#roleArnOf = roleArnOf;
   }
 
   /**
@@ -477,7 +485,7 @@ export class WebIdentityCredentials implements AwsReaderCredentials {
     const home = isAwsRegion(region) ? region : STS_FALLBACK_REGION;
     const token = await this.#idToken(signal);
     const command = new AssumeRoleWithWebIdentityCommand({
-      RoleArn: awsReaderRoleArn(accountId),
+      RoleArn: this.#roleArnOf(accountId),
       RoleSessionName: WORKER_SESSION_NAME,
       WebIdentityToken: token,
       DurationSeconds: WORKER_SESSION_SECONDS,

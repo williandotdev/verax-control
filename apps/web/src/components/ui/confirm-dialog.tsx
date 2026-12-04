@@ -22,6 +22,7 @@ export function ConfirmDialog({
   error,
   onConfirm,
   fallbackFocus,
+  confirmDisabled = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -37,6 +38,8 @@ export function ConfirmDialog({
   error: string | null;
   onConfirm: () => void;
   fallbackFocus?: RefObject<HTMLElement | null>;
+  /** A confirmação ainda não vale (uma trava, uma caixa a marcar): o botão fica desligado. */
+  confirmDisabled?: boolean;
 }) {
   const opener = useRef<HTMLElement | null>(null);
   const bodyId = useId();
@@ -99,7 +102,7 @@ export function ConfirmDialog({
               type="button"
               size="sm"
               variant={danger ? 'danger' : 'primary'}
-              disabled={busy}
+              disabled={busy || confirmDisabled}
               onClick={onConfirm}
             >
               {busy ? busyLabel : confirmLabel}

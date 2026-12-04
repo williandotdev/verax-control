@@ -86,6 +86,9 @@ export const NOTICE_RECIPIENT_ROLES: Readonly<Record<NotificationKind, readonly 
   plan_usage: ['admin_cliente'],
   // O pedido de confirmação vai só ao contato de escalonamento, que não é pessoa do cliente.
   escalation_confirmation: [],
+  // O bloqueio no WAF: quem administra o cliente (é quem aprova e quem desfaz).
+  waf_block_applied: ['admin_cliente'],
+  waf_block_failed: ['admin_cliente'],
 };
 
 /**
@@ -109,6 +112,8 @@ const NOTICE_ORIGIN: Readonly<Record<NotificationKind, NoticeOrigin>> = {
   aws_ingestion_stalled: 'operation',
   plan_usage: 'operation',
   escalation_confirmation: 'operation',
+  waf_block_applied: 'operation',
+  waf_block_failed: 'operation',
 };
 const kindsFrom = (origin: NoticeOrigin): NotificationKind[] =>
   (Object.keys(NOTICE_ORIGIN) as NotificationKind[]).filter((kind) => NOTICE_ORIGIN[kind] === origin);
@@ -433,6 +438,9 @@ export function noticeOf(row: NoticeTarget, webOrigin: string): NoticeMail {
       return { kind: row.kind, link: link(`/?alerta=${row.findingId}`) };
     case 'aws_ingestion_stalled':
       return { kind: row.kind, link: link('/cadastros/contas') };
+    case 'waf_block_applied':
+    case 'waf_block_failed':
+      return { kind: row.kind, link: link('/bloqueios') };
     case 'plan_usage':
       if (row.usageMonth === null || (row.usagePercent !== 80 && row.usagePercent !== 100)) break;
       return {
