@@ -11,11 +11,15 @@ import type { PrismaService } from '../common/prisma/prisma.service.js';
  * sinal fraco, e só eleva. A mediana de 7 dias que a regra 990407 já prevê (`RuleContext.baselines`) continua vazia: pedia
  * contagem por rota a cada 15 minutos, que o nó não guarda. O Cloudflare fica de fora: não há agregado por hora dele.
  *
- * | Regra    | O que conta no alerta (`evidence.counters`) | O que conta no histórico                    |
- * | -------- | ------------------------------------------- | ------------------------------------------- |
- * | `990404` | requisições (a enumeração)                  | respostas 4xx (`clientErrors`)              |
- * | `990405` | falhas de login de um endereço              | sonda, ferramenta ou falha de login (`flagged`) |
- * | `990407` | falhas de login distribuídas                | o mesmo                                     |
+ * | Regra    | O que conta no alerta (`evidence.counters`) | O que conta no histórico                        |
+ * | -------- | ------------------------------------------- | ----------------------------------------------- |
+ * | `990404` | requisições (a enumeração)                  | respostas 4xx (`clientErrors`)                  |
+ * | `990405` | falhas de login de um endereço              | sonda, ferramenta ou falha de login (`flagged`, |
+ * |          |                                             | mais `loginFailures`)                           |
+ * | `990407` | falhas de login distribuídas                | o mesmo                                         |
+ *
+ * A falha de login conta à parte desde 04/12/2026 (`loginFailures`); antes, entrava em `flagged`. A soma das duas é a
+ * mesma conta dos dois lados da mudança.
  *
  * O normal é o maior entre a mediana dos 7 dias na mesma hora e o mesmo dia da semana (há 7 dias): a segunda-feira cheia não
  * faz a terça parecer quieta. Sobe quando a janela passa de `VOLUME_FACTOR` vezes o normal e do piso por hora (multiplicado
@@ -135,12 +139,12 @@ export async function readVolumeHistory(
   const rows = await prisma.db().$queryRaw<{ hour: Date; flagged: bigint; clientErrors: bigint }[]>`
     SELECT "hour", sum("flagged")::bigint AS "flagged", sum("clientErrors")::bigint AS "clientErrors"
     FROM (
-      SELECT date_trunc('hour', "slotStart", 'UTC') AS "hour", "flagged", "clientErrors"
+      SELECT date_trunc('hour', "slotStart", 'UTC') AS "hour", "flagged" + "loginFailures" AS "flagged", "clientErrors"
       FROM "WebTrafficSlot"
       WHERE "tenantId" = ${tenantId}::uuid AND "sourceId" = ${source.sourceId}::uuid
         AND "slotStart" >= ${oldest}::timestamptz AND "slotStart" < ${end}::timestamptz
       UNION ALL
-      SELECT "hourStart", "flagged", "clientErrors"
+      SELECT "hourStart", "flagged" + "loginFailures", "clientErrors"
       FROM "WebTrafficHour"
       WHERE "tenantId" = ${tenantId}::uuid AND "sourceId" = ${source.sourceId}::uuid
         AND "hourStart" = ANY(${isoHours}::timestamptz[])

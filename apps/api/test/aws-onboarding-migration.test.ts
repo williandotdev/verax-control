@@ -78,6 +78,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/** As origens suspeitas do mapa: uma tabela nova e a falha de login à parte no tráfego (coluna com padrão 0). */
+const WEB_SUSPECT_ORIGINS = '20261209100000_web_suspect_origins';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +149,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      WEB_SUSPECT_ORIGINS,
     ]);
     const additive = [
       MIGRATION,
@@ -166,6 +169,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      WEB_SUSPECT_ORIGINS,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);

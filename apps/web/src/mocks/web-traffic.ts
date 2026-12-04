@@ -1,7 +1,15 @@
 import {
+  type FindingDetail,
   WEB_LOGS_DISABLED_CODE,
+  WEB_SUSPECT_ORIGINS_LIMIT,
+  WEB_SUSPECT_ORIGINS_PER_HOUR,
   WEB_TRAFFIC_RECENT_MINUTES,
   WEB_TRAFFIC_WINDOW_HOURS,
+  type WebSuspectOrigin,
+  type WebSuspectOrigins,
+  type WebSuspectOriginsQuery,
+  webSuspectOriginsQuerySchema,
+  webSuspectOriginsSchema,
   type WebTraffic,
   type WebTrafficCountry,
   type WebTrafficCounts,
@@ -36,7 +44,7 @@ const TOP_PER_DAY = 184_000;
 /** Os intervalos de 15 minutos de um dia. */
 const QUARTERS = 96;
 
-const none: WebTrafficCounts = { requests: 0, blocked: 0, flagged: 0 };
+const none: WebTrafficCounts = { requests: 0, blocked: 0, flagged: 0, loginFailures: 0 };
 
 /** O dia de um país: a cauda longa, com a sondagem de fundo de todo lugar e alguns poucos com muita. */
 function dayOf(index: number): WebTrafficCounts {
@@ -49,6 +57,7 @@ function dayOf(index: number): WebTrafficCounts {
     requests: loud ? Math.max(requests, 400) : requests,
     flagged,
     blocked: Math.floor(flagged * random()),
+    loginFailures: Math.floor((index % 4 === 1 ? 40 : 3) * random()),
   };
 }
 
@@ -66,6 +75,7 @@ const scaled = (counts: WebTrafficCounts, factor: number): WebTrafficCounts => (
   requests: Math.round(counts.requests * factor),
   blocked: Math.round(counts.blocked * factor),
   flagged: Math.round(counts.flagged * factor),
+  loginFailures: Math.round((counts.loginFailures ?? 0) * factor),
 });
 
 /** O mapa de um cliente neste minuto. */
@@ -90,8 +100,8 @@ export function demoWebTraffic(mode: WebTrafficState, window: WebTrafficWindow, 
           return { code, ...counts, ...recent };
         })
         .sort((a, b) => b.requests - a.requests);
-  const group = (requests: number, blocked: number, flagged: number) =>
-    empty ? none : scaled({ requests, blocked, flagged }, days * drift);
+  const group = (requests: number, blocked: number, flagged: number, loginFailures = 0) =>
+    empty ? none : scaled({ requests, blocked, flagged, loginFailures }, days * drift);
   return webTrafficSchema.parse({
     state: mode,
     window,
@@ -101,7 +111,7 @@ export function demoWebTraffic(mode: WebTrafficState, window: WebTrafficWindow, 
     lastClosedAt: empty ? null : new Date(lastClosed).toISOString(),
     lastLogAt: empty ? null : new Date(lastClosed + 2 * MINUTE_MS + 14_000).toISOString(),
     countries,
-    unknown: group(1_204, 3, 18),
+    unknown: group(1_204, 3, 18, 4),
     throughProxy: group(20_480, 12, 96),
     internal: group(3_310, 0, 0),
     unverified: none,
@@ -116,6 +126,172 @@ export function demoWebTraffic(mode: WebTrafficState, window: WebTrafficWindow, 
   } satisfies WebTraffic);
 }
 
+/**
+ * Quem mandou as suspeitas de um país, na demonstração: sempre as mesmas origens (endereços de documentação, RFC 5737 e
+ * 3849), com os números do país. Três delas têm alertas na Alfa, e o "Bloquear IP" sai do mais recente.
+ */
+const DEMO_ORIGINS: readonly {
+  origin: string;
+  probes: number;
+  tools: number;
+  loginFailures: number;
+  blocked: number;
+  routes: readonly [string, number][];
+  toolNames: readonly string[];
+}[] = [
+  {
+    origin: '203.0.113.12',
+    probes: 412,
+    tools: 380,
+    loginFailures: 0,
+    blocked: 640,
+    routes: [
+      ['/.env', 160],
+      ['/.git/config', 120],
+      ['/wp-login.php', 80],
+      ['/admin/{num}', 52],
+    ],
+    toolNames: ['nuclei'],
+  },
+  {
+    origin: '192.0.2.200',
+    probes: 0,
+    tools: 0,
+    loginFailures: 268,
+    blocked: 0,
+    routes: [['/api/login', 268]],
+    toolNames: [],
+  },
+  {
+    origin: '198.51.100.23',
+    probes: 96,
+    tools: 96,
+    loginFailures: 0,
+    blocked: 96,
+    routes: [
+      ['/phpmyadmin/index.php', 48],
+      ['/.aws/credentials', 48],
+    ],
+    toolNames: ['sqlmap'],
+  },
+  {
+    origin: '198.51.100.24',
+    probes: 64,
+    tools: 0,
+    loginFailures: 0,
+    blocked: 0,
+    routes: [['/server-status', 64]],
+    toolNames: [],
+  },
+  {
+    origin: '203.0.113.31',
+    probes: 40,
+    tools: 0,
+    loginFailures: 12,
+    blocked: 10,
+    routes: [
+      ['/backup.zip', 30],
+      ['/api/login', 12],
+      ['/config.php.bak', 10],
+    ],
+    toolNames: [],
+  },
+  {
+    origin: '2001:db8:0:7::/64',
+    probes: 22,
+    tools: 0,
+    loginFailures: 0,
+    blocked: 22,
+    routes: [['/.env.production', 22]],
+    toolNames: [],
+  },
+];
+
+/** A lista de origens de um país neste minuto: os números andam com o país, a lista é sempre a mesma. */
+export function demoSuspectOrigins(
+  query: WebSuspectOriginsQuery,
+  findings: readonly FindingDetail[],
+  now: Date,
+): WebSuspectOrigins {
+  const hours = WEB_TRAFFIC_WINDOW_HOURS[query.window];
+  const from = now.getTime() - hours * HOUR_MS;
+  const factor = Math.max(1, Math.round(hours / 24));
+  const rows: WebSuspectOrigin[] = DEMO_ORIGINS.map((item, index) => {
+    const probes = item.probes * factor;
+    const tools = item.tools * factor;
+    const attacks = Math.max(probes, tools);
+    const loginFailures = item.loginFailures * factor;
+    const requests = attacks + loginFailures;
+    const own = findings.filter(
+      (finding) => finding.actor.ip === item.origin && Date.parse(finding.occurredAt) >= from,
+    );
+    return {
+      origin: item.origin,
+      kind: item.origin.endsWith('/64') ? 'ipv6_64' : 'ipv4',
+      members: 1,
+      requests,
+      attacks,
+      probes,
+      tools,
+      loginFailures,
+      blocked: Math.min(requests, item.blocked * factor),
+      firstSeenAt: new Date(now.getTime() - (hours - index) * 50 * MINUTE_MS).toISOString(),
+      lastSeenAt: new Date(now.getTime() - (index + 1) * 17 * MINUTE_MS).toISOString(),
+      routes: item.routes.map(([path, count]) => ({ path, count: count * factor })),
+      toolNames: [...item.toolNames],
+      alerts: own.length,
+      latestAlertId: own[0]?.id ?? null,
+      expected: item.origin === '198.51.100.24',
+    };
+  });
+  const focused = rows
+    .filter((row) =>
+      query.focus === 'attack' ? row.attacks > 0 : query.focus === 'login' ? row.loginFailures > 0 : true,
+    )
+    .sort((a, b) => (query.focus === 'login' ? b.loginFailures - a.loginFailures : b.requests - a.requests));
+  const origins = query.group === 'network' ? byNetwork(focused) : focused;
+  return webSuspectOriginsSchema.parse({
+    window: query.window,
+    windowHours: hours,
+    country: query.country,
+    focus: query.focus,
+    group: query.group,
+    generatedAt: now.toISOString(),
+    origins: origins.slice(0, WEB_SUSPECT_ORIGINS_LIMIT),
+    total: origins.length,
+    limit: WEB_SUSPECT_ORIGINS_LIMIT,
+    perHour: WEB_SUSPECT_ORIGINS_PER_HOUR,
+  } satisfies WebSuspectOrigins);
+}
+
+/** Os IPv4 juntos na rede /24, como a API faz (o IPv6 já é o /64). */
+function byNetwork(rows: readonly WebSuspectOrigin[]): WebSuspectOrigin[] {
+  const groups = new Map<string, WebSuspectOrigin>();
+  for (const row of rows) {
+    const key = row.kind === 'ipv4' ? row.origin.replace(/\.\d+$/, '.0/24') : row.origin;
+    const held = groups.get(key);
+    if (held === undefined) {
+      groups.set(key, {
+        ...row,
+        origin: key,
+        kind: row.kind === 'ipv4' ? 'ipv4_24' : row.kind,
+        alerts: 0,
+        latestAlertId: null,
+        expected: false,
+      });
+      continue;
+    }
+    held.members += 1;
+    for (const counter of ['requests', 'attacks', 'probes', 'tools', 'loginFailures', 'blocked'] as const)
+      held[counter] += row[counter];
+    held.routes = [...held.routes, ...row.routes].sort((a, b) => b.count - a.count).slice(0, 5);
+    held.toolNames = [...new Set([...held.toolNames, ...row.toolNames])].slice(0, 3);
+    if (row.firstSeenAt < held.firstSeenAt) held.firstSeenAt = row.firstSeenAt;
+    if (row.lastSeenAt > held.lastSeenAt) held.lastSeenAt = row.lastSeenAt;
+  }
+  return [...groups.values()].sort((a, b) => b.requests - a.requests);
+}
+
 function storedMode(): MockTrafficMode | undefined {
   const stored = typeof window === 'undefined' ? null : window.localStorage.getItem('verax.mock.traffic');
   return MOCK_TRAFFIC_MODES.find((mode) => mode === stored);
@@ -124,8 +300,21 @@ function storedMode(): MockTrafficMode | undefined {
 const problem = (status: number, message: string, code?: string) =>
   HttpResponse.json({ statusCode: status, message, ...(code !== undefined && { code }) }, { status });
 
-export function createWebTrafficHandlers(state: MockState) {
+export function createWebTrafficHandlers(state: MockState, findings: ReadonlyMap<string, FindingDetail[]>) {
   return [
+    http.get(`${API_URL}/v1/web-logs/traffic/origins`, ({ request }) => {
+      if (!state.me) return problem(401, 'Não autenticado');
+      const mode = state.traffic ?? storedMode() ?? 'ok';
+      if (mode === 'off' || !demoWebLogsEnabled(state))
+        return problem(404, 'Os ataques web não estão ligados.', WEB_LOGS_DISABLED_CODE);
+      const { scopeTenantId } = state.me;
+      if (!scopeTenantId) return problem(409, 'Selecione um cliente para continuar', 'TENANT_REQUIRED');
+      const query = webSuspectOriginsQuerySchema.safeParse(
+        Object.fromEntries(new URL(request.url).searchParams),
+      );
+      if (!query.success) return problem(400, 'Pedido inválido');
+      return HttpResponse.json(demoSuspectOrigins(query.data, findings.get(scopeTenantId) ?? [], new Date()));
+    }),
     http.get(`${API_URL}/v1/web-logs/traffic`, async ({ request }) => {
       if (!state.me) return problem(401, 'Não autenticado');
       const mode = state.traffic ?? storedMode() ?? 'ok';

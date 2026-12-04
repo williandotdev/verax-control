@@ -33,6 +33,7 @@ const row = (
   clientErrors: 0n,
   serverErrors: 0n,
   flagged: 0n,
+  loginFailures: 0n,
   ...over,
 });
 
