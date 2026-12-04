@@ -680,9 +680,10 @@ cd infra/gcp/envs/control-plane
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Só `project_id` é obrigatório. Preencha também `owner_principals` (quem opera, para chamar o `cp-worker`),
-`alert_email` e, se for administrador da conta de faturamento, `billing_account_id`. O resto está explicado no
-arquivo e em `variables.tf`; `services_enabled` fica `false` nesta primeira subida.
+Só `project_id` é obrigatório. Preencha também `owner_principals` (quem opera, para chamar o `cp-worker`; com
+`services_enabled = true` ela é necessária, porque o `cp-worker` não sobe sem `OWNER_PRINCIPALS`), `alert_email` e,
+se for administrador da conta de faturamento, `billing_account_id`. O resto está explicado no arquivo e em
+`variables.tf`; `services_enabled` fica `false` nesta primeira subida.
 
 ### Passo 3: primeira subida (sem os serviços)
 
