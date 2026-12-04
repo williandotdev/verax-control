@@ -8748,9 +8748,10 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   próprio da AWS no worker (no molde do ALB, com a saída no avaliador do produto) e a ordem de migração em 9 PRs. Na
   tabela de faixas de ID, a nota de que os números são IDs Verax.
 - **Inventário** (`docs/inventario-do-motor.md`, novo), conferido no código da `main` em `e3bfbf47`:
-  - as 44 regras XML da Verax: 7 com contagem (80252, 80255, 80443, 100400, 100401, 100503 e 100512; quatro delas com a
-    base abaixo do corte do nó, que só saem do motor junto com o coletor próprio), 26 na cadeia de mães do CloudTrail
-    (2 delas de silêncio), 7 refinamentos e 4 presas ao `<location>` do módulo; nenhuma com `different_*`;
+  - as 44 regras XML da Verax: 7 com contagem (80252, 80255, 80443, 100400, 100401, 100503 e 100512; cinco delas,
+    80252, 80443, 100400, 100401 e 100503, com a base abaixo do corte do nó, que só saem do motor junto com o coletor
+    próprio), 26 na cadeia de mães do CloudTrail (2 delas de silêncio), 7 refinamentos e 4 presas ao `<location>` do
+    módulo; nenhuma com `different_*`;
   - os pontos da API, do nó e dos testes que leem `wazuh-alerts-*` ou campos do motor;
   - a API do Wazuh: o único uso de produção de um caminho que some na 5.0 é o medidor de volume
     (`GET /manager/daemons/stats`, tarefa `wazuh-usage`), anterior à regra; ele sai com o coletor próprio;
