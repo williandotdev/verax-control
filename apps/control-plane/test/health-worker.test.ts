@@ -8,7 +8,12 @@ describe('cp-worker: health (CP-01)', () => {
   let app: NestExpressApplication;
 
   beforeAll(async () => {
-    app = await createApp({ role: 'worker', nodeEnv: 'production', trustProxyHops: 1 });
+    app = await createApp({
+      role: 'worker',
+      nodeEnv: 'production',
+      trustProxyHops: 1,
+      env: { OWNER_PRINCIPALS: 'responsavel@exemplo.example' },
+    });
   });
 
   afterAll(async () => {

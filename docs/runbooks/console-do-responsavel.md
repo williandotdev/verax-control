@@ -148,6 +148,36 @@ chave é lida uma vez por instância. Depois, destrua a versão antiga
 - `admin_turnstile_unavailable` com `error`: a Cloudflare não respondeu a tempo (o login volta sozinho quando ela
   voltar). Para entrar mesmo assim numa emergência, desligue o Turnstile (acima).
 
+### 1.2. Os responsáveis também no cp-worker (na AWS)
+
+As operações que o console pede ao `cp-worker` (clientes, revelação, comando de instalação, frota) levam quem agiu
+(`actor`, o e-mail da sessão), e o `cp-worker` confere esse e-mail na **própria** `OWNER_PRINCIPALS`. Na GCP, o
+Terraform põe a mesma lista nos dois serviços (`owner_principals`). Na AWS, cada papel lê a sua cópia no SSM, e as duas
+precisam existir, com a mesma lista (e-mails separados por vírgula):
+
+- `/verax-cp/admin/OWNER_PRINCIPALS`: quem entra no console;
+- `/verax-cp/worker/OWNER_PRINCIPALS`: quem o `cp-worker` aceita como responsável.
+
+Desde 04/12/2026 o `cp-worker` não sobe sem a dele (a implantação falha e volta à versão anterior; o motivo,
+`OWNER_PRINCIPALS: obrigatória e não definida`, sai no log do contêiner). Antes, ele subia e recusava em silêncio toda
+operação pedida pelo console. Ao incluir uma pessoa, grave nas duas e rode o `deploy.sh <tag>` de novo
+(`infra/aws/envs/control-plane/README.md`).
+
+**"O cp-worker recusou o console"** em qualquer tela: o `cp-worker` respondeu 403. O log dele diz o porquê, sem o
+e-mail, numa linha `event=worker_caller_refused` com `route` e `reason`:
+
+| `reason`                    | Causa                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `actor_not_owner`           | Quem está no console não está na `OWNER_PRINCIPALS` do `cp-worker` (as duas listas diferem)               |
+| `actor_missing`             | O console não mandou quem agiu (versões do console e do `cp-worker` desencontradas)                       |
+| `caller_not_allowed`        | O token não é da conta do console nem de um responsável (na GCP, confira `ADMIN_SA_EMAIL`)                |
+| `missing_token` e os demais | O console não mandou a credencial, ou ela não confere (`WORKER_URL`, as chaves internas, o `run.invoker`) |
+
+```bash
+# Na VM do plano de controle (Session Manager), as recusas da última hora:
+cd /opt/verax-cp && docker compose logs --since 1h cp-worker | grep worker_caller_refused
+```
+
 ### Migração de um console que estava atrás do IAP
 
 O app novo não lê mais `IAP_AUDIENCE` e exige `ADMIN_SECRETS_PROJECT_ID`, que só o Terraform põe. Nesta ordem, o
@@ -483,7 +513,8 @@ paga a nuvem, e a DRE mostra isso); o SIEM Cloud é a célula da Verax e nunca r
    `NODE_RELEASE` (`worker_env`) no GUIA, "O provisionamento (CP-07)". A versão e o guia ficam em "Detalhes técnicos".
 
 Se o detalhe disser "Cliente criado, mas o provisionamento não começou", o console não alcançou o `cp-worker` (a
-entrada dele, GUIA, "Operações do responsável no `cp-worker`"): corrija e use **Iniciar provisionamento…**.
+entrada dele, GUIA, "Operações do responsável no `cp-worker`"): corrija e use **Iniciar provisionamento…**. Se disser
+"O cp-worker recusou o console", veja a seção 1.2 (na AWS, quase sempre `/verax-cp/worker/OWNER_PRINCIPALS`).
 
 **As operações do responsável** (cada uma pede o subdomínio do cliente digitado, e a API e o `cp-worker` conferem de
 novo):
@@ -877,3 +908,7 @@ tenta de novo com outro pedido), **Abortar** e, por nó, **Pular** (na fila ou c
 **Antes da primeira rodada (uma vez):** os papéis da frota no Terraform (`envs/nodes-platform`, `envs/celula`, e o
 `apply` de cada tenant), o atualizador em cada nó (uma atualização pelo caminho antigo) e os campos `node` e
 `staffPanel` no registro da célula (`docs/runbooks/celula.md`, "Na atualização da frota").
+
+**A tela Versões diz "O cp-worker recusou o console"** (nas versões, na frota ou ao promover): o `cp-worker` não
+reconheceu quem está no console. Na AWS, confira `/verax-cp/worker/OWNER_PRINCIPALS` e a linha
+`worker_caller_refused` no log dele (seção 1.2).
