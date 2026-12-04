@@ -32,7 +32,8 @@ export function isAwsTemplateOutdated(version: number | null): boolean {
 }
 
 /**
- * O grupo de logs tem a tag que libera a leitura dele (`AWS_LOG_GROUP_TAG`: `verax-control = leitura`)? O valor é
+ * O grupo de logs tem a tag que, até o modelo 5, libera a leitura dele (`AWS_LOG_GROUP_TAG`: `verax-control = leitura`)?
+ * Do modelo 6, a leitura é da conta inteira e a tag não conta (`awsReaderLogGroupScope`). O valor é
  * exato. A chave é comparada sem distinguir maiúsculas de minúsculas, como o IAM faz na condição
  * `aws:ResourceTag/<chave>` da política do papel: o que a política aceitaria não fica de fora aqui (e a sondagem de
  * leitura, que vem depois, é quem prova a permissão).
@@ -87,7 +88,8 @@ export interface AwsSourceKindInfo {
   method: AwsSourceMethod;
   /**
    * Quem o lê; null no tipo que ninguém lê ainda. O método não basta: o `elb_logs` é de bucket, e quem o lê é o worker. Só
-   * o tipo do Wazuh entra na lista do manager e na saúde que a tarefa `wazuh-config` grava; o do worker, nunca.
+   * o tipo do Wazuh entra na lista do manager e na saúde que a tarefa `wazuh-config` grava; o do worker, nunca. No grupo
+   * do CloudWatch Logs, vale a fonte: o pesado e o ruído são do worker (`awsSourceCollector`).
    */
   collector: AwsSourceCollector | null;
   capability: AwsReaderCapability;
@@ -219,7 +221,7 @@ export type AwsSourcePermission = (typeof AWS_SOURCE_PERMISSIONS)[number];
 /**
  * Por que a permissão falta (ou não pôde ser conferida), além da ação do IAM que foi negada (`guardduty:ListFindings`):
  * - `capability_off`: a capacidade do tipo está desligada no papel (o parâmetro do template);
- * - `tag_missing`: o grupo de logs não tem a tag `verax-control = leitura`;
+ * - `tag_missing`: o grupo de logs não tem a tag `verax-control = leitura` (só num papel até o modelo 5: o 6 lê todos);
  * - `kms_denied`: o papel lista o bucket, mas a chave KMS não decifra para ele;
  * - `bucket_denied` e `bucket_missing`: o bucket não deixa o papel listar (o bucket central de outra conta), ou não
  *   existe;
@@ -322,14 +324,15 @@ export type AwsSourceLoggingState = (typeof AWS_SOURCE_LOGGING_STATES)[number];
  * - `high_volume`: fonte de volume alto (flow logs, um grupo grande, o log de acesso do ALB), que conta no volume contratado;
  * - `flow_logs_read_together`: autorizar um flow log da VPC lê todos os flow logs daquela conta e região que gravam no
  *   mesmo bucket (o módulo do Wazuh lê a pasta da conta e da região, e não um flow log só);
- * - `tag_required`: o grupo de logs só é lido com a tag `verax-control = leitura`;
+ * - `tag_required`: o grupo de logs só é lido com a tag `verax-control = leitura` (o papel até o modelo 5);
  * - `stack_update_required`: o papel é de um template anterior, ou a capacidade do tipo está desligada;
  * - `additional_bucket_required`: o bucket precisa entrar nos buckets adicionais da pilha (prefixo antes de `AWSLogs/`);
  * - `central_bucket`: trilha de organização, com o bucket em outra conta (a política do bucket precisa citar o papel);
  * - `covered_by_api`: o export do GuardDuty, quando a API do GuardDuty já é lida (o mesmo achado);
  * - `covered_by_legacy`: o mesmo bucket já é lido pelo cadastro anterior da conta;
  * - `recommended`: a forma recomendada de ler o serviço;
- * - `not_security_events`: grupo de métricas de desempenho, não de eventos de segurança;
+ * - `not_security_events`: grupo de métricas de desempenho ou de saída de build, não de eventos de segurança: nasce fora
+ *   da leitura (`awsSourceReadByDefault`), e o cliente o liga se quiser;
  * - `not_collected_yet`: tipo descoberto, mas ainda não coletado.
  */
 export const AWS_SOURCE_NOTES = [
@@ -368,7 +371,10 @@ const sourceRegionSchema = z.string().max(32).refine(isAwsSourceRegion, { error:
 export const AWS_SOURCE_NONE_RESOURCE = 'none';
 export const AWS_SOURCE_LEGACY_RESOURCE = 'legacy';
 
-/** Categoria de um grupo do CloudWatch Logs, pelo nome ou por quem grava nele. */
+/**
+ * Categoria de um grupo do CloudWatch Logs, pelo nome ou por quem grava nele. `containers` são os logs das tarefas do
+ * ECS (`/ecs/…`, `/aws/ecs/…`) e os do Container Insights que não são métricas; `codebuild`, a saída dos builds.
+ */
 export const AWS_LOG_GROUP_CATEGORIES = [
   'cloudtrail',
   'vpc_flow_logs',
@@ -379,10 +385,98 @@ export const AWS_LOG_GROUP_CATEGORIES = [
   'lambda',
   'eks',
   'amplify',
+  'containers',
+  'codebuild',
   'metrics',
   'other',
 ] as const;
 export type AwsLogGroupCategory = (typeof AWS_LOG_GROUP_CATEGORIES)[number];
+
+/**
+ * O peso de um grupo do CloudWatch Logs para a leitura (decisão de 04/12/2026), pela categoria dele: estável, para a
+ * fonte não trocar de leitor a cada descoberta.
+ * - `standard`: eventos de segurança em volume que o módulo `aws-cloudwatchlogs` do Wazuh do nó aguenta (a trilha do
+ *   CloudTrail, os logs dos bancos e o plano de controle do EKS);
+ * - `heavy`: um documento por requisição ou por conexão, pesado demais para o Wazuh (um documento por evento): o log do
+ *   WAF, os VPC Flow Logs, o API Gateway, as consultas do Route 53 e os logs de aplicação (ECS, Lambda, Amplify e os
+ *   grupos de nome próprio, que na prática são de aplicação). Lidos de passagem pelo worker;
+ * - `noise`: métricas em forma de log (Container Insights de desempenho, Lambda Insights, `RDSOSMetrics`) e saída de
+ *   build (CodeBuild): nenhum evento de segurança. Nascem fora da leitura, e o cliente os liga se quiser (lidos, então,
+ *   de passagem).
+ */
+export const AWS_LOG_GROUP_WEIGHTS = ['standard', 'heavy', 'noise'] as const;
+export type AwsLogGroupWeight = (typeof AWS_LOG_GROUP_WEIGHTS)[number];
+
+export const AWS_LOG_GROUP_CATEGORY_WEIGHT: Readonly<Record<AwsLogGroupCategory, AwsLogGroupWeight>> = {
+  cloudtrail: 'standard',
+  rds: 'standard',
+  eks: 'standard',
+  vpc_flow_logs: 'heavy',
+  waf: 'heavy',
+  api_gateway: 'heavy',
+  route53: 'heavy',
+  lambda: 'heavy',
+  amplify: 'heavy',
+  containers: 'heavy',
+  other: 'heavy',
+  metrics: 'noise',
+  codebuild: 'noise',
+};
+
+/**
+ * Quem lê um grupo do CloudWatch Logs: `wazuh`, o módulo `aws-cloudwatchlogs` do manager do nó (a lista do
+ * `wazuh-sources`); `passthrough`, o leitor de passagem do worker, que lê o evento, avalia e guarda só o alerta e a
+ * evidência mínima (nunca o log bruto). O grupo sem categoria conhecida (gravado antes dela) é do Wazuh, como era.
+ */
+export const AWS_LOG_GROUP_READERS = ['wazuh', 'passthrough'] as const;
+export type AwsLogGroupReader = (typeof AWS_LOG_GROUP_READERS)[number];
+
+export function awsLogGroupWeight(details: Pick<AwsSourceDetails, 'category'>): AwsLogGroupWeight {
+  return details.category === undefined ? 'standard' : AWS_LOG_GROUP_CATEGORY_WEIGHT[details.category];
+}
+
+export function awsLogGroupReader(details: Pick<AwsSourceDetails, 'category'>): AwsLogGroupReader {
+  return awsLogGroupWeight(details) === 'standard' ? 'wazuh' : 'passthrough';
+}
+
+/**
+ * Quem lê a fonte: o coletor do tipo (`AWS_SOURCE_KIND_INFO`), menos o grupo do CloudWatch Logs que não é `standard`:
+ * esse é do worker (o leitor de passagem), nunca do Wazuh. É o que separa a lista do manager (`wazuh-sources`) do que o
+ * leitor de passagem lê.
+ */
+export function awsSourceCollector(
+  kind: AwsSourceKind,
+  details: Pick<AwsSourceDetails, 'category'>,
+): AwsSourceCollector | null {
+  if (kind === 'cloudwatch_log_group' && awsLogGroupReader(details) === 'passthrough') return 'worker';
+  return AWS_SOURCE_KIND_INFO[kind].collector;
+}
+
+/**
+ * A fonte descoberta numa conta conectada é lida por padrão, sem o cliente autorizar uma a uma (decisão de 04/12/2026)?
+ * Sim, quando o nó a coleta, ela existe, o papel a lê (`granted`) e nada a põe de fora:
+ * - o grupo de logs `noise` (métricas e saída de build: a nota `not_security_events`);
+ * - o export do GuardDuty com a API dele já lida (`covered_by_api`: os mesmos achados) e o bucket que o cadastro manual
+ *   já lê (`covered_by_legacy`: duplicaria a coleta);
+ * - o balanceador (`elb_logs`): o volume dele conta no plano e pede a ciência da estimativa, a cada um.
+ * A fonte que o cliente tirou da leitura (revogada) fica de fora: quem decide isso é a descoberta, que conhece a linha.
+ */
+export function awsSourceReadByDefault(
+  source: {
+    kind: AwsSourceKind;
+    availability: AwsSourceAvailability;
+    permission: AwsSourcePermission;
+    notes: readonly AwsSourceNote[];
+    details: Pick<AwsSourceDetails, 'category'>;
+  },
+  features: Readonly<AwsSourceFeatures> = NO_AWS_SOURCE_FEATURES,
+): boolean {
+  if (source.availability !== 'available' || source.permission !== 'granted') return false;
+  if (!isAwsSourceCollectable(source.kind, features)) return false;
+  if (AWS_SOURCE_KIND_INFO[source.kind].feature !== undefined) return false;
+  if (source.notes.includes('covered_by_api') || source.notes.includes('covered_by_legacy')) return false;
+  return source.kind !== 'cloudwatch_log_group' || awsLogGroupWeight(source.details) !== 'noise';
+}
 
 const bucketNameSchema = z
   .string()
@@ -705,8 +799,12 @@ export const AWS_ONBOARDING_STATES = [
 ] as const;
 export type AwsOnboardingState = (typeof AWS_ONBOARDING_STATES)[number];
 
-/** Tetos do que uma conta pode ter autorizado, e do que uma resposta carrega. */
+/**
+ * Tetos do que uma conta pode ter autorizado, e do que uma resposta carrega. Os grupos do CloudWatch Logs têm um teto
+ * por leitor: 50 lidos pelo Wazuh do nó (o módulo lê grupo a grupo, a cada 5 min) e 200 lidos de passagem pelo worker.
+ */
 export const AWS_MAX_AUTHORIZED_LOG_GROUPS = 50;
+export const AWS_MAX_PASSTHROUGH_LOG_GROUPS = 200;
 export const AWS_MAX_AUTHORIZED_S3_SOURCES = 200;
 /** Balanceadores lidos por conta, dentro dos 200 de bucket: o que o worker lê com folga (`docs/ARQUITETURA.md`). */
 export const AWS_MAX_AUTHORIZED_WEB_SOURCES = 20;

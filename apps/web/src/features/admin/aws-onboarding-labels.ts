@@ -431,7 +431,7 @@ export const AWS_SOURCE_KIND_TEXTS: Readonly<Record<AwsSourceKind, KindText>> = 
   },
   cloudwatch_log_group: {
     label: 'Grupo do CloudWatch Logs',
-    description: 'Os eventos de um grupo de logs que você etiquetar.',
+    description: 'Os eventos de um grupo de logs da conta.',
   },
   config: {
     label: 'AWS Config',
@@ -623,7 +623,7 @@ export const AWS_SOURCE_LOGGING_STATE_LABELS: Readonly<Record<AwsSourceLoggingSt
 /** Por que a permissão falta, numa frase que cabe depois de "porque". O que fazer fica na tela das fontes. */
 export const AWS_SOURCE_PERMISSION_CODE_TEXTS: Readonly<Record<AwsSourcePermissionCode, string>> = {
   capability_off: 'a autorização deste tipo de fonte está desligada na pilha',
-  tag_missing: 'o grupo não tem a etiqueta verax-control = leitura',
+  tag_missing: 'a pilha é de antes e só lê os grupos com a etiqueta verax-control = leitura',
   kms_denied: 'a chave KMS do bucket não decifra os logs para o Verax',
   bucket_denied: 'o bucket não deixa o Verax listar nem ler os arquivos',
   bucket_missing: 'o bucket de destino não existe mais',
@@ -739,7 +739,8 @@ export const AWS_SOURCE_NOTE_TEXTS: Readonly<Record<AwsSourceNote, string>> = {
   high_volume: 'Volume alto: pode aumentar o volume mensal do seu plano.',
   flow_logs_read_together:
     'Ao autorizar este Flow Log, o Verax lê todos os Flow Logs desta conta e região que gravam no mesmo bucket.',
-  tag_required: 'Só é lido com a etiqueta verax-control = leitura no grupo.',
+  tag_required:
+    'Com a pilha de antes, só é lido com a etiqueta. Atualize a pilha: o Verax passa a ler todos os grupos.',
   stack_update_required: 'Precisa da pilha atualizada, com a autorização deste tipo ligada.',
   additional_bucket_required:
     'Há um prefixo antes de AWSLogs/: o bucket precisa entrar em "Avançado: buckets fora do padrão".',
@@ -748,7 +749,8 @@ export const AWS_SOURCE_NOTE_TEXTS: Readonly<Record<AwsSourceNote, string>> = {
   covered_by_api: 'Coberto pela API: os mesmos achados já chegam pela API do GuardDuty.',
   covered_by_legacy: 'Já é lido pelo bucket cadastrado manualmente.',
   recommended: 'Recomendada',
-  not_security_events: 'Métricas de desempenho, não eventos de segurança.',
+  not_security_events:
+    'Métricas de desempenho ou saída de build, não eventos de segurança: fica fora da leitura, e você liga se quiser.',
   not_collected_yet: 'Encontrada, ainda não coletada nesta versão.',
 };
 
@@ -778,6 +780,8 @@ export const AWS_LOG_GROUP_CATEGORY_LABELS: Readonly<Record<AwsLogGroupCategory,
   lambda: 'Lambda',
   eks: 'EKS',
   amplify: 'Amplify',
+  containers: 'Contêineres (ECS)',
+  codebuild: 'CodeBuild',
   metrics: 'Métricas',
   other: 'Aplicação ou outro',
 };
@@ -838,16 +842,19 @@ export const AWS_AUTHORIZATION_TEXTS: Readonly<Record<AwsReaderAuthorization, Au
     ],
   },
   'log-groups': {
-    label: 'Grupos do CloudWatch Logs marcados',
+    label: 'Grupos do CloudWatch Logs da conta',
     lines: [
       {
         label: 'Lê',
-        text: 'só os grupos de logs em que você puser a etiqueta verax-control = leitura, um a um.',
+        text: 'todos os grupos de logs da conta, sem etiqueta e sem comando na AWS. O que fica fora da leitura você escolhe aqui no painel, grupo a grupo.',
       },
-      { label: 'Não lê', text: 'Sem a etiqueta, o Verax vê o nome e o tamanho do grupo, nunca o conteúdo.' },
+      {
+        label: 'Não guarda',
+        text: 'o log bruto: o Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica. O dado mascarado na AWS continua mascarado.',
+      },
       {
         label: 'Dado pessoal',
-        text: 'Logs de aplicação podem conter dados pessoais: por isso a escolha é sua, grupo a grupo.',
+        text: 'Logs de aplicação podem conter dados pessoais: cada grupo tem "Remover da leitura", com o registro de quem mudou.',
       },
     ],
   },
