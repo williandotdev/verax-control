@@ -348,7 +348,7 @@ expect "o worker parado: as sessões anteriores ficam" '1 igual' "$(code_of aws-
 # gerador, junto com os profiles que o usavam (o cenário com o gerador de verdade, mais abaixo).
 printf '[verax-111111111111]\n' >"$run/wazuh-aws/credentials"
 printf '%s\n' "$SESSIONS" >"$state/sessions"
-expect "o credentials de uma versão anterior fica como estava" '0 [verax-111111111111]' \
+expect "o credentials de uma versão anterior fica como estava" '0 \[verax-111111111111\]' \
   "$(code_of aws-token) $(cat "$run/wazuh-aws/credentials")"
 new_root NODE_PROFILE=standard NODE_PLATFORM=aws CREDENTIALS_VAULT=false
 mkdir -p "$run/wazuh-aws"
