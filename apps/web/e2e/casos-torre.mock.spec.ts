@@ -180,17 +180,21 @@ test.describe('casos na situação (modo mock): uso', () => {
     expect(recent.reduce((sum, value) => sum + Number(value), 0)).toBe(await total(radar, 'com'));
   });
 
-  test('o ponto abre o caso ao lado da lista; a volta devolve o radar, e o filtro fica', async ({ page }) => {
+  test('o ponto abre o caso numa janela, com o radar no lugar; Esc devolve o foco ao ponto, e o filtro fica', async ({
+    page,
+  }) => {
     const strip = await open(page, '/?severidade=high');
-    await radarOf(strip)
-      .getByRole('link', { name: /^Alto: Login do usuário root no console\./ })
-      .focus();
+    const point = radarOf(strip).getByRole('link', { name: /^Alto: Login do usuário root no console\./ });
+    await point.focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/severidade=high&caso=/);
-    const aside = page.getByRole('complementary', { name: 'Login do usuário root no console' });
-    await expect(aside.getByText(/^Caso · Detecção/)).toBeVisible();
+    const detail = page.getByRole('dialog', { name: 'Login do usuário root no console' });
+    await expect(detail.getByText(/^Caso · Detecção/)).toBeVisible();
+    // O radar continua na tela, por trás da janela.
+    await expect(page.locator('[data-tour="deteccoes-radar"]')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(radarOf(page.getByRole('region', { name: 'Situação agora' }))).toBeVisible();
+    await expect(detail).toHaveCount(0);
+    await expect(point).toBeFocused();
     await expect(page).toHaveURL(/\/\?severidade=high$/);
   });
 

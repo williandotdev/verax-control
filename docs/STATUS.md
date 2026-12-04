@@ -8699,3 +8699,24 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
+
+## Detecções: caso, alerta e incidente abrem numa janela modal, com o radar por trás (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026: "quando clico em um caso ou um alerta ele abre no espaço do radar,
+  vamos mudar isso para um modal".
+- **O que mudou** (`features/detections/detail-modal.tsx`, no lugar de `detail-panel.tsx`): o detalhe abre numa janela
+  modal grande em toda largura (no celular, a tela inteira), por cima do radar, da situação, da lista e da análise, que
+  ficam no lugar. Foco no título ao abrir e preso na janela; Esc, o X ou um clique fora fecham; o foco volta ao item da
+  lista ou ao ponto do radar. O mesmo conteúdo e as mesmas ações (decisão, triagem, Bloquear IP, exceção, comentários,
+  incidente, "Voltar ao caso"); as janelas que nascem dele abrem por cima. O link direto continua (`?alerta=`, `?caso=`,
+  `?incidente=`); fechar tira o parâmetro, e o ponto do radar não tira mais a análise aberta. Aberto da lista,
+  "Anterior" e "Próximo" passam ao vizinho da página sem fechar (`detail-neighbors.ts`). O tour ("Detalhe do incidente"
+  e "Validar o alerta") fala da janela.
+- **Arquivos:** `apps/web/src/features/detections/detail-modal.tsx`, `detail-neighbors.ts` e o teste (novos),
+  `pages/detections-page.tsx`, `features/cases/cases-view.tsx` (a ordem dos casos), `features/detections/situation-strip.tsx`
+  (o link do radar), `features/tour/steps.ts`, comentários em `case-detail.tsx`, `finding-detail.tsx` e
+  `detection-list.tsx`; os testes Vitest das telas de Detecções e dos casos e os e2e mock (`deteccoes`, `casos`,
+  `casos-torre`, `radar`, `origens`, `history`, `tour`); `docs/ARQUITETURA.md`.
+- **Dependências novas:** nenhuma. **Infra, IAM e API:** nada.
+- **Fica para depois:** "Anterior" e "Próximo" param na ponta da página (não viram a página) e não existem na lista
+  agrupada das vulnerabilidades.

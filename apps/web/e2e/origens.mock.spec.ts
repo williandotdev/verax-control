@@ -344,7 +344,7 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     await prepare(page, { choice: 'aberto' });
     await open(page, `/?alerta=${FINDING}`);
     await expect(band(page).getByRole('button', { name: /^Mostrar/ })).toBeVisible();
-    const detail = page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' });
+    const detail = page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' });
     await expect(detail).toBeVisible();
     expect((await detail.boundingBox())?.y ?? 900).toBeLessThan(450);
     await open(page);

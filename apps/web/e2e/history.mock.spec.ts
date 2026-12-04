@@ -119,9 +119,9 @@ test.describe('histórico de 12 meses (modo mock)', () => {
         window.localStorage.setItem('verax.mock.role', 'analista_cliente');
         window.localStorage.setItem('verax.theme', value);
       }, theme);
-      // Na tela larga (1280 px), o detalhe fica ao lado da lista.
+      // O detalhe abre numa janela por cima da tela.
       await page.goto(`/?alerta=${FINDING}`);
-      const panel = page.getByRole('complementary', {
+      const panel = page.getByRole('dialog', {
         name: 'Tentativa de desligar a trilha do CloudTrail',
       });
       await expect(panel).toBeVisible();
