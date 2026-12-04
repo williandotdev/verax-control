@@ -20,7 +20,10 @@ describe('cp-worker sem o webhook da Stripe (CP-04)', () => {
       role: 'worker',
       documentStore: documents,
       // O segredo do webhook é só do cp-public (ROLE_ONLY): o worker nem sobe com ele.
-      env: { STRIPE_SECRET_KEY: fakeStripeKey('test', 'rk') },
+      env: {
+        STRIPE_SECRET_KEY: fakeStripeKey('test', 'rk'),
+        OWNER_PRINCIPALS: 'responsavel@exemplo.example',
+      },
     });
     await app.listen(0, '127.0.0.1');
   });
