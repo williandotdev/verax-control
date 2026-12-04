@@ -8497,3 +8497,28 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   as listas, e um alerta com IP numa lista de bloqueio ganha o selo.
 - **Fica para depois:** requisições barradas por IP (o log do WAF agregado); listar os IP sets sem regra
   (`ListIPSets`, fora pela folga da política).
+
+## Triagem em massa sem teto de alertas para quem administra
+
+- **Problema:** um caso com dezenas de milhares de alertas iguais (o papel de leitura usado do IP antigo do nó) não podia
+  ser marcado como legítimo de uma vez: acima de 50.000 alertas a operação era recusada (`TRIAGE_TOO_LARGE`), e o filtro
+  escolhe casos, não alertas, então não havia como estreitar.
+- **Desenho:** quem administra não tem teto; a cota do analista (2.000 por operação, 5.000 em 24 horas) continua. Por
+  dentro, o conjunto congelado tem uma parte (`TRIAGE_CHUNK_ALERTS = 50.000`, `TriageLimits.chunkAlerts`): o pedido
+  conta o alvo inteiro (`matched`, a conferência do `expectedCount` e a trilha usam o total) e congela só a primeira
+  parte, na ordem de sempre. Quando a parte acaba, o último lote dela congela a seguinte na mesma transação
+  (`freezeNextChunk`): o mesmo alvo, o mesmo `cutoffAt`, a mesma ordem, sem os alertas que a operação já mudou e sem os
+  que o banco não deixou gravar, até o que falta do total. É a mesma linha de `TriageOperation`: um andamento, um
+  cancelar, um desfazer (os itens de todas as partes), uma vaga na fila, um pedido e um fim na trilha. O que saiu do
+  alvo no caminho conta como pulado. No filtro, os casos da confirmação ficam no alvo gravado (`scopeCases`), para as
+  partes seguintes não dependerem do que os casos viraram. No `promote` de casos inteiros, os casos de cada parte
+  apontam para o incidente. Sem migração: tudo no JSON do alvo (`run.chunk`, `scopeCases`, que sai com `ids`).
+- **Compatibilidade:** painel de antes com API nova só recusa no cliente acima de 50 mil (como antes); painel novo com
+  API de antes recebe `TRIAGE_TOO_LARGE`, que continua explicado. Operação gravada por versão anterior não tem
+  `run.chunk` e nunca vira cadeia.
+- **Painel:** `limitProblem` não recusa quem administra; acima da parte o diálogo avisa que será tratado em partes
+  (`chunkNote`).
+- **Testes:** `triage-ops-job.test.ts` ("em partes": cadeia completa com lotes desalinhados das partes, alerta depois do
+  corte fora, conferência contra o total, saída do alvo no meio, cancelar no meio e desfazer, desfazer a cadeia inteira,
+  falha de um alerta numa parte do meio e o continuar, filtro com os casos da confirmação e pedido repetido, promover em
+  partes), `triage-requests.test.ts` (sem teto, cadeia dentro da requisição) e `bulk.test.ts` do painel.

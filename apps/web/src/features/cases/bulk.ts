@@ -6,9 +6,9 @@ import {
   type FindingSeverity,
   FINDING_SEVERITIES,
   isMassTriageRole,
-  MAX_TRIAGE_ALERTS,
   type Role,
   TRIAGE_ALERTS_PER_OPERATION,
+  TRIAGE_CHUNK_ALERTS,
   TRIAGE_EMPTY_CODE,
   TRIAGE_INCIDENT_RESOLVED_CODE,
   TRIAGE_QUEUE_FULL_CODE,
@@ -217,16 +217,22 @@ export function cleanReason(text: string): string {
   return kept.join('').trim().slice(0, TRIAGE_REASON_MAX).toWellFormed();
 }
 
-/** Por que o pedido nem deve sair; null se pode. Os limites de quem não administra são conferidos de novo pela API. */
+/**
+ * Por que o pedido nem deve sair; null se pode. Quem administra não tem teto; os limites de quem não administra são
+ * conferidos de novo pela API.
+ */
 export function limitProblem(count: number, role: Role): string | null {
   if (count === 0) return 'Não há alerta pendente para mudar.';
-  if (count > MAX_TRIAGE_ALERTS) {
-    return `São alertas demais para uma operação (o máximo é ${formatCount(MAX_TRIAGE_ALERTS)}). Estreite o filtro.`;
-  }
   if (!isMassTriageRole(role) && count > TRIAGE_ALERTS_PER_OPERATION) {
     return `Acima de ${formatCount(TRIAGE_ALERTS_PER_OPERATION)} alertas de uma vez, só um administrador.`;
   }
   return null;
+}
+
+/** Acima da parte, a API trata a operação em partes, uma depois da outra: a pessoa sabe antes de confirmar. */
+export function chunkNote(count: number): string | null {
+  if (count <= TRIAGE_CHUNK_ALERTS) return null;
+  return `São mais de ${formatCount(TRIAGE_CHUNK_ALERTS)} alertas: eles serão tratados em partes de até ${formatCount(TRIAGE_CHUNK_ALERTS)}, uma depois da outra. Continua sendo uma operação só, com um andamento, um cancelar e um desfazer.`;
 }
 
 /** O aviso do teto da seleção: o que não coube não foi marcado. */

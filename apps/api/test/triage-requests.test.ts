@@ -258,14 +258,15 @@ describe('pedidos de triagem em massa', () => {
       await operate(app, who, statusRequest({ caseIds: [caseId] }, 1));
     });
 
-    it('acima do teto de alertas, 409', async () => {
-      const { tenantId, who } = await customer('teto');
-      limits.maxAlerts = 3;
+    it('quem administra não tem teto de alertas: acima da parte, a operação é aceita em partes', async () => {
+      const { tenantId, who } = await customer('sem teto');
+      limits.chunkAlerts = 3;
       const { caseId } = await caseWith(prisma, tenantId, [{}, {}, {}, {}]);
-      const refused = await post(app, who, '/v1/triage-operations', statusRequest({ caseIds: [caseId] }, 4));
-      expect(refused.status).toBe(409);
-      expect(refused.body).toMatchObject({ code: 'TRIAGE_TOO_LARGE', details: { max: 3 } });
-      expect(await prisma.triageOperation.count({ where: { tenantId } })).toBe(0);
+      // Pequena, cabe na requisição: as partes seguintes são congeladas ali mesmo.
+      const made = await operate(app, who, statusRequest({ caseIds: [caseId] }, 4));
+      expect(made).toMatchObject({ state: 'done', matched: 4, changed: 4, skipped: 0, remaining: 0 });
+      expect(await prisma.triageOperation.count({ where: { tenantId } })).toBe(1);
+      await expectExactCounters(prisma, [tenantId]);
     });
   });
 
