@@ -77,9 +77,13 @@ export const AUTOMATION_CHURN = 10;
  */
 export function listOrigin(name: string, description: string | null, recentRemovals: number): WafListOrigin {
   if (name.toLowerCase().startsWith(WAF_VERAX_LIST_PREFIX)) return 'verax';
-  if (/auto/i.test(name) || (description !== null && /auto(?!.?block)/i.test(description))) {
-    return 'customer_automation';
-  }
+  // Sem expressão regular: "auto" no nome, ou na descrição que não é um pedido para não bloquear ("Do not auto-block").
+  const named = name.toLowerCase().includes('auto');
+  const described =
+    description !== null &&
+    description.toLowerCase().includes('auto') &&
+    !isProtectedWafListDescription(description);
+  if (named || described) return 'customer_automation';
   return recentRemovals >= AUTOMATION_CHURN ? 'customer_automation' : 'customer_manual';
 }
 

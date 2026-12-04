@@ -450,7 +450,7 @@ rule etiquetas_do_papel {
     %papeis !empty
     %papeis {
         Properties.Tags == [
-            { 'Key': 'verax-control:template', 'Value': '4' },
+            { 'Key': 'verax-control:template', 'Value': '5' },
             {
                 'Key': 'verax-control:capabilities',
                 'Value': {
