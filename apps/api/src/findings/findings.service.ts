@@ -35,6 +35,7 @@ import { toPaginated, toPrismaPage } from '../common/http/pagination.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { relatedFindings } from '../incidents/correlation.js';
+import { findingReputation } from '../reputation/finding-reputation.js';
 import { ipContainment } from '../waf-blocks/ip-containment.js';
 import { webEvidenceSchema } from '../weblogs/evidence.js';
 import { isVulnerabilityFinding, notVulnerabilityFindingWhere } from '../cases/vulnerability-finding.js';
@@ -349,7 +350,8 @@ export class FindingsService {
   }
 
   /**
-   * A severidade ajustada do alerta, a da regra e os motivos, e o motivo do fechamento (`GET /v1/findings/:id/assessment`).
+   * A severidade ajustada do alerta, a da regra e os motivos, o motivo do fechamento e a reputação do IP
+   * (`GET /v1/findings/:id/assessment`).
    * Rota à parte do detalhe (o contrato dele é estrito): o painel novo num nó de antes recebe 404 e mostra só a severidade.
    * O que vem do banco passa pelo schema antes de sair: o motivo fora do formato (outra versão do nó) fica de fora, e o aviso
    * vai para o log.
@@ -357,14 +359,23 @@ export class FindingsService {
   async assessment(id: string): Promise<FindingAssessment> {
     const row = await this.prisma.scoped().finding.findUnique({
       where: { id },
-      select: { severity: true, baseSeverity: true, severityReasons: true, closeReason: true },
+      select: {
+        severity: true,
+        baseSeverity: true,
+        severityReasons: true,
+        closeReason: true,
+        sourceIp: true,
+      },
     });
     if (!row) throw new ApiError(HttpStatus.NOT_FOUND, NOT_FOUND);
+    // A reputação do IP de origem, calculada agora (listas embutidas, em memória): nenhum endereço sai do nó.
+    const reputation = findingReputation(row.sourceIp, this.logger);
     return {
       severity: row.severity,
       baseSeverity: row.baseSeverity ?? row.severity,
       reasons: this.parseReasons(id, row.severityReasons),
       closeReason: closeReasonOf(row.closeReason),
+      ...(reputation !== null && { reputation }),
     };
   }
 

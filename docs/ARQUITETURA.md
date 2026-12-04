@@ -2509,6 +2509,73 @@ ser a ajustada, com o porquê.
   `FindingStore.recur`) refaz o ajuste com os sinais dela, sobre a severidade da regra que ele já tinha (num incidente, nunca para baixo; sem mudança, nenhuma escrita); se subiu, avisa como o
   `revise`.
 
+## Reputação de endereço IP (`apps/api/src/reputation/`)
+
+_(decisão de 03/12/2026: alertas e casos mais certeiros, parte 2 de 3. Listas públicas embutidas na versão do nó, como a
+tabela de países)_
+
+Uma tabela embutida diz, de um endereço, o sistema autônomo (ASN) e a operadora, o tipo de rede e as listas públicas em que
+ele aparece. A consulta é uma busca binária síncrona em arrays na memória: nenhum endereço sai do nó.
+
+- **Fontes** (registro, licença, atualização e tamanho em `apps/api/src/reputation/data/README.md`):
+
+  | Fonte                                                   | O que dá                                       | Licença                                                                             |
+  | ------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+  | `origin-asn` (sapics/ip-location-db, de BGP e dos RIRs) | ASN e organização de cada faixa                | Domínio público (PDDL)                                                              |
+  | Spamhaus DROP (`drop_v4.json`, `drop_v6.json`)          | Redes sequestradas ou de operadores criminosos | Gratuita para qualquer uso, com crédito à Spamhaus e a data e o (c) junto dos dados |
+  | Saídas do Tor (`torbulkexitlist`)                       | Endereços de saída da rede Tor no dia          | Dados do Tor Metrics, CC0                                                           |
+
+  A EDROP faz parte da DROP desde 10/04/2024. **De fora:** FireHOL level1 (soma de listas sem licença própria; a DShield,
+  dentro dela, é CC BY-NC-SA, não comercial; a parte de licença clara é a própria DROP), Feodo Tracker (CC0, mas com 1
+  endereço desde março de 2026), a SSL Blacklist (descontinuada) e as bases de ASN da MaxMind e da DB-IP (licença própria
+  ou atribuição em toda tela).
+
+- **O que entra na imagem:** `ip-reputation.bin.gz` (2,5 MB) e `ip-reputation-meta.ts` (data, SHA-256 de cada fonte e do
+  arquivo, a data e o (c) de cada lista). O `nest build` copia o primeiro para `dist` (`assets` do `nest-cli.json`).
+- **Formato** (`ip-reputation-format.ts`): quatro tabelas de fronteiras (ASN e listas, IPv4 e IPv6 por /64), montadas pelo
+  mesmo `buildV4`/`buildV6` da tabela de países (os reservados ficam de fora, qualquer que seja a fonte), e os nomes das
+  organizações num buffer só, decodificados na consulta (até 4.096 guardados). As listas são bits (DROP é o 1, Tor o 2): uma
+  saída do Tor numa rede da DROP tem os dois.
+- **Carga:** uma vez por processo, na primeira consulta (`sharedIpReputation()`), síncrona: confere o SHA-256 e a estrutura
+  inteira. Medido no Windows, Node 24: 150 a 340 ms (descompressão de 6,4 MB e conferência), 9,4 MB em arrays fora do heap do
+  V8, menos de 0,1 MB no heap e cerca de 12 MB a mais de RSS. A API e o worker carregam cada um a sua. Se não abrir, a
+  falha fica guardada (não tenta de novo) e tudo segue sem reputação; a leitura avisa no log uma vez.
+- **Consulta:** de 0,7 a 1,6 milhão por segundo pelo texto (`reputationOf`); de 2,7 a 12 milhões pelo caminho numérico. O
+  IPv4 mapeado e o NAT64 valem pelo IPv4. Sem nada a dizer (reservado, fora da base, texto que não é endereço): null.
+- **Tipo de rede** (`network-type.ts`): nenhuma base pública com licença que permita embutir classifica os ASNs. A regra é
+  nossa: uma lista curta de ASNs conferida à mão (nuvens, hospedagens, operadoras do Brasil e de fora) e, sem ela, palavras do
+  nome da organização (hospedagem antes de móvel antes de residencial). Na versão de 03/12/2026: 1.681 ASNs de hospedagem,
+  583 móveis, 10.666 residenciais e 83.769 sem como dizer (`unknown`). Residencial e móvel dão `sharedIpPossible`.
+- **Na severidade** (`reputation-signals.ts`, no `FindingStore.outsideSignals`, sem banco): só em **alerta de ataque** (as
+  fontes `waf`, `alb`, `cloudflare_waf` e `vpc_flow`, ou as táticas do MITRE de acesso inicial, credenciais e
+  reconhecimento):
+
+  | Sinal            | Quando                                        | Efeito                                             |
+  | ---------------- | --------------------------------------------- | -------------------------------------------------- |
+  | `ip_blocklisted` | IP numa rede da DROP                          | eleva, fraco (no máximo até alto)                  |
+  | `ip_tor`         | IP de saída do Tor na data da tabela          | eleva, fraco (no máximo até alto)                  |
+  | `ip_shared`      | IP de operadora móvel ou provedor residencial | só informa: possível CGNAT, bloquear atinge outros |
+
+  Com a tabela de mais de 90 dias, as listas não dão sinal (só aparecem no detalhe). O texto tem só a data da tabela: o nome
+  da organização, que vem do registro do ASN, fica fora dos motivos. O WAF que barrou (forte, rebaixa) e a DROP (fraco, eleva)
+  no mesmo alerta se anulam, com os dois motivos.
+
+- **Na leitura:** `GET /v1/findings/:id/assessment` ganha `reputation` (listas, ASN, operadora, tipo de rede,
+  `sharedIpPossible` e a data), calculada na hora, sem coluna nova; ausente sem IP ou sem nada a dizer. O detalhe do alerta
+  mostra "Reputação do IP de origem" logo depois dos campos, com o aviso de IP compartilhado e o crédito das fontes.
+- **Para as outras frentes** (`ip-reputation.ts`, nunca lançam): `ipReputation(ip)`, `isLikelySharedIp(ip)` (para a frente
+  "Bloqueios do WAF + XDR" não bloquear CGNAT) e `lookupIpNetwork(ip): { asn, org, network } | null` (para o histórico do
+  cliente, "ASN novo para este cliente").
+- **Diferença de versão:** só acrescenta, sem migration. O painel novo num nó de antes: a avaliação vem sem `reputation`, e a
+  seção não aparece. O painel aberto de antes num nó novo: o schema estrito de antes recusa a avaliação com `reputation` (a
+  seção "Severidade e desfecho" some até recarregar a aba). O nó de antes que lê um alerta gravado pelo novo descarta os
+  motivos `ip_*` (fora da lista dele) e avisa no log.
+- **Fora desta parte:** a reputação no detalhe do caso (os IPs do caso), que pediria uma rota nova; a lista da DROP de ASNs
+  (`asndrop.json`); bases comerciais de proxy e VPN.
+- **Atualização:** a cada versão do nó, com `scripts/update-ip-reputation.mjs` (offline, lê os arquivos já baixados; os
+  mesmos arquivos dão os mesmos bytes). Cada atualização soma cerca de 2,5 MB ao histórico do git. Benchmark:
+  `scripts/bench-ip-reputation.mjs`.
+
 ## Casos: agrupamento dos alertas (`apps/api/src/cases/`)
 
 _(partes 1 a 8: o banco, a chave, a atribuição, a leitura e a triagem em massa pela API, a tela, o e-mail, e os números na

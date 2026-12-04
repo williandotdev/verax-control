@@ -7,6 +7,7 @@ import {
   isClosingStatus,
   type SeverityReason,
 } from '@verax/shared';
+import { demoReputation, demoReputationReasons } from './ip-reputation';
 
 /**
  * A severidade ajustada pelo desfecho e o motivo do fechamento na demonstração (03/12/2026). As fixtures guardam a severidade
@@ -73,10 +74,12 @@ export function demoBaseSeverity(finding: FindingDetail): FindingSeverity | null
 /** `GET /v1/findings/:id/assessment` na demonstração. */
 export function demoAssessment(finding: FindingDetail): FindingAssessment {
   const adjusted = demoReasons(finding);
+  const reputation = demoReputation(finding.actor.ip);
   return {
     severity: finding.severity,
     baseSeverity: adjusted?.base ?? finding.severity,
-    reasons: adjusted?.reasons ?? [],
+    reasons: [...(adjusted?.reasons ?? []), ...demoReputationReasons(finding)],
     closeReason: demoCloseReason(finding),
+    ...(reputation !== undefined && { reputation }),
   };
 }
