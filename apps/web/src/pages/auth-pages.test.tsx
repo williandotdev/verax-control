@@ -83,6 +83,19 @@ describe('login', () => {
     );
   });
 
+  it('conta da Verax no nó de um cliente: diz para entrar pelo Admin master', async () => {
+    renderAt('/login');
+    server.use(
+      http.post(`${API_URL}/v1/auth/sign-in/email`, () =>
+        HttpResponse.json({ code: 'CONSOLE_LOGIN_REQUIRED', message: 'x' }, { status: 403 }),
+      ),
+    );
+    await fillLogin(MOCK_AUTH.email, MOCK_AUTH.password);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Esta conta da Verax não entra com senha. Use "Entrar com o Admin master".',
+    );
+  });
+
   it('conta bloqueada mostra a espera, sem confirmar que a conta existe', async () => {
     renderAt('/login');
     server.use(

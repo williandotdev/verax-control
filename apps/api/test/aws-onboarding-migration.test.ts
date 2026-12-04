@@ -78,6 +78,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+// A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
+const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +149,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
     ]);
     const additive = [
       MIGRATION,
@@ -166,6 +169,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);

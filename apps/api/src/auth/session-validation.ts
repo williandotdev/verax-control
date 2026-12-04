@@ -18,6 +18,8 @@ export interface SessionData {
     activeTenantId?: string | null;
     /** Célula (CE-01): o cliente do endereço onde a sessão nasceu. */
     hostTenantId?: string | null;
+    /** Aberta pela entrada única do console no nó de um cliente: a senha e o MFA que valem são os do console. */
+    consoleMfa?: boolean | null;
   };
   user: {
     id: string;
@@ -67,6 +69,12 @@ export interface SessionOptions {
  *   `admin_verax`, só no endereço da equipe). O cookie levado a outro endereço não vale lá; o navegador nunca o leva
  *   (o cookie não tem `Domain`), então isso só acontece com um cookie copiado.
  *
+ * A sessão do console (`session.consoleMfa`: a entrada única no nó dedicado de um cliente, decisão de 04/12/2026; só o
+ * plugin da entrada única grava a marca) vale com a senha e o MFA do console, que o token provou (`amr` com `pwd` e
+ * `otp`): o MFA conta como cumprido e a troca de senha não é pedida, mesmo que a conta tenha uma senha temporária (vencida
+ * ou não) ou nenhum MFA do painel. Só vale para o `admin_verax` sem cliente (a conta da Verax do nó); com outra conta, a
+ * sessão é apagada.
+ *
  * Com `staffCustomerView` (`STAFF_CUSTOMER_VIEW`, só no nó dedicado da Verax; decisão de 17/11/2026), o `admin_verax`
  * sem cliente vale como o `admin_cliente` do único cliente ativo do nó: o mesmo painel, as mesmas permissões e o mesmo
  * escopo que o cliente tem. Com nenhum ou mais de um cliente ativo, nada muda (a equipe nunca cai no cliente errado).
@@ -80,6 +88,7 @@ export async function resolveSession(
 ): Promise<RequestAuth | undefined> {
   const now = Date.now();
   const tenantId = user.tenantId ?? null;
+  const viaConsole = session.consoleMfa === true;
   const onItsHost =
     cell === undefined ||
     (cell.host !== undefined &&
@@ -91,7 +100,9 @@ export async function resolveSession(
     new Date(session.expiresAt).getTime() - now <= SESSION_IDLE_TIMEOUT_SECONDS * 1000 + EXPIRY_SLACK_MS &&
     user.status === 'active' &&
     ROLES.has(user.role) &&
-    !temporaryPasswordExpired(user, now) &&
+    // A sessão do console não usa a senha do painel: a temporária (vencida ou não) não conta. Ela só existe para a conta
+    // da Verax, sem cliente.
+    (viaConsole ? user.role === 'admin_verax' && tenantId === null : !temporaryPasswordExpired(user, now)) &&
     (tenantId === null || (await isTenantActive(prisma, tenantId)));
   if (!valid) {
     await prisma.session.deleteMany({ where: { id: session.id } });
@@ -103,8 +114,9 @@ export async function resolveSession(
     sessionId: session.id,
     userId: user.id,
     email: user.email,
-    mfaEnabled: user.twoFactorEnabled === true,
-    mustChangePassword: user.mustChangePassword === true,
+    mfaEnabled: viaConsole || user.twoFactorEnabled === true,
+    mustChangePassword: !viaConsole && user.mustChangePassword === true,
+    ...(viaConsole && { consoleMfa: true as const }),
   };
   if (staffCustomerView && role === 'admin_verax' && tenantId === null) {
     const customer = await onlyActiveTenant(prisma);
