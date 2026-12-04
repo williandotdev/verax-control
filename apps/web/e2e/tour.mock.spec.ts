@@ -86,10 +86,10 @@ test.describe('tour guiado (modo mock)', () => {
     const dialog = page.getByRole('dialog', { name: 'Detecções: está tudo bem?' });
     await expect(dialog).toBeVisible();
     // A analista do cliente não vê as telas da Verax nem as de administração: o tour dela é mais curto.
-    await expect(dialog.getByText('Passo 1 de 19')).toBeVisible();
+    await expect(dialog.getByText('Passo 1 de 18')).toBeVisible();
 
     const seen = await walkTour(page);
-    expect(seen).toEqual(Array.from({ length: 19 }, (_, index) => index + 1));
+    expect(seen).toEqual(Array.from({ length: 18 }, (_, index) => index + 1));
     expect(await page.evaluate((key) => window.localStorage.getItem(key), TOUR_STORAGE_KEY)).toBe(
       JSON.stringify({ seen: true, open: false, step: null }),
     );
@@ -98,8 +98,8 @@ test.describe('tour guiado (modo mock)', () => {
 
   // Do início ao fim, sem passo quebrado: cada alvo existe na tela real (nenhum cartão cai no centro sem destaque).
   for (const [role, steps] of [
-    ['admin_verax', 26],
-    ['admin_cliente', 24],
+    ['admin_verax', 25],
+    ['admin_cliente', 23],
   ] as const) {
     test(`${role}: cada um dos ${steps} passos destaca o alvo na tela dele, sem <style> injetado`, async ({
       page,
@@ -178,14 +178,14 @@ test.describe('tour guiado (modo mock)', () => {
     await page.getByRole('note').getByRole('button', { name: 'Fazer o tour' }).click();
 
     // O incidente de maior nota do cliente Beta, com o resumo em destaque (e não uma tela de "não encontrado").
-    expect((await currentStep(page))[0]).toBe(10);
+    expect((await currentStep(page))[0]).toBe(9);
     expect(new URL(page.url()).searchParams.get('incidente')).toMatch(
       /^018f2c1e-0000-7000-8000-0000000b000\d$/,
     );
     await expect(backdrop(page)).toHaveAttribute('data-spotlight', 'sim');
 
     await card(page).getByRole('button', { name: 'Próximo' }).click();
-    expect((await currentStep(page))[0]).toBe(11);
+    expect((await currentStep(page))[0]).toBe(10);
     const finding = new URL(page.url()).searchParams.get('alerta');
     expect(finding).not.toBeNull();
     expect(finding).not.toBe('018f2c1e-0000-7000-8000-000000001001');
@@ -201,16 +201,16 @@ test.describe('tour guiado (modo mock)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     await launcher.click();
-    expect(await currentStep(page)).toEqual([1, 26]);
+    expect(await currentStep(page)).toEqual([1, 25]);
     await card(page).getByRole('button', { name: 'Próximo' }).click();
-    expect(await currentStep(page)).toEqual([2, 26]);
+    expect(await currentStep(page)).toEqual([2, 25]);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(launcher).toBeFocused();
 
     // Retoma de onde parou.
     await launcher.click();
-    expect(await currentStep(page)).toEqual([2, 26]);
+    expect(await currentStep(page)).toEqual([2, 25]);
     await card(page).getByRole('button', { name: 'Pular' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });

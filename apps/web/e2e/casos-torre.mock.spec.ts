@@ -79,8 +79,14 @@ const markContrast = (radar: Locator) =>
       );
       if (!mark) throw new Error('ponto sem marca');
       const style = getComputedStyle(mark);
-      const ink = luminance(blip.getAttribute('data-severity') === 'none' ? style.stroke : style.fill);
-      return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+      const ratio = (color: string) => {
+        const ink = luminance(color);
+        return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+      };
+      // Sem a faixa escura da marca em volta do radar, no claro o contorno (o anel) dá o contraste das cores claras
+      // (alto e médio); no escuro, o preenchimento. Vale o maior dos dois (WCAG 1.4.11: o limite da forma).
+      if (blip.getAttribute('data-severity') === 'none') return ratio(style.stroke);
+      return Math.max(ratio(style.fill), ratio(style.stroke));
     });
     return Math.min(...ratios);
   });
@@ -141,7 +147,7 @@ test.describe('casos na situação (modo mock): acessibilidade', () => {
         const strip = await open(page, path);
         await expect(radarOf(strip)).toBeVisible();
         await noHorizontalScroll(page, `${path} em ${width} px`);
-        // Nada sai do cartão: as decisões, com dois botões, cabem nele.
+        // Nada sai do cartão: o radar e os rótulos dos setores cabem nele.
         expect(
           await strip.evaluate((element) => element.scrollWidth - element.clientWidth),
           `o resumo em ${width} px`,
@@ -188,28 +194,22 @@ test.describe('casos na situação (modo mock): uso', () => {
     await expect(page).toHaveURL(/\/\?severidade=high$/);
   });
 
-  test('cada decisão leva à lista dela', async ({ page }) => {
-    const strip = await open(page);
-    const decisions = strip.getByRole('region', { name: 'Decisões pendentes' });
-    await expect(decisions.getByText(/\d+ casos com alerta alto ou crítico para validar$/)).toBeVisible();
-    await decisions.getByRole('link', { name: 'Ver a postura' }).click();
-    await expect(page).toHaveURL(/\/\?fila=postura$/);
-    await expect(
-      page.getByRole('button', { name: /^Abrir o caso: Controle de segurança/ }).first(),
-    ).toBeVisible();
-    await decisions.getByRole('link', { name: 'Ver as vulnerabilidades' }).click();
-    await expect(page).toHaveURL(/\/\?visao=vulnerabilidades$/);
-    await decisions.getByRole('link', { name: 'Ver os casos' }).click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole('table', { name: 'Casos do cliente' })).toBeVisible();
-  });
-
   test('tratar o caso muda a situação na hora: um caso a menos para validar, e o ponto sem nada pendente', async ({
     page,
   }) => {
     const strip = await open(page);
-    const phrase = strip.getByText(/\d+ casos com alerta alto ou crítico para validar$/);
-    const before = Number.parseInt(((await phrase.textContent()) ?? '').split(': ')[1] ?? '', 10);
+    // A manchete diz, para o leitor de tela, quantos casos esperam validação.
+    const headline = strip.getByRole('status', { name: /^Situação: / });
+    // A frase dos casos começa pelo número dos de detecção: "24 casos e 3 casos de vulnerabilidade com alerta…".
+    const pending = async () =>
+      Number.parseInt(
+        ((await headline.getAttribute('aria-label')) ?? '')
+          .split('. ')
+          .find((sentence) => sentence.includes('com alerta alto ou crítico para validar')) ?? '',
+        10,
+      );
+    const before = await pending();
+    expect(before).toBeGreaterThan(1);
     await page.getByRole('checkbox', { name: /^Selecionar: Login do usuário root/ }).check();
     await page
       .getByRole('region', { name: 'Ações em lote' })
@@ -222,7 +222,7 @@ test.describe('casos na situação (modo mock): uso', () => {
     await dialog.getByRole('button', { name: /^Marcar/ }).click();
     await expect(page.getByText('Pronto.')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Fechar', exact: true }).last().click();
-    await expect(phrase).toHaveText(`Alto: ${before - 1} casos com alerta alto ou crítico para validar`);
+    await expect.poll(pending).toBe(before - 1);
     await expect(
       radarOf(strip).getByRole('link', { name: /^Nada pendente: Login do usuário root no console\./ }),
     ).toHaveCount(1);
