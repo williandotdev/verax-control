@@ -17,7 +17,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { NODE_RELEASE_PATTERN } from '../common/config/env.schema.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import { TenantStore } from '../tenants/tenant-store.js';
 import { hostingOf } from '../tenants/tenant.schema.js';
 import { PROVISIONING_APIS, type ProvisioningApis } from './provisioning-settings.js';
@@ -142,8 +142,8 @@ export class InstallationController {
     if (!isUlid(tenantId)) throw new ApiError(HttpStatus.NOT_FOUND, 'Não encontrado', 'not_found');
     const parsed = installationBodySchema.safeParse(body ?? {});
     if (!parsed.success) throw new ApiError(HttpStatus.BAD_REQUEST, 'Pedido inválido', 'invalid_request');
-    const actor = ownerActorOf(req, this.config, parsed.data.actor);
-    if (actor === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
+    // Só confere que um responsável agiu: os detalhes não levam o autor.
+    requireOwnerActor(req, this.config, parsed.data.actor, this.logger);
     const outcome = await this.installations.details(tenantId);
     if (outcome.ok) return outcome.details;
     if (outcome.reason !== 'not_found') {

@@ -431,6 +431,9 @@ const envShape = {
   WORKER_URL: z.url({ protocol: /^https?$/, error: 'deve ser uma URL http(s) válida' }).optional(),
   WORKER_SA_EMAIL: serviceAccountEmail.optional(),
   SCHEDULER_SA_EMAIL: serviceAccountEmail.optional(),
+  // Os responsáveis (e-mails). Obrigatória no cp-admin (quem entra no console) e no cp-worker (o e-mail do token de
+  // quem chama direto e o `actor` que o console manda nas operações do responsável, em todas as plataformas). Na AWS,
+  // cada papel lê a sua cópia no SSM (/verax-cp/admin/ e /verax-cp/worker/), com a mesma lista.
   OWNER_PRINCIPALS: list(email).optional(),
   // Console do responsável (cp-admin, só ROLE=admin, obrigatória nele): o projeto da GCP do cofre do login próprio do
   // console, lido pela API do Secret Manager na hora do uso (nunca montado como variável): `cp-admin-totp-key` (a chave
@@ -727,16 +730,20 @@ export const envSchema = z.object(envShape).superRefine((env, ctx) => {
         ctx.addIssue({ code: 'custom', path: [key], message: 'o papel admin não recebe este segredo' });
       }
     }
-    // Sem o projeto dos cofres do login e a lista de responsáveis, o console não confere quem entra: não sobe.
-    const adminRequired =
-      env.CP_PLATFORM === 'aws'
-        ? (['OWNER_PRINCIPALS'] as const)
-        : (['ADMIN_SECRETS_PROJECT_ID', 'OWNER_PRINCIPALS'] as const);
-    for (const key of adminRequired) {
-      if (env[key] === undefined) {
-        ctx.addIssue({ code: 'custom', path: [key], message: 'obrigatória com ROLE=admin' });
-      }
+    // Sem o projeto dos cofres do login (na GCP), o console não abre a chave do TOTP: não sobe.
+    if (env.CP_PLATFORM === 'gcp' && env.ADMIN_SECRETS_PROJECT_ID === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ADMIN_SECRETS_PROJECT_ID'],
+        message: 'obrigatória com ROLE=admin',
+      });
     }
+  }
+  // Sem a lista de responsáveis, o console não confere quem entra e o cp-worker recusa (403) toda operação do
+  // responsável, inclusive as do console (o `actor` nunca está na lista vazia): nenhum dos dois sobe. Na AWS, em
+  // 04/12/2026, o cp-worker subiu sem ela e o console só via "O cp-worker recusou o console".
+  if (env.ROLE !== 'public' && env.OWNER_PRINCIPALS === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['OWNER_PRINCIPALS'], message: `obrigatória com ROLE=${env.ROLE}` });
   }
   // Turnstile do console com uma chave real: sem o domínio do console, o token resolvido em qualquer outro site com a
   // mesma chave (o painel, por exemplo) valeria aqui. Não sobe.
