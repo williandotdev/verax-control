@@ -6,6 +6,7 @@
 #   o do repositório público), e a API do console não responde sem a sessão de um responsável;
 # - o processo não é root e a raiz do contêiner não aceita escrita;
 # - sem ROLE o processo não sobe, e a mensagem cita só o nome da variável;
+# - sem OWNER_PRINCIPALS o cp-worker não sobe (em vez de recusar em silêncio as operações do responsável);
 # - um valor inválido de segredo não aparece na mensagem de erro.
 # Uso: scripts/test-control-plane-image.sh [imagem]   (padrão: verax-control-plane:teste). Precisa de Docker.
 set -euo pipefail
@@ -41,11 +42,13 @@ probe() { # <contêiner> [caminho]
   docker exec "$1" node -e "fetch('http://127.0.0.1:8080${2:-/health}').then(r => console.log(r.status)).catch(() => console.log(0))"
 }
 
-# O admin exige o projeto dos segredos do console e a lista de responsáveis (fictícios: projeto e e-mail de exemplo).
-# Sem rede, os segredos nunca são lidos: só o login e o cadastro precisariam deles.
+# O admin exige o projeto dos segredos do console e a lista de responsáveis (fictícios: projeto e e-mail de exemplo);
+# o worker, a lista de responsáveis. Sem rede, os segredos nunca são lidos: só o login e o cadastro precisariam deles.
 role_env() { # <papel>
   if [[ $1 == admin ]]; then
     printf '%s\n' -e ADMIN_SECRETS_PROJECT_ID=projeto-exemplo -e OWNER_PRINCIPALS=responsavel@example.com
+  elif [[ $1 == worker ]]; then
+    printf '%s\n' -e OWNER_PRINCIPALS=responsavel@example.com
   fi
 }
 
@@ -72,6 +75,9 @@ expect "API do console sem sessão" 401 "$(probe "$run_id-admin" /v1/admin/me)"
 echo "== Configuração inválida"
 output=$(docker run --rm "${hardened[@]}" "$image" 2>&1 || true)
 expect "sem ROLE o processo não sobe e cita a variável" '.*ROLE: obrigatória e não definida.*' "$(tr '\n' ' ' <<<"$output")"
+
+output=$(docker run --rm "${hardened[@]}" -e ROLE=worker "$image" 2>&1 || true)
+expect "worker sem OWNER_PRINCIPALS não sobe e cita a variável" '.*OWNER_PRINCIPALS: obrigatória e não definida.*' "$(tr '\n' ' ' <<<"$output")"
 
 # Chave de produção com STRIPE_LIVE=false: o erro cita a variável e nunca o valor (gerado aqui, nunca literal).
 fake_key="sk_live_$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"

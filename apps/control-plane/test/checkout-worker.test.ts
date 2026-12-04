@@ -21,6 +21,7 @@ describe('cp-worker sem as rotas do checkout (CP-03)', () => {
         SITE_SUCCESS_URL: `${SITE}/checkout/sucesso?cs={CHECKOUT_SESSION_ID}`,
         SITE_CANCEL_URL: `${SITE}/#planos`,
         STRIPE_SECRET_KEY: fakeStripeKey('test', 'rk'),
+        OWNER_PRINCIPALS: 'responsavel@exemplo.example',
       },
     });
     await app.listen(0, '127.0.0.1');
