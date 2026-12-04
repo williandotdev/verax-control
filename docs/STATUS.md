@@ -8527,3 +8527,24 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   status em 144 lotes, com o lock do cliente no máximo 0,8 s (a parte seguinte é congelada dentro de um lote). A
   primeira versão excluía os já mudados lendo os itens (`NOT EXISTS`) e passou dos 20 s do comando; a parte seguinte
   agora exclui pela marca do alerta (`triageOpId`).
+
+## Detecções: sem o bloco das decisões, radar sem o painel azul e filtros numa linha (03/12/2026)
+
+- **Por quê:** pedidos do responsável em 03/12/2026: tirar o bloco "Decisões pendentes" e o fundo azul-marinho do radar,
+  e deixar os filtros numa linha só ("Barra de busca com lupa | Período | Mais filtros", com o "Mais filtros" numa janela
+  com "Aplicar" e, fora da linha, só o "Limpar filtros", discreto).
+- **Resumo da situação:** sai o bloco das decisões (cartões com atalhos e a nota "Pendentes: ...") e o passo do tour
+  dele. A manchete continua dizendo ao leitor de tela o que espera validação; no celular, a linha do que validar segue com
+  o atalho. O radar fica sem o `brand-surface`: as marcas mantêm o anel no navy da marca, que no claro dá o contraste do
+  alto e do médio (o teste de contraste do radar passa a valer o maior entre o preenchimento e o anel); a legenda ganha o
+  mesmo anel.
+- **Filtros** (`features/detections/filter-bar.tsx`, `features/cases/case-filter-bar.tsx`): o mesmo desenho nas quatro
+  listas. Na linha, a busca com a lupa dentro do campo (Enter ou a lupa), o período (com as datas do personalizado) e
+  "Mais filtros · N", que conta os filtros da janela em uso. A janela (o `Modal` dos casos) tem o resto (fila ou
+  agrupamento, situação, severidade, status, ordem, fonte, conta, tática e técnica do MITRE, tipo e responsável) sobre um
+  rascunho da URL: só o "Aplicar" muda a URL; "Cancelar", o X e o Esc fecham sem mudar nada, e o foco volta ao botão. A
+  técnica fora do formato segura o "Aplicar". A URL continua a mesma (mesmos parâmetros). No celular, a linha quebra (a
+  busca em cima, o período e "Mais filtros" embaixo, 44 px): saem a folha "Filtros" e as etiquetas, e o "Exportar CSV"
+  vai para o alto da tela, como no computador.
+- **Testes:** Vitest das telas de Detecções e dos casos (a janela, o rascunho, o Esc, o contador, a técnica, o celular) e
+  e2e mock (`deteccoes`, `casos`, `casos-torre`, `history`).

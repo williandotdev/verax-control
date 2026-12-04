@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   type CaseDetail,
@@ -14,9 +14,12 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { STACKED_QUERY } from '@/features/detections/strip-preference';
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
+import { NARROW_QUERY } from '@/lib/use-media-query';
+import { filterBy } from '@/test/filters';
 import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
@@ -40,8 +43,24 @@ afterEach(() => {
   requests = [];
   window.localStorage.clear();
   vi.restoreAllMocks();
+  window.matchMedia = originalMatchMedia;
 });
 afterAll(() => server.close());
+
+/** O celular: o resumo recolhido, em linhas tocáveis (o setup padrão diz que nada casa). */
+const originalMatchMedia = window.matchMedia.bind(window);
+function phone() {
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query === NARROW_QUERY || query === STACKED_QUERY,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
 
 const [alfa] = DEMO_TENANTS.map((tenant) => tenant.id);
 const SLOW = { timeout: 12_000 };
@@ -77,8 +96,14 @@ function renderAt(
 const search = (router: ReturnType<typeof renderAt>) => new URLSearchParams(router.state.location.search);
 const asked = (path: string) => requests.filter((request) => request.startsWith(`GET ${path}`));
 const strip = () => screen.findByRole('region', { name: 'Situação agora' });
-const decisions = async () =>
-  within(await strip()).findByRole('region', { name: 'Decisões pendentes' }, SLOW);
+/** A manchete da situação: só aparece com a resposta da Torre. */
+const headline = async () => within(await strip()).findByRole('status', { name: /^Situação: / }, SLOW);
+/** No celular, a linha do que espera validação (a decisão pendente mais urgente), com o atalho para a lista. */
+const waitingRow = async () =>
+  within(await within(await strip()).findByRole('list', { name: 'Resumo da situação' }, SLOW)).getByRole(
+    'link',
+    { name: /para validar/ },
+  );
 
 /** A Torre da demonstração, para o teste mudar o que quiser. */
 async function demoSummary(query = '?cases=true'): Promise<TowerSummary> {
@@ -88,7 +113,7 @@ async function demoSummary(query = '?cases=true'): Promise<TowerSummary> {
 describe('o pedido dos casos', () => {
   it('desligados: a Torre e as análises de sempre, sem pedir nada dos casos', async () => {
     renderAt('/?analise=resumo', stateOf('analista_cliente', { cases: 'off' }));
-    await decisions();
+    await headline();
     await screen.findByText('Alertas no período', undefined, SLOW);
     expect(asked('/v1/tower')).toEqual(['GET /v1/tower']);
     expect(asked('/v1/reports')).toEqual(['GET /v1/reports/summary?period=30d']);
@@ -100,13 +125,13 @@ describe('o pedido dos casos', () => {
 
   it('na medição, quem é do cliente pede o de sempre', async () => {
     renderAt('/', stateOf('analista_cliente', { cases: 'shadow' }));
-    await decisions();
+    await headline();
     expect(asked('/v1/tower')).toEqual(['GET /v1/tower']);
   });
 
   it('ligados: um pedido só, já com os casos', async () => {
     renderAt('/?analise=mitre');
-    await decisions();
+    await headline();
     await screen.findByRole('heading', { name: 'Casos por tática' }, SLOW);
     expect(asked('/v1/tower')).toEqual(['GET /v1/tower?cases=true']);
     expect(asked('/v1/reports/mitre')).toEqual(['GET /v1/reports/mitre?period=30d&cases=true']);
@@ -134,16 +159,7 @@ describe('versões diferentes do nó', () => {
       refuse('/v1/tower'),
       refuse('/v1/reports/:kind'),
     );
-    const list = await decisions();
-    expect(within(list).getByText(/^\d+ alertas altos ou críticos para validar$/)).toBeInTheDocument();
-    expect(within(list).getByRole('link', { name: 'Ver os críticos' })).toHaveAttribute(
-      'href',
-      '/?status=new&severidade=critical',
-    );
-    expect(within(list).getByRole('link', { name: 'Ver os altos' })).toHaveAttribute(
-      'href',
-      '/?status=new&severidade=high',
-    );
+    expect(await headline()).toHaveAccessibleName(/ \d+ alertas altos ou críticos para validar\.$/);
     expect(screen.getByRole('group', { name: /^Radar de detecções/ })).toBeInTheDocument();
     await screen.findByText('Alertas no período', undefined, SLOW);
     expect(screen.queryByRole('heading', { name: 'Casos abertos no período' })).toBeNull();
@@ -164,7 +180,7 @@ describe('versões diferentes do nó', () => {
       }),
     );
     expect(await screen.findByRole('group', { name: /^Radar de detecções/ }, SLOW)).toBeInTheDocument();
-    expect(await decisions()).toHaveTextContent(/alertas altos ou críticos para validar/);
+    expect(await headline()).toHaveAccessibleName(/alertas altos ou críticos para validar/);
   });
 
   it('um erro de verdade continua sendo erro, sem segundo pedido', async () => {
@@ -178,36 +194,26 @@ describe('versões diferentes do nó', () => {
   });
 });
 
-describe('as decisões pendentes', () => {
-  it('contam casos, e cada uma leva à lista certa', async () => {
+describe('o que espera validação', () => {
+  it('a manchete conta casos; no celular, a linha leva à lista de casos', async () => {
+    renderAt('/');
+    expect(await headline()).toHaveAccessibleName(
+      /\d+ casos? e \d+ casos? de vulnerabilidade com alerta alto ou crítico para validar/,
+    );
+    cleanup();
+    phone();
     const router = renderAt('/?visao=alertas&busca=root');
-    const list = await decisions();
-    expect(
-      within(list).getByText(/^\d+ casos? com alerta alto ou crítico para validar$/),
-    ).toBeInTheDocument();
-    expect(
-      within(list).getByText(/^\d+ casos? de vulnerabilidade com alerta alto ou crítico para validar$/),
-    ).toBeInTheDocument();
-    expect(within(list).getByRole('link', { name: 'Ver os casos' })).toHaveAttribute('href', '/');
-    expect(within(list).getByRole('link', { name: 'Ver a postura' })).toHaveAttribute(
-      'href',
-      '/?fila=postura',
-    );
-    expect(within(list).getByRole('link', { name: 'Ver as vulnerabilidades' })).toHaveAttribute(
-      'href',
-      '/?visao=vulnerabilidades',
-    );
-    expect(list).toHaveTextContent(/Pendentes: .* de detecção · .* de postura · .* de vulnerabilidade\./);
-    await userEvent.click(within(list).getByRole('link', { name: 'Ver os casos' }));
+    const row = await waitingRow();
+    expect(row).toHaveTextContent(/^Alto: \d+ casos? com alerta alto ou crítico para validar$/);
+    expect(row).toHaveAttribute('href', '/');
+    await userEvent.click(row);
     expect(await screen.findByRole('table', { name: 'Casos do cliente' }, SLOW)).toBeInTheDocument();
     expect([...search(router)]).toEqual([]);
-    await userEvent.click(within(await decisions()).getByRole('link', { name: 'Ver a postura' }));
-    await waitFor(() => expect(search(router).get('fila')).toBe('postura'));
   });
 
   it('as contagens batem com a lista de casos e com os alertas fora deles', async () => {
     renderAt('/');
-    await decisions();
+    await headline();
     const summary = await demoSummary();
     const plain = await demoSummary('');
     const countOf = (from: TowerSummary, kind: string) =>
@@ -220,6 +226,7 @@ describe('as decisões pendentes', () => {
   });
 
   const decided = async (changes: (summary: TowerSummary) => Partial<TowerSummary>) => {
+    phone();
     renderAt(
       '/',
       stateOf('analista_cliente'),
@@ -231,54 +238,48 @@ describe('as decisões pendentes', () => {
         return HttpResponse.json({ ...original, ...changes(original) });
       }),
     );
-    return decisions();
+    return waitingRow();
   };
 
-  it('só postura: um link só, para ela', async () => {
+  it('só postura: a linha leva a ela', async () => {
     const none = { critical: 0, high: 0, medium: 0, low: 0 };
-    const list = await decided((summary) => ({
+    const row = await decided((summary) => ({
       pendingDecisions: [{ kind: 'untriaged_case', count: 1 }],
       ...(summary.cases && {
         cases: { ...summary.cases, detection: { ...none, low: 3 }, posture: { ...none, high: 1 } },
       }),
     }));
-    expect(
-      within(list)
-        .getAllByRole('link')
-        .map((link) => link.textContent),
-    ).toEqual(['Ver a postura']);
-    expect(list).toHaveTextContent('1 caso com alerta alto ou crítico para validar');
+    expect(row).toHaveAttribute('href', '/?fila=postura');
+    expect(row).toHaveTextContent('1 caso com alerta alto ou crítico para validar');
   });
 
-  it('só detecção: um link só; e os alertas fora dos casos têm a própria linha', async () => {
+  it('só detecção: a linha leva aos casos; os alertas fora deles ficam na manchete', async () => {
     const none = { critical: 0, high: 0, medium: 0, low: 0 };
-    const list = await decided((summary) => ({
+    const row = await decided((summary) => ({
       pendingDecisions: [
         { kind: 'untriaged_case', count: 2 },
         { kind: 'untriaged_finding', count: 5 },
       ],
       ...(summary.cases && { cases: { ...summary.cases, posture: none } }),
     }));
-    expect(
-      within(list)
-        .getAllByRole('link')
-        .map((link) => link.textContent),
-    ).toEqual(['Ver os casos', 'Ver os críticos', 'Ver os altos']);
-    expect(list).toHaveTextContent('5 alertas altos ou críticos para validar fora dos casos');
+    expect(row).toHaveAttribute('href', '/');
+    expect(row).toHaveTextContent('2 casos com alerta alto ou crítico para validar');
+    expect(within(await strip()).getByRole('status', { name: /^Situação: / })).toHaveAccessibleName(
+      /2 casos com alerta alto ou crítico para validar, e 5 alertas fora dos casos\./,
+    );
   });
 
-  it('a equipe da Verax na medição: os casos no radar, e as decisões continuam contando alertas', async () => {
+  it('a equipe da Verax na medição: os casos no radar, e a manchete continua contando alertas', async () => {
     renderAt('/', stateOf('admin_verax', { cases: 'shadow' }));
-    const list = await decisions();
-    expect(within(list).getByText(/^\d+ alertas altos ou críticos para validar$/)).toBeInTheDocument();
-    expect(within(list).queryByText(/fora dos casos/)).toBeNull();
+    const status = await headline();
+    expect(status).toHaveAccessibleName(/ \d+ alertas altos ou críticos para validar\.$/);
+    expect(status.getAttribute('aria-label')).not.toMatch(/fora dos casos/);
     expect(await screen.findByRole('group', { name: /^Radar de casos/ }, SLOW)).toBeInTheDocument();
-    expect(list).toHaveTextContent(/Pendentes: .* de detecção/);
   });
 
   it('recolhido, diz os casos junto das detecções', async () => {
     renderAt('/');
-    await decisions();
+    await headline();
     await userEvent.click(within(await strip()).getByRole('button', { name: /Recolher/ }));
     const summary = await demoSummary();
     const total = summary.radar?.cases?.total ?? 0;
@@ -502,7 +503,7 @@ describe('a prévia de um filtro no diálogo', () => {
   const openDialog = async (...first: Parameters<typeof server.use>) => {
     renderAt('/', stateOf('analista_cliente'), ...first);
     await screen.findByRole('table', { name: 'Casos do cliente' }, SLOW);
-    await userEvent.selectOptions(screen.getByLabelText('Severidade'), 'high');
+    await filterBy({ Severidade: 'high' });
     await userEvent.click(
       await screen.findByRole('button', { name: /^Selecionar (os \d+ casos|o caso) do filtro$/ }, SLOW),
     );
