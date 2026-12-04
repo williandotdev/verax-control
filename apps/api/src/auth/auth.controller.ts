@@ -76,6 +76,18 @@ const SESSIONLESS_ROUTES = new Set([
 /** Rotas que uma sessão aberta com a senha temporária alcança: a troca de senha (com ou sem MFA). */
 const ROUTES_WITH_TEMPORARY_PASSWORD = new Set(['GET /get-session', 'POST /change-password']);
 
+/**
+ * Rotas que mexem na credencial local (a senha e o MFA do painel). A sessão do console (`consoleMfa`: a conta da Verax no
+ * nó de um cliente) não alcança nenhuma: a senha e o MFA dessa conta são os do console, e ela não tem cadastro local.
+ */
+const LOCAL_CREDENTIAL_ROUTES = new Set([
+  'POST /change-password',
+  'POST /two-factor/enable',
+  'POST /two-factor/verify-totp',
+  'POST /two-factor/verify-backup-code',
+  'POST /two-factor/generate-backup-codes',
+]);
+
 /** Rotas que uma sessão ainda sem MFA alcança: o próprio cadastro do MFA. */
 const ROUTES_WITHOUT_MFA = new Set([
   'GET /get-session',
@@ -165,6 +177,7 @@ export class AuthController {
       staffCustomerView: this.config.STAFF_CUSTOMER_VIEW,
     });
     if (!auth) throw new UnauthorizedException();
+    if (auth.consoleMfa && LOCAL_CREDENTIAL_ROUTES.has(route)) throw new ForbiddenException();
     if (auth.mustChangePassword) {
       if (!ROUTES_WITH_TEMPORARY_PASSWORD.has(route)) {
         throw new ApiError(

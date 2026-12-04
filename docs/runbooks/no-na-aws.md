@@ -136,6 +136,8 @@ formato param a instalação antes de gravar qualquer coisa. Os valores nunca ap
 | `config/turnstile-site-key`      | junto com o secreto                                     | `TURNSTILE_SITE_KEY`                                        | a chave do site do widget                                             |
 | `config/backup-bucket`           | não                                                     | `BACKUP_BUCKET` (o envio ao S3)                             | nome de bucket do S3                                                  |
 | `config/backup-retention-days`   | não (7)                                                 | `BACKUP_RETENTION_DAYS` (os dumps locais)                   | 1 a 365                                                               |
+| `config/sso-issuer`              | junto com a chave (a Verax só entra no nó com as duas)  | `SSO_ISSUER` (e `SSO_CLIENT_ID=verax-siem`)                 | a origem https do console                                             |
+| `config/sso-public-key`          | junto com a origem                                      | `SSO_PUBLIC_KEY`                                            | o `x` da chave do console (43 caracteres em base64url)                |
 | `secret/cloudflare-tunnel-token` | sim                                                     | `/etc/verax/vault/cloudflare-tunnel-token`                  | o token do túnel do Cloudflare                                        |
 | `secret/smtp-password`           | junto com os outros do SMTP                             | `/etc/verax/vault/smtp-password`                            | ASCII visível, sem aspa simples, até 256                              |
 | `secret/turnstile-secret-key`    | junto com a chave do site                               | `/etc/verax/vault/turnstile-secret-key`                     | ASCII visível, sem aspa simples, até 256                              |
@@ -174,20 +176,30 @@ própria, grava o cofre local, as entradas do primeiro acesso e o node.conf, rod
 o primeiro acesso e o túnel. A versão do instalador tem de ser a do `config/release`. Nada que vem do SSM vai para a
 saída nem para argumento de comando.
 
-**O primeiro acesso.** O `verax-customer-bootstrap` cria o administrador do cliente e a conta de suporte da Verax, cada
-um com uma senha temporária. Sem plano de controle para recebê-las, as duas ficam em arquivos só de root, e o
-instalador diz onde:
+**O primeiro acesso.** O `verax-customer-bootstrap` cria o administrador do cliente, com uma senha temporária, e a
+conta de suporte da Verax, **sem senha** (desde 04/12/2026). Sem plano de controle para recebê-la, a senha do
+administrador fica num arquivo só de root, e o instalador diz onde:
 
 ```bash
 sudo jq -r .password /var/lib/verax/enrollment/admin-bootstrap.json     # entregue ao cliente por um canal seguro
-sudo jq -r .password /var/lib/verax/enrollment/support-bootstrap.json   # a conta de suporte da Verax
-sudo shred -u /var/lib/verax/enrollment/admin-bootstrap.json /var/lib/verax/enrollment/support-bootstrap.json
+sudo shred -u /var/lib/verax/enrollment/admin-bootstrap.json
 ```
 
-As senhas valem 72 horas, e o primeiro login pede a troca e o MFA. Uma senha nova (a anterior se perdeu ou venceu):
-`sudo BOOTSTRAP_RENEW_ADMIN_PASSWORD=true /opt/verax/bin/start.sh customer-bootstrap` (ou
-`BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true`), e o arquivo aparece de novo. A saída do Session Manager pode ir para um log:
-nunca copie a senha para o terminal de outra forma.
+A senha vale 72 horas, e o primeiro login pede a troca e o MFA. Uma senha nova (a anterior se perdeu ou venceu):
+`sudo BOOTSTRAP_RENEW_ADMIN_PASSWORD=true /opt/verax/bin/start.sh customer-bootstrap`, e o arquivo aparece de novo. A
+saída do Session Manager pode ir para um log: nunca copie a senha para o terminal de outra forma.
+
+**A Verax entra pelo Admin master.** A conta de suporte da Verax (o `config/support-email`) entra só pelo **Entrar com o
+Admin master** do login do painel, com o e-mail, a senha e o código do console (decisão de 04/12/2026: o Admin master
+entra em qualquer cliente, sem cadastro local no nó). Ela não tem senha nem MFA no painel: o login com e-mail e senha
+dela é recusado dizendo para usar o Admin master, e a sessão aberta pelo console vale sem troca de senha nem MFA do
+painel. Para isso o nó precisa da entrada única: `config/sso-issuer` e `config/sso-public-key` no SSM (o
+`SSO_CLIENT_ID` sai sempre `verax-siem`) e o retorno do nó (`<config/api-origin>/v1/auth/sso/callback`) na lista
+`SSO_REDIRECT_URIS` do console. Sem elas, a Verax não entra no nó. Num nó de uma versão anterior, a conta de suporte que
+já existe (com a senha temporária, vencida ou não) passa a entrar pela entrada única sem ajuste, e a senha dela deixa de
+abrir o painel: apague o arquivo que sobrou, se ainda existir
+(`sudo shred -u /var/lib/verax/enrollment/support-bootstrap.json`). O `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` não
+existe mais (o bootstrap o recusa dizendo por onde a conta entra).
 
 ## 5. Atualizar e reconfigurar
 

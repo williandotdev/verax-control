@@ -24,7 +24,8 @@ export interface SsoSite {
   host: HostTenant | undefined;
   /**
    * O nó dedicado de um cliente: o responsável do console entra com a conta de suporte da Verax do nó quando não há um
-   * `admin_verax` com o e-mail dele (`sso-plugin.ts`).
+   * `admin_verax` com o e-mail dele (`sso-plugin.ts`). Desde 04/12/2026, essa conta é "só pelo console"
+   * (`consoleOnlyAccount`): a sessão vale com a senha e o MFA do console (`Session.consoleMfa`), sem cadastro local.
    */
   supportAccount: boolean;
 }
@@ -55,4 +56,26 @@ export function ssoSiteOf(
 export function belongsToSsoSite(user: { role: string; tenantId?: string | null }, site: SsoSite): boolean {
   if (site.host !== undefined) return belongsToHost(user, site.host);
   return user.role === 'admin_verax' && (user.tenantId ?? null) === null;
+}
+
+/**
+ * A conta da Verax no nó dedicado de um cliente com a entrada única configurada (decisão de 04/12/2026: "o master tem
+ * de conseguir entrar em qualquer tenant", sem cadastro local no nó do cliente). O `admin_verax` sem cliente desse nó
+ * (a conta de suporte que o primeiro acesso cria) entra só pelo "Entrar com o Admin master", com a senha e o MFA do
+ * console: o login com e-mail e senha do painel recusa dizendo por onde entrar (`auth.factory.ts`), e a sessão aberta
+ * pelo console não pede troca de senha nem o MFA do painel (`resolveSession`).
+ *
+ * No nó da Verax (`PLAN=interno`) e na célula, sempre `false`: cada pessoa da equipe tem a própria conta, com a senha e o
+ * MFA do painel, e nada muda. Sem a entrada única configurada no nó do cliente, também `false` (não há outra porta).
+ */
+export function consoleOnlyAccount(
+  config: Pick<AppConfig, 'sso' | 'cell' | 'PLAN' | 'WEB_ORIGIN'>,
+  user: { role: string; tenantId?: string | null },
+): boolean {
+  if (config.cell !== null) return false;
+  return (
+    ssoSiteOf(config, undefined)?.supportAccount === true &&
+    user.role === 'admin_verax' &&
+    (user.tenantId ?? null) === null
+  );
 }

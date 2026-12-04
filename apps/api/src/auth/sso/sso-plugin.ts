@@ -29,7 +29,9 @@ import { exchangeCode, type SsoFetch } from './token-exchange.js';
  *   veio deste navegador: protege contra o login forçado, CSRF), o `iss` da resposta, troca o código no console
  *   (`token-exchange.ts`), confere o token com a chave FIXADA (`id-token.ts`), gasta o `jti` e abre a sessão do
  *   `admin_verax` que já existe com aquele e-mail. Não cria usuário: e-mail desconhecido, de outro papel, de um cliente,
- *   inativo ou sem a conta pronta (senha definitiva e MFA do painel) recebe a mesma recusa.
+ *   inativo ou, no nó da Verax e na célula, sem a conta pronta (senha definitiva e MFA do painel) recebe a mesma recusa.
+ *   No nó de um cliente, a conta de suporte da Verax entra com a senha e o MFA do console, sem cadastro local, e a
+ *   sessão leva a marca `consoleMfa` (decisão de 04/12/2026; `sso-site.ts`, `consoleOnlyAccount`).
  *
  * A recusa é sempre a mesma: volta ao login do painel com `?sso=recusado`, sem dizer o motivo (ele vai ao log e à
  * auditoria, `auth.sso_login`). Nenhum segredo vai a log: nem o código, nem o token, nem o `state`.
@@ -39,8 +41,10 @@ import { exchangeCode, type SsoFetch } from './token-exchange.js';
 export const SSO_ATTEMPT_COOKIE = '__Host-verax-sso';
 /** Quanto tempo o navegador tem entre o início e o retorno (o login do console cabe folgado). */
 export const SSO_ATTEMPT_TTL_SECONDS = 10 * 60;
+/** A rota do retorno no Better Auth (o `ctx.path` do endpoint, sem o prefixo da autenticação). */
+export const SSO_CALLBACK_ENDPOINT = '/sso/callback';
 /** O caminho do retorno na API (o mesmo da lista `SSO_REDIRECT_URIS` do console). */
-export const SSO_CALLBACK_PATH = `${AUTH_BASE_PATH}/sso/callback`;
+export const SSO_CALLBACK_PATH = `${AUTH_BASE_PATH}${SSO_CALLBACK_ENDPOINT}`;
 export const SSO_START_PATH = `${AUTH_BASE_PATH}/sso/start`;
 /** A ação da trilha de auditoria. */
 export const SSO_AUDIT_ACTION = 'auth.sso_login';
@@ -156,7 +160,7 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
         throw ctx.redirect(target.toString());
       }),
 
-      ssoCallback: createAuthEndpoint('/sso/callback', { method: 'GET' }, async (ctx) => {
+      ssoCallback: createAuthEndpoint(SSO_CALLBACK_ENDPOINT, { method: 'GET' }, async (ctx) => {
         const staff = staffSite();
         if (staff === undefined) throw ctx.error('NOT_FOUND');
         const { sso, panelOrigin } = staff;
@@ -236,9 +240,9 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             throw new SsoRefused('replayed_token', email);
           }
 
-          // Só o `admin_verax` que já existe, da equipe, ativo e com a conta pronta; nada é criado. No nó dedicado de um
-          // cliente, sem um `admin_verax` com o e-mail do responsável, a conta de suporte da Verax do nó (a única
-          // `admin_verax` sem cliente e ativa): o responsável entra como o suporte, e a auditoria registra quem foi.
+          // Só o `admin_verax` que já existe, da equipe e ativo; nada é criado. No nó dedicado de um cliente, sem um
+          // `admin_verax` com o e-mail do responsável, a conta de suporte da Verax do nó (a única `admin_verax` sem
+          // cliente e ativa): o responsável entra como o suporte, e a auditoria registra quem foi.
           const select = {
             id: true,
             role: true,
@@ -258,20 +262,31 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             user = support.length === 1 ? (support[0] ?? null) : null;
             viaSupport = user !== null;
           }
+          // No nó de um cliente (decisão de 04/12/2026), a conta da Verax é "só pelo console": a senha e o MFA que valem
+          // são os do console, que o token prova (`amr` com `pwd` e `otp`, conferido em `verifyIdToken`), e a conta não
+          // tem cadastro local (a do primeiro acesso nasce sem senha; a antiga pode ter a temporária, vencida ou não, e
+          // nenhum MFA do painel). No nó da Verax e na célula, a conta pronta de sempre: senha definitiva e MFA do
+          // painel, cada pessoa com a sua.
+          const consoleMfa = staff.supportAccount;
           if (
             user === null ||
             user.role !== 'admin_verax' ||
             user.status !== 'active' ||
-            user.mustChangePassword ||
-            !user.twoFactorEnabled ||
+            (!consoleMfa && (user.mustChangePassword || !user.twoFactorEnabled)) ||
             !belongsToSsoSite(user, staff)
           ) {
             throw new SsoRefused('user_refused', email);
           }
 
           // A sessão normal do Better Auth: o hook de criação aplica as mesmas regras de sempre (endereço, usuário e
-          // cliente ativos) e, na célula, grava o cliente do endereço.
-          const session = await ctx.context.internalAdapter.createSession(user.id);
+          // cliente ativos) e, na célula, grava o cliente do endereço. No nó de um cliente, a sessão leva a marca do
+          // console (`Session.consoleMfa`), que só este caminho grava: o `resolveSession` dá o MFA por cumprido e não
+          // pede a troca de senha nela.
+          const session = await ctx.context.internalAdapter.createSession(
+            user.id,
+            false,
+            consoleMfa ? { consoleMfa: true } : undefined,
+          );
           const fullUser = await ctx.context.internalAdapter.findUserById(user.id);
           if (!session || !fullUser) throw new SsoRefused('session_refused', email);
           await setSessionCookie(ctx, { session, user: fullUser });

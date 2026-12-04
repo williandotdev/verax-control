@@ -259,9 +259,12 @@ describe('nó dedicado da Verax (PLAN=interno): entrada única pelo console', ()
     const session = await prisma.session.findFirst({
       where: { user: { email: OWNER } },
       orderBy: { createdAt: 'desc' },
-      select: { hostTenantId: true },
+      select: { hostTenantId: true, consoleMfa: true },
     });
     expect(session?.hostTenantId).toBeNull();
+    // No nó da Verax nada muda (decisão de 04/12/2026): a conta é da pessoa, com o MFA do painel, e a sessão não leva a
+    // marca do console (que só o nó de um cliente usa).
+    expect(session?.consoleMfa).toBe(false);
     const audit = await prisma.auditLog.findFirst({
       where: { action: 'auth.sso_login', outcome: 'success', resourceId: OWNER },
       select: { resourceId: true },
@@ -333,7 +336,17 @@ describe('nó dedicado da Verax (PLAN=interno): entrada única pelo console', ()
       const analyst = await createSignedInUser(api, { role: 'analista_cliente', tenantId: tenant });
       const disabled = await createUser(api, { role: 'admin_verax', tenantId: null, status: 'disabled' });
       const withoutMfa = await createUser(api, { role: 'admin_verax', tenantId: null });
-      const users = [customerAdmin, analyst, disabled, withoutMfa];
+      // Com a senha temporária ainda por trocar: aqui (diferente do nó de um cliente), a conta precisa estar pronta.
+      const temporary = await createUser(api, { role: 'admin_verax', tenantId: null });
+      await prisma.user.update({
+        where: { id: temporary.id },
+        data: {
+          twoFactorEnabled: true,
+          mustChangePassword: true,
+          temporaryPasswordExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+      const users = [customerAdmin, analyst, disabled, withoutMfa, temporary];
       for (const user of users) await refusedFor(user.email);
       const rows = await prisma.auditLog.findMany({
         where: {

@@ -546,17 +546,19 @@ for definitivo. Os agentes das instâncias continuam instalados até o cliente d
 No nó de cliente que o plano de controle cria (`CUSTOMER_MODE=true` no `node.conf`), o primeiro acesso não passa pelo
 cadastro do item 4: o serviço `verax-customer-bootstrap` roda depois de cada partida do nó, lê dos metadados da VM o
 nome do cliente (`verax-tenant-name`), o e-mail do administrador do cliente (`verax-admin-email`) e o da conta de
-suporte da Verax (`verax-support-email`), cria o cliente com o plano do nó, o administrador do cliente e uma conta
-`admin_verax` de suporte, cada conta com a sua senha temporária (72 horas; troca e MFA no primeiro login), e grava cada
-senha como versão de um segredo do Secret Manager no projeto dos nós:
+suporte da Verax (`verax-support-email`), cria o cliente com o plano do nó, o administrador do cliente, com a senha
+temporária dele (72 horas; troca e MFA no primeiro login), e uma conta `admin_verax` de suporte **sem senha** (desde
+04/12/2026: abaixo, "Entrar como o suporte da Verax"). A senha do administrador vai como versão de um segredo do Secret
+Manager no projeto dos nós:
 
 - `vx-<slug>-admin-bootstrap`: a do administrador do cliente, que a página de status revela **uma vez** ao cliente e
   depois destrói (plano de controle, CP-05). Essa revelação única também pode ser feita por você, no console (abaixo,
   "Mandar o acesso você mesmo");
-- `vx-<slug>-support-bootstrap`: a da conta de suporte, que **só o responsável** lê.
+- `vx-<slug>-support-bootstrap`: não recebe mais versão (só a sobra de um nó de uma versão anterior). A senha que
+  estiver lá não abre mais o painel onde a entrada única existe: destrua as versões (comandos abaixo).
 
-A VM só acrescenta versões nesses dois segredos e não lê nenhum deles de volta. Nenhuma senha aparece na tela, no
-journal ou na auditoria. Da segunda partida em diante, nada muda e nenhuma senha nova é gerada.
+A VM só acrescenta versões nesses segredos e não lê nenhum deles de volta. Nenhuma senha aparece na tela, no journal
+ou na auditoria. Da segunda partida em diante, nada muda e nenhuma senha nova é gerada.
 
 **Mandar o acesso você mesmo (a senha do administrador do cliente, pelo console):** quando for melhor você mandar
 o acesso ao cliente (ele não achou o e-mail, prefere receber por outro canal, o contrato direto combinou assim), abra o
@@ -582,31 +584,37 @@ renovação abaixo, `BOOTSTRAP_RENEW_ADMIN_PASSWORD=true`, e tente de novo); **s
 marcado); **muitas operações** (o limite das operações do responsável, 20 por hora); **senha indisponível** ou
 **cp-worker fora** (nada marcado: tente de novo).
 
-**Ler a senha da conta de suporte** (o login é o `verax-support-email` do nó), com a sua conta de responsável:
+**Entrar como o suporte da Verax** (decisão de 04/12/2026: o Admin master entra em qualquer cliente, sem cadastro
+local no nó): no login do painel do cliente, **Entrar com o Admin master**. O console pede o seu login (e-mail, senha e
+o código do aplicativo) se a sessão dele não estiver aberta, e o painel abre como a conta de suporte da Verax do nó,
+sem troca de senha e sem MFA do painel: valem a senha e o MFA do console (o token do console prova os dois). A trilha
+do cliente registra `auth.sso_login` com o seu e-mail e "como o suporte da Verax". Precisa das três linhas `SSO_*` no
+`node.conf` do nó (`SSO_ISSUER`, `SSO_CLIENT_ID=verax-siem` e `SSO_PUBLIC_KEY`, como no runbook do console, seção 9) e
+do retorno do nó (`https://api-<slug>.../v1/auth/sso/callback`) na lista `SSO_REDIRECT_URIS` do console; sem elas, a
+Verax não entra no nó.
 
-```bash
-gcloud secrets versions access latest --secret vx-<slug>-support-bootstrap --project <projeto-dos-nos>
-```
-
-A saída é o JSON `{"email": ..., "password": ..., "expiresAt": ...}`. Entre no painel do cliente com ela, troque a
-senha e cadastre o MFA; depois **destrua** as versões, para a senha não ficar guardada fora do nó:
+A conta de suporte não tem senha: o login com e-mail e senha dela responde "Esta conta da Verax não entra com senha. Use
+Entrar com o Admin master.", o "Esqueci minha senha" não manda nada a ela, e a sessão do console não troca senha nem
+cadastra MFA no painel. Uma conta de suporte de uma versão anterior (com a senha temporária, vencida ou não, ou a do
+piloto, desbloqueada à mão) entra pela entrada única sem ajuste nenhum; a senha antiga dela deixa de abrir o painel.
+Destrua as versões que sobraram no `support-bootstrap`, com a sua conta de responsável:
 
 ```bash
 gcloud secrets versions list vx-<slug>-support-bootstrap --project <projeto-dos-nos> --filter='state!=DESTROYED'
 gcloud secrets versions destroy <versão> --secret vx-<slug>-support-bootstrap --project <projeto-dos-nos>
 ```
 
-A destruição é permanente (sem recuperação), e a VM continua podendo gravar uma versão nova. Um terminal compartilhado
-ou gravado não é lugar para o primeiro comando: a senha aparece na tela de quem o roda.
+A destruição é permanente (sem recuperação). O `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` não existe mais: o bootstrap o
+recusa dizendo por onde a conta entra.
 
-**Senha nova** (vencida antes do primeiro login, ou perdida): entre na VM pelo IAP e rode, como root,
+**Senha nova do administrador do cliente** (vencida antes do primeiro login, ou perdida): entre na VM pelo IAP e rode,
+como root,
 
 ```bash
-sudo BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true /opt/verax/bin/start.sh customer-bootstrap
+sudo BOOTSTRAP_RENEW_ADMIN_PASSWORD=true /opt/verax/bin/start.sh customer-bootstrap
 ```
 
-e leia a versão nova como acima. A senha anterior e as sessões abertas da conta deixam de valer; o MFA continua. A do
-administrador do cliente segue o mesmo caminho com `BOOTSTRAP_RENEW_ADMIN_PASSWORD=true` (a versão nova de
+A senha anterior e as sessões abertas da conta deixam de valer; o MFA continua (a versão nova de
 `admin-bootstrap` só chega ao cliente se a revelação ainda não aconteceu, pela página de status, pelo link do e-mail
 ou pelo "Mostrar senha inicial…" do console; depois dela, o caminho é o "Esqueci minha senha" do painel ou uma senha
 temporária gerada pela conta de suporte em Usuários). É também o caminho quando o console responde "senha vencida".

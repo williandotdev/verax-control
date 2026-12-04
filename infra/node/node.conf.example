@@ -115,9 +115,11 @@ WAZUH_AGENTS=false
 # Modo cliente (fase 3): o nó de cliente que o plano de controle cria, sem SSH. Com true, o primeiro acesso roda sozinho
 # depois de cada partida (verax-customer-bootstrap.service): o start.sh lê dos metadados da VM o nome do cliente
 # (`verax-tenant-name`), o e-mail do administrador do cliente (`verax-admin-email`) e o da conta de suporte da Verax
-# (`verax-support-email`), cria as contas com senha temporária e grava cada senha no Secret Manager
-# (`<prefixo>-admin-bootstrap` e `<prefixo>-support-bootstrap`, criados pelo Terraform do tenant); e o worker publica o
-# estado do nó nos guest attributes da VM (`verax/*`). Sem a linha, vale false: o nó da Verax não muda.
+# (`verax-support-email`), cria o administrador com senha temporária (gravada no Secret Manager, em
+# `<prefixo>-admin-bootstrap`, criado pelo Terraform do tenant) e a conta de suporte da Verax SEM senha: desde 04/12/2026
+# ela entra só pelo Admin master (a entrada única do console, com SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY abaixo), e o
+# `<prefixo>-support-bootstrap` não recebe mais versão; e o worker publica o estado do nó nos guest attributes da VM
+# (`verax/*`). Sem a linha, vale false: o nó da Verax não muda.
 # O modo cliente liga também a sincronização com o plano de controle (o worker conta ao console o que aplicou e traz as
 # fontes de log que a Verax cadastrou lá, a cada 5 min): nos nós da GCP, com o token do Google do nó (exige o
 # NODE_SA_UNIQUE_ID acima); na VM própria, com a chave do nó do registro. Nunca na célula.
@@ -139,13 +141,16 @@ CUSTOMER_MODE=false
 # CELL_DOMAIN=exemplo.com.br
 # CELL_STAFF_SLUG=verax
 # Entrada única no SIEM da Verax pelo console do responsável (opcional; docs/runbooks/console-do-responsavel.md, seção
-# 9): só na célula (no endereço da equipe, `api-<CELL_STAFF_SLUG>`) ou no nó dedicado da própria Verax (PLAN=interno,
-# sem CUSTOMER_MODE). Num nó de cliente (qualquer outro plano), a partida para. O `admin_verax` entra no painel pelo
-# login do console (senha e TOTP), e o menu dele ganha o "Admin master". A origem do console, o cliente (sempre
+# 9): na célula (no endereço da equipe, `api-<CELL_STAFF_SLUG>`) e em qualquer nó dedicado: o da própria Verax
+# (PLAN=interno), onde cada `admin_verax` entra pelo login do console com a conta dele, e o de um cliente (desde
+# 02/12/2026), onde o responsável entra como a conta de suporte da Verax do nó. Desde 04/12/2026, num nó de cliente essa
+# conta entra SÓ por aqui (sem senha nem MFA do painel: valem a senha e o TOTP do console), e sem as três a Verax não
+# entra no nó. O menu do `admin_verax` ganha o "Admin master". A origem do console, o cliente (sempre
 # verax-siem) e a chave PÚBLICA do console: o `x` de `https://admin.../sso/jwks`, conferido com a cópia tirada do cofre
 # (runbook). A chave fica fixada aqui e nunca é baixada; nenhuma das três é segredo. STAFF_PASSWORD_LOGIN_DISABLED=true
-# tira o login com senha da equipe (só com as três; padrão false). STAFF_CUSTOMER_VIEW=true (só no nó dedicado da Verax,
-# nunca na célula; só com as três; padrão false) faz a equipe ver o painel como o cliente do nó: com um cliente ativo só,
+# (só na célula e no nó da Verax) tira o login com senha da equipe (só com as três; padrão false).
+# STAFF_CUSTOMER_VIEW=true (só no nó dedicado da Verax, nunca na célula; só com as três; padrão false) faz a equipe ver
+# o painel como o cliente do nó: com um cliente ativo só,
 # o `admin_verax` vale como o administrador dele (sem a fila "Alertas sem dono", a lista de clientes e o "Admin master"
 # do menu; o botão "Entrar com o Admin master" do login continua).
 # SSO_ISSUER=https://admin.exemplo.com.br
