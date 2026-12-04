@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import secrets
+import shutil
 import stat
 import string
 import tempfile
@@ -1189,6 +1190,157 @@ class InvalidSourceListTest(unittest.TestCase):
             self.assertRegex(region, render.REGION)
             # O formato que o próprio módulo confere antes da lista dele.
             self.assertRegex(region, r"^([a-z]{2}(-gov)?)-([a-z]+)-\d$")
+
+
+def check_effective(config_dir, effective_dir):
+    """A conferência (`--effective`, o job manager-config-check): (código, saída, saída de erro)."""
+    stdout = io.StringIO()
+    with mock.patch("sys.stderr") as stderr, mock.patch("sys.stdout", stdout):
+        code = render.effective(str(config_dir), str(effective_dir))
+    return code, stdout.getvalue(), "".join(call.args[0] for call in stderr.write.call_args_list)
+
+
+def new_manager(root):
+    """O /var/ossec/etc de um manager, com arquivos dele que o gerador não escreve."""
+    manager = pathlib.Path(root) / "manager"
+    (manager / "etc" / "rules").mkdir(parents=True)
+    (manager / "etc" / "client.keys").write_text("", encoding="utf-8")
+    (manager / "etc" / "internal_options.conf").write_text("analysisd.debug=0\n", encoding="utf-8")
+    (manager / "etc" / "rules" / "local_rules.xml").write_text("<group name=\"local\"/>\n", encoding="utf-8")
+    return manager
+
+
+def copy_like_the_image(config_dir, manager):
+    """A cópia do init da imagem (`cp -r /wazuh-config-mount/etc /var/ossec/`): grava por cima e nunca apaga."""
+    shutil.copytree(pathlib.Path(config_dir) / "etc", manager / "etc", dirs_exist_ok=True)
+
+
+class EffectiveTest(unittest.TestCase):
+    """A conferência do que o manager lê (o defeito de 04/12/2026: o reinício do mesmo contêiner não copiava a
+    configuração gerada, e o manager seguia com a da primeira partida)."""
+
+    def test_the_manager_reading_the_generated_config_gives_the_generator_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_a(), account_b()], root=root) as run:
+                manager = new_manager(root)
+                copy_like_the_image(run.config_dir, manager)
+                code, stdout, stderr = check_effective(run.config_dir, manager)
+                self.assertEqual(code, 0, stderr)
+                self.assertRegex(stdout.strip(), HEX64)
+                # Os arquivos do manager que o gerador não escreve (client.keys, local_rules.xml) ficam fora da conta.
+                self.assertEqual(stdout, run.stdout)
+                self.assertIn("lê a configuração gerada", stderr)
+
+    def test_the_config_of_a_previous_start_gives_another_hash_and_names_the_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_b()], root=root) as first:
+                manager = new_manager(root)
+                copy_like_the_image(first.config_dir, manager)
+            # A fonte nova chega ao volume da configuração, mas não ao manager (o reinício do mesmo contêiner).
+            with Run([account_a(), account_b()], root=root, egress="198.51.100.20/32") as second:
+                code, stdout, stderr = check_effective(second.config_dir, manager)
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual(stdout, first.stdout)
+                self.assertNotEqual(stdout, second.stdout)
+                self.assertIn("2 arquivo(s)", stderr)
+                self.assertIn("etc/ossec.conf", stderr)
+                self.assertIn("etc/rules/verax_reader_rules.xml", stderr)
+                self.assertNotIn("verax_aws_rules.xml", stderr)
+                # Com a cópia, o hash passa a ser o da gerada.
+                copy_like_the_image(second.config_dir, manager)
+                self.assertEqual(check_effective(second.config_dir, manager)[1], second.stdout)
+
+    def test_a_missing_or_bigger_file_gives_another_hash(self):
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_a()], root=root) as run:
+                manager = new_manager(root)
+                copy_like_the_image(run.config_dir, manager)
+                (manager / "etc" / "rules" / "verax_aws_rules.xml").unlink()
+                code, stdout, stderr = check_effective(run.config_dir, manager)
+                self.assertEqual(code, 0, stderr)
+                self.assertNotEqual(stdout, run.stdout)
+                self.assertIn("etc/rules/verax_aws_rules.xml", stderr)
+                copy_like_the_image(run.config_dir, manager)
+                with open(manager / "etc" / "ossec.conf", "ab") as file:
+                    file.write(b"<!-- a mais -->\n")
+                self.assertNotEqual(check_effective(run.config_dir, manager)[1], run.stdout)
+
+    def test_a_file_left_by_a_previous_config_does_not_count(self):
+        # O init da imagem copia e nunca apaga: uma regra que o gerador deixou de escrever fica no manager.
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_a()], root=root) as run:
+                manager = new_manager(root)
+                copy_like_the_image(run.config_dir, manager)
+                (manager / "etc" / "rules" / "regra_antiga.xml").write_text("<group/>", encoding="utf-8")
+                self.assertEqual(check_effective(run.config_dir, manager)[1], run.stdout)
+
+    @unittest.skipIf(os.name == "nt", "links simbólicos pedem privilégio no Windows")
+    def test_links_are_never_followed(self):
+        # A pasta é do manager, que processa log de fora como root: um link para a configuração gerada (montada no
+        # mesmo job) faria a conferência comparar a gerada com ela mesma.
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_a()], root=root) as run:
+                manager = new_manager(root)
+                copy_like_the_image(run.config_dir, manager)
+                ossec = manager / "etc" / "ossec.conf"
+                ossec.unlink()
+                ossec.symlink_to(run.config_dir / "etc" / "ossec.conf")
+                code, stdout, stderr = check_effective(run.config_dir, manager)
+                self.assertEqual(code, 0, stderr)
+                self.assertNotEqual(stdout, run.stdout)
+                self.assertIn("etc/ossec.conf", stderr)
+                ossec.unlink()
+                shutil.copyfile(run.config_dir / "etc" / "ossec.conf", ossec)
+                self.assertEqual(check_effective(run.config_dir, manager)[1], run.stdout)
+                rules = manager / "etc" / "rules"
+                shutil.rmtree(rules)
+                rules.symlink_to(run.config_dir / "etc" / "rules", target_is_directory=True)
+                code, stdout, stderr = check_effective(run.config_dir, manager)
+                self.assertNotEqual(stdout, run.stdout)
+                self.assertIn("etc/rules/verax_aws_rules.xml", stderr)
+
+    def test_the_enrollment_password_is_never_read(self):
+        keep = tempfile.TemporaryDirectory()
+        try:
+            with AgentsRun(ENROLLMENT, keep_dir=keep) as run:
+                self.assertTrue((run.config_dir / "etc" / "authd.pass").exists())
+                manager = new_manager(keep.name)
+                copy_like_the_image(run.config_dir, manager)
+                # No manager, a senha pode estar trocada ou nem ser um arquivo: a conferência não a abre.
+                (manager / "etc" / "authd.pass").unlink()
+                (manager / "etc" / "authd.pass").mkdir()
+                code, stdout, stderr = check_effective(run.config_dir, manager)
+                self.assertEqual((code, stdout), (0, run.stdout), stderr)
+                self.assertNotIn("authd.pass", stderr)
+        finally:
+            keep.cleanup()
+
+    def test_nothing_to_check_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            manager = new_manager(root)
+            code, stdout, stderr = check_effective(pathlib.Path(root) / "vazia", manager)
+            self.assertEqual((code, stdout), (1, ""))
+            self.assertIn("não há configuração gerada", stderr)
+            with Run([account_a()], root=root) as run:
+                code, stdout, stderr = check_effective(run.config_dir, pathlib.Path(root) / "sem-manager")
+                self.assertEqual((code, stdout), (1, ""))
+                self.assertIn("não está montada", stderr)
+
+    def test_the_check_writes_nothing(self):
+        def snapshot(*dirs):
+            return sorted(
+                (str(path), path.stat().st_mtime_ns, path.stat().st_size)
+                for directory in dirs
+                for path in pathlib.Path(directory).rglob("*")
+            )
+
+        with tempfile.TemporaryDirectory() as root:
+            with Run([account_a()], root=root) as run:
+                manager = new_manager(root)
+                copy_like_the_image(run.config_dir, manager)
+                before = snapshot(run.config_dir, manager)
+                check_effective(run.config_dir, manager)
+                self.assertEqual(snapshot(run.config_dir, manager), before)
 
 
 if __name__ == "__main__":

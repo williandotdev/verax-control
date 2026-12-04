@@ -306,12 +306,13 @@ printf '%s\n' "$hash" >"$state/failed"
 previous=$(rollback)
 # A volta à configuração anterior é outra troca.
 count_change
-result=1
+result=0
 if [[ $previous =~ ^[0-9a-f]{64}$ ]]; then
   start_manager "$previous" || result=$?
 else
   # Sem a anterior, o volume segue com a que falhou: o contêiner novo é só a última chance de ele voltar.
   compose up --detach --force-recreate --no-deps wazuh.manager || true
+  result=1
 fi
 if ((result == 0)); then
   printf '%s\n' "$previous" >"$state/running"
