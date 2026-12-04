@@ -1,5 +1,13 @@
-import { type DetectionFilters, FINDING_PERIODS, hasContentFilter, type Permission } from '@verax/shared';
-import { Download } from 'lucide-react';
+import {
+  type DetectionFilters,
+  FINDING_PERIODS,
+  hasContentFilter,
+  OCSF_EXPORT_MAX_RECORDS,
+  OCSF_VERSION,
+  type OcsfExportType,
+  type Permission,
+} from '@verax/shared';
+import { Download, FileBraces } from 'lucide-react';
 import { Tabs } from 'radix-ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
@@ -19,6 +27,7 @@ import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list
 import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
 import { FilterBar } from '@/features/detections/filter-bar';
+import { downloadJsonLines, exportOcsf, type OcsfExportRange } from '@/features/detections/ocsf-export';
 import { OriginBand } from '@/features/detections/origin-band';
 import { SituationStrip } from '@/features/detections/situation-strip';
 import { useStripPreference } from '@/features/detections/strip-preference';
@@ -374,17 +383,23 @@ function DetectionsContent({
     ) : (
       commonFilterBar
     );
+  // A exportação em OCSF (04/12/2026) leva o período da tela, não os outros filtros: é para o SIEM do cliente. Os
+  // incidentes na visão deles; nas outras, os alertas (as vulnerabilidades e os alertas dos casos entram).
+  const ocsfType: OcsfExportType = view === 'incidents' ? 'incidents' : 'findings';
   const exportButton = listing && (
-    <ExportButton
-      run={() =>
-        casesShown
-          ? exportCases(caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: PAGE_SIZE }))
-          : view === 'incidents'
-            ? exportIncidents(filters, state.sort)
-            : exportFindings(filters, findingExtras)
-      }
-      file={EXPORT_FILES[view]}
-    />
+    <div className="flex flex-wrap items-start justify-end gap-2">
+      <OcsfExportButton type={ocsfType} range={range} />
+      <ExportButton
+        run={() =>
+          casesShown
+            ? exportCases(caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: PAGE_SIZE }))
+            : view === 'incidents'
+              ? exportIncidents(filters, state.sort)
+              : exportFindings(filters, findingExtras)
+        }
+        file={EXPORT_FILES[view]}
+      />
+    </div>
   );
   const commonList =
     view === 'incidents' ? (
@@ -612,6 +627,68 @@ function ExportButton({
       <Button variant="secondary" size="sm" disabled={busy} aria-busy={busy} onClick={() => void exportNow()}>
         <Download aria-hidden />
         {busy ? 'Exportando…' : 'Exportar CSV'}
+      </Button>
+      <p
+        role={message?.error ? 'alert' : 'status'}
+        className={cn(
+          'max-w-xs text-right text-xs',
+          message?.error ? 'text-critical-text' : 'text-muted-foreground',
+        )}
+      >
+        {message?.text}
+      </p>
+    </div>
+  );
+}
+
+/** O nome do arquivo da exportação em OCSF de cada tipo. */
+const OCSF_FILES: Readonly<Record<OcsfExportType, string>> = { findings: 'alertas', incidents: 'incidentes' };
+
+/**
+ * Exporta em OCSF (JSON Lines, um registro por linha) os alertas ou os incidentes do período da tela, até
+ * `OCSF_EXPORT_MAX_RECORDS` registros, para o SIEM ou o data lake do cliente. Discreto ao lado do CSV: é para quem integra.
+ */
+function OcsfExportButton({ type, range }: { type: OcsfExportType; range: OcsfExportRange }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const what = type === 'incidents' ? 'incidentes' : 'alertas';
+  const exportNow = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await exportOcsf(type, range);
+      if (result.rows === 0) {
+        setMessage({
+          text: `Nenhum ${type === 'incidents' ? 'incidente' : 'alerta'} no período para exportar.`,
+        });
+        return;
+      }
+      const day = new Date().toISOString().slice(0, 10);
+      downloadJsonLines(`verax-ocsf-${OCSF_FILES[type]}-${day}.jsonl`, result.text);
+      setMessage({
+        text:
+          result.total > result.rows
+            ? `Exportados os primeiros ${result.rows.toLocaleString('pt-BR')} de ${plural(result.total, 'registro', 'registros')} em OCSF. Escolha um período menor para exportar o resto (o limite é de ${OCSF_EXPORT_MAX_RECORDS.toLocaleString('pt-BR')}).`
+            : `${plural(result.rows, 'registro exportado', 'registros exportados')} em OCSF ${OCSF_VERSION}, do período inteiro (sem os outros filtros).`,
+      });
+    } catch (error) {
+      setMessage({ text: errorMessage(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        aria-busy={busy}
+        title={`Os ${what} do período em OCSF ${OCSF_VERSION}, um por linha (JSON Lines), para o SIEM. Os outros filtros não entram.`}
+        onClick={() => void exportNow()}
+      >
+        <FileBraces aria-hidden />
+        {busy ? 'Exportando…' : 'Exportar (OCSF)'}
       </Button>
       <p
         role={message?.error ? 'alert' : 'status'}

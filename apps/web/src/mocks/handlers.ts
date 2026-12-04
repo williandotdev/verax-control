@@ -6,6 +6,7 @@ import { createAgentsHandlers } from './agents-handlers';
 import { createAuditHandlers } from './audit-handlers';
 import { createAuthHandlers } from './auth-handlers';
 import { createExceptionOpenAlertHandlers } from './exception-open-alerts';
+import { createExportHandlers } from './export-handlers';
 import { type CloudflareOauthScenario, createCloudflareOauthHandlers } from './cloudflare-oauth';
 import { keyOf } from './case-store';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
@@ -148,6 +149,7 @@ export function createHandlers(state: MockState) {
     ...createFindingHandlers(state, findings),
     ...createCaseHandlers(state, findings, incidents, worlds),
     ...createIncidentHandlers(state, findings, incidents),
+    ...createExportHandlers(state, findings, incidents),
     ...createPostureHandlers(state),
     ...createInventoryHandlers(state),
     ...createReportHandlers(state, findings, incidents, admin, worlds),
