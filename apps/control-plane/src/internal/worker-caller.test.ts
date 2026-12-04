@@ -1,14 +1,16 @@
 import type { Request } from 'express';
+import type { PinoLogger } from 'nestjs-pino';
 import { describe, expect, it } from 'vitest';
 import { fakeIdentityToken, TestGoogleIdentity } from '../../test/support/access-fakes.js';
 import { FakeClock } from '../../test/support/fake-clock.js';
 import { loadConfig } from '../common/config/load-config.js';
+import { ApiError } from '../common/http/api-error.js';
 import {
   IdentityTokenVerifier,
   SERVERLESS_AUTHORIZATION_HEADER,
   selectValidatedCredential,
 } from './identity-token.js';
-import { allowedCallers, ownerActorOf } from './worker-caller.js';
+import { allowedCallers, ownerActorOf, requireOwnerActor, resolveOwnerActor } from './worker-caller.js';
 
 const AUD = 'https://cp-worker-123456789012.southamerica-east1.run.app';
 const PUBLIC_SA = 'cp-public@demo-proj.iam.gserviceaccount.com';
@@ -178,11 +180,16 @@ describe('allowedCallers', () => {
     for (const group of ['tasks', 'public', 'owner', 'console'] as const) {
       expect(allowedCallers(config, [group]).has(PUSH_SA), group).toBe(false);
     }
-    expect(allowedCallers(loadConfig({ ROLE: 'worker', NODE_ENV: 'test' }), ['cell-push']).size).toBe(0);
+    const owners = { ROLE: 'worker', NODE_ENV: 'test', OWNER_PRINCIPALS: 'dono@exemplo.example' };
+    expect(allowedCallers(loadConfig(owners), ['cell-push']).size).toBe(0);
   });
 
   it('sem a configuração, ninguém', () => {
-    const empty = loadConfig({ ROLE: 'worker', NODE_ENV: 'test' });
+    // A partida do worker já exige OWNER_PRINCIPALS; aqui a lista sai à mão, para conferir a defesa.
+    const empty = {
+      ...loadConfig({ ROLE: 'worker', NODE_ENV: 'test', OWNER_PRINCIPALS: 'dono@exemplo.example' }),
+      OWNER_PRINCIPALS: undefined,
+    };
     expect(allowedCallers(empty, ['tasks', 'public']).size).toBe(0);
   });
 });
@@ -209,5 +216,82 @@ describe('ownerActorOf (quem age numa operação do responsável, para a auditor
       'owner:dono@exemplo.example',
     );
     expect(ownerActorOf(requestFrom(INVOKER), config, 'dono@exemplo.example')).toBeUndefined();
+  });
+
+  it('cada recusa tem o seu motivo', () => {
+    expect(resolveOwnerActor({} as Request, config, 'dono@exemplo.example')).toEqual({
+      ok: false,
+      reason: 'caller_unknown',
+    });
+    expect(resolveOwnerActor(requestFrom(INVOKER), config, 'dono@exemplo.example')).toEqual({
+      ok: false,
+      reason: 'caller_not_console',
+    });
+    expect(resolveOwnerActor(requestFrom(ADMIN_SA), config, undefined)).toEqual({
+      ok: false,
+      reason: 'actor_missing',
+    });
+    expect(resolveOwnerActor(requestFrom(ADMIN_SA), config, 'estranho@exemplo.example')).toEqual({
+      ok: false,
+      reason: 'actor_not_owner',
+    });
+    // O incidente de 04/12/2026: o worker sem a lista (a partida agora recusa; a defesa continua aqui).
+    expect(
+      resolveOwnerActor(
+        requestFrom(ADMIN_SA),
+        { ...config, OWNER_PRINCIPALS: undefined },
+        'dono@exemplo.example',
+      ),
+    ).toEqual({ ok: false, reason: 'owner_principals_unconfigured' });
+  });
+});
+
+describe('requireOwnerActor (a recusa vai ao log do cp-worker)', () => {
+  const config = loadConfig({
+    ROLE: 'worker',
+    NODE_ENV: 'test',
+    OWNER_PRINCIPALS: 'dono@exemplo.example',
+    ADMIN_SA_EMAIL: ADMIN_SA,
+  });
+  const requestFrom = (caller: string, path: string): Request =>
+    ({ workerCaller: caller, path }) as unknown as Request;
+  const recorder = (): { logger: Pick<PinoLogger, 'warn'>; lines: unknown[][] } => {
+    const lines: unknown[][] = [];
+    const warn = (...args: unknown[]): void => {
+      lines.push(args);
+    };
+    return { lines, logger: { warn } };
+  };
+
+  it('um responsável identificado passa sem log', () => {
+    const { logger, lines } = recorder();
+    const request = requestFrom(ADMIN_SA, '/internal/fleet/releases');
+    expect(requireOwnerActor(request, config, 'dono@exemplo.example', logger)).toBe(
+      'owner:dono@exemplo.example',
+    );
+    expect(lines).toEqual([]);
+  });
+
+  it('o actor fora da lista: 403 actor_not_owner e uma linha com a rota e o motivo, sem o e-mail', () => {
+    const { logger, lines } = recorder();
+    const request = requestFrom(ADMIN_SA, '/internal/fleet/inventory');
+    let thrown: unknown;
+    try {
+      requireOwnerActor(request, config, 'estranho@exemplo.example', logger);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ApiError);
+    expect((thrown as ApiError).getStatus()).toBe(403);
+    expect((thrown as ApiError).code).toBe('actor_not_owner');
+    expect(lines).toEqual([
+      [
+        { event: 'worker_caller_refused', route: '/internal/fleet/inventory', reason: 'actor_not_owner' },
+        'operação do responsável recusada',
+      ],
+    ]);
+    const logged = JSON.stringify(lines);
+    expect(logged).not.toContain('estranho@');
+    expect(logged).not.toContain(ADMIN_SA);
   });
 });

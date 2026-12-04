@@ -46,6 +46,7 @@ const config: AppConfig = loadConfig(
     INTERNAL_PUBLIC_KEY_PUBLIC: der(other.publicKey, 'spki'),
     INTERNAL_PUBLIC_KEY_ADMIN: der(other.publicKey, 'spki'),
     INTERNAL_PUBLIC_KEY_WORKER: der(workerKeys.publicKey, 'spki'),
+    OWNER_PRINCIPALS: 'responsavel@exemplo.example',
   },
   () => undefined,
 );

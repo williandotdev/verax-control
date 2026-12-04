@@ -1,10 +1,11 @@
 import { Body, Controller, HttpCode, HttpStatus, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import { CloudApiError } from '../provisioning/cloud-http.js';
 import { FleetConflictError } from './fleet-store.js';
 import type { RolloutNodeRecord, RolloutRecord } from './fleet.schema.js';
@@ -75,12 +76,11 @@ export class InternalFleetController {
   constructor(
     private readonly fleet: FleetService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @InjectPinoLogger(InternalFleetController.name) private readonly logger: PinoLogger,
   ) {}
 
   private actor(req: Request, actor: string | undefined): string {
-    const who = ownerActorOf(req, this.config, actor);
-    if (who === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
-    return who;
+    return requireOwnerActor(req, this.config, actor, this.logger);
   }
 
   @Post('releases')
