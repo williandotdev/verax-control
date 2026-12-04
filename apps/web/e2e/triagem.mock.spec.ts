@@ -12,6 +12,8 @@ import { skipDemoTour } from './demo-tour';
 const WAF_ALERT = '018f2c1e-0000-7000-8000-00000000100b';
 /** "Login no console com falha": novo, fora de incidente. */
 const LOGIN_ALERT = '018f2c1e-0000-7000-8000-000000001014';
+/** "Login do usuário root no console": país e rede novos para o cliente (o histórico dele). */
+const ROOT_LOGIN_ALERT = '018f2c1e-0000-7000-8000-000000001004';
 
 async function violations(page: Page): Promise<string[]> {
   const results = await new AxeBuilder({ page })
@@ -55,6 +57,26 @@ test.describe('Triagem: desfecho e motivo do fechamento (modo mock)', () => {
         await noHorizontalScroll(page);
       });
     }
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`novo para este cliente no detalhe (${theme === 'light' ? 'claro' : 'escuro'}, 360 px)`, async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width: 360, height: 900 });
+      await page.addInitScript((value) => window.localStorage.setItem('verax.theme', value), theme);
+      await page.goto(`/?alerta=${ROOT_LOGIN_ALERT}`);
+      const section = page.getByRole('region', { name: 'Severidade e desfecho' });
+      await expect(section.getByText('Novo para este cliente:')).toBeVisible();
+      await expect(section).toContainText('país do login, rede (ASN) do login');
+      await expect(section).toContainText('Primeiro login no console deste cliente vindo deste país (US).');
+      // Alto pela regra, e o sinal fraco não leva a crítico: a severidade fica.
+      await expect(section).toContainText('Severidade mantida');
+      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+      expect(await violations(page)).toEqual([]);
+      await noHorizontalScroll(page);
+    });
   }
 
   test('fechar pede o motivo; o motivo aparece no alerta', async ({ page }) => {

@@ -5,6 +5,7 @@ import {
   type FindingSeverity,
   type FindingStatus,
   isClosingStatus,
+  noveltyOf,
   type SeverityReason,
 } from '@verax/shared';
 
@@ -50,6 +51,25 @@ function demoReasons(finding: FindingDetail): { base: FindingSeverity; reasons: 
       ],
     };
   }
+  // O histórico do cliente: o login da raiz vindo de um país e de uma rede que ele ainda não tinha. Alto pela regra, o sinal
+  // fraco não leva a crítico: fica como informação, e o alerta mostra "novo para este cliente".
+  if (finding.source === 'cloudtrail' && finding.title === 'Login do usuário root no console') {
+    return {
+      base: finding.severity,
+      reasons: [
+        {
+          code: 'first_seen_country',
+          direction: 'info',
+          text: 'Primeiro login no console deste cliente vindo deste país (US).',
+        },
+        {
+          code: 'first_seen_asn',
+          direction: 'info',
+          text: 'Primeiro login no console deste cliente vindo desta rede (AS64500).',
+        },
+      ],
+    };
+  }
   if (finding.source === 'vpc_flow') {
     return {
       base: UP[finding.severity],
@@ -73,10 +93,12 @@ export function demoBaseSeverity(finding: FindingDetail): FindingSeverity | null
 /** `GET /v1/findings/:id/assessment` na demonstração. */
 export function demoAssessment(finding: FindingDetail): FindingAssessment {
   const adjusted = demoReasons(finding);
+  const novelty = noveltyOf(adjusted?.reasons ?? []);
   return {
     severity: finding.severity,
     baseSeverity: adjusted?.base ?? finding.severity,
     reasons: adjusted?.reasons ?? [],
     closeReason: demoCloseReason(finding),
+    ...(novelty !== null && { novelty }),
   };
 }

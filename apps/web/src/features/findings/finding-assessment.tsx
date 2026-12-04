@@ -2,6 +2,7 @@ import { compareSeverity, type FindingDetail, type SeverityReason } from '@verax
 import { ArrowDown, ArrowUp, Info, type LucideIcon } from 'lucide-react';
 import { SeverityBadge } from '@/components/security/severity-badge';
 import { useFindingAssessment } from './findings-api';
+import { FindingNovelty } from './finding-novelty';
 import { CLOSE_REASON_LABELS } from './labels';
 
 const DIRECTION: Readonly<Record<SeverityReason['direction'], { icon: LucideIcon; label: string }>> = {
@@ -39,6 +40,7 @@ export function FindingAssessmentSection({ finding }: { finding: FindingDetail }
               </span>
             )}
           </div>
+          {data.novelty && <FindingNovelty kinds={data.novelty} />}
           <ul className="space-y-1">
             {data.reasons.map((reason) => {
               const { icon: Icon, label } = DIRECTION[reason.direction];

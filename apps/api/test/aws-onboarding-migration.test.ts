@@ -71,6 +71,8 @@ const DETECTION_RULES = '20261206120000_detection_rules';
 const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 /** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
 const FINDING_OUTCOME = '20261207120000_finding_outcome';
+/** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
+const TENANT_BASELINE = '20261208120000_tenant_baseline';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -136,6 +138,7 @@ describe(`migration ${MIGRATION}`, () => {
       DETECTION_RULES,
       READER_RUNTIME,
       FINDING_OUTCOME,
+      TENANT_BASELINE,
     ]);
     const additive = [
       MIGRATION,
@@ -151,6 +154,7 @@ describe(`migration ${MIGRATION}`, () => {
       FINDING_CHANGE,
       WEB_ALB_LOGGING,
       DETECTION_RULES,
+      TENANT_BASELINE,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);
