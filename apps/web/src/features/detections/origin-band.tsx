@@ -14,6 +14,7 @@ import { formatList, plural } from '@/lib/format';
 import { forgetOriginPlace, readOriginPlace, rememberOriginPlace } from './origin-place';
 import { toWorldTraffic, useOriginTraffic } from './origin-traffic';
 import { useOriginBandPreference } from './strip-preference';
+import { SuspectOrigins } from './suspect-origins';
 
 const WINDOW_LABELS: Readonly<Record<WebTrafficWindow, { short: string; long: string }>> = {
   '24h': { short: '24 horas', long: 'Últimas 24 horas' },
@@ -40,6 +41,8 @@ interface OriginBandProps {
 export function OriginBand({ scope, userId, startCollapsed }: OriginBandProps) {
   const [expanded, setExpanded] = useOriginBandPreference(userId, startCollapsed);
   const [period, setPeriod] = useState<WebTrafficWindow>('24h');
+  // O país cuja lista de origens suspeitas está aberta embaixo do mapa (o clique no ponto, na lista ou na tabela).
+  const [picked, setPicked] = useState<string | null>(null);
   const [place] = useState(() => readOriginPlace(userId, scope));
   // As 24 horas dizem se a faixa existe, e são o resumo dela recolhida; a outra janela, só com ela aberta.
   const other = expanded && period !== '24h';
@@ -83,9 +86,19 @@ export function OriginBand({ scope, userId, startCollapsed }: OriginBandProps) {
       ) : latest.state === 'waiting' ? (
         <Waiting traffic={latest} />
       ) : (
-        <Measured userId={userId} scope={scope}>
-          <LazyWorldMap traffic={toWorldTraffic(latest, query.isError)} userId={userId} fallback={skeleton} />
-        </Measured>
+        <div className="space-y-4">
+          <Measured userId={userId} scope={scope}>
+            <LazyWorldMap
+              traffic={toWorldTraffic(latest, query.isError)}
+              userId={userId}
+              onPickCountry={setPicked}
+              fallback={skeleton}
+            />
+          </Measured>
+          {picked !== null && (
+            <SuspectOrigins scope={scope} window={period} country={picked} onClose={() => setPicked(null)} />
+          )}
+        </div>
       )}
     </Band>
   );

@@ -2547,11 +2547,11 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   expurgo e recomeça.
 - **Volume acima do normal** (`volume-baseline.ts`, sem tabela nova): nos ataques de volume do ALB (990404, 990405, 990407), a
   contagem da janela do alerta, por hora, contra a mesma hora dos 7 dias anteriores do mesmo balanceador, no tráfego por país
-  que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged`) na força bruta, as
-  respostas 4xx na enumeração. O normal é o maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal
-  `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
-  do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
-  balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
+  que já existe (`WebTrafficSlot` e `WebTrafficHour`, numa instrução): as falhas e sondas (`flagged` mais `loginFailures`,
+  a mesma conta dos dois lados da separação de 04/12/2026) na força bruta, as respostas 4xx na enumeração. O normal é o
+  maior entre a mediana dos 7 dias e o mesmo dia da semana; o sinal `volume_above_baseline` (sozinho, informa) sai com 5
+  vezes o normal e acima do piso de 60 por hora vezes o multiplicador do cliente (`WebSourceSettings.thresholdMultiplier`,
+  como nos limites das regras). Sem 7 dias de tráfego guardado do balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
   rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
   guarda); o Cloudflare fica de fora (não há agregado por hora dele).
 - **Onde e quanto custa:** no `FindingStore.persistOne`, antes da transação do alerta (`TenantBaseline.assess`: os tipos e os
@@ -3136,15 +3136,16 @@ seguintes; as telas, PR-5, na última delas. Desligado por padrão.)_
 O worker lê cada linha do log de acesso do ALB do bucket do cliente, conta e **não guarda linha nenhuma** (decisão D2). O
 original fica no S3 do cliente, pela retenção dele; a evidência aponta o objeto e o minuto.
 
-| Tabela                                              | O que guarda                                                                                                                                                                                                 | Por quanto tempo                                                                                           | Quem grava                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `FindingEvidence`                                   | A evidência de um achado: contagens, caminhos mascarados, endereços dos atacantes, até 10 amostras mascaradas e 5 ponteiros para o bucket do cliente. JSON estrito (zod na gravação e na leitura), até 16 KB | Os agregados, com o achado (o histórico do plano); as amostras e os ponteiros, 30 dias da última atividade | Só o sistema (`alerts/finding-evidence.ts`, na transação do achado) |
-| `WebLogObject`                                      | Os objetos já tratados: o hash do bucket e da chave (nunca a chave), o intervalo, as contagens e o estado (`read`, `late`, `quarantined`, `gap`)                                                             | 10 dias                                                                                                    | Só o sistema (`weblogs/store/web-object-ledger.ts`)                 |
-| `WebEngineState`                                    | O resumo do dia de cada balanceador, entre reinícios do worker: contagens por endereço (IP ou /64), de até dois dias. Até 4 MiB                                                                              | Até a fonte deixar de ser coletada, ou 3 dias parado                                                       | Só o sistema (`weblogs/collect/web-logs-job.ts`)                    |
-| `WebTrafficSlot`                                    | Requisições por país e classe de cliente em intervalos de 5 minutos (o mapa): total, barradas, 4xx, 5xx e as que contaram como sonda, ferramenta ou falha de login. Nunca IP, caminho nem host               | 48 h (em horas cheias); depois, passam para as horas                                                       | Só o sistema (`weblogs/store/web-traffic-store.ts`)                 |
-| `WebTrafficHour`                                    | O mesmo, por hora                                                                                                                                                                                            | 35 dias                                                                                                    | Só o sistema                                                        |
-| `WebSourceSettings`, `WebTrustedSource`, `WebRoute` | A configuração do cliente, por balanceador: o modo (`observe` no começo, depois `alert`) e o multiplicador; as fontes confiáveis; as rotas declaradas                                                        | Enquanto a fonte existir                                                                                   | O cliente, pela API (`/v1/web-logs`), com trilha                    |
-| `WebSourceEstimate`                                 | A estimativa de volume antes da autorização: o pedido pendente e o último resultado (arquivos e bytes por dia). Só contagens                                                                                 | Enquanto a fonte existir                                                                                   | O pedido, o cliente; o resultado, o worker                          |
+| Tabela                                              | O que guarda                                                                                                                                                                                                                                              | Por quanto tempo                                                                                           | Quem grava                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `FindingEvidence`                                   | A evidência de um achado: contagens, caminhos mascarados, endereços dos atacantes, até 10 amostras mascaradas e 5 ponteiros para o bucket do cliente. JSON estrito (zod na gravação e na leitura), até 16 KB                                              | Os agregados, com o achado (o histórico do plano); as amostras e os ponteiros, 30 dias da última atividade | Só o sistema (`alerts/finding-evidence.ts`, na transação do achado) |
+| `WebLogObject`                                      | Os objetos já tratados: o hash do bucket e da chave (nunca a chave), o intervalo, as contagens e o estado (`read`, `late`, `quarantined`, `gap`)                                                                                                          | 10 dias                                                                                                    | Só o sistema (`weblogs/store/web-object-ledger.ts`)                 |
+| `WebEngineState`                                    | O resumo do dia de cada balanceador, entre reinícios do worker: contagens por endereço (IP ou /64), de até dois dias. Até 4 MiB                                                                                                                           | Até a fonte deixar de ser coletada, ou 3 dias parado                                                       | Só o sistema (`weblogs/collect/web-logs-job.ts`)                    |
+| `WebTrafficSlot`                                    | Requisições por país e classe de cliente em intervalos de 5 minutos (o mapa): total, barradas pelo WAF, 4xx, 5xx, as suspeitas (sonda ou ferramenta) e, à parte, as falhas de login. Nunca IP, caminho nem host                                           | 48 h (em horas cheias); depois, passam para as horas                                                       | Só o sistema (`weblogs/store/web-traffic-store.ts`)                 |
+| `WebTrafficHour`                                    | O mesmo, por hora                                                                                                                                                                                                                                         | 35 dias                                                                                                    | Só o sistema                                                        |
+| `WebSuspectOrigin`                                  | As origens suspeitas por hora, país e balanceador (a lista do mapa): o IPv4 ou o /64, as contagens por motivo, as barradas pelo WAF, a primeira e a última vez e até 5 rotas mascaradas. Só as 20 maiores de cada país em cada hora; nenhuma linha de log | 35 dias, como as horas do tráfego                                                                          | Só o sistema (`weblogs/store/suspect-origin-store.ts`)              |
+| `WebSourceSettings`, `WebTrustedSource`, `WebRoute` | A configuração do cliente, por balanceador: o modo (`observe` no começo, depois `alert`) e o multiplicador; as fontes confiáveis; as rotas declaradas                                                                                                     | Enquanto a fonte existir                                                                                   | O cliente, pela API (`/v1/web-logs`), com trilha                    |
+| `WebSourceEstimate`                                 | A estimativa de volume antes da autorização: o pedido pendente e o último resultado (arquivos e bytes por dia). Só contagens                                                                                                                              | Enquanto a fonte existir                                                                                   | O pedido, o cliente; o resultado, o worker                          |
 
 - **Isolamento:** todas têm `tenantId`, e as chaves estrangeiras de fonte, conta e achado são compostas com ele e não se
   propagam na troca do cliente: nada cruza, venha a escrita de onde vier. As do sistema são só leitura no escopo do cliente
@@ -3237,7 +3238,7 @@ dele.
 | `GET`/`POST trusted-sources`, `PATCH`/`DELETE …/:id`    | Até 200 por cliente (as de todos e as de cada um, vencidas inclusive); /16 a /32 e /32 a /64; até 365 dias |
 | `GET`/`POST sources/:id/routes`, `PATCH`/`DELETE …/:id` | Até 50 por balanceador; caminho literal em minúsculas, até 8 segmentos, `*` por segmento inteiro           |
 
-A rota do mapa (`GET traffic`) está em "Mapa de origens": é da tela Detecções, com a permissão do resumo dela.
+As rotas do mapa (`GET traffic` e `GET traffic/origins`) estão em "Mapa de origens": são da tela Detecções.
 
 O que a API aceita, o motor aceita, com o mesmo significado (`web-logs-contract.test.ts`): a faixa é guardada na forma
 canônica (a mesma escrita de dois jeitos é uma só), e o cadastro é mais estrito onde o motor calaria (`.` e `..` no caminho,
@@ -3390,9 +3391,16 @@ nível, uma vez por achado, em `WebEngineState.state -> 'observation'` (`since`,
 confiáveis calaram nas últimas 24 h (`'suppressed'`) e das notas do motor (`'notes'`). Nada vira `alert` sozinho.
 
 **Tráfego por país.** Toda linha do balanceador conta, antes de qualquer teto de memória, num vetor por objeto: requisições,
-barradas, 4xx, 5xx e `flagged` (a linha que contou como sonda a caminho sensível, como ferramenta de ataque ou como falha de
-login, uma vez). O país é o do endereço (`geo/`), `ZZ` sem ele; se a tabela não abrir, tudo sai `ZZ` e a detecção segue. De
-hora em hora, as contagens com mais de 48 h passam para as horas.
+barradas pelo WAF, 4xx, 5xx, `flagged` (a suspeita: a linha que contou como sonda a caminho sensível ou como ferramenta de
+ataque, uma vez) e `loginFailures` (a falha de login, à parte desde 04/12/2026; antes, ela entrava em `flagged`, e o que já
+estava gravado fica assim até sair). O país é o do endereço (`geo/`), `ZZ` sem ele; se a tabela não abrir, tudo sai `ZZ` e a
+detecção segue. De hora em hora, as contagens com mais de 48 h passam para as horas, e cada hora fechada fica só com as
+maiores origens suspeitas de cada país (`WebSuspectOrigin`, em "Mapa de origens").
+
+**Barrada pelo WAF** é a linha cuja última ação (`actions_executed`) é `waf`, e só na linha sem ambiguidade (`alb-line.ts`).
+Até 04/12/2026, a prioridade `-1` (documentada pela AWS para erro na avaliação das regras do listener) não era aceita: a
+linha caía como ambígua e perdia o bloqueio. É a explicação mais provável do país com tudo barrado pelo WAF e zero
+bloqueadas no mapa de um cliente piloto; a conferência é o contador de linhas ambíguas da tarefa `web-logs` cair.
 
 **Saúde da fonte.** `authorized` → `waiting_events` (listou, nada lido desde a autorização) → `collecting`. `stalled`
 (`web_unread`) só com arquivo à espera e nada lido há 2 h; `ingestion_error`: `web_gap` por 24 h depois de uma lacuna, o
@@ -4061,13 +4069,40 @@ do resumo do topo da tela, que todos os papéis têm; quem vê um vê o outro. C
   (`origin-place.ts`), e a visita seguinte reserva o lugar. Só na primeira visita depois de autorizar a fonte o lugar não existe
   ainda.
 - **Pacote:** o desenho do mundo (à parte, 41 KB) só é baixado com a faixa aberta.
-- **Clicar num país não filtra a lista:** a API das listas não tem filtro por país. A dica é só informação.
+- **Clicar num país abre quem mandou as suspeitas** (embaixo do mapa, "Quem mandou as suspeitas"): o clique no ponto (ou
+  Enter nele), no número de suspeitas da lista ao lado e no da tabela, inclusive o da origem desconhecida. No celular, o toque
+  mostra os números e um botão abre a lista. A lista de alertas não é filtrada.
 
 **A marca do país** (`isFlagged`, em `world-map-model.ts`): todo site recebe sondagem o tempo todo, de todo lugar, e com uma só
 bastando o mapa ficaria vermelho. O país é marcado com 50 suspeitas ou mais na janela (`FLAGGED_MIN`), ou com 10 ou mais
 (`FLAGGED_MIN_WITH_SHARE`) que sejam pelo menos 1% das requisições dele (`FLAGGED_MIN_SHARE`). Os dois números são de um dia e
 crescem com a janela (350 e 70 em 7 dias, 1.500 e 300 em 30). A onda só sai na cor do crítico em país marcado; o número de
 suspeitas de todos continua na dica, na lista e na tabela.
+
+**Quem mandou as suspeitas** _(pedido do responsável, 04/12/2026: "tem um monte de suspeitas, mas preciso ver quais são, e
+triar")_. A suspeita passa a ser só ataque (sonda a caminho sensível ou ferramenta de ataque); a falha de login conta à parte,
+no resumo, na dica e na tabela (`loginFailures`; o nó de antes não manda o número, e o painel diz o texto de antes).
+
+- **O que fica guardado** (`WebSuspectOrigin`, regra de 04/12/2026: a Verax nunca guarda o log bruto): por balanceador, hora,
+  país e origem (o IPv4 ou o /64 do IPv6, a chave do motor; só o cliente direto), as linhas contadas, os ataques, as sondas,
+  as ferramentas (e até 3 nomes da lista do produto), as falhas de login, as barradas pelo WAF, a primeira e a última vez e até
+  5 rotas mascaradas (`path.ts`, a mesma forma da evidência do alerta; só ASCII visível, até 200 caracteres). Nenhuma linha,
+  query string, User-Agent ou host. CHECK no banco para a forma de cada campo.
+- **Como chega lá:** o motor conta cada linha suspeita ou com falha de login num mapa por objeto (`origins.ts`), junto do
+  tráfego por país; com 2.048 origens no objeto, sai a metade com menos linhas (as contagens viram piso). Por objeto e país, as
+  50 maiores vão para o banco, na mesma transação do objeto (`settleWebLogObject`: o relido não soma de novo). A soma junta as
+  rotas (as 5 maiores) e as ferramentas. De hora em hora, a tarefa `web-logs` deixa só as 20 maiores (por linhas) de cada país
+  em cada hora fechada das últimas 49 h; o expurgo diário leva o que passou de 35 dias.
+- **A rota:** `GET /v1/web-logs/traffic/origins?window=24h|7d|30d&country=BR|ZZ&focus=all|attack|login&group=address|network`,
+  com `findings:read` (os alertas já mostram o endereço), do cliente da sessão. Soma as horas da janela (por hora inteira), até
+  50 origens por ordem de linhas (ou de ataques, ou de falhas), com o total antes do limite. `group=network` junta os IPv4 na
+  rede /24. Para cada IPv4, os alertas da janela com o endereço e o mais recente; e se uma fonte confiável em vigor já cobre a
+  origem. Sem memória: é pedida num clique. Num nó de antes, 404, e o painel diz que a lista ainda não existe nele.
+- **As ações**, em cada origem: ver os alertas (a lista de alertas com a busca pelo endereço, ou pelo começo da rede);
+  "Bloquear IP" pelo alerta mais recente do endereço, com as travas, o degrau e a aprovação de sempre (sem alerta, ou na rede
+  agrupada, o painel diz por quê: o bloqueio sai de um alerta e é por endereço); e "Marcar como esperado", que cria uma fonte
+  confiável de todos os balanceadores (`POST /v1/web-logs/trusted-sources`, quem administra o cliente), com o tipo, o motivo e
+  a validade de 7, 30 ou 90 dias.
 
 **O componente** (`components/security/world-map*`), também no `/catalogo`:
 

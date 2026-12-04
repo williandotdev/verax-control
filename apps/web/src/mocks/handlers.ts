@@ -155,7 +155,7 @@ export function createHandlers(state: MockState) {
     ...createUnownedHandlers(state, admin, unowned),
     ...createAgentsHandlers(state),
     ...createPlanHandlers(state, admin),
-    ...createWebTrafficHandlers(state),
+    ...createWebTrafficHandlers(state, findings),
     ...createDetectionRulesHandlers(state),
     ...createWafBlocksHandlers(state, findings),
     http.get(url('/v1/me'), () =>

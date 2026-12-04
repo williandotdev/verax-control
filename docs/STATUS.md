@@ -8734,3 +8734,34 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** o texto do console para `worker_refused` (`apps/console/src/features/tenants/labels.ts`) ainda
   fala só do `run.invoker` e do `ADMIN_SA_EMAIL` da GCP; poderia apontar para o log do cp-worker e para
   `OWNER_PRINCIPALS`.
+
+## Mapa de origens: quem mandou as suspeitas, por endereço (04/12/2026)
+
+- **O que mudou:** pedido do responsável ("tem um monte de suspeitas, mas preciso ver quais são, e triar"). Desenho em
+  `docs/ARQUITETURA.md` ("Mapa de origens", "Quem mandou as suspeitas").
+  - **A lista por origem:** clicar num país (o ponto, ou Enter nele), no número de suspeitas da lista ao lado ou no da tabela
+    abre, embaixo do mapa, cada origem (o IPv4, a rede /24 agrupada ou o /64 do IPv6) com o motivo (sondagem, ferramenta,
+    falha de login), as contagens, o que o WAF barrou, a primeira e a última vez e as rotas mais tocadas, mascaradas; e as
+    ações: ver os alertas do endereço, "Bloquear IP" pelo alerta mais recente (as travas e a aprovação de sempre) e "Marcar
+    como esperado" (uma fonte confiável). Rota nova `GET /v1/web-logs/traffic/origins`, com `findings:read`.
+  - **Só o agregado:** tabela nova `WebSuspectOrigin`, por hora, país e origem, só as 20 maiores de cada país em cada hora
+    (a tarefa `web-logs` corta de hora em hora), 35 dias. Nenhuma linha de log, query string, User-Agent ou host.
+  - **Falha de login à parte:** `flagged` passa a ser só ataque (sonda ou ferramenta); a falha de login vai para
+    `loginFailures` (coluna nova no tráfego por país). O que já estava gravado continua com ela dentro de `flagged` até sair.
+    O volume acima do normal da 990405 e da 990407 soma as duas, e não muda.
+  - **Bloqueadas pelo WAF:** a prioridade `-1` do `matched_rule_priority` (documentada pela AWS) derrubava a linha para
+    ambígua, sem o bloqueio. É a explicação mais provável do país com tudo barrado e zero bloqueadas no cliente piloto; a
+    conferir no piloto pelo contador de linhas ambíguas da tarefa `web-logs`.
+- **Migration:** `20261209100000_web_suspect_origins` (só acrescenta: a tabela nova e `loginFailures` com padrão 0; a imagem
+  anterior do nó continua funcionando no esquema novo).
+- **Arquivos:** `apps/api/src/weblogs/origins.ts`, `store/suspect-origin-store.ts` e `map/origins-view.ts` (novos),
+  `traffic.ts`, `tally.ts`, `alb/alb-line.ts`, `store/web-traffic-store.ts`, `store/web-object-ledger.ts`,
+  `collect/source-reader.ts`, `collect/web-logs-job.ts`, `map/web-traffic.service.ts` e `.controller.ts`,
+  `apps/api/src/retention/retention-job.ts`, `apps/api/src/baseline/volume-baseline.ts`, `common/prisma/tenant-scope.ts`,
+  `prisma/schema.prisma`; `packages/shared/src/web-traffic.ts`; `apps/web/src/features/detections/suspect-origins.tsx`
+  (novo), `origin-band.tsx`, `origin-traffic.ts`, `components/security/world-map*.ts*`, os mocks da demonstração; testes
+  novos e atualizados (API, web e e2e do mock).
+- **Dependências novas:** nenhuma.
+- **Fica para depois:** a origem lida sem a lista das CDNs (`unverified`) não entra na lista (o país dela não diz nada); o
+  alerta do /64 do IPv6 é procurado pelo começo do endereço, sem contagem; "Bloquear IP" sem alerta do endereço não existe
+  (o bloqueio continua saindo de um alerta).
