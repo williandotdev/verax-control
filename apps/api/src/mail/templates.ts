@@ -69,6 +69,7 @@ export type NoticeMail =
   | { kind: 'critical_finding'; link: string }
   | { kind: 'high_finding'; link: string }
   | { kind: 'aws_ingestion_stalled'; link: string }
+  | { kind: 'waf_block_applied' | 'waf_block_failed'; link: string }
   | { kind: 'plan_usage'; percent: 80 | 100; month: Date; link: string }
   | {
       /** Um caso de detecção (`CASES_MODE=on`): a severidade do aviso, e as contagens de agora. */
@@ -261,6 +262,24 @@ function noticeContent(notice: NoticeMail): NoticeContent {
         action: 'Ver o alerta',
       };
     }
+    case 'waf_block_applied':
+      return {
+        title: 'IP bloqueado no WAF',
+        lines: [
+          'Um IP aprovado no painel entrou na lista de bloqueio da Verax no seu WAF, com prazo para sair sozinho.',
+          'O que a lista faz (contar ou bloquear) é a regra que você criou na Web ACL. Dá para desfazer em Bloqueios.',
+        ],
+        action: 'Ver os bloqueios',
+      };
+    case 'waf_block_failed':
+      return {
+        title: 'Bloqueio no WAF não aplicado',
+        lines: [
+          'A Verax não conseguiu pôr um IP aprovado na lista de bloqueio dela no seu WAF, depois de várias tentativas.',
+          'Nada ficou na lista. Confira a pilha verax-control-blocker em Bloqueios.',
+        ],
+        action: 'Ver os bloqueios',
+      };
     case 'aws_ingestion_stalled':
       return {
         title: 'Coleta da AWS parada',

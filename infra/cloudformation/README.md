@@ -686,6 +686,55 @@ conforme o volume. Não há transferência entre regiões quando o nó fica na m
 
 Apague o stack `verax-control-connector`. A Verax perde o acesso na hora. Nenhum log ou recurso seu é afetado.
 
+## Bloqueio de IPs com aprovação (opcional: `verax-control-blocker.yaml`)
+
+Uma pilha à parte, só para quem quer que a Verax ponha IPs numa lista do WAF depois de uma aprovação no painel. O papel
+de leitura continua sem nenhuma escrita: quem escreve é outro papel, desta pilha, e só nas listas que ela cria.
+
+O que a pilha cria, na conta e na região da sua Web ACL:
+
+- quatro listas de IPs (IP sets) **só da Verax**, vazias: `verax-bloqueio-v4` e `verax-bloqueio-v6` (o bloqueio
+  aprovado no painel) e `verax-desafio-v4` e `verax-desafio-v6` (o desafio automático, que nasce desligado);
+- o papel `verax-control-blocker` (caminho `/verax/`), com a mesma confiança do papel de leitura (só o nó do Verax
+  Control, só do IP de saída dele) e a política `VeraxControlBlocker`, que também é o limite de permissões do papel.
+
+| O que o papel faz                                     | Ações                                                                |
+| ----------------------------------------------------- | -------------------------------------------------------------------- |
+| Lê e altera as quatro listas da Verax, e só elas      | `wafv2:GetIPSet`, `wafv2:UpdateIPSet`, só nos ARNs das quatro listas |
+| Lê as próprias etiquetas (a região e o ID das listas) | `iam:GetRole`, só no próprio papel                                   |
+
+E o que ele nunca faz, com negação explícita: alterar ou ler outra lista, regra ou Web ACL sua (`wafv2:Update*` e
+`wafv2:Get*` fora das quatro listas), criar, apagar, associar ou desassociar qualquer coisa no WAF, mexer no log do WAF,
+etiquetar, escrever no IAM, assumir outro papel, e qualquer chamada de fora do IP do nó.
+
+**A sua regra decide o que a lista faz.** A Verax nunca altera a Web ACL. Você cria, na Web ACL, uma regra que usa as
+listas de bloqueio (o painel mostra o JSON pronto, em Bloqueios), **depois das liberações por lista de IPs** (o
+escritório, a CDN) e antes das liberações amplas (por país). Ela começa contando (Count): os IPs aprovados entram na
+lista e são só contados. Quando os IPs contados estiverem certos, troque a ação para Block. O painel lê a regra e mostra
+o degrau atual e um aviso se a posição estiver errada.
+
+Parâmetros: os mesmos de quem entra no papel da pilha de leitura (`NodeRoleArn` e `ExternalId`, ou
+`NodeServiceAccountId` e `Audience`, e `NodeEgressIps`) e o escopo da Web ACL (`Scope`):
+
+- `REGIONAL` (padrão), para a Web ACL de um ALB, API Gateway ou AppSync: a pilha vai na região da Web ACL. Uma Web ACL
+  em outra região pede outra pilha, naquela região (e as listas ficam com os mesmos nomes, uma por região);
+- `CLOUDFRONT`, para a Web ACL de uma distribuição do CloudFront: a pilha vai em us-east-1 (a AWS só aceita esse
+  escopo lá).
+
+Atualizar esta pilha faz o CloudFormation regravar as listas vazias: a Verax põe de volta, em até um minuto, os IPs que
+ainda estão no prazo. Apagar a pilha tira as listas e o papel; antes, tire a regra da Web ACL (a AWS não apaga uma
+lista em uso).
+
+```sh
+aws cloudformation deploy --stack-name verax-control-blocker \
+  --template-file verax-control-blocker.yaml --capabilities CAPABILITY_NAMED_IAM \
+  --region <região da Web ACL> \
+  --parameter-overrides NodeRoleArn=<do painel> ExternalId=<do painel> NodeEgressIps=<do painel> Scope=REGIONAL
+```
+
+Na VM própria do cliente (o nó com a chave de um usuário IAM), o bloqueio com aprovação não existe: o usuário de
+leitura não assume papel.
+
 ## Para quem mantém estes templates (Verax)
 
 Validação no CI (`.github/workflows/iac.yml`): cfn-lint (instalado com hashes, `requirements-lint.txt`), checkov,

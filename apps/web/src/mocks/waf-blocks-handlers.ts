@@ -1,10 +1,18 @@
 import {
+  canApproveWafBlock,
   type IpContainment,
   type IpContainmentMatch,
   type WafAccountRead,
   type WafBlockEntry,
+  wafBlockCreateSchema,
   wafBlocksQuerySchema,
+  type WafBlockGuardResult,
+  WAF_BLOCK_GUARDS,
+  type WafBlockSettings,
   type WafListSummary,
+  type WafVeraxBlock,
+  type WafVeraxRule,
+  wafVeraxBlocksQuerySchema,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
@@ -157,6 +165,49 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
   };
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * HOUR).toISOString();
   const listsOf = (tenantId: string) => (tenantId === alfa ? demoLists() : []);
+  const blockingLists = (tenantId: string) =>
+    listsOf(tenantId).filter((list) => list.summary.usage === 'block');
+  /** As entradas da Verax e o interruptor de cada cliente, na memória da demonstração. */
+  const verax = new Map<string, WafVeraxBlock[]>();
+  // A demonstração mostra o recurso ligado na Alfa (no produto, ele nasce desligado no nó e no cliente).
+  const tenantEnabled = new Map<string, boolean>([[alfa, true]]);
+  const BLOCK_ARNS = {
+    IPV4: `arn:aws:wafv2:sa-east-1:${DEMO_ACCOUNTS.alfaProducao}:regional/ipset/verax-bloqueio-v4/dddddddd-0000-4000-8000-000000000001`,
+    IPV6: `arn:aws:wafv2:sa-east-1:${DEMO_ACCOUNTS.alfaProducao}:regional/ipset/verax-bloqueio-v6/dddddddd-0000-4000-8000-000000000002`,
+  };
+  const VERAX_RULE: WafVeraxRule = {
+    webAclName: ACL,
+    region: 'sa-east-1',
+    scope: 'REGIONAL',
+    ruleName: 'Verax-Bloqueio',
+    priority: 2,
+    action: 'count',
+    mode: 'block',
+    step: 'count',
+    allowRulesAfter: [],
+    broadAllowsBefore: [],
+  };
+  const settingsOf = (tenantId: string): WafBlockSettings => ({
+    nodeEnabled: true,
+    tenantEnabled: tenantEnabled.get(tenantId) === true,
+    canChange: canApproveWafBlock(state.me?.role ?? 'leitura'),
+    maxEntries: 500,
+    accounts:
+      tenantId === alfa
+        ? [
+            {
+              accountId: DEMO_ACCOUNTS.alfaProducao,
+              blocker: 'ready',
+              region: 'sa-east-1',
+              scope: 'REGIONAL',
+              blockSetArns: BLOCK_ARNS,
+              rules: [VERAX_RULE],
+              suggestedPriority: 2,
+              checkedAt: at(0.2),
+            },
+          ]
+        : [],
+  });
 
   return [
     http.get(url('/v1/waf-blocks/overview'), () => {
@@ -293,6 +344,154 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
         readAt: scope.tenantId === alfa ? at(0.1) : null,
       };
       return HttpResponse.json(body);
+    }),
+
+    // O bloqueio com aprovação (degraus 1 e 2), como na API: a prévia, a aprovação, as entradas, desfazer e o interruptor.
+    http.get(url('/v1/findings/:id/waf-block'), ({ params }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const finding = (findings.get(scope.tenantId) ?? []).find((candidate) => candidate.id === params['id']);
+      if (finding === undefined) return problem(404, 'Alerta não encontrado');
+      const ip = finding.actor.ip;
+      const customer =
+        ip === null
+          ? undefined
+          : blockingLists(scope.tenantId).find((list) =>
+              list.entries.some((entry) => contains(entry.value, ip)),
+            );
+      const open = verax
+        .get(scope.tenantId)
+        ?.find((block) => block.ip === ip && (block.state === 'active' || block.state === 'pending'));
+      const enabled = tenantEnabled.get(scope.tenantId) === true;
+      const guards: WafBlockGuardResult[] = WAF_BLOCK_GUARDS.map((guard) => ({
+        guard,
+        ok: guard !== 'tenant_enabled' || enabled,
+        detail: guard === 'tenant_enabled' && !enabled ? 'desligado para este cliente' : null,
+      }));
+      return HttpResponse.json({
+        ip,
+        available: ip !== null && scope.tenantId === alfa,
+        canApprove: canApproveWafBlock(state.me?.role ?? 'leitura'),
+        allowed: enabled && customer === undefined && open === undefined,
+        alreadyBlockedBy:
+          customer === undefined
+            ? null
+            : { listName: customer.summary.name, since: at(customer.entries[0]?.hoursAgo ?? 1) },
+        veraxBlockId: open?.id ?? null,
+        guards,
+        shared: { suspected: false, reasons: [] },
+        durationMinutes: 15,
+        previousBlocks: 0,
+        rules: [VERAX_RULE],
+      });
+    }),
+
+    http.post(url('/v1/findings/:id/waf-block'), async ({ params, request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
+        return problem(403, 'Só o administrador aprova um bloqueio');
+      const parsed = wafBlockCreateSchema.safeParse(await request.json().catch(() => ({})));
+      if (!parsed.success) return problem(400, 'Pedido inválido');
+      const finding = (findings.get(scope.tenantId) ?? []).find((candidate) => candidate.id === params['id']);
+      if (finding?.actor.ip == null) return problem(404, 'Alerta não encontrado');
+      if (tenantEnabled.get(scope.tenantId) !== true)
+        return problem(422, 'O bloqueio não passou nas travas', 'WAF_GUARDS_FAILED');
+      const list = verax.get(scope.tenantId) ?? [];
+      const now = Date.now();
+      const block: WafVeraxBlock = {
+        id: `018f2c1e-0000-7000-8000-0000000b${String(list.length + 1).padStart(4, '0')}`,
+        ip: finding.actor.ip,
+        mode: 'block',
+        state: 'active',
+        accountId: DEMO_ACCOUNTS.alfaProducao,
+        findingId: finding.id,
+        ruleId: finding.ruleId,
+        approvedBy: state.me?.userId ?? null,
+        approvedAt: new Date(now).toISOString(),
+        durationMinutes: 15,
+        expiresAt: new Date(now + 15 * 60_000).toISOString(),
+        appliedAt: new Date(now).toISOString(),
+        removedAt: null,
+        removalReason: null,
+        lastError: null,
+        automatic: false,
+        sharedConfirmed: false,
+      };
+      verax.set(scope.tenantId, [block, ...list]);
+      return HttpResponse.json(block, { status: 201 });
+    }),
+
+    http.get(url('/v1/waf-blocks/verax'), ({ request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const parsed = wafVeraxBlocksQuerySchema.safeParse(
+        Object.fromEntries(new URL(request.url).searchParams),
+      );
+      if (!parsed.success) return problem(400, 'Filtro inválido');
+      const open = parsed.data.state === 'open';
+      const items = (verax.get(scope.tenantId) ?? []).filter((block) =>
+        open
+          ? ['pending', 'active', 'removing'].includes(block.state)
+          : ['removed', 'failed'].includes(block.state),
+      );
+      return HttpResponse.json({ items });
+    }),
+
+    http.post(url('/v1/waf-blocks/verax/undo-all'), () => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
+        return problem(403, 'Só o administrador desfaz os bloqueios');
+      let removing = 0;
+      const now = new Date().toISOString();
+      verax.set(
+        scope.tenantId,
+        (verax.get(scope.tenantId) ?? []).map((block) => {
+          if (block.state !== 'active' && block.state !== 'pending') return block;
+          removing += 1;
+          return { ...block, state: 'removed', removedAt: now, removalReason: 'undo_all' };
+        }),
+      );
+      return HttpResponse.json({ removing, canceled: 0 }, { status: 201 });
+    }),
+
+    http.post(url('/v1/waf-blocks/verax/:id/undo'), ({ params }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
+        return problem(403, 'Só o administrador desfaz um bloqueio');
+      const list = verax.get(scope.tenantId) ?? [];
+      const found = list.find((block) => block.id === params['id']);
+      if (found === undefined) return problem(404, 'Bloqueio não encontrado');
+      const undone: WafVeraxBlock = {
+        ...found,
+        state: 'removed',
+        removedAt: new Date().toISOString(),
+        removalReason: 'undo',
+      };
+      verax.set(
+        scope.tenantId,
+        list.map((block) => (block.id === found.id ? undone : block)),
+      );
+      return HttpResponse.json(undone, { status: 201 });
+    }),
+
+    http.get(url('/v1/waf-blocks/settings'), () => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      return HttpResponse.json(settingsOf(scope.tenantId));
+    }),
+
+    http.patch(url('/v1/waf-blocks/settings'), async ({ request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
+        return problem(403, 'Só o administrador liga ou desliga');
+      const body = (await request.json().catch(() => ({}))) as { enabled?: unknown };
+      if (typeof body.enabled !== 'boolean') return problem(400, 'Pedido inválido');
+      tenantEnabled.set(scope.tenantId, body.enabled);
+      return HttpResponse.json(settingsOf(scope.tenantId));
     }),
   ];
 }

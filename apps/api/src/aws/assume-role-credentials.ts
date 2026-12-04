@@ -120,6 +120,11 @@ export interface AssumeRoleCredentialsOptions {
   sts?: StsForRegion;
   now?: () => Date;
   logger?: AwsLogger;
+  /**
+   * O papel de cada conta: o de leitura (o padrão) ou o do bloqueio no WAF (`awsBlockerRoleArn`, pilha
+   * `verax-control-blocker`), com a mesma identidade do nó e outra instância (outra sessão por conta).
+   */
+  roleArnOf?: (accountId: string) => string;
 }
 
 /**
@@ -136,6 +141,7 @@ export class AssumeRoleCredentials implements AwsReaderCredentials {
   readonly #sts: StsForRegion;
   readonly #now: () => Date;
   readonly #logger: AwsLogger;
+  readonly #roleArnOf: (accountId: string) => string;
 
   constructor({
     externalId,
@@ -143,6 +149,7 @@ export class AssumeRoleCredentials implements AwsReaderCredentials {
     sts = instanceRoleSts,
     now = () => new Date(),
     logger = SILENT,
+    roleArnOf = awsReaderRoleArn,
   }: AssumeRoleCredentialsOptions) {
     // O valor nunca entra na mensagem.
     if (!isReaderExternalId(externalId)) throw new Error('ExternalId do nó fora do formato');
@@ -152,6 +159,7 @@ export class AssumeRoleCredentials implements AwsReaderCredentials {
     this.#sts = sts;
     this.#now = now;
     this.#logger = logger;
+    this.#roleArnOf = roleArnOf;
   }
 
   /**
@@ -203,7 +211,7 @@ export class AssumeRoleCredentials implements AwsReaderCredentials {
     if (!awsAccountIdSchema.safeParse(accountId).success) throw new Error('conta AWS fora do formato');
     const home = isAwsRegion(region) ? region : STS_FALLBACK_REGION;
     const command = new AssumeRoleCommand({
-      RoleArn: awsReaderRoleArn(accountId),
+      RoleArn: this.#roleArnOf(accountId),
       RoleSessionName: this.#sessionName,
       ExternalId: this.#externalId,
       DurationSeconds: WORKER_SESSION_SECONDS,

@@ -8498,6 +8498,25 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** requisições barradas por IP (o log do WAF agregado); listar os IP sets sem regra
   (`ListIPSets`, fora pela folga da política).
 
+## Bloqueios do WAF, etapa 2: "Bloquear IP" com aprovação (03/12/2026) ⚠️ altera `infra/`
+
+- **Arquivos:** `infra/cloudformation/verax-control-blocker.yaml` (pilha nova, opcional), `tests/test_blocker.py`,
+  `README.md`; `infra/node/bin/start.sh` e `node.conf.example` (`WAF_BLOCKING`, `WAF_BLOCK_MAX_ENTRIES`,
+  `WAF_BLOCK_NEVER`); `packages/shared/src/waf-blocking.ts`; `apps/api/src/waf-blocks/` (travas, regra da Verax,
+  escrita com `LockToken`, tarefa `waf-block`, rotas), `aws/{web-identity,assume-role-credentials}.ts` (`roleArnOf`),
+  `common/config/waf-blocking.ts`, `notifications/` e `mail/templates.ts` (dois avisos), `worker.ts`, o schema e duas
+  migrations; `apps/web/src/features/waf-blocks/` (o botão, a seção da Verax em Bloqueios), `confirm-dialog.tsx`
+  (`confirmDisabled`) e a demonstração.
+- **Dependências:** nenhuma.
+- **Testes:** unitários (travas, escrita com conflito e trava de comando, regra da Verax, contrato), integração com
+  Postgres (`test/waf-blocking.test.ts`: interruptor, travas, IP compartilhado, aprovação só de administradores,
+  escrita só nas listas da Verax com conflito, conferência, prazo escalonado, desfazer e desfazer tudo, falha
+  definitiva, auditoria, avisos e A/B), pilha (`unittest`, cfn-lint) e e2e (`bloqueio-aprovacao.mock.spec.ts`).
+- **Definição de pronto:** critérios ✔ · testes ✔ · lint e tipos ✔ · sem dependência nova ✔ · regras de segurança ✔
+- **Teste manual:** num cliente de teste, criar a pilha `verax-control-blocker`, colar a regra (Count) na Web ACL,
+  `WAF_BLOCKING=true` no node.conf, ligar em Bloqueios, aprovar um IP de teste num alerta e conferir a lista
+  `verax-bloqueio-v4` no console; desfazer.
+
 ## Triagem mais certeira, parte 1: severidade pelo desfecho e motivo do fechamento ⚠️ altera o banco (migration) (03/12/2026)
 
 - **O que mudou:** a severidade do alerta passa a ser a ajustada pelo desfecho do evento, com a da regra guardada e o
