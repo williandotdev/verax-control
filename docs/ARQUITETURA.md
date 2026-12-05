@@ -3270,8 +3270,8 @@ O que a API aceita, o motor aceita, com o mesmo significado (`web-logs-contract.
 canônica (a mesma escrita de dois jeitos é uma só), e o cadastro é mais estrito onde o motor calaria (`.` e `..` no caminho,
 o mesmo código como falha e sucesso).
 
-**O achado.** A fonte é `alb` (`FINDING_SOURCES`), no setor da AWS do radar. Não é fonte de "Saúde da coleta" nem sinal de
-vida da conta: o tráfego do ALB não pode esconder uma trilha parada.
+**O achado.** A fonte é `alb` (`FINDING_SOURCES`), contada na origem AWS do radar. Não é fonte de "Saúde da coleta" nem
+sinal de vida da conta: o tráfego do ALB não pode esconder uma trilha parada.
 
 **Diferença de versão** (a aba aberta desde antes; o painel da Verax e a VM do cliente em versões diferentes). Nenhuma
 resposta ganhou campo e nenhuma permissão nova existe (a lista dela vai no `GET /v1/me`, que um painel de antes recusaria

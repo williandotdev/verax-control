@@ -8735,6 +8735,26 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   fala só do `run.invoker` e do `ADMIN_SA_EMAIL` da GCP; poderia apontar para o log do cp-worker e para
   `OWNER_PRINCIPALS`.
 
+## Radar sem os quadrantes por origem (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026 ("tirar a divisão de quadrantes por fonte para povoarmos o mapa
+  todo"). Num cliente só com AWS, todos os pontos ficavam num quarto do círculo e o resto ficava vazio.
+- **Ângulo** (`components/security/radar-geometry.ts`, `spreadAngles`): não depende mais da origem. Cada ponto parte do
+  hash do ID, na volta inteira; se ali encostaria num vizinho (com a folga `BLIP_GAP`, contando o tamanho da marca, do
+  caso e do anel do incidente) ou cobriria o rótulo de um anel, anda em volta do centro, na mesma distância, até o lugar
+  livre mais perto. Os pontos se põem na ordem dos IDs (UUID v7, que crescem com o tempo): o que chega se acomoda sem
+  empurrar os que já estavam, e a mesma leitura dá sempre os mesmos ângulos. A distância continua sendo a idade (anéis
+  de 1, 3, 6, 12 e 24 horas) e a forma e a cor, a severidade; a varredura e o brilho seguem iguais.
+- **Origem:** saem os quatro rótulos dos cantos (nome e total). A origem continua no nome e na dica de cada ponto e no
+  nome acessível do radar; abaixo do radar entra um resumo discreto, só das origens com detecção ("Detecções por origem:
+  AWS 12 · Agentes 3"; com os casos, "Alertas por origem"). "Como ler o radar" e o passo do tour deixam de dizer que o
+  canto é a origem. O contrato da API (`bySector`, `sector` do caso) não muda. O clique no ponto, o teclado, a lista e as
+  tabelas ao lado ficam como estavam.
+- **Testes:** Vitest da geometria (o ângulo igual em qualquer fonte, uma fonte só nos quatro quartos, nenhum ponto
+  encostado nem em cima de rótulo, a estabilidade com a detecção que chega, o radar lotado) e do componente (sem rótulo de
+  origem no desenho, o resumo por origem, só AWS no círculo inteiro); e2e mock (`radar`: os quatro quartos com ponto, só
+  os rótulos dos anéis no desenho, o resumo e a dica; `casos-torre`: o resumo dos alertas por origem).
+
 ## 990406: quem redefiniu a senha não é acesso indevido (04/12/2026)
 
 - **Por quê:** no cliente piloto, os quatro primeiros achados 990406 (falhas de login seguidas de sucesso) eram de clientes
