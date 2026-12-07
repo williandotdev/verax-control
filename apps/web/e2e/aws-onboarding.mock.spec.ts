@@ -219,7 +219,8 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       await groups.getByRole('button', { name: /^Ler: .*\/performance$/ }).click();
       expect(await violations(page)).toEqual([]);
       await groups.getByRole('button', { name: 'Confirmar: ler' }).click();
-      await expect(groups.getByRole('status')).toContainText('Nenhum grupo com esse filtro.');
+      // Lido, ele sai de "Fora da leitura" (com o último grupo de fora, a lista inteira sai da tela).
+      await expect(sources.getByRole('button', { name: /^Ler: .*\/performance$/ })).toHaveCount(0);
 
       // As lidas: a trilha e o GuardDuty por padrão; os grupos pesados (o log do WAF), de passagem.
       await showTab(sheet, 'Fontes lidas');
