@@ -8828,5 +8828,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `layout/navigation.ts`, `features/tour/steps.ts`, `mocks/detection-coverage-handlers.ts` (novo) e `handlers.ts`, os
   testes do painel e os e2e `regras`, `layout` e `pages`; `docs/ARQUITETURA.md`.
 - **Migration:** nenhuma. **Dependências novas:** nenhuma. **Permissão nova:** nenhuma.
+- **Testes:** aqui, `pnpm typecheck`; os testes do contrato no `shared`; na API, com um Postgres descartável, os do
+  catálogo, da cobertura (`coverage.test.ts` e `coverage-api.test.ts`), do motor do ALB e das regras do cliente; no
+  painel, a tela, o menu e o layout. No CI, as suítes inteiras e os e2e. A tabela da cobertura na aba MITRE rolava de
+  lado no celular sem receber o foco (axe, `scrollable-region-focusable`): virou região com nome e `tabIndex`.
 - **Fica para depois:** o corredor de evidências no CI (UC-2), que é o que homologa; até lá todos os cenários aparecem "Em
   teste" (roda e alerta, falta a evidência).
