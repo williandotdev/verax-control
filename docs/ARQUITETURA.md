@@ -1790,14 +1790,24 @@ conhece e ainda aceita a lista simples de antes (a que uma API de versão anteri
   partida, e o `wazuh-apply.sh` o escreve antes de subir o manager; o worker sobe no `start.sh up`, e o `wazuh-up` ainda
   sobe o indexer antes de ler a lista), para a primeira configuração do manager já sair do dia certo; e com a lista de
   agora diferente da que o host tentou por último (uma fonte nova, o banco restaurado com o manager no ar), no mesmo
-  reinício que essa lista traz. O host lê a lista direto do banco (o CLI `wazuh-sources`), então uma lista aplicada
-  antes de o worker rodar (o banco restaurado com o worker parado e o timer do host no meio) sai sem o ponto; o runbook
-  da troca de máquina põe o Wazuh parado até a conferência, e o item 2 cobre o resto; (2) com o nó no ar, quando o sinal `progress` mostra o módulo sem o marcador da fonte (o banco do módulo novo ou sem
-  ela) ou com o marcador mais avançado dela antes do dia do ponto, uma vez só, com auditoria
-  (`cloud_account.aws_source_collection`, com `resumeFrom` e `resumeReason`). Só anda para a frente e vale para todo
-  tipo lido pelo Wazuh: trilha, flow logs, export do GuardDuty, WAF, grupos do CloudWatch Logs e o cadastro anterior. O
-  que a retomada relê é no máximo o dia do último evento (o `only_logs_after` é um dia). O procedimento da troca de
-  máquina está em `docs/runbooks/migracao-no-wazuh.md`.
+  reinício que essa lista traz. O host lê a lista direto do banco (o CLI `wazuh-sources`, que não depende da API) pelo
+  `wazuh-up`, pelo timer e pelo `.path` do `verax-wazuh-apply`, mesmo com o manager parado (a configuração "para a
+  próxima partida"), e grava o sinal `applied` com ela: uma lista aplicada antes de o worker rodar (o banco restaurado
+  com o worker parado e o timer do host no meio) sai sem o ponto, e o `applied` dela tira o motivo do item 1. Por isso o
+  runbook da troca de máquina para o Wazuh, o timer e o `.path` antes de restaurar, apaga o `applied` depois e sobe a
+  API e o worker pelo `start.sh up` (as migrations do dump de versão anterior), e só sobe o Wazuh depois de conferir o
+  ponto; fora dele, vale o item 2; (2) com o nó no ar, quando o sinal `progress` mostra o módulo sem o marcador da
+  fonte (o banco do módulo novo ou sem ela) ou com o marcador mais avançado dela antes do dia do ponto, uma vez só, com
+  auditoria (`cloud_account.aws_source_collection`, com `resumeFrom` e `resumeReason`). Só anda para a frente e vale
+  para todo tipo lido pelo Wazuh: trilha, flow logs, export do GuardDuty, WAF, grupos do CloudWatch Logs e o cadastro
+  anterior. O que a retomada relê é no máximo o dia do último evento (o `only_logs_after` é um dia). Nos buckets,
+  adiantar o ponto não pula evento: o que falta ler vem depois do último objeto lido, com a folga da virada do dia. Nos
+  grupos do CloudWatch Logs, pula num caso: o módulo guarda o fim lido de cada stream e recomeça do `only_logs_after`
+  o stream cujo fim lido é anterior a ele, e o ponto é o dia do evento mais recente do grupo. Um evento atrasado de um
+  stream parado desde antes desse dia, com horário entre o fim lido e o ponto, fica de fora, também com o volume no
+  lugar (o item 1 anda o ponto a cada partida do nó e a cada mudança da lista). É o preço de não reler o grupo inteiro
+  numa máquina nova; o limite está no runbook. O procedimento da troca de máquina está em
+  `docs/runbooks/migracao-no-wazuh.md`.
 - **Nada é apagado na origem:** `remove_from_bucket no` em todo bucket e `remove_log_streams no` em todo serviço, sempre
   escritos (e o papel nega qualquer escrita nos logs).
 - **O que entra no analysisd:** os flow logs com o tráfego aceito descartado no módulo (`discard_regex` em `ACCEPT`),

@@ -8824,8 +8824,12 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   ao último, a regra volta sozinha (um reinício do manager pelo timer de 15 min). Nenhuma regra nova: a 100202 segue no
   cenário SC-0014.
 - **Runbook** (`docs/runbooks/migracao-no-wazuh.md`): a troca de máquina e a restauração com o Wazuh, na ordem que não
-  deixa o host aplicar a lista do banco restaurado antes de o worker gravar o ponto (o Wazuh parado, só a API e o worker
-  de volta, a conferência no banco, e só então o Wazuh); o `no-verax.md` aponta para ele.
+  deixa o host aplicar a lista do banco restaurado antes de o worker gravar o ponto. No nó antigo, o Wazuh e o worker
+  param antes do último backup, com o Postgres no ar (o `backup.sh` direto, e não o `verax-backup`, que puxa o nó e o
+  Wazuh). Na máquina nova, o Wazuh, o timer e o `.path` do `verax-wazuh-apply` (que aplicam a lista mesmo com o manager
+  parado), o atualizador e o backup diário param antes de restaurar; o sinal `applied` é apagado depois; a API e o
+  worker voltam pelo `start.sh up` (as migrations do dump de versão anterior); a conferência no banco diz o que é
+  esperado e o que fazer quando falha; e só então o Wazuh e os gatilhos voltam. O `no-verax.md` aponta para ele.
 - **Arquivos:** `apps/api/prisma/schema.prisma` e a migration `20261209120000_aws_source_resume_from`;
   `apps/api/src/aws/wazuh-sources.ts`, `wazuh-progress.ts` (o horário mais avançado de todas as regiões da fonte),
   `wazuh-source-health.ts`, `wazuh-config.ts` e os testes; `apps/api/test/wazuh-source-health.test.ts`,
@@ -8844,6 +8848,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   (o prazo de hoje a 7 dias, a volta da regra no dia seguinte, só com o IP de agora, formato); o `wazuh-apply-test.sh`;
   o `test-rules.sh` (o IP anterior no prazo, nível 0 na 100200 e na 100201).
 - **Limites:** o dia do último evento é relido inteiro; o ponto antes da partida depende de o worker rodar antes de o
-  host ler a lista (na partida normal, o indexer sobe antes; na restauração, a ordem do runbook garante; senão, vale a
-  retomada por marcador perdido, com alguns minutos de releitura); o IP anterior vale para qualquer evento no prazo.
+  host ler a lista (na partida normal, o indexer sobe antes; na restauração, o runbook para os gatilhos do host e apaga
+  o `applied`; senão, vale a retomada por marcador perdido, com alguns minutos de releitura); nos grupos do CloudWatch
+  Logs, um evento atrasado de um stream parado desde antes do dia do ponto fica de fora, também com o volume no lugar
+  (o ponto anda a cada partida do nó; é o preço de não reler o grupo inteiro numa máquina nova); o IP anterior vale
+  para qualquer evento no prazo.
 - **Fora daqui (outros PRs):** o reinício do manager e as sessões da AWS.

@@ -65,10 +65,15 @@ import {
  *
  * Fora deles o ponto fica como está: ele nunca muda porque o dia virou nem porque a leitura andou, e só anda para a
  * frente. Com a lista aplicada e o módulo guardando os marcadores, nada disso acontece, e a lista não muda. Pelo
- * marcador, cada gravação muda a lista e reinicia o manager uma vez. Adiantar o ponto não pula evento: o módulo só grava
- * os marcadores no banco dele quando termina a passagem pelo bucket (um `commit` só), então o que falta ler é posterior
- * ao último evento lido, com a folga da virada do dia (`WAZUH_RESUME_MARGIN_MS`). O que a retomada relê é, no máximo, o
- * dia do último evento.
+ * marcador, cada gravação muda a lista e reinicia o manager uma vez. Nos buckets, adiantar o ponto não pula evento: o
+ * módulo só grava os marcadores no banco dele quando termina a passagem pelo bucket (um `commit` só), então o que falta
+ * ler é posterior ao último evento lido, com a folga da virada do dia (`WAZUH_RESUME_MARGIN_MS`). Nos grupos do
+ * CloudWatch Logs, pula num caso: o módulo guarda o fim lido de cada stream e recomeça do `only_logs_after` o stream
+ * cujo fim lido é anterior a ele, e o ponto é o dia do evento mais recente do grupo (o sinal agrupa por grupo). Um
+ * evento atrasado de um stream parado desde antes desse dia, com horário entre o fim lido e o ponto, fica de fora,
+ * também com o volume no lugar (o primeiro momento acima acontece a cada partida do nó). É o preço de não reler o grupo
+ * inteiro numa máquina nova; o limite está em `docs/runbooks/migracao-no-wazuh.md`. O que a retomada relê é, no
+ * máximo, o dia do último evento.
  *
  * Cada mudança é gravada pelo escopo do cliente da fonte, só se a fonte ainda estiver como foi lida (uma revogação ou a
  * descoberta no meio ganham). A trilha de auditoria só recebe o que importa: a primeira coleta de uma fonte, a entrada
@@ -349,7 +354,8 @@ export function resumePoint(source: PlannedWazuhSource, context: SourceHealthCon
  * O ponto de retomada a gravar quando o manager vai subir ou reiniciar de qualquer jeito (a partida do nó, ou a lista de
  * agora diferente da aplicada): o dia de `resumeDay` de toda fonte da lista que já leu algo, sem olhar marcador. Se o
  * volume do manager está lá, o módulo continua do maior entre o marcador dele e esse dia, e o que ele já tinha visto
- * antes desse dia já foi lido; se o volume é novo, ele recomeça desse dia.
+ * antes desse dia já foi lido (nos grupos do CloudWatch Logs, com o limite do stream parado descrito no topo); se o
+ * volume é novo, ele recomeça desse dia.
  */
 export function restartResume(source: PlannedWazuhSource, now: Date): WazuhResume | null {
   if (!source.outcome.included) return null;
