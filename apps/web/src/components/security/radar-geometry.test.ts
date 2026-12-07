@@ -1,15 +1,14 @@
-import {
-  FINDING_SOURCES,
-  RADAR_SECTORS,
-  type RadarCase,
-  type RadarDetection,
-  radarSectorOf,
-} from '@verax/shared';
+import { FINDING_SOURCES, type RadarCase, type RadarDetection, radarSectorOf } from '@verax/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  angleOf,
+  type Blip,
+  BLIP_GAP,
+  blipExtent,
   capNotice,
+  type CaseBlip,
   caseScale,
+  caseSeverity,
+  distanceToBox,
   echoDelay,
   freshIds,
   hashUnit,
@@ -22,7 +21,7 @@ import {
   radarCaseBlips,
   radarRings,
   radiusOf,
-  SECTOR_MARGIN_DEG,
+  ringLabelBox,
   SWEEP_PERIOD_MS,
 } from './radar-geometry';
 
@@ -44,8 +43,29 @@ const detection = (overrides: Partial<RadarDetection> = {}): RadarDetection => (
 const ids = (count: number) =>
   Array.from({ length: count }, (_, index) => `018f2c1e-0000-7000-8000-${String(index).padStart(12, '0')}`);
 
-describe('setores do radar', () => {
-  it('cada fonte de log cai no setor da origem: AWS, GCP, Cloudflare e agentes', () => {
+const minutesAgo = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString();
+const SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
+
+/** Um dia de detecções de uma fonte só, espalhadas pela janela, com todas as severidades e alguns incidentes abertos. */
+const oneSourceDay = (count: number, source: RadarDetection['source'] = 'cloudtrail') =>
+  ids(count).map((id, index) =>
+    detection({
+      id,
+      source,
+      severity: SEVERITIES[index % SEVERITIES.length] ?? 'low',
+      occurredAt: minutesAgo(5 + ((index * 997) % (24 * 60 - 10))),
+      incident: index % 7 === 0 ? { id: `${id}-i`, open: true } : null,
+    }),
+  );
+
+/** O quarto do círculo de um ponto: 0 em cima à direita, no sentido horário. */
+const quarterOf = (blip: Pick<Blip, 'angle'>) => Math.floor(blip.angle / 90);
+
+const extentOf = (blip: Blip) =>
+  blipExtent(blip.detection.severity, 1, blip.detection.incident?.open === true);
+
+describe('origens do radar', () => {
+  it('cada fonte de log conta na origem dela (o resumo abaixo do radar): AWS, GCP, Cloudflare e agentes', () => {
     expect(radarSectorOf('cloudtrail')).toBe('aws');
     expect(radarSectorOf('guardduty')).toBe('aws');
     expect(radarSectorOf('waf')).toBe('aws');
@@ -54,39 +74,103 @@ describe('setores do radar', () => {
     expect(radarSectorOf('cloudflare_waf')).toBe('cloudflare');
     expect(radarSectorOf('wazuh_agent')).toBe('agents');
   });
+});
 
-  it('o ângulo fica dentro do quarto do setor, longe da borda, e é o mesmo a cada atualização', () => {
-    for (const source of FINDING_SOURCES) {
-      const sector = RADAR_SECTORS.indexOf(radarSectorOf(source));
-      for (const id of ids(50)) {
-        const angle = angleOf({ id, source });
-        expect(angle).toBeGreaterThanOrEqual(sector * 90 + SECTOR_MARGIN_DEG);
-        expect(angle).toBeLessThanOrEqual((sector + 1) * 90 - SECTOR_MARGIN_DEG);
-        expect(angleOf({ id, source })).toBe(angle);
+describe('ângulo na volta inteira', () => {
+  it('o ângulo não depende da origem: a mesma detecção cai no mesmo lugar vinda de qualquer fonte', () => {
+    const [id = ''] = ids(1);
+    const angles = FINDING_SOURCES.map(
+      (source) => radarBlips({ since: SINCE, detections: [detection({ id, source })] }, NOW)[0]?.angle,
+    );
+    expect(new Set(angles).size).toBe(1);
+  });
+
+  it('com uma fonte só (só AWS), os pontos ocupam os quatro quartos do círculo', () => {
+    const blips = radarBlips({ since: SINCE, detections: oneSourceDay(40) }, NOW);
+    expect(new Set(blips.map(quarterOf)).size).toBe(4);
+    for (const quarter of [0, 1, 2, 3]) {
+      // Nada de um quarto cheio e o resto vazio: cada quarto tem pelo menos um oitavo dos pontos.
+      expect(blips.filter((blip) => quarterOf(blip) === quarter).length).toBeGreaterThanOrEqual(40 / 8);
+    }
+    for (const blip of blips) {
+      expect(blip.angle).toBeGreaterThanOrEqual(0);
+      expect(blip.angle).toBeLessThan(360);
+    }
+  });
+
+  it('nenhum ponto encosta em outro nem cobre o rótulo de um anel; a distância continua sendo a idade', () => {
+    const detections = oneSourceDay(100, 'wazuh_agent');
+    const blips = radarBlips({ since: SINCE, detections }, NOW);
+    for (const [index, blip] of blips.entries()) {
+      expect(blip.radius).toBe(
+        radiusOf(Date.parse(detections[index]?.occurredAt ?? ''), Date.parse(SINCE), Date.parse(NOW)),
+      );
+      expect(Math.hypot(blip.x - RADAR_CENTER, blip.y - RADAR_CENTER)).toBeCloseTo(blip.radius);
+      for (const ring of radarRings(24)) {
+        expect(distanceToBox(blip.x, blip.y, ringLabelBox(ring.radius))).toBeGreaterThanOrEqual(
+          extentOf(blip),
+        );
+      }
+      for (const other of blips.slice(index + 1)) {
+        expect(Math.hypot(blip.x - other.x, blip.y - other.y)).toBeGreaterThanOrEqual(
+          extentOf(blip) + extentOf(other) + BLIP_GAP,
+        );
       }
     }
   });
 
-  it('o hash espalha os IDs pelo setor (não amontoa num ponto)', () => {
+  it('estável: a mesma leitura dá os mesmos ângulos em qualquer ordem, e a detecção que chega não mexe nas outras', () => {
+    const detections = oneSourceDay(60);
+    const angles = (list: RadarDetection[]) =>
+      Object.fromEntries(
+        radarBlips({ since: SINCE, detections: list }, NOW).map((blip) => [blip.detection.id, blip.angle]),
+      );
+    const before = angles(detections);
+    expect(angles([...detections].reverse())).toEqual(before);
+    // A que chega tem o ID maior (UUID v7 cresce com o tempo): ela se acomoda, e as que já estavam não saem do lugar.
+    const arrived = detection({ id: '018f2c1e-0000-7000-9000-000000000000', occurredAt: minutesAgo(30) });
+    const after = angles([arrived, ...detections]);
+    for (const [id, angle] of Object.entries(before)) expect(after[id]).toBe(angle);
+  });
+
+  it('sozinho e longe dos rótulos, o ponto fica no ângulo do hash do ID', () => {
+    // Um ID que cai na metade de baixo do círculo, onde não há rótulo.
+    const id = ids(50).find((candidate) => hashUnit(candidate) > 0.3 && hashUnit(candidate) < 0.7) ?? '';
+    const [blip] = radarBlips(
+      { since: SINCE, detections: [detection({ id, occurredAt: minutesAgo(300) })] },
+      NOW,
+    );
+    expect(blip?.angle).toBeCloseTo(hashUnit(id) * 360);
+  });
+
+  it('o ponto que cairia no rótulo de um anel anda para o lado, na mesma distância', () => {
+    // Um ID cujo hash cai logo à direita do eixo de cima, no anel de fora: em cima do rótulo "24 h".
+    const id =
+      ids(2000).find((candidate) => hashUnit(candidate) * 360 > 2 && hashUnit(candidate) * 360 < 6) ?? '';
+    expect(id).not.toBe('');
+    const [blip] = radarBlips({ since: SINCE, detections: [detection({ id, occurredAt: SINCE })] }, NOW);
+    if (!blip) throw new Error('sem o ponto');
+    expect(blip.radius).toBe(RADAR_RADIUS);
+    expect(blip.angle).not.toBeCloseTo(hashUnit(id) * 360);
+    expect(distanceToBox(blip.x, blip.y, ringLabelBox(RADAR_RADIUS))).toBeGreaterThanOrEqual(extentOf(blip));
+  });
+
+  it('lotado (cem detecções do mesmo minuto), cada ponto fica no ângulo que der, sem travar', () => {
+    const detections = ids(100).map((id) => detection({ id, occurredAt: NOW }));
+    const blips = radarBlips({ since: SINCE, detections }, NOW);
+    expect(blips).toHaveLength(100);
+    for (const blip of blips) {
+      expect(blip.radius).toBe(RADAR_MIN_RADIUS);
+      expect(blip.angle).toBeGreaterThanOrEqual(0);
+      expect(blip.angle).toBeLessThan(360);
+    }
+  });
+
+  it('o hash espalha os IDs pela volta (não amontoa num ponto)', () => {
     const values = ids(200).map(hashUnit);
     expect(Math.min(...values)).toBeLessThan(0.1);
     expect(Math.max(...values)).toBeGreaterThan(0.9);
     expect(new Set(values.map((value) => Math.floor(value * 4))).size).toBe(4);
-  });
-
-  it('cada ponto leva o setor da origem', () => {
-    const blips = radarBlips(
-      {
-        since: SINCE,
-        detections: [
-          detection({ id: ids(3)[0], source: 'guardduty' }),
-          detection({ id: ids(3)[1], source: 'waf' }),
-          detection({ id: ids(3)[2], source: 'wazuh_agent' }),
-        ],
-      },
-      NOW,
-    );
-    expect(blips.map((blip) => blip.sector)).toEqual(['aws', 'aws', 'agents']);
   });
 });
 
@@ -133,7 +217,7 @@ describe('coordenadas polares', () => {
     expect(right.y).toBeCloseTo(RADAR_CENTER);
   });
 
-  it('cada detecção vira um ponto no ângulo do setor e na distância da idade, na ordem recebida', () => {
+  it('cada detecção vira um ponto na distância da idade, na ordem recebida', () => {
     const [first, second] = ids(2);
     const blips = radarBlips(
       {
@@ -146,18 +230,14 @@ describe('coordenadas polares', () => {
       NOW,
     );
     expect(blips.map((blip) => blip.detection.id)).toEqual([first, second]);
-    const [gcp, cloudflare] = blips;
-    expect(gcp?.sector).toBe('gcp');
-    expect(gcp?.radius).toBe(RADAR_MIN_RADIUS);
-    expect(gcp?.angle).toBeGreaterThan(90);
-    expect(gcp?.angle).toBeLessThan(180);
-    expect(cloudflare?.sector).toBe('cloudflare');
-    expect(cloudflare?.radius).toBe(RADAR_RADIUS);
-    // No terceiro quarto (180 a 270 graus): abaixo e à esquerda do centro.
-    expect(cloudflare?.x).toBeLessThan(RADAR_CENTER);
-    expect(cloudflare?.y).toBeGreaterThan(RADAR_CENTER);
-    const distance = Math.hypot((cloudflare?.x ?? 0) - RADAR_CENTER, (cloudflare?.y ?? 0) - RADAR_CENTER);
-    expect(distance).toBeCloseTo(RADAR_RADIUS);
+    const [recent, old] = blips;
+    expect(recent?.radius).toBe(RADAR_MIN_RADIUS);
+    expect(old?.radius).toBe(RADAR_RADIUS);
+    for (const blip of blips) {
+      const { x, y } = pointAt(blip.angle, blip.radius);
+      expect(blip.x).toBeCloseTo(x);
+      expect(blip.y).toBeCloseTo(y);
+    }
   });
 });
 
@@ -212,32 +292,56 @@ describe('pontos dos casos', () => {
     ...overrides,
   });
 
-  it('o setor vem da API, a distância é a da última atividade, e o ângulo do caso não muda entre as leituras', () => {
-    const [a = '', b = '', c = ''] = ids(3);
+  it('a distância é a da última atividade; o ângulo não depende da origem nem muda quando chega outro caso', () => {
+    const [a = '', b = '', c = '', d = ''] = ids(4);
     const items = [
       item({ id: a, sector: 'agents', sources: [] }),
-      item({ id: b, sector: 'gcp', lastActivityAt: SINCE }),
+      item({ id: b, sector: 'gcp', sources: ['gcp_audit'], lastActivityAt: SINCE }),
       // Mais velho que a janela (não deveria vir): na borda.
-      item({ id: c, sector: 'cloudflare', lastActivityAt: '2020-01-01T00:00:00.000Z' }),
+      item({
+        id: c,
+        sector: 'cloudflare',
+        sources: ['cloudflare_waf'],
+        lastActivityAt: '2020-01-01T00:00:00.000Z',
+      }),
     ];
     const blips = radarCaseBlips({ items }, { since: SINCE }, NOW);
-    expect(blips.map((blip) => [blip.item.id, blip.sector])).toEqual([
-      [a, 'agents'],
-      [b, 'gcp'],
-      [c, 'cloudflare'],
-    ]);
+    expect(blips.map((blip) => blip.item.id)).toEqual([a, b, c]);
     expect(blips.map((blip) => blip.radius)).toEqual([RADAR_MIN_RADIUS, RADAR_RADIUS, RADAR_RADIUS]);
-    for (const [index, blip] of blips.entries()) {
-      const quarter = [3, 1, 2][index] ?? 0;
-      expect(blip.angle).toBeGreaterThan(quarter * 90);
-      expect(blip.angle).toBeLessThan((quarter + 1) * 90);
-    }
-    const later = radarCaseBlips(
-      { items: [item({ id: b, sector: 'gcp', total: 900, lastActivityAt: NOW })] },
+    const angles = blips.map((blip) => blip.angle);
+    // As mesmas origens trocadas: os mesmos lugares.
+    const swapped = radarCaseBlips(
+      {
+        items: items.map((entry) => ({ ...entry, sector: 'aws' as const, sources: ['cloudtrail' as const] })),
+      },
       { since: SINCE },
       NOW,
     );
-    expect(later[0]?.angle).toBe(blips[1]?.angle);
+    expect(swapped.map((blip) => blip.angle)).toEqual(angles);
+    // Um caso novo (ID maior) se acomoda; os outros ficam onde estavam.
+    const later = radarCaseBlips(
+      { items: [item({ id: d, lastActivityAt: SINCE }), ...items] },
+      { since: SINCE },
+      NOW,
+    );
+    expect(later.slice(1).map((blip) => blip.angle)).toEqual(angles);
+    // O caso grande não encosta no vizinho: o tamanho entra na conta.
+    const big = radarCaseBlips(
+      {
+        items: [
+          item({ id: b, total: 20_000, lastActivityAt: SINCE }),
+          item({ id: c, total: 20_000, lastActivityAt: SINCE }),
+        ],
+      },
+      { since: SINCE },
+      NOW,
+    );
+    const [first, second] = big;
+    if (!first || !second) throw new Error('sem os casos');
+    const extent = (blip: CaseBlip) => blipExtent(caseSeverity(blip.item), blip.scale, false);
+    expect(Math.hypot(first.x - second.x, first.y - second.y)).toBeGreaterThanOrEqual(
+      extent(first) + extent(second) + BLIP_GAP,
+    );
   });
 
   it('o tamanho cresce com os alertas, sem passar do teto', () => {

@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
 import {
   AlreadyRevealedError,
@@ -29,7 +30,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { forgetLiveSecret } from '../common/logger/sanitize.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from './worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from './worker-caller.js';
 
 /** O pedido do cp-public: o tipo da credencial e o valor que o cliente apresentou (cookie conferido, ou link). */
 export const internalRevealRequestSchema = z.strictObject({
@@ -142,6 +143,7 @@ export class OwnerRevealController {
   constructor(
     private readonly reveals: RevealService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @InjectPinoLogger(OwnerRevealController.name) private readonly logger: PinoLogger,
   ) {}
 
   @Post(':tenantId/reveal-access')
@@ -161,8 +163,7 @@ export class OwnerRevealController {
         'invalid_request',
       );
     }
-    const actor = ownerActorOf(req, this.config, parsed.data.actor);
-    if (actor === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
+    const actor = requireOwnerActor(req, this.config, parsed.data.actor, this.logger);
     try {
       const revealed = await this.reveals.revealForOwner(tenantId, parsed.data.confirmSlug, actor, {
         requestId: requestIdOf(req),
