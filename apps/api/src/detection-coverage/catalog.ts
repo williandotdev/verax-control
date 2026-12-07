@@ -46,8 +46,13 @@ export class DetectionCatalog {
     return this.loaded;
   }
 
+  /** O arquivo do catálogo na versão, ao lado deste módulo (o teste aponta outro). */
+  protected artifactUrl(): URL {
+    return new URL(`./${CATALOG_ARTIFACT_FILE}`, import.meta.url);
+  }
+
   private async read(): Promise<LoadedCatalog> {
-    const path = new URL(`./${CATALOG_ARTIFACT_FILE}`, import.meta.url);
+    const path = this.artifactUrl();
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- caminho fixo, ao lado deste módulo
     if (existsSync(path)) {
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- idem

@@ -67,9 +67,12 @@ const DEMO_SOURCES: Readonly<Record<string, Partial<Record<FindingSource, Covera
   [BETA?.id ?? '']: { cloudtrail: 'collecting', guardduty: 'pending' },
 };
 
-/** As rotas de login que o motor do ALB viu na Alfa (fictícias): a primeira já tem regra própria na demonstração. */
+/**
+ * As rotas de login que o motor do ALB viu na Alfa (fictícias): a primeira já tem regra própria na demonstração; a última
+ * vem mascarada, como o motor grava (o "Criar regra" troca o `{num}` por `*`).
+ */
 const DEMO_LOGIN_ROUTES: Readonly<Record<string, readonly string[]>> = {
-  [ALFA?.id ?? '']: ['/login', '/api/v1/auth/token', '/minha-conta/entrar'],
+  [ALFA?.id ?? '']: ['/login', '/api/v1/auth/token', '/minha-conta/entrar', '/api/v2/lojas/{num}/entrar'],
 };
 
 /** O caminho com curingas casa com a rota (o `*` vale um trecho; o `**`, vários), como na API. */

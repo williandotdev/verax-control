@@ -23,6 +23,7 @@ import {
   type DetectionStatusClass,
   type DetectionUaSelector,
   mitreTacticsOfTechnique,
+  routeGlobOfSuggestion,
 } from '@verax/shared';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
@@ -36,12 +37,18 @@ import { ToneBadge } from '@/components/ui/status';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { AdminShell, ConfirmButton, FormError, SelectInput, TextAreaField } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
-import { useCoverageRequest, useDetectionCoverage } from '@/features/detection-coverage/coverage-api';
+import {
+  isCoverageUnavailable,
+  useCoverageRequest,
+  useDetectionCoverage,
+} from '@/features/detection-coverage/coverage-api';
 import {
   SITUATION_HINTS,
   SITUATION_ORDER,
   SITUATION_TONES,
   SOURCE_STATE_TONES,
+  STATE_HINTS,
+  STATE_TONES,
   sourceAction,
   sourceLabel,
   suggestionText,
@@ -99,6 +106,8 @@ export function DetectionRulesPage() {
   const rules = useDetectionRules(scoped && reader);
   const lists = useDetectionLists(scoped && reader);
   const coverage = useDetectionCoverage(scoped && reader);
+  // O nó do cliente ainda numa versão sem a cobertura (404): aviso, não erro; os exclusivos seguem.
+  const unavailable = isCoverageUnavailable(coverage.error);
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const allLists = lists.data?.items ?? [];
@@ -201,7 +210,12 @@ export function DetectionRulesPage() {
             fazer.
           </p>
         </div>
-        {coverage.data !== undefined && !coverage.data.catalog.available ? (
+        {unavailable ? (
+          <EmptyState
+            title="Ainda não disponível neste ambiente"
+            description="O ambiente deste cliente está numa versão sem os casos de uso do padrão e sem as sugestões. Eles aparecem quando o ambiente for atualizado; as regras exclusivas abaixo seguem valendo."
+          />
+        ) : coverage.data !== undefined && !coverage.data.catalog.available ? (
           <EmptyState
             title="Catálogo indisponível"
             description="Esta versão do ambiente não trouxe o catálogo dos casos de uso. Fale com a Verax."
@@ -279,13 +293,15 @@ export function DetectionRulesPage() {
           emptyDescription="Endereços de um incidente (IOCs) ou isenções para os limites."
         />
       </section>
-      <Suggestions
-        coverage={coverage.data}
-        canWrite={canWrite}
-        requester={me?.role === 'admin_cliente'}
-        onCreateRule={(initial) => setOpen({ type: 'new-rule', initial })}
-        onOpenList={(id) => setOpen({ type: 'list', id })}
-      />
+      {!unavailable && (
+        <Suggestions
+          coverage={coverage.data}
+          canWrite={canWrite}
+          requester={me?.role === 'admin_cliente'}
+          onCreateRule={(initial) => setOpen({ type: 'new-rule', initial })}
+          onOpenList={(id) => setOpen({ type: 'list', id })}
+        />
+      )}
       <Sheet
         open={
           open !== null &&
@@ -338,6 +354,16 @@ function scenarioColumns(onOpen: (id: string) => void): Column<CoverageScenario>
       ),
     },
     {
+      key: 'homologacao',
+      header: 'Homologação',
+      className: 'whitespace-nowrap',
+      cell: (row) => (
+        <ToneBadge tone={STATE_TONES[row.state] ?? 'idle'}>
+          {DETECTION_SCENARIO_STATE_LABELS[row.state]}
+        </ToneBadge>
+      ),
+    },
+    {
       key: 'mitre',
       header: 'MITRE ATT&CK',
       cell: (row) =>
@@ -369,7 +395,10 @@ function scenarioColumns(onOpen: (id: string) => void): Column<CoverageScenario>
   ];
 }
 
-/** Os números do topo: o que já roda, o que está em teste, o que precisa de fonte e o que há para implementar. */
+/**
+ * Os números do topo: o que já roda (ativo), o que precisa de fonte, o que ainda está em teste (a homologação, à parte da
+ * situação: um caso ativo pode estar em teste) e o que há para implementar.
+ */
 function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined }) {
   if (coverage === undefined || !coverage.catalog.available) return null;
   const standard = coverage.scenarios.filter((scenario) => !scenario.perCustomer);
@@ -377,8 +406,8 @@ function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined
     standard.filter((scenario) => scenario.situation === situation).length;
   const items = [
     { label: 'Ativos', value: count('active') },
-    { label: 'Em teste', value: count('testing') },
     { label: 'Precisam de fonte', value: count('needs_source') },
+    { label: 'Em teste', value: standard.filter((scenario) => scenario.state === 'em_teste').length },
     { label: 'Regras exclusivas', value: coverage.customRules?.total ?? 0 },
     { label: 'Sugestões', value: coverage.suggestions?.length ?? 0 },
   ];
@@ -406,8 +435,13 @@ function ScenarioDetail({ scenario }: { scenario: CoverageScenario }) {
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
         <dt className="text-muted-foreground">Objetivo</dt>
         <dd>{scenario.goal}</dd>
-        <dt className="text-muted-foreground">Estado</dt>
-        <dd>{DETECTION_SCENARIO_STATE_LABELS[scenario.state]}</dd>
+        <dt className="text-muted-foreground">Homologação</dt>
+        <dd>
+          {DETECTION_SCENARIO_STATE_LABELS[scenario.state]}
+          {STATE_HINTS[scenario.state] !== undefined && (
+            <span className="block text-muted-foreground">{STATE_HINTS[scenario.state]}</span>
+          )}
+        </dd>
         <dt className="text-muted-foreground">Severidade</dt>
         <dd>
           {scenario.severity === 'from_source'
@@ -453,8 +487,9 @@ function ScenarioDetail({ scenario }: { scenario: CoverageScenario }) {
 }
 
 /**
- * As sugestões: o cliente pede à Verax (o pedido fica na trilha dele, e a Verax o vê aqui); a equipe da Verax cria a
- * regra já preenchida, abre a lista ou vai às fontes.
+ * As sugestões: o cliente pede à Verax (o pedido fica na trilha dele, e a Verax o vê aqui, na própria sugestão; nenhum
+ * aviso sai para a equipe, então a tela não promete resposta); a equipe da Verax cria a regra já preenchida, abre a lista
+ * ou vai às fontes.
  */
 function Suggestions({
   coverage,
@@ -480,7 +515,7 @@ function Suggestions({
         <p className="max-w-3xl text-sm text-muted-foreground">
           {canWrite
             ? 'O que implementar neste cliente, tirado das fontes, das regras e das rotas que o ambiente já conhece.'
-            : 'O que vale implementar neste cliente. Peça à Verax: o pedido fica registrado e a equipe responde por aqui.'}
+            : 'O que vale implementar neste cliente. "Pedir à Verax" registra o pedido na auditoria deste cliente, e ele aparece para a equipe da Verax nesta sugestão.'}
         </p>
       </div>
       <FormError error={request.error} />
@@ -545,7 +580,8 @@ function SuggestionAction({
 }) {
   if (canWrite) {
     if (suggestion.kind === 'route_without_rule' && suggestion.route !== null) {
-      const route = suggestion.route;
+      // A rota vista pelo motor vem mascarada (`{num}`, `{token}`...): o caminho da regra leva `*` no lugar.
+      const route = routeGlobOfSuggestion(suggestion.route);
       return (
         <Button
           size="sm"

@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   COVERAGE_SUGGESTION_KEY_PATTERN,
+  type CoverageScenario,
+  type CoverageSourceState,
   coverageByTactic,
   coverageRequestSchema,
   coverageSituation,
+  coverageSuggestions,
+  isTacticCovered,
+  routeGlobOfSuggestion,
   scenarioTactics,
 } from './detection-coverage.js';
+import { isDetectionRouteGlob } from './detection-rules.js';
+import { FINDING_SOURCES, type FindingSource } from './findings.js';
 import { MITRE_TACTICS, MITRE_TECHNIQUE_TACTICS, mitreTacticsOf, mitreTacticsOfTechnique } from './mitre.js';
 
 describe('táticas pela técnica (MITRE ATT&CK)', () => {
@@ -50,28 +57,30 @@ describe('táticas pela técnica (MITRE ATT&CK)', () => {
 });
 
 describe('situação do cenário para o cliente', () => {
-  it('sem fonte ligada precisa de fonte; com fonte, ativo se homologado e em teste se não', () => {
+  it('ativo é a fonte ligada, homologado ou em teste; sem fonte ligada, precisa de fonte', () => {
     expect(coverageSituation('homologado', [{ state: 'missing' }, { state: 'problem' }])).toBe(
       'needs_source',
     );
     expect(coverageSituation('em_teste', [{ state: 'missing' }])).toBe('needs_source');
     expect(coverageSituation('homologado', [{ state: 'missing' }, { state: 'collecting' }])).toBe('active');
+    // A homologação vai à parte (no `state`): o caso em teste com a fonte coletando já está ativo.
+    expect(coverageSituation('em_teste', [{ state: 'collecting' }])).toBe('active');
     // A fonte calma (ligada, sem dado ainda) já conta: o GuardDuty sem achado não "precisa de fonte".
     expect(coverageSituation('homologado', [{ state: 'pending' }])).toBe('active');
-    expect(coverageSituation('em_teste', [{ state: 'collecting' }])).toBe('testing');
     expect(coverageSituation('aposentado', [{ state: 'collecting' }])).toBe('retired');
   });
 });
 
 describe('cobertura por tática', () => {
-  it('conta os cenários por situação e as regras exclusivas pela técnica, nas 14 táticas', () => {
+  it('conta os ativos e os que precisam de fonte à parte; as técnicas cobertas são só as do que roda', () => {
     const tactics = coverageByTactic(
       [
         {
-          situation: 'testing',
+          situation: 'active',
           perCustomer: false,
           mitre: { tactics: ['Credential Access'], techniques: ['T1110'] },
         },
+        // Sem fonte, nada é detectado: conta como "precisa de fonte", e a técnica dele não entra.
         {
           situation: 'needs_source',
           perCustomer: false,
@@ -83,32 +92,162 @@ describe('cobertura por tática', () => {
           mitre: { tactics: ['Reconnaissance'], techniques: ['T1595'] },
         },
         {
+          situation: 'needs_source',
+          perCustomer: false,
+          mitre: { tactics: ['Exfiltration'], techniques: ['T1537'] },
+        },
+        {
           situation: 'retired',
           perCustomer: false,
           mitre: { tactics: ['Credential Access'], techniques: ['T1110'] },
         },
         // O detector das regras do cliente conta pelas regras, não como cenário.
         {
-          situation: 'testing',
+          situation: 'active',
           perCustomer: true,
           mitre: { tactics: ['Credential Access'], techniques: ['T1110'] },
         },
       ],
-      ['T1499.002', null, 'T1110'],
+      ['T1499.002', null, 'T1110.003'],
     );
     expect(tactics).toHaveLength(14);
     const of = (name: string) => tactics.find((tactic) => tactic.tactic === name);
     expect(of('Credential Access')).toEqual({
       tactic: 'Credential Access',
-      techniques: ['T1110', 'T1110.001'],
-      active: 0,
-      testing: 1,
+      techniques: ['T1110', 'T1110.003'],
+      active: 1,
       needsSource: 1,
       customRules: 1,
     });
     expect(of('Reconnaissance')?.active).toBe(1);
     expect(of('Impact')).toMatchObject({ customRules: 1, techniques: ['T1499.002'] });
-    expect(of('Exfiltration')).toMatchObject({ active: 0, testing: 0, needsSource: 0, customRules: 0 });
+    // Só o que precisa de fonte: a tática não está coberta, e nenhuma técnica aparece.
+    const exfiltration = of('Exfiltration');
+    expect(exfiltration).toMatchObject({ active: 0, needsSource: 1, customRules: 0, techniques: [] });
+    expect(exfiltration && isTacticCovered(exfiltration)).toBe(false);
+    expect(tactics.filter(isTacticCovered).map((tactic) => tactic.tactic)).toEqual([
+      'Reconnaissance',
+      'Credential Access',
+      'Impact',
+    ]);
+  });
+
+  it('um cliente sem nenhuma fonte ligada não tem tática coberta', () => {
+    const tactics = coverageByTactic(
+      [
+        {
+          situation: 'needs_source',
+          perCustomer: false,
+          mitre: { tactics: ['Initial Access', 'Persistence'], techniques: ['T1078.004'] },
+        },
+      ],
+      [],
+    );
+    expect(tactics.filter(isTacticCovered)).toEqual([]);
+    expect(tactics.flatMap((tactic) => tactic.techniques)).toEqual([]);
+  });
+});
+
+describe('sugestões', () => {
+  const scenario = (
+    id: string,
+    sources: FindingSource[],
+    states: ReadonlyMap<FindingSource, CoverageSourceState>,
+    fields: Partial<CoverageScenario> = {},
+  ): CoverageScenario => {
+    const list = sources.map((source) => ({ source, state: states.get(source) ?? 'missing' }));
+    return {
+      id,
+      title: id,
+      goal: 'objetivo',
+      expectedResponse: 'resposta',
+      severity: 'high',
+      providerDetection: false,
+      quietExpected: false,
+      mitre: { tactics: [], techniques: [] },
+      state: 'em_teste',
+      situation: coverageSituation('em_teste', list),
+      sources: list,
+      perCustomer: false,
+      ...fields,
+    };
+  };
+  const statesOf = (on: Partial<Record<FindingSource, CoverageSourceState>>) =>
+    new Map<FindingSource, CoverageSourceState>(
+      FINDING_SOURCES.map((source) => [source, on[source] ?? 'missing']),
+    );
+  const facts = (
+    states: ReadonlyMap<FindingSource, CoverageSourceState>,
+    verax: boolean,
+    loginRoutes: string[] = [],
+    covered: (route: string) => boolean = () => false,
+  ) => ({
+    scenarios: [
+      scenario('SC-0001', ['cloudtrail'], states),
+      scenario('SC-0002', ['inspector'], states),
+      scenario('SC-0003', ['gcp_audit'], states),
+      scenario('SC-0004', ['cloudflare_audit'], states),
+      scenario('SC-0005', ['cloudflare_waf'], states),
+      scenario('SC-0006', ['alb'], states),
+    ],
+    states,
+    routeCovered: covered,
+    iocRules: 1,
+    iocLists: [],
+    loginRoutes,
+    requests: new Map<string, string>(),
+    verax,
+  });
+
+  it('a fonte de outro provedor só para quem tem a conta (ou para a Verax), e o Cloudflare numa sugestão só', () => {
+    const states = statesOf({ cloudtrail: 'collecting', alb: 'collecting' });
+    const customer = coverageSuggestions(facts(states, false)).map((item) => item.key);
+    expect(customer).toEqual(['source:inspector']);
+    const verax = coverageSuggestions(facts(states, true));
+    expect(verax.map((item) => item.key)).toEqual([
+      'source:cloudflare_audit',
+      'source:inspector',
+      'source:gcp_audit',
+      'testing',
+    ]);
+    expect(verax.find((item) => item.key === 'source:cloudflare_audit')?.scenarios).toEqual([
+      'SC-0004',
+      'SC-0005',
+    ]);
+    // Os casos ativos ainda em teste (o trabalho de homologar), só para a Verax.
+    expect(verax.find((item) => item.key === 'testing')?.scenarios).toEqual(['SC-0001', 'SC-0006']);
+    // A conta do Cloudflare existe, com a coleta parada: o cliente vê (é para arrumar).
+    const broken = statesOf({ cloudflare_audit: 'problem', cloudflare_waf: 'problem' });
+    expect(coverageSuggestions(facts(broken, false)).map((item) => item.key)).toContain(
+      'source:cloudflare_audit',
+    );
+  });
+
+  it('a rota de login sem regra, só com o ALB ligado, sem repetir e sem as já cobertas', () => {
+    const routes = ['/login', '/api/v2/users/{num}/login', '/login', '/conta/entrar'];
+    const on = statesOf({ alb: 'collecting' });
+    const keys = coverageSuggestions(facts(on, false, routes, (route) => route === '/conta/entrar'))
+      .filter((item) => item.kind === 'route_without_rule')
+      .map((item) => item.route);
+    expect(keys).toEqual(['/login', '/api/v2/users/{num}/login']);
+    const off = statesOf({});
+    expect(
+      coverageSuggestions(facts(off, false, routes)).filter((item) => item.kind === 'route_without_rule'),
+    ).toEqual([]);
+  });
+});
+
+describe('a rota da sugestão como caminho de regra', () => {
+  it('troca o trecho mascarado por * e o {etc} por **, e o resultado é um caminho de regra válido', () => {
+    expect(routeGlobOfSuggestion('/login')).toBe('/login');
+    expect(routeGlobOfSuggestion('/api/v2/users/{num}/login')).toBe('/api/v2/users/*/login');
+    expect(routeGlobOfSuggestion('/Conta/{token}/Entrar')).toBe('/conta/*/entrar');
+    expect(routeGlobOfSuggestion('/api/abc{num}/x')).toBe('/api/*/x');
+    expect(routeGlobOfSuggestion('/a/b/{etc}')).toBe('/a/b/**');
+    expect(routeGlobOfSuggestion('/')).toBe('/');
+    for (const route of ['/api/v2/users/{num}/login', '/a/{uuid}/{hex}/{etc}', '/x/{email}']) {
+      expect(isDetectionRouteGlob(routeGlobOfSuggestion(route)), route).toBe(true);
+    }
   });
 });
 

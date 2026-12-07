@@ -4,6 +4,8 @@ import {
   type CoverageSituation,
   type CoverageSourceState,
   type CoverageSuggestion,
+  type DetectionScenarioState,
+  type FindingSource,
 } from '@verax/shared';
 import type { Tone } from '@/components/ui/status';
 import { FINDING_SOURCE_LABELS } from '@/features/findings/labels';
@@ -12,18 +14,31 @@ import { plural } from '@/lib/format';
 /** O tom de cada situação: o ativo é o normal; o que precisa de fonte pede ação. */
 export const SITUATION_TONES: Readonly<Record<CoverageSituation, Tone>> = {
   active: 'ok',
-  testing: 'low',
   needs_source: 'medium',
   retired: 'idle',
 };
 
 /** O que cada situação quer dizer, para o leitor (o detalhe do caso de uso e a legenda). */
 export const SITUATION_HINTS: Readonly<Record<CoverageSituation, string>> = {
-  active: 'Homologado pela Verax e rodando nos dados deste cliente.',
-  testing:
-    'Já roda nos dados deste cliente e alerta; a Verax ainda junta a evidência do teste automático para homologar.',
+  active: 'Uma fonte deste caso de uso está ligada neste cliente: ele roda nos dados dele e alerta.',
   needs_source: 'Nenhuma fonte deste caso de uso está ligada neste cliente: ele não tem o que ler.',
   retired: 'Fora de uso: não roda mais.',
+};
+
+/** A homologação, à parte da situação: o que o estado do caso de uso quer dizer para o leitor. */
+export const STATE_HINTS: Readonly<Partial<Record<DetectionScenarioState, string>>> = {
+  homologado:
+    'Homologado pela Verax: o teste automático confirma que a regra dispara e que fica quieta no normal.',
+  em_teste:
+    'A Verax ainda junta a evidência do teste automático para homologar. Com a fonte ligada, ele já roda e alerta.',
+  aposentado: 'Fora de uso: não roda mais.',
+};
+
+/** O tom do selo da homologação: o homologado é o normal; o em teste só informa. */
+export const STATE_TONES: Readonly<Partial<Record<DetectionScenarioState, Tone>>> = {
+  homologado: 'ok',
+  em_teste: 'low',
+  aposentado: 'idle',
 };
 
 export const SOURCE_STATE_TONES: Readonly<Record<CoverageSourceState, Tone>> = {
@@ -36,13 +51,16 @@ export const SOURCE_STATE_TONES: Readonly<Record<CoverageSourceState, Tone>> = {
 /** A ordem da tabela: o que precisa de ação por último, depois do que já roda. */
 export const SITUATION_ORDER: Readonly<Record<CoverageSituation, number>> = {
   active: 0,
-  testing: 1,
-  needs_source: 2,
-  retired: 3,
+  needs_source: 1,
+  retired: 2,
 };
 
 export const sourceLabel = (source: keyof typeof FINDING_SOURCE_LABELS): string =>
   FINDING_SOURCE_LABELS[source];
+
+/** O nome da fonte numa sugestão: as duas do Cloudflare vêm juntas (a mesma conexão), pela de auditoria. */
+const suggestionSourceLabel = (source: FindingSource): string =>
+  source === 'cloudflare_audit' ? 'Cloudflare' : sourceLabel(source);
 
 /** O que fazer com uma fonte que não está coletando. */
 export function sourceAction(
@@ -69,7 +87,7 @@ export function suggestionText(
       const state =
         scenarios.flatMap((scenario) => scenario.sources).find((item) => item.source === source)?.state ??
         'missing';
-      const label = sourceLabel(source);
+      const label = suggestionSourceLabel(source);
       return state === 'problem'
         ? {
             title: `Arrumar a coleta de ${label}`,

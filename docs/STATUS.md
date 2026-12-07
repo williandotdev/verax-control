@@ -8832,5 +8832,25 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   catálogo, da cobertura (`coverage.test.ts` e `coverage-api.test.ts`), do motor do ALB e das regras do cliente; no
   painel, a tela, o menu e o layout. No CI, as suítes inteiras e os e2e. A tabela da cobertura na aba MITRE rolava de
   lado no celular sem receber o foco (axe, `scrollable-region-focusable`): virou região com nome e `tabIndex`.
+- **Ajustes da revisão (07/12/2026):**
+  - **"Ativo" é a fonte ligada**, como o pedido define: a situação sai só das fontes (`active`, `needs_source`,
+    `retired`), e a homologação vai à parte (coluna e detalhe "Homologação": "Homologado" ou "Em teste"). Antes, com o
+    catálogo todo em teste, nenhum cliente via um caso ativo.
+  - **A cobertura por tática conta só o que roda:** as técnicas cobertas e a tática coberta saem dos casos ativos e das
+    regras exclusivas ligadas (`isTacticCovered`); os que precisam de fonte ficam numa coluna à parte. Antes, um cliente sem
+    fonte nenhuma via 12 táticas cobertas.
+  - **Nó de antes (404):** tratado como "ainda não disponível" (`isCoverageUnavailable`): a seção da aba MITRE some, e
+    Casos de uso diz que o ambiente ainda não tem os casos de uso, sem as sugestões; os exclusivos seguem.
+  - **"Pedir à Verax":** a tela não promete mais resposta (o pedido fica na auditoria do cliente e aparece para a Verax
+    na sugestão), e a ação ganhou nome na Auditoria (com as das regras e das listas). Avisar a equipe fica para decisão.
+  - **Sugestões mais simples:** GCP e Cloudflare só para quem já tem a conta (a Verax vê sempre); as duas do Cloudflare
+    numa só. O "Criar regra" troca o marcador da rota mascarada (`{num}`, `{etc}`) por `*`/`**`
+    (`routeGlobOfSuggestion`). O texto do CloudWatch Logs não pede mais etiqueta.
+  - **Fingerprint:** o fecho dos imports ignora o código gerado do Prisma (uma migration não tira mais regra da
+    homologação).
+  - **Testes novos:** contrato (situação, tática coberta, sugestões, rota), API (rota declarada e vista pelo motor do ALB,
+    com regra que cobre e janela de 30 dias; o catálogo em produção com o arquivo presente, ausente e quebrado; fecho sem
+    código gerado), painel (404 na tela e na aba MITRE, rota mascarada) e o teste da imagem confere o `catalog.json`.
 - **Fica para depois:** o corredor de evidências no CI (UC-2), que é o que homologa; até lá todos os cenários aparecem "Em
-  teste" (roda e alerta, falta a evidência).
+  teste" na homologação (com a fonte ligada, já rodam e alertam). Avisar a equipe da Verax de um "Pedir à Verax" (e-mail ou
+  fila no console) depende de decisão do responsável.

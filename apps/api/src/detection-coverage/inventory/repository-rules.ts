@@ -113,6 +113,13 @@ const TENANT_RULE_MODULES = [
 /** Os módulos que montam o achado do GuardDuty pela API: a regra do Wazuh, a severidade e o MITRE pelo tipo. */
 const GUARDDUTY_MODULES = ['apps/api/src/aws/findings/finding-keys.ts', 'apps/api/src/alerts/aws-mitre.ts'];
 
+/** Todas as entradas de fecho de imports das fingerprints (o teste confere que nenhum fecho alcança o código gerado). */
+export const FINGERPRINT_ENTRY_MODULES: readonly (readonly string[])[] = [
+  ...Object.values(WORKER_MODULES).map((entry) => [entry]),
+  TENANT_RULE_MODULES,
+  GUARDDUTY_MODULES,
+];
+
 export function managerImage(): string {
   return managerImageOf(readRepoFile('infra/wazuh/docker-compose.yml') ?? '');
 }

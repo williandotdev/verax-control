@@ -1,25 +1,23 @@
-import { MITRE_TACTICS, type CoverageTactic } from '@verax/shared';
+import { isTacticCovered, MITRE_TACTICS } from '@verax/shared';
 import { Card } from '@/components/ui/card';
 import { ErrorState, LoadingState } from '@/components/states';
 import { TACTIC_LABELS } from '@/features/reports/labels';
 import { formatCount, plural } from '@/lib/format';
-import { useDetectionCoverage } from './coverage-api';
+import { isCoverageUnavailable, useDetectionCoverage } from './coverage-api';
 
 const TACTIC_IDS: ReadonlyMap<string, string> = new Map(
   MITRE_TACTICS.map((tactic) => [tactic.name, tactic.id]),
 );
 
-/** Algum caso de uso ou regra exclusiva nesta tática. */
-const covered = (tactic: CoverageTactic): boolean =>
-  tactic.active + tactic.testing + tactic.needsSource + tactic.customRules > 0;
-
 /**
  * A cobertura por tática na aba MITRE de Detecções: o que as regras disponíveis sabem detectar neste cliente (os casos de
- * uso do padrão da Verax pela situação e as regras exclusivas ligadas), à parte dos alertas que ocorreram no período. Não
- * depende do período.
+ * uso do padrão da Verax ativos e as regras exclusivas ligadas), à parte dos alertas que ocorreram no período. O caso que
+ * precisa de fonte aparece numa coluna à parte e não conta como cobertura. Não depende do período. No nó de uma versão sem
+ * a cobertura (404), a seção não aparece.
  */
 export function MitreCoverage() {
   const coverage = useDetectionCoverage(true);
+  if (isCoverageUnavailable(coverage.error)) return null;
   return (
     <section aria-labelledby="mitre-cobertura" className="space-y-2">
       <div className="space-y-1">
@@ -27,8 +25,9 @@ export function MitreCoverage() {
           Cobertura: o que as regras sabem detectar neste cliente
         </h2>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Não são os alertas que ocorreram (acima): são os casos de uso do padrão da Verax e as regras
-          exclusivas deste cliente que rodam nos dados dele, por tática. Não depende do período.
+          Não são os alertas que ocorreram (acima): são os casos de uso do padrão da Verax com fonte ligada e
+          as regras exclusivas deste cliente que rodam nos dados dele, por tática. Os que precisam de fonte
+          ficam à parte e não contam. Não depende do período.
         </p>
       </div>
       {coverage.error ? (
@@ -60,9 +59,6 @@ export function MitreCoverage() {
                   Ativos
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">
-                  Em teste
-                </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
                   Precisam de fonte
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">
@@ -75,18 +71,22 @@ export function MitreCoverage() {
             </thead>
             <tbody className="divide-y divide-border">
               {coverage.data.mitre.map((tactic) => (
-                <tr key={tactic.tactic} className={covered(tactic) ? undefined : 'text-muted-foreground'}>
+                <tr
+                  key={tactic.tactic}
+                  className={isTacticCovered(tactic) ? undefined : 'text-muted-foreground'}
+                >
                   <th scope="row" className="px-3 py-2 text-left font-normal whitespace-nowrap">
                     {TACTIC_IDS.get(tactic.tactic)} · {TACTIC_LABELS[tactic.tactic] ?? tactic.tactic}
                   </th>
                   <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.active)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.testing)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.needsSource)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatCount(tactic.customRules)}</td>
                   <td className="px-3 py-2">
                     {tactic.techniques.length === 0 ? (
-                      covered(tactic) ? (
+                      isTacticCovered(tactic) ? (
                         <span className="text-muted-foreground">sem técnica mapeada</span>
+                      ) : tactic.needsSource > 0 ? (
+                        'nenhuma: falta fonte'
                       ) : (
                         'nenhuma regra'
                       )
@@ -99,8 +99,9 @@ export function MitreCoverage() {
             </tbody>
           </table>
           <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-            {plural(coverage.data.mitre.filter(covered).length, 'tática coberta', 'táticas cobertas')} de{' '}
-            {MITRE_TACTICS.length}. Um caso de uso entra em todas as táticas das técnicas dele.
+            {plural(coverage.data.mitre.filter(isTacticCovered).length, 'tática coberta', 'táticas cobertas')}{' '}
+            de {MITRE_TACTICS.length}, por um caso de uso ativo ou uma regra exclusiva ligada. Um caso de uso
+            entra em todas as táticas das técnicas dele.
           </p>
         </div>
       )}

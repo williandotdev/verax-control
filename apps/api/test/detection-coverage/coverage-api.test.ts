@@ -9,6 +9,7 @@ import { PrismaService } from '../../src/common/prisma/prisma.service.js';
 import { DetectionCatalog } from '../../src/detection-coverage/catalog.js';
 import { REPO_ROOT } from '../../src/detection-coverage/inventory/repository-rules.js';
 import type { Prisma } from '../../src/generated/prisma/client.js';
+import { sealEvidence } from '../../src/weblogs/evidence.js';
 import { createSignedInUser, createTenant, withCsrf } from '../support/auth-helpers.js';
 import { createApp, TEST_WEB_ORIGIN } from '../support/create-app.js';
 import type { TestSession } from '../support/tenant-isolation.js';
@@ -61,10 +62,10 @@ describe('cobertura de detecção: a API (UC-3)', () => {
   async function awsSource(
     tenantId: string,
     cloudAccountId: string,
-    kind: 'security_hub' | 'guardduty',
+    kind: 'security_hub' | 'guardduty' | 'elb_logs',
     data: Partial<Prisma.AwsSourceUncheckedCreateInput>,
-  ) {
-    await prisma.awsSource.create({
+  ): Promise<string> {
+    const source = await prisma.awsSource.create({
       data: {
         tenantId,
         cloudAccountId,
@@ -85,7 +86,9 @@ describe('cobertura de detecção: a API (UC-3)', () => {
         state: 'authorized',
         ...data,
       },
+      select: { id: true },
     });
+    return source.id;
   }
 
   beforeAll(async () => {
@@ -148,10 +151,10 @@ describe('cobertura de detecção: a API (UC-3)', () => {
       name.endsWith('.json'),
     );
     expect(coverage.scenarios.map((item) => `${item.id}.json`).sort()).toEqual(files.sort());
-    // O Security Hub coleta: o caso roda, ainda em teste.
+    // O Security Hub coleta: o caso está ativo (roda e alerta), e a homologação vai à parte (ainda em teste).
     expect(scenario(coverage, SECURITY_HUB)).toMatchObject({
       state: 'em_teste',
-      situation: 'testing',
+      situation: 'active',
       sources: [{ source: 'security_hub', state: 'collecting' }],
       perCustomer: false,
     });
@@ -166,9 +169,20 @@ describe('cobertura de detecção: a API (UC-3)', () => {
     });
     // O detector das regras do cliente vai junto das regras exclusivas.
     expect(coverage.scenarios.filter((item) => item.perCustomer).length).toBeGreaterThan(0);
-    // A cobertura por tática: as 14, com a regra exclusiva (T1110) em Acesso a credenciais.
+    // A cobertura por tática: as 14, com a regra exclusiva (T1110) em Acesso a credenciais. A técnica coberta é só a do
+    // que roda: a do caso que precisa de fonte fica de fora.
     expect(coverage.mitre).toHaveLength(14);
     expect(coverage.mitre.find((tactic) => tactic.tactic === 'Credential Access')?.customRules).toBe(1);
+    const running = new Set(
+      coverage.scenarios
+        .filter((item) => item.situation === 'active' && !item.perCustomer)
+        .flatMap((item) => item.mitre.techniques),
+    );
+    for (const tactic of coverage.mitre) {
+      for (const technique of tactic.techniques) {
+        expect(running.has(technique) || technique === 'T1110', technique).toBe(true);
+      }
+    }
     expect(coverage.customRules).toEqual({ total: 1, alerting: 1, observing: 0, disabled: 0 });
   });
 
@@ -188,9 +202,15 @@ describe('cobertura de detecção: a API (UC-3)', () => {
     });
     expect(keys).toContain('ioc-rule');
     expect(suggestions.find((item) => item.key === 'testing')?.scenarios).toContain(SECURITY_HUB);
-    // O administrador do cliente vê as mesmas, menos a dos casos em teste (é o trabalho da Verax).
+    // As duas fontes do Cloudflare vêm da mesma conexão: uma sugestão só.
+    expect(keys).toContain('source:cloudflare_audit');
+    expect(keys).not.toContain('source:cloudflare_waf');
+    // O administrador do cliente vê as mesmas, menos a dos casos em teste (é o trabalho da Verax) e as de outro provedor
+    // sem conta dele (o cliente só na AWS não recebe "Ligar GCP").
     const customer = (await read(adminA)).suggestions?.map((item) => item.key) ?? [];
-    expect(customer).toEqual(keys.filter((key) => key !== 'testing'));
+    expect(customer).toEqual(
+      keys.filter((key) => !['testing', 'source:gcp_audit', 'source:cloudflare_audit'].includes(key)),
+    );
   });
 
   it('quem não administra lê os casos de uso e a cobertura por tática, sem as sugestões nem o resumo das regras', async () => {
@@ -198,7 +218,7 @@ describe('cobertura de detecção: a API (UC-3)', () => {
       const coverage = await read(as);
       expect(coverage.suggestions).toBeNull();
       expect(coverage.customRules).toBeNull();
-      expect(scenario(coverage, SECURITY_HUB)?.situation).toBe('testing');
+      expect(scenario(coverage, SECURITY_HUB)?.situation).toBe('active');
       expect(coverage.mitre).toHaveLength(14);
     }
   });
@@ -245,6 +265,136 @@ describe('cobertura de detecção: a API (UC-3)', () => {
     expect(coverage.mitre.find((tactic) => tactic.tactic === 'Credential Access')?.customRules).toBe(0);
     // A lista de A não é sugestão que B possa pedir.
     await ask(adminB, `ioc-list:${emptyList}`).expect(404);
+  });
+
+  it('a rota de login sem limite: a declarada e a vista pelo motor do ALB (30 dias), menos a que uma regra cobre', async () => {
+    const tenantC = await createTenant(app, 'Cliente Demo C (cobertura)');
+    const account = await prisma.cloudAccount.create({
+      data: {
+        tenantId: tenantC,
+        provider: 'aws',
+        accountId: String(randomInt(100_000_000_000, 999_999_999_999)),
+        regions: ['sa-east-1'],
+        connection: 'connected',
+      },
+    });
+    const sourceId = await awsSource(tenantC, account.id, 'elb_logs', {
+      resourceId: 'loja',
+      name: 'loja',
+      details: {},
+      method: 's3',
+      state: 'collecting',
+    });
+    for (const path of ['/conta/entrar', '/painel/login']) {
+      await prisma.webRoute.create({ data: { tenantId: tenantC, sourceId, path, kind: 'login' } });
+    }
+    // A rota que não é de login não vira sugestão.
+    await prisma.webRoute.create({
+      data: { tenantId: tenantC, sourceId, path: '/estatico', kind: 'ignore' },
+    });
+    // Uma regra de limite ligada cobre /painel/* (a declarada /painel/login sai); a desligada não cobre nada.
+    for (const [path, enabled] of [
+      ['/painel/*', true],
+      ['/conta/entrar', false],
+    ] as const) {
+      await prisma.detectionRule.create({
+        data: {
+          tenantId: tenantC,
+          kind: 'route_rate',
+          name: `Limite ${path}`,
+          level: 10,
+          mode: 'alert',
+          enabled,
+          spec: { specVersion: 1, path },
+        },
+      });
+    }
+    const now = Date.now();
+    const evidence = async (ruleId: string, route: string, daysAgo: number) => {
+      const at = new Date(now - daysAgo * 86_400_000);
+      const finding = await prisma.finding.create({
+        data: {
+          tenantId: tenantC,
+          accountId: account.accountId,
+          source: 'wazuh',
+          sourceEventId: `cobertura-${ruleId}-${randomInt(1_000_000_000)}`,
+          logSource: 'alb',
+          occurredAt: at,
+          severity: 'high',
+          ruleId,
+          ruleLevel: 10,
+          title: 'Força bruta no login (teste)',
+          mitreTactics: [],
+          mitreTechniques: [],
+        },
+        select: { id: true },
+      });
+      const iso = at.toISOString();
+      await prisma.findingEvidence.create({
+        data: {
+          findingId: finding.id,
+          tenantId: tenantC,
+          version: 1,
+          data: sealEvidence({
+            version: 1,
+            ruleId,
+            windowFrom: iso,
+            windowTo: iso,
+            firstSeenAt: iso,
+            lastSeenAt: iso,
+            client: '198.51.100.7',
+            clientClass: 'direct',
+            host: 'loja.exemplo.com.br',
+            route,
+            routeKind: 'login',
+            routeSemantics: 'observed',
+            counters: {
+              requests: 0,
+              blocked: 0,
+              errors: 0,
+              toolRequests: 0,
+              probes: 0,
+              distinctPaths: 1,
+              attempts: 20,
+              failures: 20,
+              successes: 0,
+              clients: 1,
+              answered: 0,
+            },
+            blockedPercent: 0,
+            statuses: [{ status: '401', count: 20 }],
+            probeFamilies: [],
+            routes: [{ path: route, count: 20 }],
+            clients: [{ client: '198.51.100.7', requests: 20, count: 20 }],
+            userAgents: { families: ['curl'], sample: null },
+            samples: [],
+            pointers: [],
+            truncated: false,
+            notes: [],
+          }),
+          firstSeenAt: at,
+          lastSeenAt: at,
+        },
+      });
+    };
+    await evidence('990405', '/api/v2/usuarios/{num}/login', 1);
+    // Fora da janela de 30 dias, e de uma regra do ALB que não é de login: nenhuma das duas.
+    await evidence('990405', '/antiga/login', 40);
+    await evidence('990401', '/varredura', 1);
+    const adminC = await sessionFor(tenantC, 'admin_cliente');
+    const coverage = await read(adminC);
+    const routes = (coverage.suggestions ?? []).filter((item) => item.kind === 'route_without_rule');
+    expect(routes.map((item) => item.key)).toEqual([
+      'route:/conta/entrar',
+      'route:/api/v2/usuarios/{num}/login',
+    ]);
+    expect(routes[1]).toMatchObject({ route: '/api/v2/usuarios/{num}/login', requestedAt: null });
+    // O cliente pede a da rota vista pelo motor; a chave tem o caminho mascarado, e a de A não vale em C.
+    await ask(adminC, 'route:/api/v2/usuarios/{num}/login').expect(201);
+    await ask(adminC, 'route:/antiga/login').expect(404);
+    // Ninguém de A vê as rotas de C.
+    const keysA = (await read(adminA)).suggestions?.map((item) => item.key) ?? [];
+    expect(keysA.filter((key) => key.startsWith('route:'))).toEqual([]);
   });
 
   it('a equipe da Verax sem cliente escolhido recebe 409 (TENANT_REQUIRED)', async () => {

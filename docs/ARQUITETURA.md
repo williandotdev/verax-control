@@ -565,8 +565,9 @@ o catálogo na versão. A construir: o corredor de evidências no CI (UC-2))_
   build: a API em produção não o carrega): XML da Verax pelo elemento `<rule>` canonizado (sem comentários, espaços normalizados,
   atributos em ordem) mais as mães (`if_sid`, `if_matched_sid`) em fecho; a de fábrica pelo ID e pela imagem do manager
   com o digest do `infra/wazuh/docker-compose.yml`; a do worker pelos metadados mais o texto do módulo e do fecho dos
-  imports relativos (achados com o `ts.preProcessFile`); o GuardDuty pela imagem do manager mais `finding-keys.ts` e
-  `aws-mitre.ts`. Quebra de linha do Windows não muda o hash.
+  imports relativos (achados com o `ts.preProcessFile`), menos o código gerado do Prisma (`apps/api/src/generated/`: uma
+  migration em qualquer tabela mudaria a fingerprint de toda regra que importa um tipo do banco); o GuardDuty pela imagem
+  do manager mais `finding-keys.ts` e `aws-mitre.ts`. Quebra de linha do Windows não muda o hash.
 - **O que o teste confere** (`apps/api/test/detection-coverage/catalog.test.ts`, sem banco): toda regra que pode virar
   achado (XML de nível 5 ou mais, as tabelas do worker, as de fábrica que o código cita: 80254, GuardDuty, login nas
   instâncias e as dos agentes) está em exatamente um cenário; nenhum cenário cita regra inexistente ou de nível abaixo
@@ -603,44 +604,55 @@ lê os mesmos arquivos no build dele (`import.meta.glob`), sem fingerprint: lá 
 - **Estado de cada fonte** (`sourceStates`): pelas `AwsSource` das contas AWS ativas (a autorizada sem dado ainda é
   `pending`; parada, sem permissão, com erro de leitura ou sumida, `problem`; antes de autorizar ou revogada, `missing`),
   pela conexão das contas da GCP e do Cloudflare e pelos agentes. Basta uma conta coletando para a fonte coletar.
-- **Situação de cada cenário** (`coverageSituation`): `needs_source` quando nenhuma fonte dele está ligada (`collecting` ou
-  `pending`: a fonte calma, como o GuardDuty sem achado, não "precisa de fonte"); com fonte, `active` se homologado e
-  `testing` se em teste (roda e alerta; falta a evidência para homologar); `retired` para o aposentado. Cada fonte do
-  cenário vai com o estado dela, e o painel diz o que fazer (`COVERAGE_SOURCE_ACTIONS`).
+- **Situação de cada cenário** (`coverageSituation`), só pelas fontes, como o pedido define ("ativo" é a fonte do cenário
+  coletando): `active` quando uma fonte dele está ligada (`collecting` ou `pending`: a fonte calma, como o GuardDuty sem
+  achado, não "precisa de fonte"), `needs_source` quando nenhuma está, `retired` para o aposentado. A homologação vai à
+  parte, no `state` ("Homologado" ou "Em teste"): o caso ativo em teste roda e alerta, e a Verax ainda junta a evidência
+  para homologar. Cada fonte do cenário vai com o estado dela, e o painel diz o que fazer (`COVERAGE_SOURCE_ACTIONS`).
 - **Detector das regras do cliente** (`perCustomer`): o cenário só com as regras 990600 a 990602 (SC-0027 e SC-0028) só
   dispara com uma regra cadastrada; a tela o mostra junto das regras exclusivas, e a cobertura por tática conta as regras,
   não ele.
 - **Sugestões** (`coverageSuggestions`, no contrato, as mesmas na demonstração), geradas a cada leitura só do que o nó sabe
   do cliente (nada de cliente no código): a fonte que falta destrava N cenários (`enable_source`, da que destrava mais para
-  a que destrava menos); a rota de login sem regra de limite ligada que case com ela (`route_without_rule`, só com o ALB
-  ligado: as rotas declaradas que não são `ignore` e a rota da evidência das regras 990405 a 990407 dos últimos 30 dias, até
-  10); a lista de IOCs sem valor válido (`ioc_list_empty`); nenhuma regra de IOC (`ioc_rule_missing`); e, só para a Verax,
-  os cenários em teste (`scenarios_testing`). A chave da sugestão (`source:cloudtrail`, `route:/login`...) é o que o pedido
-  grava.
+  a que destrava menos; as duas do Cloudflare, que vêm da mesma conexão, numa sugestão só; a fonte da GCP e do Cloudflare
+  só para o cliente que já tem a conta daquele provedor, com a coleta com problema, e sempre para a Verax); a rota de login
+  sem regra de limite ligada que case com ela (`route_without_rule`, só com o ALB ligado: as rotas declaradas que não são
+  `ignore` e a rota da evidência das regras 990405 a 990407 dos últimos 30 dias, até 10); a lista de IOCs sem valor válido
+  (`ioc_list_empty`); nenhuma regra de IOC (`ioc_rule_missing`); e, só para a Verax, os cenários ativos ainda em teste
+  (`scenarios_testing`). A chave da sugestão (`source:cloudtrail`, `route:/login`...) é o que o pedido grava. A rota vista
+  pelo motor vem mascarada (`{num}`, `{token}`, `{etc}`); o "Criar regra" a converte em caminho de regra
+  (`routeGlobOfSuggestion`: o trecho com marcador vira `*`, o `{etc}` vira `**`).
 - **"Pedir à Verax":** `POST /v1/detection-coverage/requests` com a chave, só do administrador do cliente
   (`cloud_accounts:write`, e o service recusa a equipe da Verax) e só de uma sugestão que ele vê agora (404 para o resto).
-  Não há tabela nova: o pedido é o registro `detection_coverage.request` da trilha do cliente, com a chave no `after`, e a
-  leitura devolve o último pedido de cada sugestão nos últimos 90 dias (`requestedAt`), para o cliente e para a Verax.
-- **Cobertura por tática** (`coverageByTactic`): as 14 táticas, cada uma com os cenários do padrão por situação, as
-  regras exclusivas ligadas cuja técnica cai nela e as técnicas cobertas. A tática de um cenário é a declarada mais a das
+  Não há tabela nova: o pedido é o registro `detection_coverage.request` da trilha do cliente ("Pediu à Verax uma sugestão
+  dos casos de uso" na Auditoria), com a chave no `after`, e a leitura devolve o último pedido de cada sugestão nos últimos
+  90 dias (`requestedAt`), para o cliente e para a Verax. Nenhum aviso sai para a equipe da Verax (o nó é de um cliente só
+  e não tem a quem avisar fora dele): a Verax vê o pedido na própria sugestão, ao abrir Casos de uso daquele cliente, e a
+  tela não promete resposta. Avisar a equipe (e-mail ou fila no console) depende de decisão do responsável.
+- **Cobertura por tática** (`coverageByTactic`): as 14 táticas, cada uma com os cenários do padrão ativos, os que
+  precisam de fonte (à parte: sem fonte, nada é detectado), as regras exclusivas ligadas cuja técnica cai nela e as
+  técnicas cobertas, só as do que roda (os ativos e as regras exclusivas). A tática conta como coberta só com um cenário
+  ativo ou uma regra exclusiva ligada (`isTacticCovered`). A tática de um cenário é a declarada mais a das
   técnicas dele (`scenarioTactics`), pela matriz do ATT&CK (`MITRE_TECHNIQUE_TACTICS` em `packages/shared/src/mitre.ts`:
   a técnica sob as táticas em que a matriz a publica, a subtécnica sob as da mãe, a técnica fora da tabela sem tática).
 
 #### A tela "Casos de uso" (UC-5) e a aba MITRE
 
 A entrada "Casos de uso" (o antigo "Regras de detecção", em Fontes e regras, mesmo endereço `/cadastros/regras`, só para
-administradores) tem três partes: **Padrão Verax** (os cenários do catálogo, um por objetivo, com a situação, as táticas e as
-fontes; o detalhe traz o objetivo, o estado, a resposta esperada e, por fonte, o que fazer), **Exclusivos deste cliente**
-(as regras e as listas de sempre, com a técnica e a tática de cada regra) e **Sugestões** (o cliente pede à Verax e vê
-quando pediu; a Verax vê o pedido e cria a regra já preenchida, abre a lista vazia ou vai às fontes). No topo, os números:
-ativos, em teste, precisam de fonte, regras exclusivas e sugestões.
+administradores) tem três partes: **Padrão Verax** (os cenários do catálogo, um por objetivo, com a situação, a
+homologação, as táticas e as fontes; o detalhe traz o objetivo, a homologação, a resposta esperada e, por fonte, o que
+fazer), **Exclusivos deste cliente** (as regras e as listas de sempre, com a técnica e a tática de cada regra) e
+**Sugestões** (o cliente pede à Verax e vê quando pediu; a Verax vê o pedido e cria a regra já preenchida, abre a lista
+vazia ou vai às fontes). No topo, os números: ativos, precisam de fonte, em teste, regras exclusivas e sugestões.
 
 Na aba MITRE de Detecções, abaixo dos alertas que ocorreram no período, a **cobertura**: por tática, os casos de uso ativos,
-em teste e que precisam de fonte, as regras exclusivas e as técnicas cobertas. Não depende do período: é o que as regras
-disponíveis sabem detectar neste cliente.
+os que precisam de fonte (à parte, fora da cobertura), as regras exclusivas e as técnicas cobertas. Não depende do período:
+é o que as regras disponíveis sabem detectar neste cliente.
 
 **Diferença de versão.** As rotas novas não mudam nenhuma resposta de antes. O painel novo num nó de antes recebe 404 na
-cobertura: a tela mostra o erro na parte do padrão e na aba MITRE, e as regras exclusivas continuam (rotas de antes).
+cobertura e o trata como "ainda não disponível" (`isCoverageUnavailable`), como os casos: na aba MITRE, a seção some; em
+Casos de uso, o padrão diz que o ambiente ainda não tem os casos de uso e que eles aparecem quando ele for atualizado, as
+sugestões não aparecem, e as regras exclusivas continuam (rotas de antes).
 
 ## Independência do motor de detecção (decisão de 04/12/2026)
 

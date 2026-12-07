@@ -1,9 +1,12 @@
-import { readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { FINDING_SOURCES } from '@verax/shared';
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { TENANT_RULES } from '../detection-rules/tenant-rules.js';
-import { catalogArtifactOf, catalogArtifactSchema } from './catalog-artifact.js';
-import { catalogFromArtifact } from './catalog.js';
+import { CATALOG_ARTIFACT_FILE, catalogArtifactOf, catalogArtifactSchema } from './catalog-artifact.js';
+import { catalogFromArtifact, DetectionCatalog } from './catalog.js';
 import { isPerCustomerScenario, routeCoveredBy, sourceStates } from './coverage.js';
 import { buildCatalogArtifact, CATALOG_DIR } from './inventory/catalog-build.js';
 import { REPO_ROOT } from './inventory/repository-rules.js';
@@ -108,5 +111,49 @@ describe('catálogo embutido na versão (UC-6)', () => {
     expect(detectors.flatMap((scenario) => scenario.rules).sort()).toEqual(Object.keys(TENANT_RULES).sort());
     expect(isPerCustomerScenario({ rules: [] })).toBe(false);
     expect(isPerCustomerScenario({ rules: ['990600', '100300'] })).toBe(false);
+  });
+});
+
+describe('leitura do catálogo da versão em produção (UC-6)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'verax-catalogo-'));
+  /** O catálogo lido de um arquivo escolhido pelo teste, no lugar do que fica ao lado do módulo. */
+  class CatalogAt extends DetectionCatalog {
+    constructor(private readonly file: string) {
+      super();
+    }
+    protected override artifactUrl(): URL {
+      return pathToFileURL(join(dir, this.file));
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('lê o arquivo gravado no build, com o estado efetivo de cada cenário', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const artifact = buildCatalogArtifact();
+    writeFileSync(join(dir, CATALOG_ARTIFACT_FILE), JSON.stringify(artifact));
+    const loaded = await new CatalogAt(CATALOG_ARTIFACT_FILE).load();
+    expect(loaded.available).toBe(true);
+    expect(loaded.scenarios.map((item) => item.scenario.id)).toEqual(
+      artifact.scenarios.map((scenario) => scenario.id),
+    );
+  });
+
+  it('sem o arquivo, ou com ele fora do schema, o catálogo fica indisponível e nada vem do repositório', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(await new CatalogAt('ausente.json').load()).toEqual({ available: false, scenarios: [] });
+    writeFileSync(join(dir, 'quebrado.json'), JSON.stringify({ version: 1, scenarios: [{ id: 'x' }] }));
+    expect(await new CatalogAt('quebrado.json').load()).toEqual({ available: false, scenarios: [] });
+  });
+
+  it('fora de produção, sem o arquivo, monta do repositório (o `nest start` e os testes)', async () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    const loaded = await new CatalogAt('ausente.json').load();
+    expect(loaded.available).toBe(true);
+    expect(loaded.scenarios.length).toBeGreaterThan(0);
   });
 });

@@ -9,12 +9,14 @@ import { describe, expect, it } from 'vitest';
 import { severityOfLevel } from '../../src/alerts/finding-draft.js';
 import {
   builtinRuleFingerprint,
+  GENERATED_CODE_DIR,
   moduleClosure,
   workerRuleFingerprint,
   xmlRuleFingerprints,
   xmlRules,
 } from '../../src/detection-coverage/inventory/rule-fingerprints.js';
 import {
+  FINGERPRINT_ENTRY_MODULES,
   managerImage,
   REPO_ROOT,
   readRepoFile,
@@ -265,5 +267,28 @@ describe('fingerprint das regras (UC-1)', () => {
     expect(workerRuleFingerprint(meta, edited)).not.toBe(base);
     const crlf = moduleClosure([entry], (path) => readRepoFile(path)?.split('\n').join('\r\n'));
     expect(workerRuleFingerprint(meta, crlf)).toBe(base);
+  });
+
+  it('o fecho de nenhuma família de regras alcança o código gerado (uma migration não muda a fingerprint)', () => {
+    expect(FINGERPRINT_ENTRY_MODULES.length).toBeGreaterThan(0);
+    for (const entries of FINGERPRINT_ENTRY_MODULES) {
+      const paths = moduleClosure(entries, readRepoFile).map((module) => module.path);
+      expect(
+        paths.filter((path) => path.startsWith(GENERATED_CODE_DIR)),
+        entries.join(', '),
+      ).toEqual([]);
+    }
+    // O cliente do Prisma gerado de novo (outra migration): a fingerprint das regras do cliente fica a mesma.
+    const entries = FINGERPRINT_ENTRY_MODULES.find((list) =>
+      list.includes('apps/api/src/detection-rules/tenant-rules.ts'),
+    );
+    if (entries === undefined) throw new Error('sem as regras do cliente');
+    const regenerated = moduleClosure(entries, (path) =>
+      path.startsWith(GENERATED_CODE_DIR) ? `${readRepoFile(path) ?? ''}\n// migration` : readRepoFile(path),
+    );
+    const meta = { id: '990600', title: 'Regra do cliente' };
+    expect(workerRuleFingerprint(meta, regenerated)).toBe(
+      workerRuleFingerprint(meta, moduleClosure(entries, readRepoFile)),
+    );
   });
 });
