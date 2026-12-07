@@ -113,7 +113,8 @@ class Wodles:
         connection.close()
 
     def export(self):
-        return progress.export(str(self.path), NOW)
+        # O registro do manager num caminho que não existe: a parte `runs` tem os testes dela (RunsTest).
+        return progress.export(str(self.path), NOW, manager_log=str(self.path / "sem-registro" / "ossec.log"))
 
     def snapshot(self):
         """O nome, o tamanho e o resumo de cada arquivo da pasta: nada pode mudar com a exportação."""
@@ -226,6 +227,8 @@ class ExportTest(unittest.TestCase):
                 "at": "2026-11-23T12:00:00Z",
                 "s3": {"status": "missing", "truncated": False, "entries": []},
                 "cloudwatch": {"status": "missing", "truncated": False, "entries": []},
+                # Sem o registro do manager, também (o da máquina do teste nunca é lido).
+                "runs": {"status": "missing", "truncated": False, "entries": []},
             },
         )
         self.assertEqual(list(self.wodles.path.iterdir()), [])
@@ -389,6 +392,13 @@ class ExportTest(unittest.TestCase):
             code = progress.main([str(self.wodles.path), "outra"])
         self.assertEqual((code, stdout.getvalue()), (2, ""))
 
+    def test_without_the_manager_log_the_runs_part_is_missing_and_the_others_are_read(self):
+        self.wodles.s3(self.all_tables())
+        document = progress.export(str(self.wodles.path), NOW, manager_log=str(self.wodles.path / "ossec.log"))
+        self.assertEqual(document["runs"], {"status": "missing", "truncated": False, "entries": []})
+        self.assertEqual(document["s3"]["status"], "ok")
+        self.assertEqual(progress.MANAGER_LOG, "/var/ossec/logs/ossec.log")
+
     @unittest.skipIf(os.name == "nt", "permissões POSIX")
     def test_a_database_the_reader_cannot_open_is_an_error_not_a_crash(self):
         self.wodles.s3(self.all_tables())
@@ -398,6 +408,196 @@ class ExportTest(unittest.TestCase):
         if os.access(path, os.R_OK):
             self.skipTest("o usuário do teste lê qualquer arquivo (root)")
         self.assertEqual(self.wodles.export()["s3"]["status"], "error")
+
+
+# As linhas do registro do manager como o wm_aws.c do Wazuh 4.14.9 as escreve (o começo da execução de um bucket e o fim
+# com erro), com os buckets e as contas de exemplo.
+TRAIL = "trilha-de-exemplo"
+
+
+def started(at, bucket=TRAIL, account=ACCOUNT_A, kind="cloudtrail", path=None, organization=None):
+    fields = [f"Bucket: {bucket}"]
+    if path:
+        fields.append(f"Path: {path}")
+    fields.append(f"Type: {kind}")
+    fields.append(f"Account ID: {account}")
+    if organization:
+        fields.append(f"Organization ID: {organization}")
+    fields.append(f"Profile: verax-{account}")
+    return f"{at} wazuh-modulesd:aws-s3: INFO: Executing Bucket Analysis: ({', '.join(fields)})"
+
+
+def failed(at, account=ACCOUNT_A, code=1):
+    return [
+        f"{at} wazuh-modulesd:aws-s3: WARNING: Bucket: {account}  -  Returned exit code {code}",
+        f"{at} wazuh-modulesd:aws-s3: WARNING: Bucket: {account}  -  Unknown error.",
+    ]
+
+
+def cycle(at):
+    return f"{at} wazuh-modulesd:aws-s3: INFO: Starting fetching of logs."
+
+
+def finished(at):
+    return f"{at} wazuh-modulesd:aws-s3: INFO: Fetching logs finished."
+
+
+def overtaken(at):
+    return f"{at} wazuh-modulesd:aws-s3: WARNING: Interval overtaken."
+
+
+class RunsTest(unittest.TestCase):
+    """A parte `runs`: como terminaram as execuções recentes do módulo em cada bucket, pelo registro do manager."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.log = pathlib.Path(self.dir.name) / "ossec.log"
+
+    def runs(self, lines, raw=None):
+        self.log.write_bytes(raw if raw is not None else ("\n".join(lines) + "\n").encode("utf-8"))
+        document = progress.export(self.dir.name, NOW, manager_log=str(self.log))
+        self.assertEqual((document["runs"]["status"], document["runs"]["truncated"]), ("ok", False))
+        return document["runs"]["entries"]
+
+    def test_a_run_that_ends_in_error_again_and_again_is_counted_from_the_first_one(self):
+        """O defeito de 03-04/12/2026: cada execução dura ~1 hora e termina com erro, sem marcador novo."""
+        lines = []
+        for hour in (8, 9, 10):
+            lines += [cycle(f"2026/11/23 {hour:02d}:00:01"), started(f"2026/11/23 {hour:02d}:00:02")]
+            lines += failed(f"2026/11/23 {hour:02d}:58:40")
+            lines += [finished(f"2026/11/23 {hour:02d}:58:41"), overtaken(f"2026/11/23 {hour:02d}:58:41")]
+        # A quarta, em andamento.
+        lines += [cycle("2026/11/23 11:00:01"), started("2026/11/23 11:00:02")]
+        self.assertEqual(
+            self.runs(lines),
+            [
+                {
+                    "bucket": TRAIL,
+                    "path": None,
+                    "type": "cloudtrail",
+                    "accountId": ACCOUNT_A,
+                    "failedRuns": 3,
+                    "firstFailedAt": "2026-11-23T08:00:02Z",
+                    "lastFailedAt": "2026-11-23T10:58:40Z",
+                    "lastExitCode": 1,
+                    "lastSucceededAt": None,
+                    "lastStartedAt": "2026-11-23T11:00:02Z",
+                    "running": True,
+                }
+            ],
+        )
+
+    def test_a_run_that_ends_well_resets_the_count(self):
+        lines = [cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"), *failed("2026/11/23 08:30:00")]
+        lines += [finished("2026/11/23 08:30:01"), cycle("2026/11/23 09:00:01"), started("2026/11/23 09:00:02")]
+        # Sem a linha de erro até a fronteira seguinte: deu certo.
+        lines += [finished("2026/11/23 09:10:00")]
+        (entry,) = self.runs(lines)
+        self.assertEqual(
+            {key: entry[key] for key in ("failedRuns", "firstFailedAt", "lastExitCode", "lastSucceededAt", "running")},
+            {"failedRuns": 0, "firstFailedAt": None, "lastExitCode": None,
+             "lastSucceededAt": "2026-11-23T09:10:00Z", "running": False},
+        )
+        # Depois dela, só as que terminaram com erro de novo.
+        lines += [cycle("2026/11/23 09:15:01"), started("2026/11/23 09:15:02"), *failed("2026/11/23 09:20:00", code=2)]
+        (entry,) = self.runs(lines)
+        self.assertEqual((entry["failedRuns"], entry["firstFailedAt"], entry["lastExitCode"]),
+                         (1, "2026-11-23T09:15:02Z", 2))
+        self.assertEqual(entry["lastSucceededAt"], "2026-11-23T09:10:00Z")
+
+    def test_each_bucket_type_and_account_has_its_own_count(self):
+        """Os buckets correm um atrás do outro: a linha de erro é a do último que começou."""
+        lines = [cycle("2026/11/23 08:00:01")]
+        lines += [started("2026/11/23 08:00:02"), *failed("2026/11/23 08:00:30")]
+        lines += [started("2026/11/23 08:00:31", bucket="fluxo-de-exemplo", kind="vpcflow", path="rede")]
+        lines += [started("2026/11/23 08:00:40", account=ACCOUNT_B, organization="o-exemplo1234")]
+        lines += [*failed("2026/11/23 08:01:00", account=ACCOUNT_B, code=3)]
+        lines += [started("2026/11/23 08:01:01", bucket="achados-de-exemplo", kind="guardduty")]
+        lines += [f"2026/11/23 08:01:05 wazuh-modulesd:aws-s3: INFO: Executing Service Analysis: (Service: "
+                  f"cloudwatchlogs, Profile: verax-{ACCOUNT_A}, Region: sa-east-1)"]
+        lines += ["2026/11/23 08:01:09 wazuh-modulesd:aws-s3: WARNING: Service: cloudwatchlogs  -  Returned exit code 1"]
+        lines += [finished("2026/11/23 08:01:10")]
+        entries = {(entry["bucket"], entry["accountId"]): entry for entry in self.runs(lines)}
+        self.assertEqual(
+            {key: (entry["type"], entry["path"], entry["failedRuns"], entry["lastExitCode"], entry["running"])
+             for key, entry in entries.items()},
+            {
+                (TRAIL, ACCOUNT_A): ("cloudtrail", None, 1, 1, False),
+                ("fluxo-de-exemplo", ACCOUNT_A): ("vpcflow", "rede", 0, None, False),
+                (TRAIL, ACCOUNT_B): ("cloudtrail", None, 1, 3, False),
+                # O erro do serviço do CloudWatch Logs não é do GuardDuty que correu antes dele.
+                ("achados-de-exemplo", ACCOUNT_A): ("guardduty", None, 0, None, False),
+            },
+        )
+
+    def test_a_restart_in_the_middle_of_a_run_counts_for_neither_side(self):
+        lines = [cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"), *failed("2026/11/23 08:40:00")]
+        lines += [cycle("2026/11/23 09:00:01"), started("2026/11/23 09:00:02")]
+        lines += ["2026/11/23 09:10:00 wazuh-modulesd:aws-s3: INFO: Module AWS started"]
+        (entry,) = self.runs(lines)
+        self.assertEqual((entry["failedRuns"], entry["lastSucceededAt"], entry["running"]), (1, None, False))
+
+    def test_lines_out_of_the_exact_format_neither_open_nor_close_a_run_and_no_message_comes_out(self):
+        """Só os campos conferidos saem: nenhuma mensagem do módulo (que pode trazer o nome de um objeto)."""
+        message = "AccessDenied ao ler AWSLogs/111122223333/CloudTrail/sa-east-1/2026/11/23/objeto.json.gz"
+        lines = [
+            cycle("2026/11/23 08:00:01"),
+            started("2026/11/23 08:00:02"),
+            f"2026/11/23 08:00:03 wazuh-modulesd:aws-s3: WARNING: Bucket: {ACCOUNT_A}  -  {message}",
+            # Outra etiqueta, outro formato de hora, uma data que não existe.
+            f"2026/11/23 08:00:04 wazuh-analysisd: WARNING: Bucket: {ACCOUNT_A}  -  Returned exit code 9",
+            f"23/11/2026 08:00:05 wazuh-modulesd:aws-s3: WARNING: Bucket: {ACCOUNT_A}  -  Returned exit code 9",
+            f"2026/13/45 08:00:06 wazuh-modulesd:aws-s3: WARNING: Bucket: {ACCOUNT_A}  -  Returned exit code 9",
+            *failed("2026/11/23 08:10:00", code=1),
+        ]
+        (entry,) = self.runs(lines)
+        self.assertEqual((entry["failedRuns"], entry["lastExitCode"], entry["lastFailedAt"]),
+                         (1, 1, "2026-11-23T08:10:00Z"))
+        output = json.dumps(entry)
+        for text in ("AccessDenied", "objeto.json.gz", "Unknown"):
+            self.assertNotIn(text, output)
+
+    def test_a_run_of_a_bucket_out_of_the_format_closes_the_previous_one_and_is_left_out(self):
+        """A execução seguinte começou: a anterior acabou sem erro. A que não é da Verax (fora do formato) não entra."""
+        for label, line in (
+            ("nome fora do formato da AWS", started("2026/11/23 08:00:07", bucket="Bucket_Invalido")),
+            ("tipo que a Verax não usa", started("2026/11/23 08:00:07", kind="custom")),
+            ("caminho com vírgula", f"2026/11/23 08:00:07 wazuh-modulesd:aws-s3: INFO: Executing Bucket Analysis: "
+                                    f"(Bucket: outro-de-exemplo, Path: a,b, Type: cloudtrail, Profile: verax-{ACCOUNT_A})"),
+        ):
+            with self.subTest(label):
+                lines = [cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"), line,
+                         *failed("2026/11/23 08:10:00")]
+                (entry,) = self.runs(lines)
+                self.assertEqual((entry["bucket"], entry["failedRuns"], entry["lastSucceededAt"]),
+                                 (TRAIL, 0, "2026-11-23T08:00:07Z"))
+                for text in ("Bucket_Invalido", "custom", "a,b", "outro-de-exemplo"):
+                    self.assertNotIn(text, json.dumps(entry))
+
+    def test_only_the_tail_of_a_big_log_is_read(self):
+        filler = b"2026/11/23 07:00:00 wazuh-remoted: INFO: linha de enchimento\n" * 1000
+        head = ("\n".join([cycle("2026/11/23 06:00:01"), started("2026/11/23 06:00:02", bucket="antigo-de-exemplo"),
+                           *failed("2026/11/23 06:10:00")]) + "\n").encode()
+        tail = ("\n".join([cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"),
+                           *failed("2026/11/23 08:10:00")]) + "\n").encode()
+        with mock.patch.object(progress, "LOG_TAIL_BYTES", len(filler) + len(tail) - 10):
+            entries = self.runs(None, raw=head + filler + tail)
+        self.assertEqual([entry["bucket"] for entry in entries], [TRAIL])
+        # Uma linha pela metade no fim (o manager escrevendo agora) fica de fora.
+        entries = self.runs(None, raw=tail + started("2026/11/23 09:00:02", bucket="meia-linha").encode()[:-3])
+        self.assertEqual([entry["bucket"] for entry in entries], [TRAIL])
+
+    def test_the_runs_part_is_capped(self):
+        lines = [cycle("2026/11/23 08:00:01")]
+        lines += [started(f"2026/11/23 08:{index:02d}:00", bucket=f"trilha-{index:02d}") for index in range(12)]
+        self.log.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+        with mock.patch.object(progress, "MAX_RUN_ENTRIES", 5):
+            runs = progress.export(self.dir.name, NOW, manager_log=str(self.log))["runs"]
+        self.assertEqual(([entry["bucket"] for entry in runs["entries"]], runs["truncated"]),
+                         ([f"trilha-{index:02d}" for index in (11, 10, 9, 8, 7)], True))
+        # O teto da parte é menor que o das outras: as três juntas cabem no teto do documento no host (4 MB).
+        self.assertLess(progress.MAX_RUN_ENTRIES, progress.MAX_ENTRIES)
 
 
 if __name__ == "__main__":

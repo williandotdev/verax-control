@@ -167,12 +167,16 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
     lastKey: string;
     processedAt: Date;
   }
-  /** O sinal `progress` como o host o grava (o que o exportador tirou dos bancos do módulo). */
+  /**
+   * O sinal `progress` como o host o grava (o que o exportador tirou dos bancos do módulo e, com `runs`, do registro do
+   * manager; sem elas, o documento de um exportador de versão anterior).
+   */
   const progress = (
     dir: string,
     markers: Marker[] = [],
     groups: { logGroup: string; endTime: Date | null; region?: string }[] = [],
     at: Date = new Date(),
+    runs?: object[],
   ) =>
     writeFile(
       join(dir, 'progress'),
@@ -202,6 +206,7 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
             streams: 1,
           })),
         },
+        ...(runs !== undefined && { runs: { status: 'ok', truncated: false, entries: runs } }),
       })}\n`,
     );
 
@@ -723,6 +728,103 @@ describe('saúde das fontes da AWS lidas pelo Wazuh: a tarefa wazuh-config com o
       'authorized > collecting',
       'authorized > collecting',
       'collecting > stalled/no_progress',
+      'stalled > collecting',
+    ]);
+  });
+
+  it('a leitura que termina com erro a cada execução, sem marcador novo: parada com o motivo, no log e na trilha', async () => {
+    // O defeito de 03-04/12/2026: cada execução do módulo durou ~1 hora e terminou com erro (a sessão vencida no meio),
+    // sem gravar marcador; a seguinte relia o mesmo trecho.
+    const tenant = await createTenant(app, 'Cliente Demo A (execuções com erro)');
+    const cloud = await account(tenant);
+    const trailBucket = bucket();
+    const trail = await source(cloud, { details: { bucket: trailBucket }, collectFrom: ago(48 * HOUR) });
+    const dir = await signalDir();
+    const warnings: { fields: object; message: string }[] = [];
+    let now = ago(40 * MINUTE);
+    const task = new WazuhConfig(prisma, dir, {
+      tenantIds: [tenant],
+      now: () => now,
+      logger: { warn: (fields, message) => warnings.push({ fields, message }) },
+    });
+    const runs = (overrides: object = {}) => [
+      {
+        bucket: trailBucket,
+        path: null,
+        type: 'cloudtrail',
+        accountId: cloud.accountId,
+        failedRuns: 3,
+        firstFailedAt: iso(ago(3 * HOUR)),
+        lastFailedAt: iso(ago(45 * MINUTE)),
+        lastExitCode: 1,
+        lastSucceededAt: null,
+        lastStartedAt: iso(ago(44 * MINUTE)),
+        running: true,
+        ...overrides,
+      },
+    ];
+    await tokenAt(dir, now);
+    await applied(dir, [tenant]);
+
+    // Duas seguidas ainda não bastam: a fonte espera os eventos.
+    await progress(dir, [], [], now, runs({ failedRuns: 2 }));
+    expect(await task.runOnce()).toMatchObject({ sources: { failingRuns: 0 } });
+    expect(await stateOf(trail.id)).toEqual(['waiting_events', null]);
+    expect(warnings).toEqual([]);
+
+    // A terceira: parada, com o motivo, o aviso no log (só o ID interno, o tipo e a contagem) e a trilha do cliente.
+    await progress(dir, [], [], now, runs());
+    expect(await task.runOnce()).toMatchObject({ sources: { failingRuns: 1, transitions: 1 } });
+    expect(await stateOf(trail.id)).toEqual(['stalled', 'run_failing']);
+    expect(warnings).toEqual([
+      {
+        fields: { sourceId: trail.id, kind: 'cloudtrail', failedRuns: 3, exitCode: 1 },
+        message: expect.stringContaining('termina com erro a cada execução, sem marcador novo') as string,
+      },
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain(trailBucket);
+    expect(JSON.stringify(warnings)).not.toContain(cloud.accountId);
+    // A passagem seguinte segue contando a fonte no log do agendador, sem outro aviso.
+    expect(await task.runOnce()).toMatchObject({ sources: { failingRuns: 1, transitions: 0 } });
+    expect(warnings).toHaveLength(1);
+    // A troca diária do registro do manager zera a contagem: a fonte segue parada.
+    await progress(dir, [], [], now, []);
+    await task.runOnce();
+    expect(await stateOf(trail.id)).toEqual(['stalled', 'run_failing']);
+
+    // Uma execução deu certo e gravou o marcador: coletando de novo.
+    now = new Date();
+    const fresh = ago(MINUTE);
+    await tokenAt(dir, now);
+    await progress(
+      dir,
+      [
+        {
+          bucketPath: `${trailBucket}/`,
+          accountId: cloud.accountId,
+          lastKey: trailKey(cloud.accountId, ago(10 * MINUTE)),
+          processedAt: fresh,
+        },
+      ],
+      [],
+      now,
+      runs({
+        failedRuns: 0,
+        firstFailedAt: null,
+        lastFailedAt: null,
+        lastExitCode: null,
+        lastSucceededAt: iso(fresh),
+        running: false,
+      }),
+    );
+    expect(await task.runOnce()).toMatchObject({ sources: { failingRuns: 0 } });
+    expect(await row(trail.id)).toMatchObject({
+      state: 'collecting',
+      stateCode: null,
+      lastIngestedAt: fresh,
+    });
+    expect(await transitions(cloud.id)).toEqual([
+      'waiting_events > stalled/run_failing',
       'stalled > collecting',
     ]);
   });

@@ -11,7 +11,11 @@ import type { WazuhMarkerRef } from './wazuh-sources.js';
  * - S3 (`s3_cloudtrail.db`, uma tabela por tipo de bucket): por tabela, `bucket_path`, conta e região (os flow logs,
  *   também o ID do flow log), o último objeto lido (a maior chave), quando o módulo o leu e o dia do objeto;
  * - CloudWatch Logs (`aws_services.db`): por região e grupo, o horário do evento mais recente lido e quantos streams o
- *   módulo já olhou.
+ *   módulo já olhou;
+ * - as execuções (`runs`, do fim do registro do manager): por bucket, tipo e conta, quantas execuções seguidas do módulo
+ *   terminaram com erro, desde quando, o código da última e quando foi a última que deu certo. O módulo só grava os
+ *   marcadores no fim de uma execução: a que termina com erro não grava nenhum, e a seguinte relê o mesmo trecho. Um
+ *   exportador de versão anterior não manda esta parte (`runs: null`).
  *
  * O arquivo é entrada não confiável (vem do contêiner do manager, que processa log de fora): tamanho limitado, o
  * envelope conferido por schema, e cada linha conferida sozinha (a que não serve fica de fora, sem derrubar as
@@ -43,6 +47,7 @@ const envelopeSchema = z.object({
   at: z.iso.datetime(),
   s3: section,
   cloudwatch: section,
+  runs: section.optional(),
 });
 
 const accountId = z.string().regex(/^\d{12}$/);
@@ -65,7 +70,28 @@ const logGroupEntrySchema = z.strictObject({
   endTime: z.number().int().nonnegative().max(8_640_000_000_000_000).nullable(),
   streams: z.number().int().nonnegative(),
 });
+/** Os nomes como o gerador do manager os escreve (o bucket no formato da AWS; o caminho sem vírgula nem parêntese). */
+const runEntrySchema = z.strictObject({
+  bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
+  path: z
+    .string()
+    .regex(/^[A-Za-z0-9._/-]{1,1024}$/)
+    .nullable(),
+  type: z.enum(['cloudtrail', 'vpcflow', 'guardduty', 'waf']),
+  accountId: accountId.nullable(),
+  /** Execuções seguidas que terminaram com erro, sem nenhuma que deu certo depois. */
+  failedRuns: z.number().int().nonnegative().max(1_000_000),
+  /** Quando começou a primeira delas; null sem nenhuma. */
+  firstFailedAt: z.iso.datetime().nullable(),
+  lastFailedAt: z.iso.datetime().nullable(),
+  lastExitCode: z.number().int().min(0).max(255).nullable(),
+  /** Quando terminou a última que deu certo (dentro do trecho do registro lido). */
+  lastSucceededAt: z.iso.datetime().nullable(),
+  lastStartedAt: z.iso.datetime(),
+  running: z.boolean(),
+});
 export type WazuhS3Progress = z.infer<typeof s3EntrySchema>;
+export type WazuhRunProgress = z.infer<typeof runEntrySchema>;
 export type WazuhLogGroupProgress = z.infer<typeof logGroupEntrySchema>;
 
 interface ProgressSection<T> {
@@ -79,6 +105,8 @@ export interface WazuhProgress {
   at: Date;
   s3: ProgressSection<WazuhS3Progress>;
   cloudwatch: ProgressSection<WazuhLogGroupProgress>;
+  /** As execuções do módulo por bucket; null quando o exportador não manda a parte (versão anterior). */
+  runs: ProgressSection<WazuhRunProgress> | null;
   /** Linhas fora do formato, deixadas de fora. */
   invalidEntries: number;
 }
@@ -97,7 +125,7 @@ export function parseWazuhProgress(json: unknown): WazuhProgress | null {
     }
     return valid;
   };
-  const { at, s3, cloudwatch } = envelope.data;
+  const { at, s3, cloudwatch, runs } = envelope.data;
   const progress: WazuhProgress = {
     at: new Date(at),
     s3: { status: s3.status, truncated: s3.truncated, entries: entries(s3.entries, s3EntrySchema) },
@@ -106,6 +134,10 @@ export function parseWazuhProgress(json: unknown): WazuhProgress | null {
       truncated: cloudwatch.truncated,
       entries: entries(cloudwatch.entries, logGroupEntrySchema),
     },
+    runs:
+      runs === undefined
+        ? null
+        : { status: runs.status, truncated: runs.truncated, entries: entries(runs.entries, runEntrySchema) },
     invalidEntries,
   };
   return progress;
@@ -218,4 +250,44 @@ export function findWazuhMarker(progress: WazuhProgress, ref: WazuhMarkerRef): W
       region: latest.entry.region,
     },
   };
+}
+
+/**
+ * O que o registro do manager diz das execuções do bucket de uma fonte. `known: false`: não dá para saber (o exportador
+ * não manda a parte, o registro não foi lido, ou a parte veio cortada e o bucket não está nela). `run: null`: o trecho
+ * lido do registro não tem execução do bucket (a troca diária do registro, ou o bucket ainda não correu).
+ */
+export type WazuhRunLookup = { known: false } | { known: true; run: WazuhRunProgress | null };
+
+/** O caminho sem a barra do fim: `bucket/prefixo/` e `bucket/prefixo` são a mesma pasta. */
+const withoutTrailingSlash = (path: string): string => (path.endsWith('/') ? path.slice(0, -1) : path);
+
+/**
+ * Os tipos em que o bucket listado por mais de uma conta é lido uma vez só, pelo profile da conta de menor ID
+ * (`wazuh-sources.ts`): a execução dele vale para as fontes das outras contas no mesmo caminho.
+ */
+const SHARED_BUCKET_TABLES: readonly string[] = ['guardduty', 'waf'];
+
+/**
+ * As execuções do bucket de uma fonte de S3: o mesmo tipo, a mesma pasta (o `bucket_path` do marcador) e a conta da
+ * fonte (a do profile com que o módulo lê). No GuardDuty e no WAF, sem a execução da própria conta, a de qualquer conta
+ * naquele caminho: é a leitura única do bucket dividido.
+ */
+export function findWazuhRuns(
+  progress: WazuhProgress,
+  ref: Extract<WazuhMarkerRef, { method: 's3' }>,
+  accountId: string,
+): WazuhRunLookup {
+  const { runs } = progress;
+  if (runs?.status !== 'ok') return { known: false };
+  const wanted = withoutTrailingSlash(ref.bucketPath);
+  const samePath = runs.entries.filter(
+    (entry) =>
+      entry.type === ref.table && withoutTrailingSlash(`${entry.bucket}/${entry.path ?? ''}`) === wanted,
+  );
+  const run =
+    samePath.find((entry) => entry.accountId === null || entry.accountId === accountId) ??
+    (SHARED_BUCKET_TABLES.includes(ref.table) ? samePath[0] : undefined);
+  if (run === undefined) return runs.truncated ? { known: false } : { known: true, run: null };
+  return { known: true, run };
 }

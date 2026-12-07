@@ -17,6 +17,7 @@ import {
 import {
   type WazuhNodeState,
   WazuhSourceHealth,
+  type WazuhSourceHealthLogger,
   type WazuhSourceHealthReport,
   type WazuhStallProbe,
 } from './wazuh-source-health.js';
@@ -119,6 +120,8 @@ export interface WazuhConfigOptions {
   sourceHealth?: boolean;
   /** A conferência da origem das fontes paradas (a sessão de leitura das contas); sem ela, nenhuma é marcada. */
   stallProbe?: WazuhStallProbe | null;
+  /** O aviso da fonte em que a leitura termina com erro a cada execução (o pino do worker). */
+  logger?: WazuhSourceHealthLogger;
   progressStaleAfterMs?: number;
   /** Só os testes: a chave do registro da prova do dono dos alertas do CloudWatch Logs (a do nó, por padrão). */
   cloudWatchOwnershipKey?: string;
@@ -256,6 +259,7 @@ export class WazuhConfig {
       tenantIds,
       sourceHealth = true,
       stallProbe = null,
+      logger,
       progressStaleAfterMs = WAZUH_PROGRESS_STALE_AFTER_MS,
       cloudWatchOwnershipKey,
     }: WazuhConfigOptions = {},
@@ -265,7 +269,7 @@ export class WazuhConfig {
     this.startedAt = startedAt ?? now();
     this.staleAfterMs = staleAfterMs;
     this.tenantIds = tenantIds;
-    this.health = sourceHealth ? new WazuhSourceHealth(prisma, { audit, stallProbe }) : null;
+    this.health = sourceHealth ? new WazuhSourceHealth(prisma, { audit, logger, stallProbe }) : null;
     // Como a saúde das fontes, só no nó dedicado: na célula, o sync dos alertas do CloudWatch Logs nem existe.
     this.ownership = sourceHealth ? new CloudWatchOwnershipStore(prisma, cloudWatchOwnershipKey) : null;
     this.progressStaleAfterMs = progressStaleAfterMs;

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseWazuhProgress, type WazuhProgress } from './wazuh-progress.js';
+import { parseWazuhProgress, type WazuhProgress, type WazuhRunProgress } from './wazuh-progress.js';
 import {
   deriveSourceHealth,
   type SourceHealthContext,
+  sourceRuns,
   stallQuestion,
+  WAZUH_FAILING_RUNS,
   WAZUH_STALL_AFTER_MS,
   type WazuhNodeState,
 } from './wazuh-source-health.js';
@@ -111,7 +113,15 @@ interface S3Entry {
 }
 
 function progress(
-  parts: { s3?: S3Entry[]; groups?: { endTime: number | null }[]; status?: string; truncated?: boolean } = {},
+  parts: {
+    s3?: S3Entry[];
+    groups?: { endTime: number | null }[];
+    status?: string;
+    truncated?: boolean;
+    /** As execuções do módulo por bucket; sem elas, o documento de um exportador de versão anterior. */
+    runs?: Partial<WazuhRunProgress>[];
+    runsStatus?: string;
+  } = {},
 ): WazuhProgress {
   const section = { status: parts.status ?? 'ok', truncated: parts.truncated ?? false };
   const parsed = parseWazuhProgress({
@@ -141,6 +151,26 @@ function progress(
         ...entry,
       })),
     },
+    ...(parts.runs !== undefined && {
+      runs: {
+        status: parts.runsStatus ?? 'ok',
+        truncated: false,
+        entries: parts.runs.map((entry) => ({
+          bucket: 'trilha-da-conta',
+          path: null,
+          type: 'cloudtrail',
+          accountId: ACCOUNT,
+          failedRuns: 0,
+          firstFailedAt: null,
+          lastFailedAt: null,
+          lastExitCode: null,
+          lastSucceededAt: null,
+          lastStartedAt: '2026-11-23T11:00:02Z',
+          running: true,
+          ...entry,
+        })),
+      },
+    }),
   });
   if (parsed === null) throw new Error('o sinal de exemplo não passou no schema');
   return parsed;
@@ -591,6 +621,123 @@ describe('saúde das fontes lidas pelo Wazuh (onboarding self-service da AWS)', 
       expect(stallQuestion(trail, context('ok', null))).toBeNull();
       expect(stallQuestion(trail, context('ok', progress({ status: 'locked' })))).toBeNull();
       expect(stallQuestion(trail, context('ok', reading(old(5))))).not.toBeNull();
+    });
+  });
+
+  describe('leitura que termina com erro a cada execução, sem marcador novo (run_failing)', () => {
+    const old = (hours: number) => new Date(NOW.getTime() - hours * 60 * 60 * 1000).toISOString();
+    /** O defeito de 03-04/12/2026: cada execução durou ~1 hora e terminou com erro, sem gravar marcador. */
+    const failing = (overrides: Partial<WazuhRunProgress> = {}): Partial<WazuhRunProgress> => ({
+      failedRuns: WAZUH_FAILING_RUNS,
+      firstFailedAt: old(3.1),
+      lastFailedAt: old(0.1),
+      lastExitCode: 1,
+      ...overrides,
+    });
+    const waiting = { state: 'waiting_events', stateCode: null, stateSince: new Date(old(6)) };
+
+    it('sem marcador desde a primeira de 3 execuções seguidas com erro: parada, com o motivo', () => {
+      const source = planned(waiting);
+      expect(deriveSourceHealth(source, context('ok', progress({ runs: [failing()] })))).toMatchObject({
+        state: 'stalled',
+        stateCode: 'run_failing',
+      });
+      // Duas ainda não bastam.
+      expect(
+        deriveSourceHealth(source, context('ok', progress({ runs: [failing({ failedRuns: 2 })] }))),
+      ).toMatchObject({ state: 'waiting_events', stateCode: null });
+      expect(sourceRuns(source, progress({ runs: [failing()] }))).toMatchObject({
+        failedRuns: 3,
+        lastExitCode: 1,
+      });
+    });
+
+    it('vale mais que o no_progress, e os horários do marcador antigo seguem', () => {
+      const source = planned({ state: 'collecting', stateCode: null });
+      const signal = progress({ s3: [{ processedAt: old(5) }], runs: [failing()] });
+      expect(deriveSourceHealth(source, context('ok', signal), true)).toMatchObject({
+        state: 'stalled',
+        stateCode: 'run_failing',
+        lastIngestedAt: new Date(old(5)),
+      });
+      // O marcador andou depois da primeira com erro (a execução gravou o que leu): não é este o problema.
+      const moved = progress({ s3: [{ processedAt: old(1) }], runs: [failing()] });
+      expect(deriveSourceHealth(source, context('ok', moved), null)).toMatchObject({
+        state: 'collecting',
+        stateCode: null,
+      });
+    });
+
+    it('em qualquer fonte de bucket (não só as contínuas), e nunca no grupo do CloudWatch Logs', () => {
+      const waf = planned(waiting, 'waf');
+      const wafRun = failing({
+        bucket: 'aws-waf-logs-painel',
+        path: `AWSLogs/${ACCOUNT}/WAFLogs/sa-east-1/painel/`,
+        type: 'waf',
+      });
+      expect(deriveSourceHealth(waf, context('ok', progress({ runs: [wafRun] })))).toMatchObject({
+        state: 'stalled',
+        stateCode: 'run_failing',
+      });
+      const flow = planned(waiting, 'vpc_flow_logs');
+      const flowRun = failing({ bucket: 'fluxo-da-conta', type: 'vpcflow' });
+      expect(deriveSourceHealth(flow, context('ok', progress({ runs: [flowRun] })))).toMatchObject({
+        stateCode: 'run_failing',
+      });
+      const group = planned(waiting, 'cloudwatch_log_group');
+      expect(sourceRuns(group, progress({ runs: [failing()] }))).toBeNull();
+      expect(deriveSourceHealth(group, context('ok', progress({ runs: [failing()] })))).toMatchObject({
+        state: 'waiting_events',
+      });
+    });
+
+    it('só as execuções do bucket, do tipo e da conta da fonte', () => {
+      const source = planned(waiting);
+      for (const other of [
+        failing({ accountId: '444455556666' }),
+        failing({ type: 'guardduty' }),
+        failing({ bucket: 'outra-trilha' }),
+        failing({ path: 'outro-prefixo' }),
+      ]) {
+        expect(
+          deriveSourceHealth(source, context('ok', progress({ runs: [other] }))),
+          JSON.stringify(other),
+        ).toMatchObject({ state: 'waiting_events' });
+      }
+    });
+
+    it('já parada assim: segue enquanto nenhuma execução der certo e o marcador não andar, mesmo sem a contagem', () => {
+      const since = new Date(old(2));
+      const source = planned({ state: 'stalled', stateCode: 'run_failing', stateSince: since });
+      const stays = [
+        // A troca diária do registro do manager: a contagem recomeça, uma execução com erro ou em andamento.
+        progress({ runs: [failing({ failedRuns: 1 })] }),
+        progress({ runs: [{ running: true }] }),
+        // O bucket ainda não correu depois da troca, ou o registro não foi lido, ou o exportador é de antes.
+        progress({ runs: [] }),
+        progress({ runs: [], runsStatus: 'missing' }),
+        progress(),
+      ];
+      for (const signal of stays) {
+        expect(deriveSourceHealth(source, context('ok', signal))).toMatchObject({
+          state: 'stalled',
+          stateCode: 'run_failing',
+        });
+      }
+      // Uma execução deu certo depois de a fonte parar: sai (a conferência da origem decide o resto).
+      const succeeded = progress({ runs: [{ failedRuns: 0, lastSucceededAt: old(0.5), running: false }] });
+      expect(deriveSourceHealth(source, context('ok', succeeded))).toMatchObject({ state: 'waiting_events' });
+      // O marcador andou depois de a fonte parar: sai, coletando.
+      const moved = progress({ s3: [{ processedAt: old(0.5) }], runs: [failing({ failedRuns: 1 })] });
+      expect(deriveSourceHealth(source, context('ok', moved))).toMatchObject({
+        state: 'collecting',
+        stateCode: null,
+      });
+      // A outra parada (no_progress) não fica presa: sem a conferência da origem, volta a esperar.
+      const halted = planned({ state: 'stalled', stateCode: 'no_progress', stateSince: since });
+      expect(deriveSourceHealth(halted, context('ok', progress({ runs: [] })))).toMatchObject({
+        state: 'waiting_events',
+      });
     });
   });
 });
