@@ -78,6 +78,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/** O log do WAF de passagem: a tabela do volume analisado e o tipo `waf_ja4` a mais no CHECK da linha de base. */
+const WAF_INSIGHTS = '20261209150000_waf_insights';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +149,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      WAF_INSIGHTS,
     ]);
     const additive = [
       MIGRATION,
@@ -180,6 +183,36 @@ describe(`migration ${MIGRATION}`, () => {
     expect(statements).toEqual([
       'ALTER TABLE "AwsSource" ADD COLUMN     "lastProbeRequestAt" TIMESTAMPTZ(3);',
     ]);
+  });
+
+  it('a do WAF de passagem só cria a tabela do analisado e troca o CHECK da linha de base pelo mesmo, com o waf_ja4', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening =
+      'ALTER TABLE "TenantBaselineTrack" ADD CONSTRAINT "TenantBaselineTrack_kind_check" CHECK (';
+    const block = (lines: string[]) => {
+      const from = lines.indexOf(opening);
+      return lines.slice(from, lines.indexOf(');', from) + 1);
+    };
+    const original = block(statements(TENANT_BASELINE));
+    expect(original.length).toBe(3);
+    const lines = statements(WAF_INSIGHTS);
+    // O CHECK sai e o mesmo volta, só com o tipo novo: nenhuma linha da linha de base é tocada.
+    const drop = 'ALTER TABLE "TenantBaselineTrack" DROP CONSTRAINT "TenantBaselineTrack_kind_check";';
+    expect(lines.filter((line) => /\bDROP\b/i.test(line))).toEqual([drop]);
+    expect(lines.slice(lines.indexOf(drop) + 1, lines.indexOf(drop) + 1 + original.length)).toEqual(
+      original.map((line) => line.replace("'login_agent')", "'login_agent', 'waf_ja4')")),
+    );
+    // O resto só cria: a tabela nova, o índice, as chaves estrangeiras e o CHECK dela.
+    expect(sqlOf(WAF_INSIGHTS)).not.toMatch(
+      /DELETE FROM|^\s*UPDATE\b|\bTRUNCATE\b|ALTER COLUMN|DROP COLUMN|DROP TABLE/im,
+    );
+    const altered = new Set(
+      lines.flatMap((line) => [...line.matchAll(/^ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1])),
+    );
+    expect([...altered].sort()).toEqual(['AnalyzedUsageDay', 'TenantBaselineTrack']);
   });
 
   it('a da nota dos flow logs só troca o CHECK da descoberta pelo mesmo, com a nota a mais', () => {
