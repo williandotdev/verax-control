@@ -8805,8 +8805,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   cliente piloto (um IP por requisição, ritmo lento, cliente de script com credencial válida, leitura em série de
   identificadores, rotas de dinheiro). Todas somam todos os endereços (a chave é a rota ou o host, nunca o IP) e comparam
   com o normal da própria rota. Desenho em `docs/ARQUITETURA.md` ("Abuso de API pelos logs do ALB").
-  - **990408** força bruta lenta numa rota de login: 1 h, 6 h e 24 h contra a mesma hora dos 7 dias anteriores; evidência
-    agrupada por /24 e /48 (a "fase 2" prevista no código). Cenário SC-0002, T1110.
+  - **990408** força bruta lenta numa rota de login: 1 h, 6 h e 24 h contra a mesma hora dos 7 dias anteriores, sem as
+    falhas do endereço que já é da 990405 (mais de 20 num slot); evidência agrupada por /24 e /48 (a "fase 2" prevista
+    no código). Cenário SC-0002, T1110.
   - **990409** cliente de script (curl, Python e httpx, Go, Node e undici, OkHttp...) sem histórico na rota com 2xx numa
     rota que recusa anônimo. SC-0029 (novo), T1078 e T1119.
   - **990410** rotas administrativas e de dinheiro novas (admin, sidekiq, payouts, withdraw, estorno...) que respondem 2xx,
@@ -8818,7 +8819,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   - **Linha de base por rota** (`api-history.ts`) no estado do motor (`WebEngineState`), sem endereço, User-Agent em texto
     ou caminho fora do mascarado; recusada inteira quando foge do formato. A 990407 passa a usar o normal por rota dela.
   - **Falso positivo:** nenhuma alerta antes de 7 dias de história (só a observação, em qualquer modo); a fonte confiável
-    fica fora da contagem por rota; a 990411 ignora o público que pede os mesmos identificadores.
+    fica fora da contagem por rota; a família de script que o host atende em 3 rotas (o aplicativo móvel) não é nova
+    numa rota a mais; a 990411 ignora o público que pede os mesmos identificadores.
   - **Painel:** o tipo `sensitive` na lista de rotas, os textos das regras e das notas novas da evidência
     (`above_baseline`, `new_agent`, `new_country`, `write_success`, `protected_route`) e, nas fontes confiáveis, as regras
     que nem contam o tráfego delas.
@@ -8838,4 +8840,5 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   painel (56); typecheck da API. A suíte inteira da API e o e2e ficam para o CI.
 - **Limites que ficam:** sem JA4, cabeçalho e usuário no log do ALB (a conta usada e o JA4 que une os IPs ficam para o log
   do WAF e da aplicação); identificador na query não é lido; um endereço que enche o conjunto de identificadores de um slot
-  antes da leitura espalhada deixa a 990411 cega naquele slot; rota administrativa fora do dicionário só declarada.
+  antes da leitura espalhada deixa a 990411 cega naquele slot; rota administrativa fora do dicionário só declarada; o que
+  o motor de atraso lê não entra na 990408 nem no volume da 990412.

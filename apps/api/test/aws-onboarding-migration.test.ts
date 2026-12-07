@@ -78,6 +78,7 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+const WEB_ROUTE_SENSITIVE = '20261209100000_web_route_sensitive';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +148,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      WEB_ROUTE_SENSITIVE,
     ]);
     const additive = [
       MIGRATION,
@@ -179,6 +181,25 @@ describe(`migration ${MIGRATION}`, () => {
       .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
     expect(statements).toEqual([
       'ALTER TABLE "AwsSource" ADD COLUMN     "lastProbeRequestAt" TIMESTAMPTZ(3);',
+    ]);
+  });
+
+  it('a da rota sensível só troca o CHECK de WebRoute pelo mesmo, com o tipo a mais, numa transação', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening = 'ALTER TABLE "WebRoute" ADD CONSTRAINT "WebRoute_values_check" CHECK (';
+    const original = statements(WEB_LOGS);
+    const from = original.indexOf(opening);
+    const check = original.slice(from, original.indexOf(');', from) + 1);
+    expect(check.length).toBeGreaterThan(5);
+    // Uma constraint sai e a mesma volta, com `sensitive`: nenhuma tabela, coluna ou linha é tocada.
+    expect(statements(WEB_ROUTE_SENSITIVE)).toEqual([
+      'BEGIN;',
+      'ALTER TABLE "WebRoute" DROP CONSTRAINT "WebRoute_values_check";',
+      ...check.map((line) => line.replace("'api_token', 'ignore')", "'api_token', 'ignore', 'sensitive')")),
+      'COMMIT;',
     ]);
   });
 

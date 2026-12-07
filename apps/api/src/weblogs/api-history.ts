@@ -4,7 +4,7 @@ import type { ApiRoute } from './api-watch.js';
 import { every, isDigit, isLower } from './ascii.js';
 import { isMaskedPath } from './path.js';
 import { WEB_ROUTE_KINDS, type WebRouteKind } from './routes.js';
-import { OVERFLOW_HOST, type Slot } from './tally.js';
+import { type LoginRoute, OVERFLOW_HOST, type Slot } from './tally.js';
 import type { CountryLookup } from './traffic.js';
 import { UA_FAMILIES, type UaFamily } from './user-agent.js';
 
@@ -17,7 +17,7 @@ import { UA_FAMILIES, type UaFamily } from './user-agent.js';
  *
  * | Parte        | Chave                                   | Valores                                                       |
  * | ------------ | --------------------------------------- | ------------------------------------------------------------- |
- * | `login`      | host + rota de login (a do motor)       | falhas e tentativas por hora, 8 dias                          |
+ * | `login`      | host + rota de login (a do motor)       | falhas espalhadas e tentativas por hora, 8 dias               |
  * | `sensitive`  | rota declarada como sensível            | 2xx por hora (8 dias); famílias de User-Agent e países com 2xx |
  * | `templates`  | host + caminho mascarado                | o último dia com 401/403; famílias de script com 2xx; o pico   |
  * |              |                                         | de identificadores distintos por hora de cada dia (8 dias)     |
@@ -51,6 +51,25 @@ const MAX_TEMPLATES = 300;
 const MAX_ADMIN_HOSTS = 32;
 const MAX_ADMIN_PATHS = 200;
 const MAX_COUNTRIES = 300;
+
+/**
+ * O cliente com mais falhas que isto num slot de 5 minutos numa rota de login já é da força bruta por endereço (990405, que
+ * pede 20 em 15 minutos): as falhas dele ficam fora da soma da 990408, que é a do ataque lento ou espalhado. Sem isso, a
+ * mesma força bruta de um endereço viraria dois achados.
+ */
+export const CONCENTRATED_FAILURES = 20;
+
+/** As falhas da rota no slot, sem as dos clientes concentrados (os da amostra do registro de expulsos também). */
+export function spreadFailures(route: LoginRoute): number {
+  let concentrated = 0;
+  for (const { cell } of route.cells.values()) {
+    if (cell.failures > CONCENTRATED_FAILURES) concentrated += cell.failures;
+  }
+  for (const [, failures] of route.evicted?.entries() ?? []) {
+    if (failures > CONCENTRATED_FAILURES) concentrated += failures;
+  }
+  return Math.max(0, route.failures - concentrated);
+}
 
 export const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS);
 export const dayOf = (ms: number): number => Math.floor(ms / DAY_MS);
@@ -87,7 +106,7 @@ const loginSchema = z.strictObject({
   label,
   kind: z.enum(WEB_ROUTE_KINDS),
   firstHour: count,
-  /** Hora, falhas, tentativas. */
+  /** Hora, falhas espalhadas (`spreadFailures`), tentativas. */
   hours: z.array(z.tuple([count, count, count])).max(KEEP_HOURS),
 });
 const sensitiveSchema = z.strictObject({
@@ -249,7 +268,7 @@ export class ApiHistory {
       if (route.host === OVERFLOW_HOST || route.routeId === 'h:*' || route.attempts === 0) continue;
       const record = this.loginRecord(route.host, route.routeId, route.label, route.kind, hour);
       const held = record.hours.get(hour) ?? [0, 0];
-      record.hours.set(hour, [held[0] + route.failures, held[1] + route.attempts]);
+      record.hours.set(hour, [held[0] + spreadFailures(route), held[1] + route.attempts]);
     }
     const data = slot.api;
     if (data !== null) {

@@ -1,6 +1,7 @@
 import {
   type ApiHistory,
   adminDigest,
+  CONCENTRATED_FAILURES,
   dayOf,
   type Expected,
   expectedOf,
@@ -10,6 +11,7 @@ import {
   LEARN_DAYS,
   loginKey,
   median,
+  spreadFailures,
   templateKey,
 } from './api-history.js';
 import {
@@ -36,7 +38,8 @@ import { UA_FAMILIES, type UaFamily } from './user-agent.js';
  * Todas somam **todos os endereços** (a chave é a rota ou o host, nunca o IP): o achado sai sem `sourceIp`, com os maiores
  * na evidência. Nenhuma é calada por fonte confiável (a fonte confiável já fica fora da contagem, em `api-watch.ts`, menos
  * nas falhas de login, que contam como na 990407). Nada que o atacante escolhe entra em título ou evento: só contagens,
- * nomes de família de User-Agent e códigos de país das tabelas do nó.
+ * nomes de família de User-Agent e códigos de país das tabelas do nó. Na 990408, as falhas do endereço que passou de 20 num
+ * slot ficam fora da soma (`spreadFailures`): esse já é da força bruta por endereço (990405), e não vira dois achados.
  *
  * **Falso positivo** (abertura de vendas, aplicativo, PDV atrás de NAT): cada regra compara com o normal da própria rota
  * (`api-history.ts`), e nenhuma alerta antes de 7 dias de história. Até lá, o que passaria dos limites vai para a observação
@@ -45,8 +48,8 @@ import { UA_FAMILIES, type UaFamily } from './user-agent.js';
  *
  * | Regra    | O que soma                                                     | Dispara                                                        |
  * | -------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
- * | `990408` | falhas de login por rota, em 1 h, 6 h e 24 h                   | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal |
- * | `990409` | 2xx a família de script nova numa rota que recusa anônimo      | 3 em 15 min                                                    |
+ * | `990408` | falhas espalhadas de login por rota, em 1 h, 6 h e 24 h        | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal |
+ * | `990409` | 2xx a família de script nova numa rota que recusa anônimo      | 3 em 15 min (a família de 3 rotas do host não é nova)          |
  * | `990410` | rotas administrativas novas respondidas (2xx, 401, 403)        | 5 em 60 min; uma com 2xx a script já é alta                    |
  * | `990411` | identificadores distintos lidos com 2xx numa rota              | 30 em 60 min de 10 endereços, até 3 cada, e 5× o pico normal    |
  * | `990412` | rota sensível declarada: família, país e volume                | família de automação ou país novos com 2xx; ou 5× o normal     |
@@ -94,6 +97,11 @@ export const API_THRESHOLDS = {
   slowHighFactor: 10,
   /** 990409: respostas 2xx a famílias de script novas, em 15 min. */
   scriptOk: 3,
+  /**
+   * 990409: a família de script atendida com 2xx em tantas rotas do host (nos últimos 30 dias) é cliente de sempre da API
+   * (o aplicativo móvel, a integração), e não é nova numa rota que ela ainda não usava.
+   */
+  scriptHostRoutes: 3,
   /** 990410: rotas administrativas novas respondidas, em 60 min. */
   adminPaths: 5,
   /** 990411. */
@@ -392,7 +400,7 @@ function slowBruteForceHits(
       }
       item.firstHour = Math.min(item.firstHour, hour);
       const held = item.hours.get(hour) ?? [0, 0];
-      item.hours.set(hour, [held[0] + route.failures, held[1] + route.attempts]);
+      item.hours.set(hour, [held[0] + spreadFailures(route), held[1] + route.attempts]);
     }
   }
   const records = new Map<string, { firstHour: number; hours: Map<number, [number, number]>[] }>();
@@ -505,7 +513,8 @@ function slowHit(
     for (const login of slot.login.values()) {
       if (login.routeId !== route.routeId) continue;
       for (const { client, cell } of login.cells.values()) {
-        if (cell.failures === 0) continue;
+        // O concentrado é da 990405 e ficou fora da soma: fica fora da evidência também.
+        if (cell.failures === 0 || cell.failures > CONCENTRATED_FAILURES) continue;
         clients.add(client.key);
         lastMs = Math.max(lastMs, slot.startMs + cell.last);
         if (client.cls !== 'direct') continue;
@@ -550,7 +559,7 @@ function slowHit(
       kind: route.kind,
       semantics: route.routeId.startsWith('d:') ? 'declared' : 'observed',
     },
-    eventName: `${plural(failures, 'falha', 'falhas')} de login em ${hours} h nesta rota, somando todos os endereços (${normal})`,
+    eventName: `${plural(failures, 'falha', 'falhas')} de login em ${hours} h nesta rota, somando todos os endereços, fora os que a força bruta por endereço já aponta (${normal})`,
     weight: failures,
     // O começo e o fim são os da atividade (a primeira e a última hora com falha), não os da janela.
     firstMs: active.first * HOUR_MS,
@@ -570,6 +579,28 @@ function slowHit(
 
 const knownSince = (day: number): number => day - KNOWN_DAYS;
 
+/** As famílias de script de cada host conhecidas em pelo menos `scriptHostRoutes` rotas dele. */
+function hostFamilies(api: ApiContext, day: number): Map<string, Set<UaFamily>> {
+  const counts = new Map<string, Map<UaFamily, number>>();
+  for (const record of api.history.templates.values()) {
+    const host = record.host ?? '';
+    let held = counts.get(host);
+    if (held === undefined) {
+      held = new Map();
+      counts.set(host, held);
+    }
+    for (const [family, lastDay] of record.families) {
+      if (lastDay >= knownSince(day)) held.set(family, (held.get(family) ?? 0) + 1);
+    }
+  }
+  const out = new Map<string, Set<UaFamily>>();
+  for (const [host, families] of counts) {
+    const known = [...families].filter(([, routes]) => routes >= API_THRESHOLDS.scriptHostRoutes);
+    if (known.length > 0) out.set(host, new Set(known.map(([family]) => family)));
+  }
+  return out;
+}
+
 function scriptHits(
   view: WindowView,
   context: RuleContext,
@@ -580,6 +611,7 @@ function scriptHits(
   hits: WebHit[],
 ): void {
   const day = dayOf(view.endIndex * SLOT_MS - 1);
+  let regulars: Map<string, Set<UaFamily>> | null = null;
   for (const sum of short.values()) {
     // A rota sensível declarada é da 990412.
     if (sum.sensitive || sum.ok === 0) continue;
@@ -594,6 +626,8 @@ function scriptHits(
     for (const [family, counts] of sum.families) {
       if (!SCRIPT_FAMILIES.has(family) || counts.ok === 0) continue;
       if ((record?.families.get(family) ?? -1) >= knownSince(day)) continue;
+      regulars ??= hostFamilies(api, day);
+      if (regulars.get(sum.host ?? '')?.has(family) === true) continue;
       fresh.push(family);
       ok += counts.ok;
       writes += counts.writes;

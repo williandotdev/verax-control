@@ -3751,14 +3751,14 @@ um ataque real a um cliente piloto: um IP por requisição, ritmo lento, cliente
 série de identificadores. Nada disso passava dos limites por endereço das regras 990400 a 990407.)_
 
 As cinco regras somam **todos os endereços**: a chave é a rota (o caminho mascarado, `path.ts`, ou a rota declarada) ou o
-host, nunca o IP. O achado sai sem `sourceIp`, com os maiores endereços na evidência (na 990408, agrupados por /24 e /48). O
+host, nunca o IP. O achado sai sem `sourceIp`, com os maiores endereços na evidência (na 990408, agrupados por /24 e /48). A mesma força bruta de um endereço não vira dois achados: o que a 990405 já aponta fica fora da soma da 990408. O
 log do ALB tem IP, método, caminho sem query, status, User-Agent, bytes e horário; não tem JA4, cabeçalhos, corpo nem
 usuário. O que precisa deles (a conta usada, a credencial no cabeçalho, o JA4 que une os IPs) fica para o log do WAF e o da
 aplicação.
 
 | Regra    | O que soma                                                                                                                                                                                   | Dispara                                                                                                                                                                 | Nível                                           | MITRE        | Cenário |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------ | ------- |
-| `990408` | Falhas de login por rota de login (a do motor: declarada ou pelo dicionário), somados os hosts                                                                                               | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal. Só com falha nos slots ainda na memória: o ataque que parou fica no achado que já existe               | 7; 10 com 4× o piso e 10× o normal              | T1110        | SC-0002 |
+| `990408` | Falhas de login por rota de login (a do motor: declarada ou pelo dicionário), somados os hosts, fora as do endereço com mais de 20 num slot (essas são da 990405)                            | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal. Só com falha nos slots ainda na memória: o ataque que parou fica no achado que já existe               | 7; 10 com 4× o piso e 10× o normal              | T1110        | SC-0002 |
 | `990409` | Respostas 2xx a família de script (curl, wget, Python e httpx, Go, Node e undici, OkHttp, Java, PHP, Postman, sem User-Agent) sem histórico de 30 dias na rota, numa rota que recusa anônimo | 3 em 15 min. A rota recusa anônimo: 401 ou 403 nos últimos 60 min ou 7 dias, ou rota administrativa                                                                     | 7; 10 com escrita aceita ou rota administrativa | T1078, T1119 | SC-0029 |
 | `990410` | Caminhos administrativos e de dinheiro sem histórico de 30 dias no host, respondidos com 2xx, 401 ou 403 (o 404 não conta)                                                                   | 5 em 60 min; ou 1 com 2xx a cliente de script                                                                                                                           | 7; 10 com 2xx a script                          | T1595.003    | SC-0015 |
 | `990411` | Identificadores distintos (`{num}`, `{uuid}`, `{hex}`, `{token}`, `{email}` no caminho mascarado) lidos por GET com 2xx na mesma rota                                                        | 30 em 60 min, de 10 endereços ou mais, com a maioria das leituras de identificador diferente, até 3 leituras por endereço na média, e 5× o pico normal da rota por hora | 7; 10 em rota que exige credencial              | T1119        | SC-0029 |
@@ -3797,8 +3797,9 @@ estivesse agindo: é o limite de toda linha de base. O falso positivo que o dese
 - **Abertura de vendas:** o público pede os mesmos identificadores (a 990411 exige que a maioria das leituras seja de
   identificador diferente) e o volume é comparado com a mesma hora dos 7 dias anteriores. Uma abertura que multiplica por 5 o
   uso de uma rota sensível alerta (nível 7): o multiplicador da rota declarada sobe o piso dela.
-- **Aplicativos móveis e integrações:** a família de User-Agent vista com 2xx na rota fica conhecida por 30 dias; a integração
-  por script declarada como fonte confiável nem entra na conta.
+- **Aplicativos móveis e integrações:** a família de User-Agent vista com 2xx na rota fica conhecida por 30 dias; na 990409, a
+  família de script que o host atende em 3 rotas ou mais (o aplicativo com OkHttp, por exemplo) não é nova numa rota que ela
+  ainda não usava. A integração por script declarada como fonte confiável nem entra na conta.
 - **PDV e escritórios atrás de NAT:** nenhuma das cinco conta por endereço, e o país de sempre é conhecido da rota.
 
 **Fonte confiável.** O tráfego dela fica fora da contagem por rota (990409 a 990412). A 990408 conta tudo, como a 990407: a
@@ -3818,6 +3819,8 @@ quem inunda a rota não as tira do lugar.
 3. Na 990411, quem enche o conjunto de identificadores de um slot com um endereço só (2.048 em 5 minutos) antes da leitura
    espalhada deixa aquele slot como piso e a proporção pelo pedaço medido, que não é espalhado.
 4. Rota administrativa com nome fora do dicionário só entra declarada como sensível.
+5. O que o motor de atraso lê (mais de 70 minutos atrasado) não entra na 990408 nem no volume da 990412: os slots dele
+   contariam de novo a janela relida que já está na linha de base. As outras regras seguem nele.
 
 **Diferença de versão.** A imagem anterior ignora a linha de base no estado (lê só as partes que conhece) e deixa de fora a
 rota `sensitive` (cada rota é lida com `safeParse`); a lista de rotas da API de antes recusaria uma rota `sensitive` já

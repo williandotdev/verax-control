@@ -162,6 +162,24 @@ describe('990408 força bruta lenta, somando todos os endereços', () => {
     expect(draft.eventName).toContain('o normal da hora: 2');
   });
 
+  it('um endereço com 40 falhas de uma vez é da 990405: a 990408 não repete o achado', () => {
+    const result = run(engine({}, quiet(0)), [times(40, () => login(1))]);
+    expect(of(result.drafts, '990405')).toHaveLength(1);
+    expect(of(result.drafts, '990408')).toEqual([]);
+    expect(of(result.learning, '990408')).toEqual([]);
+  });
+
+  it('um endereço só, devagar (5 falhas a cada 5 min): a 990405 não vê, a 990408 vê', () => {
+    const result = run(
+      engine({}, quiet(0)),
+      times(8, () => times(5, () => login(1))),
+    );
+    expect(of(result.drafts, '990405')).toEqual([]);
+    const draft = one(result.drafts, '990408');
+    expect(draft.evidence.counters.failures).toBe(40);
+    expect(draft.evidence.counters.clients).toBe(1);
+  });
+
   it('as falhas somam entre hosts e entre slots', () => {
     const result = run(engine({}, quiet(1)), [
       times(10, (i) => login(i)),
@@ -319,6 +337,31 @@ describe('990409 cliente de script com sucesso numa rota que exige credencial', 
       times(5, (i) => orders({ client: ip(i), userAgent: 'Go-http-client/2.0' })),
     ]);
     expect(one(go.drafts, '990409').evidence.userAgents.families).toEqual(['go']);
+  });
+
+  it('o aplicativo móvel (OkHttp em 3 rotas do host) não é novo numa rota que ele ainda não usava', () => {
+    const app = (label: string, host = HOST): ApiHistoryState['templates'][number] => ({
+      host,
+      label,
+      firstDay: TODAY - 20,
+      lastDay: TODAY - 1,
+      protectedDay: null,
+      families: [['okhttp', TODAY - 1]],
+      peaks: [],
+      hour: null,
+    });
+    const lines = [...times(5, (i) => orders({ client: ip(i), userAgent: OKHTTP })), denied];
+    const regular = learned({
+      templates: ['/api/v2/events', '/api/v2/cart', '/api/v2/me'].map((label) => app(label)),
+    });
+    expect(of(run(engine({}, regular), [lines]).drafts, '990409')).toEqual([]);
+    // Em 2 rotas só, ou em 3 rotas de outro host, ainda é novo.
+    const two = learned({ templates: ['/api/v2/events', '/api/v2/cart'].map((label) => app(label)) });
+    expect(of(run(engine({}, two), [lines]).drafts, '990409')).toHaveLength(1);
+    const elsewhere = learned({
+      templates: ['/a', '/b', '/c'].map((label) => app(label, 'outra.exemplo.com.br')),
+    });
+    expect(of(run(engine({}, elsewhere), [lines]).drafts, '990409')).toHaveLength(1);
   });
 
   it('rota pública (nunca recusou ninguém): nada', () => {
