@@ -555,27 +555,27 @@ documentados pela própria AWS); nenhum texto de regra de terceiros foi copiado 
 DRL 1.1, e a Elastic License 2.0 não permite o uso como serviço gerenciado). Por isso não há arquivo de avisos de
 terceiros para estas regras; se uma regra futura portar lógica de fonte Apache 2.0 ou MIT, a atribuição vai para um.
 
-| Regras         | Eventos (`eventSource`: `eventName`)                                                                                              | Nível   | ATT&CK               | Cenário |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------- | -------------------- | ------- |
-| 100325, 100326 | `cloudtrail`: `UpdateTrail`, `PutEventSelectors`; 12 quando os seletores deixam de gravar gerenciamento ou escrita                | 10 e 12 | T1562.008            | SC-0006 |
-| 100327         | `config`: `StopConfigurationRecorder`, `DeleteConfigurationRecorder`, `DeleteDeliveryChannel`                                     | 10      | T1562.008            | SC-0006 |
-| 100328         | `ec2`: `DeleteFlowLogs`                                                                                                           | 10      | T1562.008            | SC-0006 |
-| 100329         | `guardduty`: `UpdateDetector` com plano (`features`) ou fonte de dados desligada                                                  | 7       | T1562.001            | SC-0007 |
-| 100330         | `iam`: `CreateUser`                                                                                                               | 7       | T1136.003            | SC-0005 |
-| 100331         | `iam`: `CreateLoginProfile`, `UpdateLoginProfile`                                                                                 | 8       | T1098.001            | SC-0005 |
-| 100332         | `iam`: `CreateAccessKey` para um usuário que não é quem chama (fora a root, que é a 100303)                                       | 8       | T1098.001            | SC-0005 |
-| 100333         | `iam`: `PutUserPolicy`, `PutGroupPolicy` (a de administrador continua na 100306)                                                  | 7       | T1098.003            | SC-0032 |
-| 100334, 100335 | `iam`: `DeactivateMFADevice`; 12 quando é a root                                                                                  | 10 e 12 | T1556.006            | SC-0003 |
-| 100336         | `iam`: `CreateSAMLProvider`, `UpdateSAMLProvider`                                                                                 | 10      | T1484.002            | SC-0005 |
-| 100337         | `kms`: `ScheduleKeyDeletion`, `DisableKey`                                                                                        | 10      | T1485                | SC-0011 |
-| 100338, 100339 | `s3`: bloqueio de acesso público apagado ou com alguma opção em `false`, na conta (10) e num bucket (7)                           | 10 e 7  | T1562                | SC-0010 |
-| 100340         | `ec2`: `ModifyInstanceAttribute` com `userData`                                                                                   | 10      | T1059                | SC-0031 |
-| 100341, 100342 | `secretsmanager`: `GetSecretValue`, contagem de 10 segredos diferentes em 5 min (base no nível 3)                                 | 3 e 10  | T1555                | SC-0029 |
-| 100343, 100344 | `ssm`: `GetParameter`, `GetParameters`, `GetParametersByPath`, `GetParameterHistory` com `withDecryption`, 20 em 5 min            | 3 e 10  | T1555                | SC-0029 |
-| 100345         | `bedrock`: as chamadas de liberação de acesso aos modelos (as da tela do console) com chave de longa duração                      | 12      | T1496                | SC-0030 |
-| 100346, 100347 | `bedrock`: `DeleteModelInvocationLoggingConfiguration` (10), `DeleteGuardrail` (7)                                                | 10 e 7  | T1562.008, T1562.001 | SC-0030 |
-| 100348         | `iam`: `CreateServiceSpecificCredential` para o Bedrock (chave de API)                                                            | 8       | T1098.001            | SC-0030 |
-| 100349, 100350 | `bedrock`: `InvokeModel`, `InvokeModelWithResponseStream`, `Converse`, `ConverseStream` com chave de longa duração, 200 em 10 min | 3 e 10  | T1496                | SC-0030 |
+| Regras         | Eventos (`eventSource`: `eventName`)                                                                                                             | Nível   | ATT&CK               | Cenário |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------------------- | ------- |
+| 100325, 100326 | `cloudtrail`: `UpdateTrail`, `PutEventSelectors`; 12 quando os seletores deixam de gravar gerenciamento ou escrita                               | 10 e 12 | T1562.008            | SC-0006 |
+| 100327         | `config`: `StopConfigurationRecorder`, `DeleteConfigurationRecorder`, `DeleteDeliveryChannel`                                                    | 10      | T1562.008            | SC-0006 |
+| 100328         | `ec2`: `DeleteFlowLogs`                                                                                                                          | 10      | T1562.008            | SC-0006 |
+| 100329         | `guardduty`: `UpdateDetector` com plano (`features`) ou fonte de dados desligada                                                                 | 7       | T1562.001            | SC-0007 |
+| 100330         | `iam`: `CreateUser`                                                                                                                              | 7       | T1136.003            | SC-0005 |
+| 100331         | `iam`: `CreateLoginProfile`, `UpdateLoginProfile`                                                                                                | 8       | T1098.001            | SC-0005 |
+| 100332         | `iam`: `CreateAccessKey` para um usuário que não é quem chama (fora a root, que é a 100303)                                                      | 8       | T1098.001            | SC-0005 |
+| 100333         | `iam`: `PutUserPolicy`, `PutGroupPolicy` (a de administrador continua na 100306)                                                                 | 7       | T1098.003            | SC-0032 |
+| 100334, 100335 | `iam`: `DeactivateMFADevice`; 12 quando é a root                                                                                                 | 10 e 12 | T1556.006            | SC-0003 |
+| 100336         | `iam`: `CreateSAMLProvider`, `UpdateSAMLProvider`                                                                                                | 10      | T1484.002            | SC-0005 |
+| 100337         | `kms`: `ScheduleKeyDeletion`, `DisableKey`                                                                                                       | 10      | T1485                | SC-0011 |
+| 100338, 100339 | `s3`: bloqueio de acesso público apagado ou com alguma opção em `false`, na conta (10) e num bucket (7)                                          | 10 e 7  | T1562                | SC-0010 |
+| 100340         | `ec2`: `ModifyInstanceAttribute` com `userData`                                                                                                  | 10      | T1059                | SC-0031 |
+| 100341, 100342 | `secretsmanager`: `GetSecretValue`, 10 leituras em 5 min, a última de um segredo diferente das 9 anteriores (base no nível 3)                    | 3 e 10  | T1555                | SC-0029 |
+| 100343, 100344 | `ssm`: `GetParameter`, `GetParameters`, `GetParametersByPath`, `GetParameterHistory` com `withDecryption`, 20 em 5 min                           | 3 e 10  | T1555                | SC-0029 |
+| 100345         | `bedrock`: as chamadas de liberação de acesso aos modelos (as da tela do console) com credencial de usuário fora do console                      | 12      | T1496                | SC-0030 |
+| 100346, 100347 | `bedrock`: `DeleteModelInvocationLoggingConfiguration` (10), `DeleteGuardrail` (7)                                                               | 10 e 7  | T1562.008, T1562.001 | SC-0030 |
+| 100348         | `iam`: `CreateServiceSpecificCredential` para o Bedrock (chave de API)                                                                           | 8       | T1098.001            | SC-0030 |
+| 100349, 100350 | `bedrock`: `InvokeModel`, `InvokeModelWithResponseStream`, `Converse`, `ConverseStream` com credencial de usuário fora do console, 200 em 10 min | 3 e 10  | T1496                | SC-0030 |
 
 - **Só o que aconteceu**, como as outras regras do arquivo: o evento com `errorCode` não casa. As de leitura (segredos e
   Bedrock) também deixam de fora a chamada que um serviço da AWS faz em nome de alguém (`invokedBy`).
@@ -583,14 +583,35 @@ terceiros para estas regras; se uma regra futura portar lógica de fonte Apache 
   usuário federado, sessão do IAM Identity Center ou sessão aberta no console). As cargas de trabalho (papel de instância,
   de tarefa, de função, de pod) leem segredos o tempo todo e ficam de fora; a credencial delas usada fora do lugar é achado
   do próprio GuardDuty (`InstanceCredentialExfiltration`).
-- **Chave de longa duração no Bedrock:** a identidade `IAMUser` sem credencial temporária, isto é, com `accessKeyId` AKIA
-  ou com a chave de API do Bedrock (que chega sem `accessKeyId` e com `additionalEventData.callWithBearerToken`). A sessão
-  de console do usuário (ASIA) fica de fora.
+- **Credencial de usuário fora do console, no Bedrock:** a identidade `IAMUser` ou `FederatedUser` sem o
+  `"sessionCredentialFromConsole": "true"` que o CloudTrail põe na sessão do console. Contam a chave de acesso (AKIA), a
+  credencial temporária que se tira dela (ASIA do `sts:GetSessionToken`; o `sts:GetFederationToken` vira `FederatedUser`),
+  que o atacante pede com a própria chave roubada, e a chave de API do Bedrock (que chega sem `accessKeyId` e com
+  `additionalEventData.callWithBearerToken`). Só a sessão do console do usuário fica de fora; até 07/12/2026 a regra
+  descartava todo `accessKeyId` ASIA, e uma chamada a mais ao STS a evitava.
 - **As contagens** (100342, 100344 e 100350) contam pela chegada ao analysisd, da mesma conta e da mesma identidade
   (`aws.userIdentity.arn`), sem `ignore` (que calaria a regra para todos os clientes do nó): a contagem recomeça depois de
   cada alerta, e uma rajada longa dá um alerta a cada N eventos. A base delas fica no nível 3, abaixo do corte do nó: cada
-  leitura e cada invocação é evento comum e não é guardado (só o alerta da contagem chega ao indexer). É a exceção
-  declarada à regra "correlação nova nasce no produto" (seção "O que não fazer"), até o coletor próprio do CloudTrail.
+  leitura e cada invocação é evento comum e não vira alerta. É a exceção declarada à regra "correlação nova nasce no
+  produto" (seção "O que não fazer"), até o coletor próprio do CloudTrail.
+- **A 100342 não conta segredos distintos:** o Wazuh 4.x não conta valores distintos, e o `different_field` só exige que
+  as 9 leituras anteriores sejam de um `secretId` diferente do da leitura que completa a contagem. Dois segredos bastam:
+  9 leituras de um e 1 de outro alertam; um script que lê um segredo sem parar alerta a cada leitura de um segundo
+  segredo que venha depois de mais 9 do primeiro; dois segredos alternados alertam na 18ª leitura. Ler um segredo só, em
+  laço, nunca conta. Tudo conferido no wazuh-logtest (`test-rules.sh`). A contagem de segredos distintos de fato
+  (`value_count`) vai com o coletor próprio do CloudTrail; até lá, o ruído é segurado pela identidade (só pessoa ou chave
+  de longa duração).
+- **Os eventos de base não vão para o indexer:** todo alerta de contagem do Wazuh (estas três, e também as correlações
+  por conta, os flow logs, os logs das aplicações e o WAF) traz em `previous_output` o log inteiro de até 10 eventos de
+  base, e o Wazuh 4.x não tem opção para não gravá-lo (as opções de regra da 4.14.9 são só `alert_by_email`,
+  `no_email_alert`, `no_log`, `no_full_log` e `no_counter`). Desde 07/12/2026 o `configure-indexer.sh` troca o pipeline
+  que o filebeat usa (`filebeat-7.10.2-wazuh-alerts-pipeline`) por um invólucro que roda o pipeline do módulo, copiado da
+  imagem do manager, e tira o `previous_output`. O `final_pipeline` do índice não serviria: o pipeline do módulo
+  redireciona o documento para o índice do dia, e o OpenSearch 2.19.6 não roda `final_pipeline` depois de um
+  redirecionamento (conferido num indexer avulso da imagem fixada). O filebeat não sobrescreve um pipeline que já existe,
+  e o `ci-test.sh` confere o caminho inteiro (alerta com `previous_output` no `alerts.json`, indexado sem ele). O que
+  fica: o `alerts.json` do manager, o arquivo de passagem que o filebeat lê, guarda o campo até ser apagado em 7 dias
+  (`verax-wazuh-alerts.timer`), e os documentos indexados antes da mudança saem com a retenção de 30 dias.
 - **ATT&CK:** só técnicas que o banco MITRE do Wazuh 4.14.9 conhece (o ATT&CK de 2023): T1555 no lugar da T1555.006 (Cloud
   Secrets Management Stores) e T1496 no lugar da T1496.004 (Cloud Service Hijacking), que ele não tem; e as T1562.x da
   numeração anterior à de 2026 (T1685.x), como o resto do arquivo.
@@ -604,10 +625,13 @@ terceiros para estas regras; se uma regra futura portar lógica de fonte Apache 
 - **Explicação do alerta:** os serviços novos (Config, Secrets Manager, Parameter Store, Bedrock, flow logs) ficam com a
   explicação genérica, que cita o título da regra; o `ModifyInstanceAttribute` não cai mais na família de snapshot (a
   heurística pelo nome do evento passou a ser a lista exata dos quatro eventos de compartilhamento).
-- **Riscos conhecidos:** com mais de um seletor básico, um só sem eventos de gerenciamento já dá a 100326; a 100332 compara
-  o `userName` da identidade com o do pedido no texto do evento, na ordem em que o CloudTrail grava (a identidade antes do
-  pedido); a exceção ampla continua proibida só nas 100300 a 100324 (o CHECK do banco), e as regras novas aceitam a ampla
-  como qualquer outra.
+- **Riscos conhecidos:** com mais de um seletor básico, um só sem eventos de gerenciamento já dá a 100326; nos seletores
+  avançados, a 100326 procura o texto `"Management"` só dentro do valor de `advancedEventSelectors` (o registro inteiro
+  sempre traz o `eventCategory` dele), e um texto igual em qualquer ponto desse valor, até no nome de um seletor, basta
+  para não casar; o seletor avançado de gerenciamento que só grava leituras (`readOnly` igual a `true`) ainda não casa; a
+  100332 compara o `userName` da identidade com o do pedido no texto do evento, na ordem em que o CloudTrail grava (a
+  identidade antes do pedido); a exceção ampla continua proibida só nas 100300 a 100324 (o CHECK do banco), e as regras
+  novas aceitam a ampla como qualquer outra.
 
 ### Cobertura de detecção: o catálogo de cenários (UC-1)
 
@@ -805,8 +829,8 @@ destino:
 As outras quatro regras XML da Verax (100500, 100501, 100502 e 100504) não usam `if_*`: casam pelo `<location>` do módulo
 da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Só a 100342 (segredos lidos em massa) usa
 `different_*`: no Wazuh, `different_field` quer dizer "as leituras anteriores com um valor diferente do da leitura que
-completa a contagem", e não "valores distintos"; o correlacionador do produto, com `value_count`, conta os distintos de
-fato, e a diferença é medida na sombra.
+completa a contagem", e não "valores distintos" (2 segredos bastam: 9 leituras de um e 1 de outro alertam); o
+correlacionador do produto, com `value_count`, conta os distintos de fato, e a diferença é medida na sombra.
 
 **O correlacionador:**
 
@@ -936,7 +960,9 @@ Regra para todo PR, enquanto o Wazuh for o motor:
   correlação nova nasce no produto. A única exceção aberta até aqui são as três contagens do consenso de CloudTrail
   (100342, 100344 e 100350, de 07/12/2026): a base delas é evento comum (leitura de segredo, invocação de modelo) que
   não pode ser guardado, fica abaixo do corte e só o motor vê até o coletor próprio do CloudTrail (passo 6), para onde
-  elas vão. Exceção nova pede a mesma justificativa, no inventário;
+  elas vão. O alerta delas carrega os eventos de base no `previous_output`, que o pipeline dos alertas tira antes de
+  gravar no indexer (seção "Regras de CloudTrail do consenso de mercado"). Exceção nova pede a mesma justificativa, no
+  inventário;
 - plano que conte com migração dos dados do indexer 4.x para a 5.0, que não existe: o histórico de referência é o
   Postgres;
 - versão de teste (RC) da 5.0 em nó de cliente;
@@ -1259,8 +1285,9 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      `errorCode`); filhas da mesma cadeia do CloudTrail das regras do papel. O papel de leitura só lê, e nenhuma delas
      casa leitura: as leituras do nó seguem no nível 0. Uma alteração crítica vale sobre a regra do papel (o Wazuh tenta
      primeiro a irmã de nível mais alto). Desde 07/12/2026, o mesmo arquivo tem as regras do consenso de mercado
-     (100325 a 100350, seção "Regras de CloudTrail do consenso de mercado"); as leituras de segredo e as invocações do
-     Bedrock que elas contam são só de pessoa ou de chave de longa duração, e o papel de leitura do nó não entra nelas.
+     (100325 a 100350, seção "Regras de CloudTrail do consenso de mercado"); as leituras de segredo que elas contam são
+     só de pessoa ou de chave de longa duração, as invocações do Bedrock só de credencial de usuário fora do console, e o
+     papel de leitura do nó não entra nelas.
 3. **Conferir (PR-V5', feito):** o worker, o único contêiner com metadata, pede o próprio token, assume o papel e
    confere a conta e a leitura de cada bucket: é a `WebIdentityAwsConnectionChecker`
    (`apps/api/src/aws/web-identity-checker.ts`), no lugar da `UnavailableAwsConnectionChecker` do PR-V3'. Toda chamada
@@ -2756,7 +2783,9 @@ Na dúvida, o alerta não é de ninguém: vai para a fila sem dono, que só `adm
 
 O detalhe relê o alerta no indexer (30 dias) e o devolve saneado. Nada disto muda o que o indexer guarda.
 
-- **Sai inteiro:** `full_log`, `previous_output`, as chaves de protótipo e o que passa da profundidade.
+- **Sai inteiro:** `full_log`, `previous_output`, as chaves de protótipo e o que passa da profundidade. O
+  `previous_output` não chega mais ao indexer desde 07/12/2026 (o pipeline dos alertas o tira, `configure-indexer.sh`);
+  a remoção aqui continua para os documentos de antes e como defesa.
 - **Cabeçalhos:** o valor dos de credencial (`authorization`, `cookie`, `x-api-key`...) e dos com nome de segredo ou de
   dado pessoal (`x-auth-token`, `x-forwarded-email`), no objeto do WAF lido do bucket e na lista `{ name, value }` do
   WAF lido do CloudWatch Logs.
