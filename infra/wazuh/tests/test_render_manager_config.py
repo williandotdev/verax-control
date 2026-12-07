@@ -1327,7 +1327,7 @@ class EffectiveTest(unittest.TestCase):
                 self.assertIn("não está montada", stderr)
 
     def test_nothing_generated_is_rewritten_by_the_image_init(self):
-        # Depois da cópia, o init da imagem (0-wazuh-init, 4.14.9) troca dois marcadores no ossec.conf com `sed -i`
+        # Depois da cópia, o init da imagem (0-wazuh-init, 4.14.9 e 4.14.11) troca dois marcadores no ossec.conf com `sed -i`
         # (set_custom_hostname e set_custom_cluster_key). Com um deles na configuração gerada, o que o manager lê nunca
         # seria a gerada byte a byte, e a conferência daria erro em toda aplicação.
         generated = [BASE_OSSEC_CONF, *sorted(AGENTS_DIR.rglob("*")), *sorted(RULES_DIR.rglob("*"))]

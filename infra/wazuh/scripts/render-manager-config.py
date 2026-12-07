@@ -77,8 +77,8 @@ gerada e com a mesma conta do hash dela. Só é igual ao hash que o gerador impr
 byte: é como o wazuh-apply.sh sabe que o manager lê a configuração gerada, e não a de uma partida anterior. Quem copia
 de um volume para o outro é o init da imagem, que este gerador não controla, e só quando roda inteiro: no reinício do
 mesmo contêiner ele pode parar antes da cópia (04/12/2026, Wazuh 4.14.9: o volume var/multigroups vazio, a cópia de
-data_tmp já apagada na primeira partida, e o "0-wazuh-init: exited 1"). Nada é escrito, e a saída de erro só diz quais
-arquivos diferem ou faltam, pelo nome. O que o manager tem a mais (os arquivos dele, e um arquivo que o gerador deixou
+data_tmp já apagada na primeira partida, e o "0-wazuh-init: exited 1"; o init da 4.14.11 é o mesmo). Nada é escrito,
+e a saída de erro só diz quais arquivos diferem ou faltam, pelo nome. O que o manager tem a mais (os arquivos dele, e um arquivo que o gerador deixou
 de escrever: o init da imagem copia, nunca apaga) fica fora da conta. A pasta é do manager, que processa log de fora
 como root: um link (no arquivo ou numa pasta do caminho), um arquivo que não é comum e um maior que o gerado contam
 como ausentes, sem ser seguidos nem lidos.

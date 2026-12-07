@@ -1208,7 +1208,7 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps`), e não o reinício do mesmo: quem copia
      a configuração gerada para `/var/ossec/etc` é o init da imagem, e no reinício do mesmo contêiner, num nó sem grupos
      de agentes, ele sai com erro antes da cópia (o volume `var/multigroups` vazio e o `data_tmp` da imagem já apagado
-     na primeira partida; Wazuh 4.14.9). Até 04/12/2026 o script reiniciava o mesmo contêiner, e o manager seguia com a
+     na primeira partida; Wazuh 4.14.9, e o init da 4.14.11 é o mesmo). Até 04/12/2026 o script reiniciava o mesmo contêiner, e o manager seguia com a
      configuração da instalação enquanto o sinal dizia ok. Espera o healthcheck por até 180 s; sem ele, a configuração
      anterior volta junto com os profiles da AWS dela (o gerador guarda os dois em `.prev`, que o init da imagem não
      copia, e o token do Google não entra na troca), o manager sobe com ela num contêiner novo, e a que falhou não é
@@ -2119,13 +2119,27 @@ O sync só atribui o alerta cujo horário está **entre `since` mais 15 min e a 
   fonte da lista (no máximo um dia, ou no "Tentar de novo"). O alerta não diz de que grupo veio, e por isso só é
   atribuído com a prova do dono ("Dono dos alertas do CloudWatch Logs"): o achado sai pelo menos 10 min depois do
   alerta, e os alertas dos 15 min seguintes a uma queda da prova ficam na fila sem dono.
-- **Trilha de conta e de organização no mesmo bucket, para a mesma conta:** o marcador do módulo é o mesmo para as duas
-  pastas, e a leitura de uma pode pular objetos da outra. Autorize só uma das duas.
-- **Export do GuardDuty de várias regiões no mesmo bucket:** pelo código do módulo, o marcador do tipo `guardduty` é
-  por bucket e conta, sem a região; depois da primeira passagem, só a última região em ordem alfabética continua
-  avançando (vale também para o bucket do cadastro anterior). O caminho recomendado para o GuardDuty é a API (PR-C2).
+- **Trilha de conta e de organização no mesmo bucket, para a mesma conta:** até a 4.14.10, o marcador do módulo era o
+  mesmo para as duas pastas, e a leitura de uma podia pular objetos da outra. Na 4.14.11 o marcador passou a sair só
+  das chaves do prefixo completo (organização, conta, serviço e região; wazuh/wazuh#40848), o que pelo código separa as
+  duas pastas; o caso não foi testado num bucket real, e a recomendação fica: autorize só uma das duas.
+- **Export do GuardDuty de várias regiões no mesmo bucket:** até a 4.14.10, o marcador do tipo `guardduty` era por
+  bucket e conta, sem a região, e depois da primeira passagem só a última região em ordem alfabética avançava (valia
+  também para o bucket do cadastro anterior). Corrigido na 4.14.11 (wazuh/wazuh#40848): cada região tem o próprio
+  marcador, e na primeira leitura depois da atualização as regiões que ficaram para trás são lidas do último objeto
+  processado de cada uma, ou do `only_logs_after` da fonte. Um lote de achados antigos dessas regiões pode chegar de
+  uma vez; o que já veio pela API do GuardDuty não duplica (a chave é a mesma nos dois caminhos). O caminho
+  recomendado para o GuardDuty continua sendo a API (PR-C2).
 - **O marcador só aparece quando o módulo termina a leitura do bucket:** numa primeira leitura longa, a fonte fica em
   "aguardando eventos" até o fim dela.
+- **Objeto acima de 512 MiB é pulado sem aviso (desde a 4.14.11):** o objeto do bucket com mais de 512 MiB, ou que
+  passa disso descomprimido (wazuh/wazuh#41059), vira um arquivo que não descomprime. Com o nosso `skip_on_error`, o
+  módulo o pula e o marcador avança: o aviso vai só para o log de depuração do módulo (desligado no nó) e o evento com
+  `error_msg` que ele manda para o analysisd casa só a 80200, de nível 0. Nada aparece no `ossec.log`, no painel nem nos
+  alertas, e os eventos daquele objeto (um intervalo de 5 min de um ALB ou de uma Web ACL num pico de tráfego, por
+  exemplo) nunca viram alerta. Na 4.14.9, o objeto era lido inteiro na memória do manager, o que falhava ou travava a
+  fonte, e isso aparecia como fonte parada. Avisar o operador (uma regra local filha da 80200 com `error_msg`, ou a
+  contagem desses eventos no `wazuh-progress`) fica para depois.
 
 ### Achados pela API
 
@@ -2640,12 +2654,99 @@ liga (`one`, `multi` ou `manual`) ou simula o nó anterior (`legacy`). O Cloudfl
 registrado (escopos, renovação sem segredo, `iss`, listas de contas e zonas, limites) e aplicar a exclusão do log de
 requisição do caminho do retorno (`cloudflare-oauth-callback`, em `infra/gcp/envs/control-plane/logging.tf`).
 
+## Versão do Wazuh
+
+_(decisão de 04/12/2026: ficar na 4.14.x e preparar o caminho para a 5.0)_
+
+O manager, o indexer e o agente das instâncias do cliente ficam na **4.14.x, só em versão final**, até a migração para
+a 5.0 ser planejada: o caminho oficial 4.14 → 5.0 parte dos agentes já na 4.14.x, e a 5.0 (ainda em release
+candidate) troca o índice de alertas que a API lê, o formato das regras e o lugar do módulo da AWS. Hoje: **4.14.11**
+(25/11/2026).
+
+- **Onde a versão fica, e sobe junto:** as imagens das duas compose (`infra/wazuh/docker-compose.yml` e
+  `infra/node/compose.wazuh.yaml`, com o digest do índice multiarquitetura); `WAZUH_AGENT_VERSION` e o SHA-512 de cada
+  pacote do agente em `packages/shared/src/agents.ts` (o manager recusa agente mais novo que ele); e o `UPGRADE_FROM` do
+  `infra/wazuh/scripts/ci-test.sh`, a versão que estava em produção. O Dependabot só atualiza o `infra/wazuh`: o resto é
+  à mão, no mesmo PR.
+- **Trava contra RC e 5.x:** `infra/wazuh/tests/test_wazuh_version.py`, em todo CI (job do Wazuh, mesmo sem mudança no
+  Wazuh), recusa tag com sufixo (`-rc1`, `-beta5`), outra série (5.x, 4.15), imagem do Wazuh sem digest em `infra/` e
+  `scripts/`, versões diferentes entre as compose e o agente, pacote do agente fora de `packages.wazuh.com` (os de
+  pré-lançamento ficam em `packages-dev.wazuh.com`) e `UPGRADE_FROM` que não seja uma 4.14.x mais velha. Um PR do
+  Dependabot para a 5.x falha ali de propósito. O teste unitário do `packages/shared` confere o mesmo do agente.
+- **A imagem de verdade** (o `ci-test.sh`, quando o PR mexe no Wazuh e a cada push na main): o manager roda a versão da
+  tag (`wazuh-control info`) e foi construído com os pacotes de produção da Wazuh (`WAZUH_PACKAGES_SOURCE=production`
+  no histórico da imagem; desde a 4.14.10, o build oficial falha em vez de cair nos pacotes de pré-lançamento quando não
+  consegue conferir a tag), e o indexer roda a versão da tag (`VERSION.json`). A versão sozinha não separa um RC: o
+  `4.14.12-rc1` se diz 4.14.12, e o `VERSION.json` das versões finais diz `"stage": "rc2"` (a final é o último RC
+  promovido). O indexer é montado em dois estágios e não guarda o argumento do build: dele, só a versão.
+- **Agentes já instalados:** os de 4.14.9 continuam falando com o manager 4.14.11 (agente mais velho é aceito). O script
+  do painel instala a versão do manager e, rodado de novo numa instância com um agente mais velho, atualiza, mantendo o
+  `ossec.conf` e o `client.keys`: `dpkg -i` no Debian e no Ubuntu, `rpm -Uvh` no RHEL e derivados (antes era `rpm -ivh`,
+  que recusa outra versão do pacote já instalada).
+- **Diferença de versão:** `agentInstallSchema.version` é literal. Uma aba aberta desde antes (o painel de antes) num
+  nó novo recusa a resposta das instruções de instalação até recarregar; a lista dos agentes não muda (a versão de cada
+  agente é texto livre). O painel de produção sai junto com o nó (o bundle da versão do nó), então fora da aba aberta o
+  painel e o nó dizem a mesma versão.
+
+**O que a 4.14.10 e a 4.14.11 mudam para nós** (notas de versão e código conferidos entre as tags v4.14.9 e v4.14.11
+do wazuh/wazuh):
+
+- **Regras XML da Verax:** nada a ajustar. O `0350-amazon_rules.xml` (as mães 80200, 80202 e seguintes, o GuardDuty
+  8030x, o WAF e os flow logs) e o decoder JSON não mudaram. As regras de fábrica novas são de agente: 2946 e 2947
+  (usuário posto num grupo pelo `usermod`; a 2947, grupo sudo, é nível 5, abaixo do corte de 7 dos agentes), 88104
+  (falha de login no MariaDB, nível 9: vira achado dos agentes na faixa `ml`, fora de `HOST_LOGIN_RULES`, que é de nível
+  10 ou mais) e 65076 a 65078 (GCP, módulo que o nó não usa). O analysisd ganhou um teto de memória da árvore de regras
+  (aviso em 25% da memória, limite desligado por padrão), longe do tamanho do nosso conjunto.
+- **Achados dos agentes:** duas correções do manager mudam o que vira achado, mesmo com os agentes ainda na 4.14.9 (a
+  decodificação e a varredura são feitas no manager). Só valem no nó com agentes (`WAZUH_AGENTS=true`, perfil
+  `standard`; desligado por padrão):
+  - **Windows Defender** (wazuh/wazuh#36459): o decoder do eventchannel deixava espaço nos nomes dos campos de
+    `win.eventdata` (o `Error Code` virava `error Code`). Agora o espaço sai e a letra seguinte fica maiúscula
+    (`errorCode`, `threatName`, `featureName`). O código só lê `targetUserName`, que não muda. O efeito está nas regras
+    de fábrica: as 62162 a 62212 (nível 12), que casam o `win.eventdata.errorCode` de um erro do Defender, nunca
+    disparavam, e o evento ficava na 62102, de nível 5, abaixo do corte de 7 dos agentes (`AGENT_MIN_LEVEL`). Agora
+    disparam, e pelo `severityOfLevel` o nível 12 vira **achado crítico**, inclusive nos erros de manutenção
+    (`REBOOT REQUIRED` 62166, `THREAT NOT FOUND` 62167, `FULL SCAN REQUIRED` 62168). Aceitar o nível de fábrica ou
+    rebaixar essas regras com uma regra local `overwrite="yes"` (com um caso no `test-rules.sh` e o cenário no
+    catálogo) é decisão do responsável, antes de ligar agentes Windows num cliente.
+  - **CVEs de kernel no Ubuntu** (wazuh/wazuh#39267): a varredura de vulnerabilidades comparava os kernels variantes
+    (HWE, cloud e outros) com o produto genérico `linux`, e os kernels cloud, OEM e low-latency nem eram avaliados.
+    Agora cada um é comparado com o produto do próprio pacote de origem. Numa instância Ubuntu de EC2 ou GCE (kernel
+    `linux-aws` ou `linux-gcp`), a primeira varredura depois da atualização pode trazer uma leva de CVEs de kernel que
+    antes não aparecia (regras 23504 a 23506, níveis 7 a 13), e nos kernels HWE os CVEs mudam. Essas regras são
+    vulnerabilidade, que é risco e não alerta (`isVulnerabilityFinding`): ficam fora do fluxo de alertas e incidentes
+    e aparecem na lista pelo tipo vulnerabilidade.
+- **Módulo aws-s3:** as mesmas tabelas SQLite (o `export-aws-progress.py` lê igual), o mesmo boto3 e botocore 1.34.135,
+  as mesmas regiões (`aws_tools.py` igual) e o mesmo caminho do `aws_profile`. O que muda:
+  - CloudTrail e ALB entregues fora da ordem das chaves passam a ser lidos (antes, nunca; 4.14.10). O marcador recua um
+    dia a cada leitura, sai só das chaves do prefixo completo, e chave sem data válida ou com data depois da escrita é
+    pulada (um objeto com uma pasta de data futura parava a leitura do bucket). **Na primeira leitura depois da
+    atualização**, um bucket com mais de 500 objetos nos dois últimos dias reenvia, uma vez, os que a retenção antiga
+    tinha apagado. Os achados não duplicam (a chave é o id nativo: `eventID`, o id do GuardDuty, o `requestId` do WAF),
+    mas os contadores do analysisd (o medidor de uso, em GB por dia) contam o reenvio naquele dia, e as correlações de
+    frequência podem disparar de novo sobre eventos reenviados.
+  - GuardDuty de várias regiões no mesmo bucket: corrigido (seção "Limites conhecidos da coleta pelo Wazuh").
+  - Objeto acima de 512 MiB, ou que passa disso descomprimido, vira arquivo que não descomprime: com o nosso
+    `skip_on_error`, é pulado sem aviso e o marcador avança (antes, era lido inteiro na memória do manager; ver
+    "Limites conhecidos da coleta pelo Wazuh"). O gzip deixou de ser descomprimido duas vezes, e a leitura do WAF e
+    dos JSON concatenados deixou de crescer com o quadrado do tamanho.
+  - CloudWatch Logs: sem `discard_regex`, o módulo descartava toda linha que começasse com `None`; o gerador sempre
+    manda o filtro do `integration` (contra alerta forjado), então nada muda para nós.
+  - A sessão renovável do papel de `iam_role_arn` (4.14.11) não nos toca: o nó usa `aws_profile`.
+- **wazuh-logtest:** só passou a montar a árvore de regras com o teto novo; a saída que o `test-rules.sh` lê é a mesma.
+- **API do manager:** no que usamos (`/security/*`, `/manager/daemons/stats` e `/agents`), só acréscimos
+  (`tcp_sessions_unassociated`, nas estatísticas do remoted, que não lemos). As correções de RBAC (`run_as`, regras
+  `MATCH`) não tocam o `verax_stats`, que não tem nenhuma das duas. O contador de falhas de login deixou de renovar a
+  janela a cada pedido (o export dos agentes e o medidor entram a cada minuto), e o `wazuh-apid` deixou de matar o
+  próprio processo na partida depois de um `docker restart` com PID reaproveitado.
+
 ## Agentes nas instâncias do cliente
 
 _(no código, desligado por padrão em cada nó; o aceite depende da homologação no ar. Roteiro para ligar:
 `docs/runbooks/onboarding-cliente.md`, seção 6)_
 
-O cliente instala o agente do Wazuh 4.14.9 nas VMs e EC2 dele, e os agentes falam com o manager do nó dedicado:
+O cliente instala o agente do Wazuh 4.14.11 nas VMs e EC2 dele (a versão do manager do nó; seção "Versão do Wazuh"),
+e os agentes falam com o manager do nó dedicado:
 integridade de arquivos, inventário, vulnerabilidades pelo inventário e avaliação de configuração (SCA). Liga nó a nó,
 em dois interruptores que andam juntos: `wazuh_agents` no Terraform do nó e `WAZUH_AGENTS=true` no `node.conf`, só no
 perfil `standard`. Desligado, nada muda: o Terraform não cria nada, o `install.sh` não instala nada, os arquivos de

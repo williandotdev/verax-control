@@ -15,8 +15,9 @@
 # (`up --force-recreate --no-deps`), e não o reinício do mesmo: quem copia a configuração gerada (/wazuh-config-mount)
 # para /var/ossec/etc é o init da imagem (0-wazuh-init), e ele só chega à cópia quando roda inteiro. No reinício do mesmo
 # contêiner, num nó sem grupos de agentes, ele para antes (04/12/2026, Wazuh 4.14.9: o volume var/multigroups vazio, a
-# cópia de data_tmp já apagada na primeira partida, "0-wazuh-init: exited 1"), e o manager subia saudável com a
-# configuração da primeira partida. Num contêiner novo, o init roda do começo, como na instalação e numa atualização.
+# cópia de data_tmp já apagada na primeira partida, "0-wazuh-init: exited 1"; o init da 4.14.11 é o mesmo), e o
+# manager subia saudável com a configuração da primeira partida. Num contêiner novo, o init roda do começo, como na
+# instalação e numa atualização.
 #
 # Saudável não basta: com o healthcheck de pé (até 180 s), o job manager-config-check (só leitura) imprime o hash dos
 # arquivos que o manager tem em /var/ossec/etc nos caminhos da configuração gerada, e o sinal só diz ok com o hash igual

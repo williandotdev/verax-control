@@ -1,7 +1,10 @@
 # Wazuh single-node do Verax Control no EC2 (T4.2; caminho legado: o nó de cliente da fase 2 usa
 # infra/node/compose.wazuh.yaml, que parte deste arquivo, e o CI confere que os digests das imagens são os mesmos).
-# Baseado no single-node oficial do wazuh-docker v4.14.9 (commit 56ece955b1107b7b62823afae5b7057e1dab9d98), endurecido:
-# - imagens fixadas por digest; o Dependabot propõe as atualizações;
+# Baseado no single-node oficial do wazuh-docker v4.14.9 (commit 56ece955b1107b7b62823afae5b7057e1dab9d98); até a
+# v4.14.11 (commit 5eb6bcd01bd1b231f391d20634a3e34b443090e2) o single-node só trocou as tags das imagens. Endurecido:
+# - imagens fixadas por digest (o do índice multiarquitetura), só versão final da 4.14.x: nada de RC nem de 5.x
+#   (tests/test_wazuh_version.py confere o texto em todo CI, e o scripts/ci-test.sh a imagem); o Dependabot propõe as
+#   atualizações;
 # - certificados emitidos por script próprio (scripts/init-certs.sh), e não pelo gerador oficial, que baixa e
 #   executa um script sem checksum;
 # - nenhuma senha padrão: as quatro senhas vêm do ambiente (Secrets Manager no EC2) e a compose não sobe sem elas;
@@ -19,7 +22,7 @@ name: verax-wazuh
 
 services:
   certs-init:
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     entrypoint: ['/bin/bash', '/verax/init-certs.sh']
     user: root
     network_mode: none
@@ -33,7 +36,7 @@ services:
       - certs-public:/out/public
 
   security-init:
-    image: wazuh/wazuh-indexer:4.14.9@sha256:615465315b560d974100ea55bbe67efa72afc6490ef563d4d1bef127df0e98f6
+    image: wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
     entrypoint: ['/bin/bash', '/verax/init-security.sh']
     # Root só para gravar no volume e entregá-lo ao uid 1000 do indexer; sem rede e sem ganho de privilégio.
     user: root
@@ -54,7 +57,7 @@ services:
       - indexer-snapshots:/out/snapshots
 
   manager-config:
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     # Python do próprio Wazuh; a lista de contas chega pela entrada padrão (scripts/deploy.sh).
     entrypoint:
       - /var/ossec/framework/python/bin/python3
@@ -76,7 +79,7 @@ services:
       - manager-aws:/out/aws
 
   wazuh.indexer:
-    image: wazuh/wazuh-indexer:4.14.9@sha256:615465315b560d974100ea55bbe67efa72afc6490ef563d4d1bef127df0e98f6
+    image: wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
     hostname: wazuh.indexer
     restart: always
     depends_on:
@@ -116,7 +119,7 @@ services:
       start_period: 60s
 
   wazuh.manager:
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     hostname: wazuh.manager
     restart: always
     depends_on:

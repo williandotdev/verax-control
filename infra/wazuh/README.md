@@ -1,6 +1,6 @@
 # Wazuh do Verax Control
 
-Bundle do Wazuh single-node (manager e indexer 4.14.9, sem dashboard). Roda em dois lugares:
+Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em dois lugares:
 
 - **Nó de cliente na GCP (perfil `standard`, fase 2):** o caminho atual. O `infra/node/compose.wazuh.yaml` sobe o
   Wazuh no mesmo projeto do Compose da aplicação, com a configuração e os scripts daqui, que o `deploy.sh` do nó
@@ -226,9 +226,9 @@ do manager entra no papel por esses profiles.
 `/var/ossec/etc` é o init da imagem (`/etc/cont-init.d/0-wazuh-init`, função `mount_files`), e ele só chega à cópia
 quando roda inteiro. No reinício do mesmo contêiner, num nó sem grupos de agentes, ele para antes: o
 `mount_permanent_data` vê o volume `var/multigroups` vazio e tenta copiar o conteúdo dele de `data_tmp`, que a
-primeira partida apagou, e o script sai com 1 (`0-wazuh-init: exited 1`, Wazuh 4.14.9). Até 04/12/2026, o
-`wazuh-apply.sh` reiniciava o mesmo contêiner: o manager subia saudável com a configuração da primeira partida, e o
-sinal dizia ok. Agora:
+primeira partida apagou, e o script sai com 1 (`0-wazuh-init: exited 1`, Wazuh 4.14.9; o init da 4.14.11 é o
+mesmo). Até 04/12/2026, o `wazuh-apply.sh` reiniciava o mesmo contêiner: o manager subia saudável com a configuração
+da primeira partida, e o sinal dizia ok. Agora:
 
 - **a troca é sempre um contêiner novo** só do manager (`docker compose up --force-recreate --no-deps wazuh.manager`),
   no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, como na instalação

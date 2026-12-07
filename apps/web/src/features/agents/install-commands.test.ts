@@ -50,12 +50,15 @@ describe('scripts de instalação do agente', () => {
     }
   });
 
-  it('Linux (rpm, ARM64): o pacote aarch64 e o rpm', () => {
+  it('Linux (rpm, ARM64): o pacote aarch64 e o rpm que instala ou atualiza', () => {
     const script = linuxScript(inputs, 'rpm', 'arm64');
     expect(script).toContain(WAZUH_AGENT_PACKAGES['rpm-aarch64'].url);
     expect(script).toContain(WAZUH_AGENT_PACKAGES['rpm-aarch64'].sha512);
-    expect(script).toContain('  rpm -ivh "$package"');
+    // -U, e não -i: rodado de novo numa instância com um agente mais velho, atualiza em vez de recusar.
+    expect(script).toContain('  rpm -Uvh "$package"');
+    expect(script).not.toContain('rpm -i');
     expect(script).not.toContain('dpkg');
+    expect(script.indexOf('sha512sum -c')).toBeLessThan(script.indexOf('rpm -Uvh'));
   });
 
   it('Windows: MSI oficial conferido pelo SHA-512, msiexec com as variáveis, CA na pasta do agente e WazuhSvc', () => {

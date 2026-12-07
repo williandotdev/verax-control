@@ -33,10 +33,12 @@
 # 9. atualização do manager (UPGRADE_FROM → a versão da compose) com os mesmos volumes: o código que a imagem nova traz
 #    para os volumes persistentes (wodles, integrations, active-response/bin e agentless) não fica escondido por eles,
 #    e o marcador do módulo da AWS continua lá;
-# 10. configuração nova com o manager no ar e o multigroups vazio (o defeito de 04/12/2026): a conferência do
+# 10. a versão que as imagens fixadas trazem de fato (logo depois da instalação nova): a da tag da compose, final da
+#    4.14.x, e o manager construído com os pacotes de produção da Wazuh, não com os de pré-lançamento (RC);
+# 11. configuração nova com o manager no ar e o multigroups vazio (o defeito de 04/12/2026): a conferência do
 #    wazuh-apply.sh (job manager-config-check) vê o que o manager lê; o reinício do mesmo contêiner fica registrado (um
-#    detalhe da imagem: na 4.14.9, o init para antes de copiar a configuração); o contêiner novo e a recuperação (a
-#    cópia de dentro do manager e o reinício) fazem o manager ler a configuração gerada. Em cada subida do item 1 e do
+#    detalhe da imagem: na 4.14.9 e na 4.14.11, o init para antes de copiar a configuração); o contêiner novo e a
+#    recuperação (a cópia de dentro do manager e o reinício) fazem o manager ler a configuração gerada. Em cada subida do item 1 e do
 #    2, o manager também lê a gerada. Antes, toda troca de configuração deste teste vinha com a rotação das senhas (o
 #    Compose recria o contêiner quando o arquivo de ambiente muda), e o reinício do mesmo contêiner nunca passava aqui.
 set -euo pipefail
@@ -52,8 +54,8 @@ if [[ ! -d /run/verax || ! -w /run/verax ]]; then
 fi
 
 # Versão anterior do manager para o teste de atualização. Quando a compose subir de versão (Dependabot), esta passa a
-# ser a que estava em produção.
-UPGRADE_FROM=wazuh/wazuh-manager:4.14.8@sha256:412f665c77af5497780d29d0d9f069d7a169c5eca45e9a3a47a587d9cfc99b55
+# ser a que estava em produção (4.14.9 até a 4.14.11, com o digest que estava fixado nas compose).
+UPGRADE_FROM=wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
 
 # shellcheck source=SCRIPTDIR/lib-passwords.sh
 source scripts/lib-passwords.sh
@@ -166,6 +168,30 @@ new_passwords
 echo "== Instalação nova"
 wazuh_up /dev/null
 expect "sem contas, sem módulo aws-s3" 0 "$(manager_file_count '<wodle name="aws-s3">' /var/ossec/etc/ossec.conf)"
+
+echo "== Versão do Wazuh: a da tag da compose, final da 4.14.x, com os pacotes de produção"
+# A política (04/12/2026): o nó fica na 4.14.x, só em versão final; nada de RC nem de 5.x (o caminho oficial para a 5.0
+# exige os agentes já na 4.14.x). O texto das compose e dos pacotes do agente é conferido em todo CI
+# (tests/test_wazuh_version.py); aqui, o que as imagens fixadas trazem. A versão sozinha não separa um RC (o
+# 4.14.12-rc1 diz v4.14.12, e o VERSION.json das versões finais diz "rc2"): o que separa é o argumento do build da
+# imagem do manager, WAZUH_PACKAGES_SOURCE=production desde a 4.14.10 (antes, o build caía nos pacotes de
+# pré-lançamento quando não conseguia conferir a tag no GitHub). O indexer é montado em dois estágios e não guarda o
+# argumento: dele, só a versão.
+wazuh_tag=$(docker inspect --format '{{.Config.Image}}' "$(container wazuh.manager)")
+wazuh_tag=${wazuh_tag#*:}
+wazuh_tag=${wazuh_tag%@*}
+expect "a tag da compose é uma versão final da 4.14.x" '4\.14\.[0-9]+' "$wazuh_tag"
+expect "o manager roda a versão da tag" "v${wazuh_tag//./\\.}" \
+  "$(docker exec "$(container wazuh.manager)" /var/ossec/bin/wazuh-control info -v)"
+manager_build=$(docker history --no-trunc --format '{{.CreatedBy}}' \
+  "$(docker inspect --format '{{.Image}}' "$(container wazuh.manager)")")
+expect "a imagem do manager foi construída com os pacotes de produção" 'production' \
+  "$(grep -oE 'WAZUH_PACKAGES_SOURCE=[a-z-]+' <<<"$manager_build" | sort -u | cut -d= -f2 | tr '\n' ' ' | sed 's/ $//')"
+expect "a imagem do manager foi construída para a versão da tag" "${wazuh_tag//./\\.}" \
+  "$(grep -oE 'WAZUH_VERSION=[0-9][0-9a-z.-]*' <<<"$manager_build" | sort -u | cut -d= -f2 | tr '\n' ' ' | sed 's/ $//')"
+expect "o indexer roda a versão da tag" "${wazuh_tag//./\\.}" \
+  "$(docker exec "$(container wazuh.indexer)" cat /usr/share/wazuh-indexer/VERSION.json |
+    grep -oE '"version": *"[^"]+"' | grep -oE '[0-9][0-9a-z.-]*')"
 
 old_admin=$INDEXER_ADMIN_PASSWORD old_filebeat=$INDEXER_FILEBEAT_PASSWORD old_api=$WAZUH_API_PASSWORD
 old_api_read=$INDEXER_API_READ_PASSWORD old_stats=$WAZUH_STATS_PASSWORD
@@ -451,7 +477,7 @@ changed=$(render_config /dev/null 198.51.100.20/32)
 expect "a conferência vê que o manager ainda lê a configuração de antes" diferente \
   "$([[ $(effective_hash) == "$changed" ]] && echo igual || echo diferente)"
 # O reinício do mesmo contêiner (o que o wazuh-apply.sh fazia até 04/12/2026) é um detalhe da imagem: fica registrado,
-# sem ser exigido. Na 4.14.9, o 0-wazuh-init sai com 1 antes de copiar /wazuh-config-mount.
+# sem ser exigido. Na 4.14.9 e na 4.14.11 (o mesmo 0-wazuh-init), ele sai com 1 antes de copiar /wazuh-config-mount.
 docker compose restart wazuh.manager >/dev/null
 if ! wait_manager; then echo "       o manager não ficou saudável depois do reinício do mesmo contêiner"; fi
 if [[ $(effective_hash) == "$changed" ]]; then

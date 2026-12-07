@@ -6,8 +6,9 @@
 # o papel de /etc/verax e /run/verax. Os comandos que mexem na máquina ou na nuvem são simulados e anotam cada chamada:
 # o curl faz o papel do servidor de metadados (responde o token do arquivo do cenário, ou falha); o docker, o do
 # Compose (o CLI wazuh-sources imprime a lista do cenário, o gerador lê a entrada e imprime o hash do cenário, o manager
-# está ou não no ar e fica ou não saudável depois de cada partida, e o que ele lê só muda como na imagem 4.14.9: num
-# contêiner novo, ou pela cópia de dentro dele, e nunca no reinício do mesmo contêiner); o chown só anota; o install
+# está ou não no ar e fica ou não saudável depois de cada partida, e o que ele lê só muda como nas imagens 4.14.9 e
+# 4.14.11, que têm o mesmo init: num contêiner novo, ou pela cópia de dentro dele, e nunca no reinício do mesmo
+# contêiner); o chown só anota; o install
 # tira o dono (-o/-g), que pede root; o sleep espera um décimo de segundo. O resto (sha256sum, mktemp, mv, flock, date)
 # é o de verdade.
 #
@@ -75,8 +76,8 @@ printf '%s\n' "$*" >>"$state/curl.log"
 [[ -f $state/metadata ]] || { echo 'curl: (7) Failed to connect to metadata.google.internal' >&2; exit 7; }
 cat "$state/metadata"
 EOF
-# O Compose e o Docker do nó. O que o manager lê (o /var/ossec/etc dele) é simulado como a imagem 4.14.9 se comporta: o
-# init dela só copia a configuração gerada (/wazuh-config-mount) quando roda inteiro, num contêiner novo; no reinício do
+# O Compose e o Docker do nó. O que o manager lê (o /var/ossec/etc dele) é simulado como as imagens 4.14.9 e 4.14.11
+# se comportam (o init é o mesmo): ele só copia a configuração gerada (/wazuh-config-mount) quando roda inteiro, num contêiner novo; no reinício do
 # mesmo contêiner, num nó sem grupos de agentes, ele para antes da cópia (o defeito de 04/12/2026). Com o hash do
 # cenário, o que o manager lê é $state/effective; com o gerador de verdade, a pasta $state/manager/etc.
 stub docker <<'EOF'

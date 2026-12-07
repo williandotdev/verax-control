@@ -8863,6 +8863,57 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   cliente mostra a entrada com o e-mail do console. Depois do deploy, destruir as versões que sobraram no
   `vx-<slug>-support-bootstrap` (GCP) ou apagar o `support-bootstrap.json` (AWS).
 
+## Nós e agentes no Wazuh 4.14.11, só versão final da 4.14.x ⚠️ altera `infra/` (04/12/2026)
+
+- **Pedido (decisão do responsável, 04/12/2026):** ficar no Wazuh 4.14.x e preparar o caminho para a 5.0 (o caminho
+  oficial 4.14 → 5.0 exige os agentes já na 4.14.x); nada de RC. Desenho e impacto em `docs/ARQUITETURA.md`, seção
+  "Versão do Wazuh".
+- **O que mudou:**
+  - manager e indexer 4.14.9 → **4.14.11** nas duas compose, com o digest do índice multiarquitetura conferido no
+    registro (manager `5294323d…`, indexer `d7ebaad7…`; amd64 e arm64);
+  - agente das instâncias do cliente 4.14.9 → 4.14.11, dos pacotes de produção (`packages.wazuh.com/4.x`), com o SHA-512
+    publicado pela Wazuh, conferido no download de cada um dos cinco pacotes (deb amd64 e arm64, rpm x86_64 e aarch64,
+    msi);
+  - trava contra RC e 5.x: `infra/wazuh/tests/test_wazuh_version.py` (todo CI) e, no `ci-test.sh`, a versão que as
+    imagens rodam e o manager construído com os pacotes de produção (`WAZUH_PACKAGES_SOURCE=production`);
+  - `UPGRADE_FROM` do `ci-test.sh`: 4.14.8 → 4.14.9, com o digest que estava em produção;
+  - a trava também vê a imagem do Wazuh só por digest (sem a tag) e toda linha `image:` das compose que cite o Wazuh,
+    com ou sem aspas, sem filtro;
+  - o guia do agente no RHEL e derivados instala com `rpm -Uvh` (antes `rpm -ivh`): rodado de novo numa instância com o
+    agente 4.14.9, atualiza para a 4.14.11 em vez de recusar.
+- **Notas de versão (4.14.10 e 4.14.11) conferidas contra o código:** nenhuma mudança exige ajuste nas regras XML da
+  Verax, no gerador da configuração, no `export-aws-progress.py`, nos testes do `wazuh-logtest` nem na API do manager
+  que usamos. Mudam o comportamento da coleta da AWS: o CloudTrail e o ALB entregues fora de ordem passam a ser lidos,
+  o GuardDuty de várias regiões no mesmo bucket deixa de ler só a última região, e um objeto acima de 512 MiB (ou que
+  passa disso descomprimido) é pulado **sem aviso**, com o marcador avançando, em vez de lido inteiro na memória (limite
+  novo, em "Limites conhecidos da coleta pelo Wazuh"). **Na primeira leitura depois da atualização:** um bucket
+  movimentado reenvia uma vez parte dos dois últimos dias (os achados não duplicam, mas o medidor de GB/dia conta o
+  reenvio naquele dia), e as regiões do GuardDuty que ficaram para trás são lidas do último objeto de cada uma ou do
+  `only_logs_after`.
+- **Achados dos agentes mudam com o manager novo** (só no nó com `WAZUH_AGENTS=true`, desligado por padrão; vale mesmo
+  com os agentes na 4.14.9):
+  - Windows Defender (wazuh/wazuh#36459): o decoder do eventchannel deixou de pôr espaço nos campos de `win.eventdata`
+    (`error Code` → `errorCode`). As regras de fábrica 62162 a 62212 (nível 12), que nunca disparavam, passam a
+    disparar no lugar da 62102 (nível 5, abaixo do corte de 7), e um erro do Defender, inclusive de manutenção
+    (`REBOOT REQUIRED`, `THREAT NOT FOUND`, `FULL SCAN REQUIRED`), vira achado **crítico**;
+  - CVEs de kernel no Ubuntu (wazuh/wazuh#39267): os kernels cloud, OEM e low-latency (`linux-aws`, `linux-gcp`)
+    passam a ser avaliados, e os HWE são comparados com o produto certo. A primeira varredura pode trazer uma leva de
+    CVEs de kernel (regras 23504 a 23506), que entram como vulnerabilidade (risco, fora dos alertas e incidentes).
+- **Arquivos:** `infra/wazuh/docker-compose.yml`, `infra/node/compose.wazuh.yaml`, `infra/wazuh/scripts/ci-test.sh`,
+  `infra/wazuh/tests/test_wazuh_version.py` (novo), `infra/wazuh/README.md`, `packages/shared/src/agents.ts` e
+  `agents.test.ts`, `apps/web/src/features/agents/install-commands.ts` e o teste, `docs/ARQUITETURA.md` (seção nova
+  "Versão do Wazuh", agentes e limites conhecidos da coleta).
+- **Dependências:** as imagens do Wazuh e os pacotes do agente (4.14.9 → 4.14.11). Os PRs do Dependabot #130
+  (indexer) e #131 (manager), para a 4.14.10, ficam superados por este.
+- **A decidir (responsável):** aceitar o nível 12 de fábrica dos erros do Windows Defender ou rebaixá-los com uma
+  regra local `overwrite="yes"` (todos ou só os de manutenção), antes de ligar agentes Windows num cliente.
+- **Fica para depois:** atualizar os agentes já instalados (4.14.9 segue aceito; rodar o guia de novo atualiza); o
+  `ignore` da 5.x no `dependabot.yml` (fora deste PR, que não mexe em `.github/`); testar num bucket real se a trilha de
+  conta e a de organização no mesmo bucket deixaram de dividir o marcador; avisar o operador do objeto da AWS pulado
+  por tamanho (regra local filha da 80200 com `error_msg`, ou a contagem no `wazuh-progress`); apagar no nó as imagens
+  do Wazuh e da aplicação que a versão em uso não usa mais (o `update.sh` só baixa, e cada troca do Wazuh deixa alguns
+  GB de imagens antigas no disco do nó, de 60 GB no padrão).
+
 ## Wazuh: a configuração gerada chega ao manager depois da primeira partida ⚠️ altera `infra/` (04/12/2026)
 
 - **Defeito (produção, 04/12/2026, nó `NODE_PLATFORM=aws`, 1.7.0, Wazuh 4.14.9, `WAZUH_AGENTS=false`):** o
@@ -8873,8 +8924,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   do `mount_files`, que copia `/wazuh-config-mount`. Nenhuma mudança de fonte (autorizar, revogar, início da coleta,
   regras) chegava ao Wazuh depois da instalação, e o painel dizia que tinha sido aplicada. A volta à configuração
   anterior (sem o healthcheck) e o `wazuh-up` depois de um reboot ou de um `wazuh-down` tinham o mesmo defeito.
-- **Desenho:** a troca é sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps wazuh.manager`), no
-  `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, o mesmo caminho da
+- **Desenho:** a troca é sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps wazuh.manager`),
+  no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, o mesmo caminho da
   instalação e de uma atualização (o `ci-test.sh` já o exercita), sem escrever nada nosso na pasta do manager.
   **Conferência:** o job `manager-config-check` (o gerador com `--effective`, os volumes só leitura, sem rede, sem
   nenhuma capability: o root do job com o grupo `wazuh`, que lê a pasta do manager pelo grupo) imprime o hash do que o
@@ -8883,52 +8934,54 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   ler tudo (`DAC_READ_SEARCH`), da primeira versão deste PR, saiu na revisão: no seccomp padrão do Docker, ela também
   libera o `open_by_handle_at` (o escape "Shocker"), num job que lê um volume escrito pelo manager. Conferido aqui com
   a imagem 4.14.9: como root sem capability, a leitura do `ossec.conf` é negada; como `root:wazuh`, o hash sai igual
-  ao do gerador.
-  **Recuperação**, quando o contêiner novo sobe sem a configuração: a mesma cópia do init, de dentro do manager
-  (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém dono e modo, `root:wazuh 660` no `ossec.conf`), e o
-  reinício do mesmo contêiner, que não depende do init. Ainda diferente: `applied=error` e a marca `unapplied` (as
-  execuções seguintes só conferem, sem reiniciar em laço; `sudo systemctl restart verax-wazuh` tenta de novo). A
-  conferência roda também a cada execução com a configuração que o manager deveria rodar (o timer de 15 min), sem
-  reiniciar: o manager que subiu de novo por fora com o volume de antes é visto e recebe a configuração de novo, e o
-  `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. Com o manager parado, não há o
-  que conferir: a configuração fica pronta para a partida dele e o sinal fica como estava (antes, dizia ok sem
-  conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `wazuh-up` para o manager antes da
-  primeira chamada: depois de uma queda do nó, o Docker o religa sozinho, e a chamada o subiria num contêiner novo
-  antes da partida do próprio `wazuh-up` (duas partidas, e uma falha daquela conferência pararia o `wazuh-up`). Na
-  conferência sem troca, o ok também pede o manager saudável: o contêiner do `wazuh-up` que não passou do healthcheck
-  (caminho sem a volta à anterior) não vira "aplicada" a cada 15 min, e sim `applied=error`, sem reiniciar. O `seq` conta a recuperação e a
-  troca feita por fora (a prova do dono dos alertas do CloudWatch Logs cai nesses casos). Avaliado e não escolhido como
-  caminho principal: copiar a configuração para o volume `manager-etc` antes de reiniciar (escreveria na pasta de um
-  manager que processa log de fora como root, e num volume ainda vazio, antes da primeira partida, quebraria o init); e
-  pôr um arquivo no `var/multigroups` para o init não parar (dependeria do mesmo detalhe da imagem).
-- **Por que os testes não pegaram:** o `tests/wazuh-apply-test.sh` simulava o Docker sem modelar o que o manager lê:
-  o "reinício" só tirava a próxima saúde de uma lista, e saudável valia como aplicada. O `ci-test.sh` sobe a imagem de
+  ao do gerador. Com a 4.14.11 (#271), o job usa a mesma imagem do manager, e o `0-wazuh-init` é o mesmo (conferido
+  nas tags v4.14.9 e v4.14.11 do `wazuh-docker`, inclusive o `mount_permanent_data` que causa o defeito e o grupo
+  `wazuh` com o gid 999). **Recuperação**, quando o contêiner novo sobe sem a configuração: a mesma cópia do init, de
+  dentro do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém dono e modo, `root:wazuh 660` no
+  `ossec.conf`), e o reinício do mesmo contêiner, que não depende do init. Ainda diferente: `applied=error` e a marca
+  `unapplied` (as execuções seguintes só conferem, sem reiniciar em laço; `sudo systemctl restart verax-wazuh` tenta
+  de novo). A conferência roda também a cada execução com a configuração que o manager deveria rodar (o timer de 15
+  min), sem reiniciar: o manager que subiu de novo por fora com o volume de antes é visto e recebe a configuração de
+  novo, e o `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. Com o manager
+  parado, não há o que conferir: a configuração fica pronta para a partida dele e o sinal fica como estava (antes,
+  dizia ok sem conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `wazuh-up` para o
+  manager antes da primeira chamada: depois de uma queda do nó, o Docker o religa sozinho, e a chamada o subiria num
+  contêiner novo antes da partida do próprio `wazuh-up` (duas partidas, e uma falha daquela conferência pararia o
+  `wazuh-up`). Na conferência sem troca, o ok também pede o manager saudável: o contêiner do `wazuh-up` que não passou
+  do healthcheck (caminho sem a volta à anterior) não vira "aplicada" a cada 15 min, e sim `applied=error`, sem
+  reiniciar. O `seq` conta a recuperação e a troca feita por fora (a prova do dono dos alertas do CloudWatch Logs cai
+  nesses casos). Avaliado e não escolhido como caminho principal: copiar a configuração para o volume `manager-etc`
+  antes de reiniciar (escreveria na pasta de um manager que processa log de fora como root, e num volume ainda vazio,
+  antes da primeira partida, quebraria o init); e pôr um arquivo no `var/multigroups` para o init não parar
+  (dependeria do mesmo detalhe da imagem).
+- **Por que os testes não pegaram:** o `tests/wazuh-apply-test.sh` simulava o Docker sem modelar o que o manager lê: o
+  "reinício" só tirava a próxima saúde de uma lista, e saudável valia como aplicada. O `ci-test.sh` sobe a imagem de
   verdade, mas toda troca de configuração dele vinha junto com a rotação das senhas (o arquivo de ambiente muda, e o
   Compose recria o contêiner), então o reinício do mesmo contêiner nunca passou por ele, e ele nunca comparava o que o
   manager lê com o hash gerado. O `test-agents.sh` só faz a primeira partida.
-- **Testes novos:** o Docker simulado do `wazuh-apply-test.sh` copia a configuração só num contêiner novo ou pela cópia
-  de dentro do manager, como a 4.14.9; cenários da fonte nova depois da instalação com o gerador e a conferência de
-  verdade (byte a byte), do manager que sobe de novo por fora, do init que não copia nem no contêiner novo (a
-  recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem sinal, do manager que lê
-  a gerada sem estar saudável e da célula. Contra o `wazuh-apply.sh` da main, 40 das 156 verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os
-  gerados, byte a byte" com o sinal ok). No gerador, a classe `EffectiveTest` (com a guarda dos dois marcadores que o
-  init troca no `ossec.conf` depois da cópia). No contrato da API (`apps/api/test/wazuh-contract.test.ts`), cada
-  partida do manager contada antes, o reinício só depois da cópia de dentro dele, nenhum sinal com ele parado, o ok da
-  conferência sem troca só com o healthcheck, a parada antes da primeira chamada no `wazuh-up` e o job só leitura e
-  sem capability. No `ci-test.sh`, a conferência em cada subida e o item 10: com a imagem, o reinício do mesmo
-  contêiner fica registrado, e o contêiner novo e a recuperação têm de fazer o manager ler a configuração gerada. No
-  `aws-node-test.sh`, o `wazuh-up` com o contêiner novo e a ordem: a parada, a primeira chamada, a partida e a
-  conferência. Os três ajustes da revisão (o job sem capability, a parada antes da primeira chamada e o ok só com o
-  healthcheck) têm cada um o seu teste, que falha contra o head anterior do PR (3 verificações no
-  `wazuh-apply-test.sh` e a ordem no `aws-node-test.sh`).
+- **Testes novos:** o Docker simulado do `wazuh-apply-test.sh` copia a configuração só num contêiner novo ou pela
+  cópia de dentro do manager, como a 4.14.9 e a 4.14.11 (o mesmo init); cenários da fonte nova depois da instalação
+  com o gerador e a conferência de verdade (byte a byte), do manager que sobe de novo por fora, do init que não copia
+  nem no contêiner novo (a recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem
+  sinal, do manager que lê a gerada sem estar saudável e da célula. Contra o `wazuh-apply.sh` da main, 40 das 156
+  verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os gerados, byte a byte" com o sinal
+  ok). No gerador, a classe `EffectiveTest` (com a guarda dos dois marcadores que o init troca no `ossec.conf` depois
+  da cópia). No contrato da API (`apps/api/test/wazuh-contract.test.ts`), cada partida do manager contada antes, o
+  reinício só depois da cópia de dentro dele, nenhum sinal com ele parado, o ok da conferência sem troca só com o
+  healthcheck, a parada antes da primeira chamada no `wazuh-up` e o job só leitura e sem capability. No `ci-test.sh`,
+  a conferência em cada subida e o item 11: com a imagem, o reinício do mesmo contêiner fica registrado, e o contêiner
+  novo e a recuperação têm de fazer o manager ler a configuração gerada. No `aws-node-test.sh`, o `wazuh-up` com o
+  contêiner novo e a ordem: a parada, a primeira chamada, a partida e a conferência. Os três ajustes da revisão (o job
+  sem capability, a parada antes da primeira chamada e o ok só com o healthcheck) têm cada um o seu teste, que falha
+  contra o head anterior do PR (3 verificações no `wazuh-apply-test.sh` e a ordem no `aws-node-test.sh`).
 - **Arquivos:** `infra/node/bin/wazuh-apply.sh`, `infra/node/bin/start.sh`, `infra/node/compose.wazuh.yaml` (job
   `manager-config-check`), `infra/node/systemd/wazuh/verax-wazuh-apply.service` (`TimeoutStartSec` de 600 para 1200 s:
   até quatro partidas do manager), `infra/wazuh/scripts/render-manager-config.py` (`--effective`),
   `infra/wazuh/docker-compose.yml` (só o comentário: no EC2 legado a configuração já muda pela label, que recria o
   contêiner), `infra/wazuh/scripts/ci-test.sh`, `infra/node/tests/wazuh-apply-test.sh`,
   `infra/node/tests/aws-node-test.sh`, `infra/wazuh/tests/test_render_manager_config.py`,
-  `apps/api/test/wazuh-contract.test.ts`, `infra/wazuh/README.md`,
-  `docs/ARQUITETURA.md`, `docs/runbooks/homologacao-onboarding-aws.md` (H-26).
+  `apps/api/test/wazuh-contract.test.ts`, `infra/wazuh/README.md`, `docs/ARQUITETURA.md`,
+  `docs/runbooks/homologacao-onboarding-aws.md` (H-26).
 - **Dependências novas:** nenhuma. **IAM:** nenhum.
 - **No nó já instalado:** a versão nova do pacote sobe o manager num contêiner novo no primeiro `wazuh-up`, e a
   conferência do timer acerta o que estiver diferente em até 15 min.
