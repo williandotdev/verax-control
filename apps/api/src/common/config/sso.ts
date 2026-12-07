@@ -76,7 +76,8 @@ export const ssoEnvShape = {
     .optional(),
   // Desliga o login com senha do painel para o `admin_verax` onde a entrada única existe (o endereço da equipe, na
   // célula; o nó inteiro, no da Verax): só a entrada única. Desligado por padrão; ligado, exige a entrada única
-  // configurada (senão a equipe ficaria do lado de fora).
+  // configurada (senão a equipe ficaria do lado de fora). Só na célula e no nó da Verax: no nó de um cliente, a conta
+  // da Verax já entra só pelo console (`consoleOnlyAccount`), com a recusa que diz por onde entrar.
   STAFF_PASSWORD_LOGIN_DISABLED: enabledFlag,
   // A equipe vê o painel como o cliente vê (decisão de 17/11/2026): no nó dedicado da Verax, que tem um cliente só (a
   // própria Verax), a sessão do `admin_verax` vale como a do administrador desse cliente (`resolveSession`). Desligado
@@ -104,6 +105,16 @@ interface SsoEnv {
  */
 export function ssoAllowed(env: Pick<SsoEnv, 'NODE_MODE' | 'PLAN'>): boolean {
   return env.NODE_MODE === 'cell' || env.NODE_MODE === 'dedicated';
+}
+
+/**
+ * Onde o login com senha da equipe pode ser desligado (`STAFF_PASSWORD_LOGIN_DISABLED`): na célula e no nó dedicado da
+ * Verax (`PLAN=interno` escrito no ambiente), como o `start.sh` já exige. No nó de um cliente, a conta da Verax já entra
+ * só pelo console, e o interruptor trocaria a recusa que diz por onde entrar (`CONSOLE_LOGIN_REQUIRED`) pela da senha
+ * errada.
+ */
+export function staffPasswordSwitchAllowed(env: Pick<SsoEnv, 'NODE_MODE' | 'PLAN'>): boolean {
+  return env.NODE_MODE === 'cell' || (env.NODE_MODE === 'dedicated' && env.PLAN === 'interno');
 }
 
 /**
@@ -135,6 +146,14 @@ export function checkSsoEnv(env: SsoEnv, ctx: z.RefinementCtx): void {
         message: 'só existe com NODE_MODE=cell ou dedicated',
       });
     }
+  }
+  if (env.STAFF_PASSWORD_LOGIN_DISABLED && !staffPasswordSwitchAllowed(env)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['STAFF_PASSWORD_LOGIN_DISABLED'],
+      message:
+        'só existe na célula ou no nó dedicado da Verax (PLAN=interno); no nó de um cliente, a conta da Verax já entra só pelo console',
+    });
   }
   if (env.STAFF_PASSWORD_LOGIN_DISABLED && present.length < SSO_KEYS.length) {
     ctx.addIssue({

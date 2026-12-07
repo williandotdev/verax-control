@@ -530,9 +530,21 @@ describe('loadConfig', () => {
           expect(
             loadConfig({ ...validProductionEnv, PLAN: 'enterprise', ...enterpriseOverrides, ...ssoEnv }).sso,
           ).not.toBeNull();
+          // O login com senha da equipe não se desliga num nó de cliente: lá a conta da Verax já entra só pelo console,
+          // e o interruptor trocaria a recusa que diz por onde entrar pela da senha errada (o `start.sh` já recusava).
+          const customerNode =
+            'STAFF_PASSWORD_LOGIN_DISABLED: só existe na célula ou no nó dedicado da Verax (PLAN=interno); no nó de um cliente, a conta da Verax já entra só pelo console';
           expect(problemsOf({ ...validProductionEnv, STAFF_PASSWORD_LOGIN_DISABLED: 'true' })).toEqual([
+            customerNode,
             'STAFF_PASSWORD_LOGIN_DISABLED: exige a entrada única configurada (SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY)',
           ]);
+          expect(
+            problemsOf({ ...validProductionEnv, ...ssoEnv, STAFF_PASSWORD_LOGIN_DISABLED: 'true' }),
+          ).toEqual([customerNode]);
+          expect(
+            loadConfig({ ...validProductionEnv, ...ssoEnv, STAFF_PASSWORD_LOGIN_DISABLED: 'false' })
+              .STAFF_PASSWORD_LOGIN_DISABLED,
+          ).toBe(false);
         });
 
         it('sem PLAN escrito também aceita', () => {
