@@ -141,6 +141,9 @@ for script in aws-token.sh wazuh-apply.sh; do
   # shellcheck disable=SC2059 # idem
   printf "$simulated" "$script" >"$pkg/bin/$script"
 done
+# O wazuh-apply.sh também anota no docker.log: a ordem das chamadas dele com a parada e a partida do manager.
+# shellcheck disable=SC2016 # idem
+printf 'echo wazuh-apply.sh >>"$VERAX_TEST_STATE/docker.log"\n' >>"$pkg/bin/wazuh-apply.sh"
 
 EXTERNAL_ID=verax-cliente-demo-a-0001
 NODE_ROLE_ARN=arn:aws:iam::111111111111:role/verax/nodes/verax-node-cliente-demo-a
@@ -378,6 +381,11 @@ grep -q 'exec -T wazuh.manager curl .*169.254.169.254' "$state/docker.log" || fa
 grep -q ' up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager$' "$state/docker.log" ||
   fail "o manager não subiu num contêiner novo"
 [[ $(grep -c wazuh-apply.sh "$state/wazuh.log") == 2 ]] || fail "a configuração do manager não foi conferida depois da partida"
+# A ordem: o manager parado antes da primeira chamada (ele pode estar no ar, religado pelo Docker depois de uma queda do
+# nó; a chamada só deixa a configuração pronta, sem partida nem sinal), a única partida dele e a conferência.
+order=$(grep -E -e ' stop wazuh\.manager$' -e ' up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh\.manager$' \
+  -e '^wazuh-apply\.sh$' "$state/docker.log" | sed -E -e 's/.* stop wazuh\.manager$/stop/' -e 's/.* up .*/up/' | paste -sd' ' -)
+[[ $order == 'stop wazuh-apply.sh up wazuh-apply.sh' ]] || fail "a ordem da parada, da configuração e da partida: $order"
 
 # --- Backup ------------------------------------------------------------------------------------------------------------
 scenario='backup local e no S3, na pasta do nó, com a cifra padrão do bucket (sem --sse)'

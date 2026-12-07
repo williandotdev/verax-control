@@ -232,15 +232,21 @@ sinal dizia ok. Agora:
 
 - **a troca é sempre um contêiner novo** só do manager (`docker compose up --force-recreate --no-deps wazuh.manager`),
   no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, como na instalação
-  e numa atualização. O indexer fica como está;
+  e numa atualização. O indexer fica como está. O `wazuh-up` para o manager antes da primeira chamada do
+  `wazuh-apply.sh` (que só deixa a configuração pronta, sem partida nem sinal): mesmo com ele religado pelo Docker
+  depois de uma queda do nó, a única partida é a do `wazuh-up`, conferida pela segunda chamada;
 - **a conferência** (job `manager-config-check`: o gerador com `--effective`, os volumes `manager-config` e
-  `manager-etc` só leitura, sem rede e só com a capability de ler) imprime o hash dos arquivos que o manager tem em
-  `/var/ossec/etc`, nos caminhos da configuração gerada e com a mesma conta do hash dela (o `authd.pass` fica de fora,
-  nem é lido; um link não é seguido; o que o manager tem a mais não conta). O sinal só diz `ok` com o hash igual ao
-  do gerador; com o manager parado não há o que conferir, e o sinal fica como estava até ele subir (o `wazuh-up` chama
-  o `wazuh-apply.sh` de novo depois da partida). A conferência roda depois de cada troca e a cada execução com a configuração que o manager deveria
-  rodar, sem reiniciar nada: um manager que subiu de novo por fora (um `docker start`, uma partida antiga) com o
-  volume de antes é visto, e a configuração é aplicada de novo (contada como duas trocas);
+  `manager-etc` só leitura, sem rede e sem nenhuma capability; o root do job tem o grupo `wazuh` e lê a pasta do
+  manager por ele) imprime o hash dos arquivos que o manager tem em `/var/ossec/etc`, nos caminhos da configuração
+  gerada e com a mesma conta do hash dela (o `authd.pass` fica de fora, nem é lido; um link não é seguido; o que o
+  manager tem a mais não conta). A capability de ler tudo (`DAC_READ_SEARCH`) ficou de fora de propósito: no seccomp
+  padrão do Docker, ela também libera o `open_by_handle_at` (o escape conhecido como "Shocker"). O sinal só diz `ok`
+  com o hash igual ao do gerador e o manager saudável; com o manager parado não há o que conferir, e o sinal fica como
+  estava até ele subir (o `wazuh-up` chama o `wazuh-apply.sh` de novo depois da partida). A conferência roda depois de
+  cada troca e a cada execução com a configuração que o manager deveria rodar, sem reiniciar nada: um manager que subiu
+  de novo por fora (um `docker start`, uma partida antiga) com o volume de antes é visto, e a configuração é aplicada
+  de novo (contada como duas trocas); um que lê a gerada mas não está saudável (o contêiner do `wazuh-up` que não
+  passou do healthcheck) dá `error`, sem reiniciar;
 - **a recuperação**, quando o contêiner novo sobe saudável sem a configuração gerada: a mesma cópia do init, de dentro
   do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém o dono e o modo dos arquivos que já existem), e o
   reinício do mesmo contêiner, que não depende do init (os arquivos já estão no lugar). Ainda diferente, o sinal

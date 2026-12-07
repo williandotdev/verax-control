@@ -1163,13 +1163,18 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      copia, e o token do Google não entra na troca), o manager sobe com ela num contêiner novo, e a que falhou não é
      tentada de novo enquanto for a mesma. Indexer, banco, API e painel seguem no ar. Roda pelo
      `verax-wazuh-apply.path` (o worker gravou uma geração nova), pelo timer de 15 min e pelo `wazuh-up` (duas vezes:
-     antes de subir o manager, que lá também sobe sempre num contêiner novo, e depois, para conferir), uma execução por
-     vez (`flock`), com no máximo 5 partidas em 5 min (o timer cobre o resto e arma o `.path` de novo).
+     antes de subir o manager, com ele parado de propósito, para a chamada só deixar a configuração pronta mesmo que o
+     Docker o tenha religado depois de uma queda do nó; e depois da partida, que lá também é sempre num contêiner
+     novo, para conferir), uma execução por vez (`flock`), com no máximo 5 partidas em 5 min (o timer cobre o resto e
+     arma o `.path` de novo).
    - **A conferência do que o manager lê:** saudável não basta. O job `manager-config-check` (o gerador com
-     `--effective`; os volumes da configuração gerada e do `/var/ossec/etc` do manager só leitura, sem rede, só com a
-     capability de ler) imprime o hash dos arquivos que o manager tem nos caminhos da configuração gerada, com a mesma
-     conta do hash do gerador (sem o `authd.pass`, sem seguir link, sem contar o que o manager tem a mais). O sinal só
-     diz ok com os dois iguais; com o manager parado, não há o que conferir: a configuração fica pronta para a partida
+     `--effective`; os volumes da configuração gerada e do `/var/ossec/etc` do manager só leitura, sem rede, sem
+     nenhuma capability: o root do job tem o grupo `wazuh` e lê a pasta do manager por ele; a capability de ler tudo
+     ficou de fora porque, no seccomp padrão do Docker, ela também libera o `open_by_handle_at`) imprime o hash dos
+     arquivos que o manager tem nos caminhos da configuração gerada, com a mesma conta do hash do gerador (sem o
+     `authd.pass`, sem seguir link, sem contar o que o manager tem a mais). O sinal só diz ok com os dois iguais e o
+     manager saudável (também na conferência sem troca: um manager que lê a gerada mas não passou do healthcheck dá
+     erro, sem reiniciar); com o manager parado, não há o que conferir: a configuração fica pronta para a partida
      dele e o sinal fica como estava (a geração nova aparece como pendente até a execução do `wazuh-up` depois da
      partida, ou a do timer, conferir). Diferente depois da troca, uma recuperação que não depende do init: a mesma cópia, de
      dentro do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`), e o reinício do mesmo contêiner, contado como outra

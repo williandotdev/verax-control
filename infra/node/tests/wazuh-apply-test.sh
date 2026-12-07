@@ -20,12 +20,12 @@
 # wazuh-apply.sh: a lista do CLI vai inteira para o gerador, com o IP de saída do node.conf; a geração é o SHA-256
 # dela; o manager só sobe de novo quando o hash muda e está no ar, e sempre num contêiner novo; sem o healthcheck, a
 # configuração anterior volta e o manager sobe com ela, e a mesma configuração não é tentada outra vez; um erro do CLI
-# nunca vira "nenhuma conta"; o sinal `applied` diz ok ou error com a geração. Ok só com a conferência: o que o manager
-# lê é o que o gerador escreveu (com ele parado, a configuração fica pronta e o sinal fica como estava). A configuração
-# nova depois da primeira partida (o defeito de 04/12/2026: o reinício do mesmo contêiner, com o multigroups vazio,
-# deixava o manager com a configuração da instalação e o sinal ok), o manager que sobe de novo por fora com o volume de
-# antes, o init que não copia nem no contêiner novo (a recuperação, e sem ela o erro, sem reiniciar em laço) e a
-# conferência que não roda. Nos cenários com o gerador de verdade (python3), a conferência também é a de verdade, e o
+# nunca vira "nenhuma conta"; o sinal `applied` diz ok ou error com a geração. Ok só com a conferência e com o manager
+# saudável: o que o manager lê é o que o gerador escreveu (com ele parado, a configuração fica pronta e o sinal fica como
+# estava). A configuração nova depois da primeira partida (o defeito de 04/12/2026: o reinício do mesmo contêiner, com o
+# multigroups vazio, deixava o manager com a configuração da instalação e o sinal ok), o manager que sobe de novo por
+# fora com o volume de antes, o init que não copia nem no contêiner novo (a recuperação, e sem ela o erro, sem reiniciar
+# em laço), o manager que lê a gerada sem estar saudável e a conferência que não roda. Nos cenários com o gerador de verdade (python3), a conferência também é a de verdade, e o
 # manager lê os arquivos byte a byte; a volta traz os profiles da AWS junto com a configuração, e o token do Google fica
 # como o host o deixou.
 #
@@ -366,9 +366,11 @@ scenario() { # <CHAVE=valor...>: o nó com o Wazuh no ar desde o wazuh-up (a pas
   printf '%s\n' "$HASH_A" >"$state/volume.hash"
   : >"$state/health.seq"
 }
-# O manager no ar num contêiner novo, como o `start.sh wazuh-up` o sobe: lê a configuração que está no volume.
+# O manager no ar num contêiner novo, como o `start.sh wazuh-up` o sobe (o `compose up --wait`): lê a configuração que
+# está no volume e está saudável.
 manager_up() {
   touch "$state/running"
+  echo healthy >"$state/health"
   if [[ -x $state/generator ]]; then
     mkdir -p "$state/manager"
     cp -R "$state/volume/etc" "$state/manager/"
@@ -651,6 +653,31 @@ expect "quando ele passa a lê-la: ok, sem reiniciar, e a troca de fora contada"
   "$(code_of wazuh-apply) $(events) $(status_of_applied) $(seq_step "$before")"
 expect "  a marca sai e o hash dela roda" "ausente $HASH_C" \
   "$(present "$run/wazuh-apply/unapplied") $(cat "$run/wazuh-apply/running")"
+
+echo "== wazuh-apply.sh: o manager lê a gerada, mas não está saudável (nenhum ok sem o healthcheck)"
+# A configuração nova fica pronta com o manager parado (a primeira chamada do wazuh-up), e o contêiner novo do wazuh-up
+# não fica saudável (o `compose up --wait` falha, e esse caminho não tem a volta à anterior): o init copiou, e a
+# conferência dá igual. Antes, o timer gravava ok a cada 15 min com o manager fora do ar.
+scenario
+mkdir -p "$run/wazuh-apply"
+printf '%s\n' "$HASH_A" >"$run/wazuh-apply/running"
+printf '%s\n' "$HASH_B" >"$state/hash"
+expect "manager parado: a configuração nova fica pronta, sem sinal" '0  ausente' \
+  "$(code_of wazuh-apply) $(events) $(applied)"
+manager_up
+echo unhealthy >"$state/health"
+before=$(counter)
+expect "no ar, lendo a gerada, mas sem o healthcheck: erro, sem reiniciar nada" '1  error' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+expect "  conferida, com o motivo no journal, e nenhuma troca contada" '1 1 0' \
+  "$(checks) $(grep -c 'ERRO: o manager lê a configuração gerada, mas não está saudável' "$state/out") $(
+    counter_step "$before")"
+expect "  o hash do que ele roda fica (nada a desfazer: a execução seguinte confere de novo)" "$HASH_B" \
+  "$(cat "$run/wazuh-apply/running")"
+: >"$state/health"
+expect "o contêiner sem estado de saúde: erro também" '1  error' "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+echo healthy >"$state/health"
+expect "saudável de novo: ok, sem reiniciar" '0  ok' "$(code_of wazuh-apply) $(events) $(status_of_applied)"
 
 echo "== wazuh-apply.sh: a conferência que não roda nunca vira ok nem reinício"
 scenario

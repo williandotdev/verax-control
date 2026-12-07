@@ -26,10 +26,12 @@
 # conferem, sem reiniciar, até ela chegar ao manager (um `systemctl restart verax-wazuh`) ou a lista mudar. A cada
 # execução com a configuração que o manager roda, a conferência é refeita, sem reiniciar nada: um manager que subiu por
 # fora do script com o volume de antes (um `docker start`, uma partida antiga) é visto, e a configuração é aplicada de
-# novo. Sem o healthcheck, a configuração anterior volta ao lugar (o gerador a guardou em .prev), o manager sobe com ela
-# num contêiner novo, conferida do mesmo jeito, e a que falhou não é tentada de novo enquanto for a mesma. Um manager
-# parado nunca é ligado aqui: a configuração fica pronta para a partida dele, sem sinal (não há o que conferir), e o
-# `start.sh wazuh-up` o sobe num contêiner novo e chama este script de novo, para conferir e gravar o sinal.
+# novo; um que lê a gerada mas não está saudável dá error, e não ok. Sem o healthcheck depois de uma troca, a
+# configuração anterior volta ao lugar (o gerador a guardou em .prev), o manager sobe com ela num contêiner novo,
+# conferida do mesmo jeito, e a que falhou não é tentada de novo enquanto for a mesma. Um manager parado nunca é ligado
+# aqui: a configuração fica pronta para a partida dele, sem sinal (não há o que conferir), e o `start.sh wazuh-up` (que
+# o para antes de chamar este script) o sobe num contêiner novo e chama este script de novo, para conferir e gravar o
+# sinal.
 #
 # Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS), o gerador recebe
 # VERAX_AWS_STATIC_KEYS=1: os profiles ficam sem o papel e o token do Google, e as credenciais vêm do arquivo
@@ -39,8 +41,9 @@
 #
 # No fim, o sinal sem segredo para o worker: /run/verax/wazuh-signal/applied, com a geração (o SHA-256 da lista, o mesmo
 # que o worker calcula; null se a lista nem chegou), ok ou error, a hora e o número de sequência (seq). Com error, o
-# worker marca as contas AWS com `wazuh_apply_failed`. Ok só sai com a conferência: o manager no ar, lendo o hash do
-# gerador. Com ele parado, o sinal fica como estava (o worker vê a geração nova como pendente até a conferência).
+# worker marca as contas AWS com `wazuh_apply_failed`. Ok só sai com a conferência: o manager no ar e saudável, lendo o
+# hash do gerador. Com ele parado, o sinal fica como estava (o worker vê a geração nova como pendente até a
+# conferência).
 #
 # O número de sequência conta as trocas da configuração que o manager roda: cada contêiner novo dele com outra
 # configuração (o da volta à anterior também), o reinício da recuperação, a configuração deixada para a próxima partida
@@ -255,6 +258,15 @@ if [[ $hash == "$running" || $hash == "$unapplied" ]]; then
       printf '%s\n' "$hash" >"$state/running"
       rm -f "$state/unapplied"
       echo 'O manager passou a ler a configuração gerada.'
+    fi
+    # Lendo a gerada, mas ok só com ele saudável (o healthcheck, como depois de cada partida deste script): um manager
+    # que subiu por fora e não ficou saudável (o `compose up --wait` do wazuh-up que falhou, caminho sem a volta à
+    # anterior) não vira "aplicada" a cada execução do timer. Sem reiniciar nada: o erro vai para o painel.
+    if ! manager_healthy; then
+      echo 'ERRO: o manager lê a configuração gerada, mas não está saudável' \
+        "(o healthcheck, em $HEALTH_TIMEOUT s): veja o journal do verax-wazuh." >&2
+      signal_applied "$generation" error
+      exit 1
     fi
     signal_applied "$generation" ok
     exit 0

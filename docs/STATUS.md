@@ -8812,9 +8812,14 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Desenho:** a troca é sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps wazuh.manager`), no
   `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, o mesmo caminho da
   instalação e de uma atualização (o `ci-test.sh` já o exercita), sem escrever nada nosso na pasta do manager.
-  **Conferência:** o job `manager-config-check` (o gerador com `--effective`, os volumes só leitura, sem rede, só com
-  `DAC_READ_SEARCH`) imprime o hash do que o manager tem em `/var/ossec/etc` nos caminhos da configuração gerada; o
-  sinal só diz ok com ele igual ao do gerador (sem o `authd.pass`, sem seguir link, sem contar os arquivos do manager).
+  **Conferência:** o job `manager-config-check` (o gerador com `--effective`, os volumes só leitura, sem rede, sem
+  nenhuma capability: o root do job com o grupo `wazuh`, que lê a pasta do manager pelo grupo) imprime o hash do que o
+  manager tem em `/var/ossec/etc` nos caminhos da configuração gerada; o sinal só diz ok com ele igual ao do gerador
+  (sem o `authd.pass`, sem seguir link, sem contar os arquivos do manager) e com o manager saudável. A capability de
+  ler tudo (`DAC_READ_SEARCH`), da primeira versão deste PR, saiu na revisão: no seccomp padrão do Docker, ela também
+  libera o `open_by_handle_at` (o escape "Shocker"), num job que lê um volume escrito pelo manager. Conferido aqui com
+  a imagem 4.14.9: como root sem capability, a leitura do `ossec.conf` é negada; como `root:wazuh`, o hash sai igual
+  ao do gerador.
   **Recuperação**, quando o contêiner novo sobe sem a configuração: a mesma cópia do init, de dentro do manager
   (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém dono e modo, `root:wazuh 660` no `ossec.conf`), e o
   reinício do mesmo contêiner, que não depende do init. Ainda diferente: `applied=error` e a marca `unapplied` (as
@@ -8823,7 +8828,11 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   reiniciar: o manager que subiu de novo por fora com o volume de antes é visto e recebe a configuração de novo, e o
   `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. Com o manager parado, não há o
   que conferir: a configuração fica pronta para a partida dele e o sinal fica como estava (antes, dizia ok sem
-  conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `seq` conta a recuperação e a
+  conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `wazuh-up` para o manager antes da
+  primeira chamada: depois de uma queda do nó, o Docker o religa sozinho, e a chamada o subiria num contêiner novo
+  antes da partida do próprio `wazuh-up` (duas partidas, e uma falha daquela conferência pararia o `wazuh-up`). Na
+  conferência sem troca, o ok também pede o manager saudável: o contêiner do `wazuh-up` que não passou do healthcheck
+  (caminho sem a volta à anterior) não vira "aplicada" a cada 15 min, e sim `applied=error`, sem reiniciar. O `seq` conta a recuperação e a
   troca feita por fora (a prova do dono dos alertas do CloudWatch Logs cai nesses casos). Avaliado e não escolhido como
   caminho principal: copiar a configuração para o volume `manager-etc` antes de reiniciar (escreveria na pasta de um
   manager que processa log de fora como root, e num volume ainda vazio, antes da primeira partida, quebraria o init); e
@@ -8836,14 +8845,18 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes novos:** o Docker simulado do `wazuh-apply-test.sh` copia a configuração só num contêiner novo ou pela cópia
   de dentro do manager, como a 4.14.9; cenários da fonte nova depois da instalação com o gerador e a conferência de
   verdade (byte a byte), do manager que sobe de novo por fora, do init que não copia nem no contêiner novo (a
-  recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem sinal e da célula. Contra
-  o `wazuh-apply.sh` anterior, 36 verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os
+  recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem sinal, do manager que lê
+  a gerada sem estar saudável e da célula. Contra o `wazuh-apply.sh` da main, 40 das 156 verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os
   gerados, byte a byte" com o sinal ok). No gerador, a classe `EffectiveTest` (com a guarda dos dois marcadores que o
   init troca no `ossec.conf` depois da cópia). No contrato da API (`apps/api/test/wazuh-contract.test.ts`), cada
-  partida do manager contada antes, o reinício só depois da cópia de dentro dele, nenhum sinal com ele parado e o job
-  só leitura. No `ci-test.sh`, a conferência em cada subida e o item
-  10: com a imagem, o reinício do mesmo contêiner fica registrado, e o contêiner novo e a recuperação têm de fazer o
-  manager ler a configuração gerada. No `aws-node-test.sh`, o `wazuh-up` com o contêiner novo e as duas chamadas.
+  partida do manager contada antes, o reinício só depois da cópia de dentro dele, nenhum sinal com ele parado, o ok da
+  conferência sem troca só com o healthcheck, a parada antes da primeira chamada no `wazuh-up` e o job só leitura e
+  sem capability. No `ci-test.sh`, a conferência em cada subida e o item 10: com a imagem, o reinício do mesmo
+  contêiner fica registrado, e o contêiner novo e a recuperação têm de fazer o manager ler a configuração gerada. No
+  `aws-node-test.sh`, o `wazuh-up` com o contêiner novo e a ordem: a parada, a primeira chamada, a partida e a
+  conferência. Os três ajustes da revisão (o job sem capability, a parada antes da primeira chamada e o ok só com o
+  healthcheck) têm cada um o seu teste, que falha contra o head anterior do PR (3 verificações no
+  `wazuh-apply-test.sh` e a ordem no `aws-node-test.sh`).
 - **Arquivos:** `infra/node/bin/wazuh-apply.sh`, `infra/node/bin/start.sh`, `infra/node/compose.wazuh.yaml` (job
   `manager-config-check`), `infra/node/systemd/wazuh/verax-wazuh-apply.service` (`TimeoutStartSec` de 600 para 1200 s:
   até quatro partidas do manager), `infra/wazuh/scripts/render-manager-config.py` (`--effective`),

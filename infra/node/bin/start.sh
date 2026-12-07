@@ -1095,9 +1095,9 @@ pull_images() { # [--base]
 # Wazuh do perfil standard (verax-wazuh.service), depois da pilha da aplicação (o painel fica no ar antes; a tarefa
 # `wazuh` do worker só registra o erro até o indexer subir). Mesma sequência do infra/wazuh/scripts/ci-test.sh:
 # certificados (só na primeira vez), usuários do indexer com o hash das senhas, indexer, configuração de segurança,
-# retenção e snapshot, configuração do manager, manager (num contêiner novo), a conferência do que ele lê e o teste de
-# fumaça. Os scripts do pacote chamam o Compose deste mesmo projeto pelas variáveis COMPOSE_*. Os arquivos de ambiente
-# são os do `up` (o serviço exige o verax-node).
+# retenção e snapshot, configuração do manager (com ele parado), manager (num contêiner novo), a conferência do que ele
+# lê e o teste de fumaça. Os scripts do pacote chamam o Compose deste mesmo projeto pelas variáveis COMPOSE_*. Os
+# arquivos de ambiente são os do `up` (o serviço exige o verax-node).
 wazuh_up() {
   if ! standard; then
     echo 'O Wazuh só existe no perfil standard (NODE_PROFILE em /etc/verax/node.conf).' >&2
@@ -1128,6 +1128,11 @@ wazuh_up() {
   # as sessões de 1 hora da chave de leitura de cada conta AWS (o mesmo script e o mesmo timer).
   /opt/verax/bin/aws-token.sh ||
     echo 'AVISO: a credencial do Wazuh para a AWS não foi renovada agora; o verax-aws-token.timer tenta de novo.' >&2
+  # O manager parado antes da configuração: o wazuh-apply.sh só a deixa pronta para a partida dele, sem sinal, e a única
+  # partida é a de baixo, conferida depois. Ele pode estar no ar aqui: depois de uma queda do nó (sem o wazuh-down), o
+  # Docker o religa sozinho (restart: unless-stopped). Aí o script o subiria num contêiner novo e o conferiria, a linha
+  # de baixo seria uma segunda partida, e uma falha daquela conferência pararia o wazuh-up (set -e).
+  compose stop wazuh.manager
   /opt/verax/bin/wazuh-apply.sh
   # O manager sempre num contêiner novo: o init da imagem só copia a configuração gerada para /var/ossec/etc quando roda
   # inteiro, e no reinício do mesmo contêiner (o parado pelo wazuh-down, ou o de antes do reboot) ele para antes da

@@ -112,18 +112,22 @@ services:
 
   # A conferência do que o manager lê (infra/node/bin/wazuh-apply.sh, depois de cada troca e a cada execução): o gerador
   # no modo --effective imprime o hash dos arquivos que estão no /var/ossec/etc do manager (o volume manager-etc) nos
-  # caminhos da configuração gerada, com a mesma conta do hash dela. Os dois volumes só leitura, nada é escrito. A única
-  # capability é a de ler (DAC_READ_SEARCH): a pasta do manager é wazuh:wazuh 0770, com arquivos do usuário wazuh.
+  # caminhos da configuração gerada, com a mesma conta do hash dela. Os dois volumes só leitura, nada é escrito. Nenhuma
+  # capability: o root do job com o grupo wazuh (o gid 999 da imagem, o mesmo do init dela) lê a pasta do manager
+  # (wazuh:wazuh 0770, com arquivos do grupo wazuh, 0660, e os que o init copia, do root) pelo grupo, e a configuração
+  # gerada (do root, pastas 0700) como dono. A capability de ler tudo (DAC_READ_SEARCH) ficou de fora: no seccomp padrão
+  # do Docker, ela também libera o open_by_handle_at, que abre pelo handle qualquer arquivo do disco do host de onde vem
+  # um bind mount (o escape conhecido como "Shocker"), num job que lê um volume escrito pelo manager.
   manager-config-check:
     <<: *wazuh-job
     image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    user: root:wazuh
     entrypoint:
       - /var/ossec/framework/python/bin/python3
       - /verax/render-manager-config.py
       - --effective
       - /verax/config
       - /verax/effective
-    cap_add: [DAC_READ_SEARCH]
     mem_limit: 128m
     volumes:
       - ./wazuh/scripts/render-manager-config.py:/verax/render-manager-config.py:ro

@@ -228,7 +228,27 @@ describe("AWS sem chave no Wazuh do nó: o template, o gerador, o host e o worke
     const stopped = /^if ! manager_running; then\n([\s\S]*?)^fi$/m.exec(apply)?.[1];
     expect(stopped).toBeDefined();
     expect(stopped).not.toContain('signal_applied');
-    expect(apply).toMatch(/^ {2}manager_reads "\$1" \|\| status=\$\?$/m);
+    expect(apply).toMatch(/^ {2}manager_healthy \|\| return 1\n {2}manager_reads "\$1" \|\| status=\$\?$/m);
+    // E com o manager saudável também na conferência sem troca: um manager que lê a gerada fora do ar (o contêiner do
+    // wazuh-up que não ficou saudável) não vira "aplicada" a cada execução do timer.
+    const healthGate = apply.indexOf('    if ! manager_healthy; then\n');
+    expect(healthGate).toBeGreaterThan(-1);
+    const periodicOk = apply.indexOf('    signal_applied "$generation" ok\n', healthGate);
+    expect(periodicOk).toBeGreaterThan(healthGate);
+    const gate = apply.slice(healthGate, periodicOk);
+    expect(gate).toContain('      signal_applied "$generation" error\n      exit 1\n    fi\n');
+    expect(gate.endsWith('    fi\n')).toBe(true);
+    // O wazuh-up para o manager antes da primeira chamada (que só deixa a configuração pronta, sem partida nem sinal) e
+    // o sobe num contêiner novo antes da segunda, a conferência: uma partida só, mesmo com ele no ar antes.
+    const firstCall = startSh.indexOf('  compose stop wazuh.manager\n  /opt/verax/bin/wazuh-apply.sh\n');
+    expect(firstCall).toBeGreaterThan(-1);
+    const recreate = startSh.indexOf(
+      '  compose up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager\n',
+      firstCall,
+    );
+    expect(recreate).toBeGreaterThan(firstCall);
+    const between = startSh.slice(firstCall, recreate).split('\n').slice(2);
+    expect(between.every((line) => line === '' || line.trimStart().startsWith('#'))).toBe(true);
   });
 
   it('a conferência do que o manager lê: o gerador com --effective, só leitura, nos volumes que o manager usa', () => {
@@ -241,6 +261,15 @@ describe("AWS sem chave no Wazuh do nó: o template, o gerador, o host e o worke
     expect(composeWazuh).toContain('      - manager-config:/wazuh-config-mount:ro\n');
     expect(constant(renderer, /^EFFECTIVE_FLAG = "(.+)"$/m)).toBe('--effective');
     expect(apply).toContain('compose --profile setup run --rm -T manager-config-check </dev/null');
+    // Sem capability nenhuma: o root do job lê a pasta do manager pelo grupo wazuh. A de ler tudo (DAC_READ_SEARCH)
+    // libera o open_by_handle_at no seccomp padrão do Docker, num job que lê um volume escrito pelo manager.
+    const check = /^ {2}manager-config-check:\n([\s\S]*?)\n\n/m.exec(composeWazuh)?.[1];
+    expect(check).toBeDefined();
+    expect(check).toContain('    <<: *wazuh-job\n');
+    expect(check).toContain('    user: root:wazuh\n');
+    expect(check).not.toContain('cap_add');
+    const job = /^x-wazuh-job: &wazuh-job\n([\s\S]*?)\n\n/m.exec(composeWazuh)?.[1];
+    expect(job).toContain('  cap_drop: [ALL]\n');
   });
 
   it('a lista: a versão, os campos e os tetos que o worker e o CLI imprimem são os que o gerador aceita', () => {
