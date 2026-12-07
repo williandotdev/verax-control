@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Harness, type LineSpec, SLOT, T0, times } from '../../test/support/alb-lines.js';
 import { adminDigest, type ApiHistoryState, apiHistoryStateSchema, DAY_MS, HOUR_MS } from './api-history.js';
-import { isAdminPath, SCRIPT_FAMILIES } from './api-watch.js';
+import { isAdminPath, isStaticAsset, SCRIPT_FAMILIES } from './api-watch.js';
 import { prefixOf } from './api-rules.js';
 import type { WebFindingDraft } from './draft.js';
 import type { EngineOptions, EvaluateResult } from './engine.js';
@@ -112,6 +112,15 @@ describe('dicionários', () => {
     }
     for (const path of ['/administrativo-publico', '/badminton', '/api/orders', '/withdrawn']) {
       expect(isAdminPath(path.slice(1).split('/')), path).toBe(false);
+    }
+  });
+
+  it('arquivo estático pela extensão do último segmento', () => {
+    for (const path of ['/assets/main.3f9a1b.js', '/admin/static/app.css', '/img/logo.png']) {
+      expect(isStaticAsset(path.slice(1).split('/')), path).toBe(true);
+    }
+    for (const path of ['/api/reports/2026.csv', '/api/orders/123', '/.js', '/api/v2/export']) {
+      expect(isStaticAsset(path.slice(1).split('/')), path).toBe(false);
     }
   });
 
@@ -427,6 +436,14 @@ describe('990410 sondagem de rotas administrativas respondidas', () => {
     expect(draft.evidence.notes).toContain('new_agent');
   });
 
+  it('os arquivos estáticos do painel administrativo (nome novo a cada versão): nada', () => {
+    const assets = times(8, (i) => `/admin/static/js/chunk-${i}.${(0xabc00 + i).toString(16)}.js`);
+    const result = run(engine(), [assets.map((path, i) => probe(path, i, 200, CURL))]);
+    for (const rule of ['990409', '990410'] as const) {
+      expect([...of(result.drafts, rule), ...of(result.learning, rule)]).toEqual([]);
+    }
+  });
+
   it('as que respondem 404 não existem: nada', () => {
     const result = run(engine(), [PATHS.map((path, i) => probe(path, i, 404))]);
     expect(of(result.drafts, '990410')).toEqual([]);
@@ -503,6 +520,16 @@ describe('990411 enumeração distribuída de identificadores', () => {
   it('rota de catálogo movimentada: 40 identificadores é o normal dela', () => {
     const result = run(engine({}, template(100)), [times(40, (i) => ticket(1000 + i, ip(i % 20)))]);
     expect(of(result.drafts, '990411')).toEqual([]);
+  });
+
+  it('versão da API e arquivo estático não são identificador: nada é contado como leitura em série', () => {
+    const result = run(engine({}, template(5)), [
+      [
+        ...times(40, (i) => ({ client: ip(i % 20), path: `/assets/${1000 + i}.js` })),
+        ...times(40, (i) => ({ client: ip(i % 20), path: '/api/v2/catalog' })),
+      ],
+    ]);
+    expect(of([...result.drafts, ...result.learning], '990411')).toEqual([]);
   });
 
   it('um endereço só lendo 40 identificadores não é distribuído', () => {

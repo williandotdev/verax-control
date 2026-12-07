@@ -217,7 +217,7 @@ export class WebLogEngine {
     const hash = new KeyedHash(options.hashKey);
     const routes = new RouteTable(options.routes ?? []);
     this.api = new ApiWatch({ hash, limits, tagOf: (ref) => this.tally.tagOf(ref) });
-    this.api.configure(routes, (ip) => this.trusted.sourceOf(ip) !== null);
+    this.api.configure(routes, this.trustedPredicate());
     this.history = new ApiHistory(options.now, this.countries);
     this.tally = new WebTally({
       loadBalancer: options.source.loadBalancer,
@@ -256,7 +256,7 @@ export class WebLogEngine {
     this.classifier = this.classifierFor(config.now);
     if (config.detections !== undefined) this.detections.configure(config.detections);
     const routes = new RouteTable(config.routes);
-    this.api.configure(routes, (ip) => this.trusted.sourceOf(ip) !== null);
+    this.api.configure(routes, this.trustedPredicate());
     if (!this.tally.configure(routes, this.classifier)) return;
     this.digest.forget((key) => this.isDirect(key));
     for (const [key, { client }] of this.peaks) {
@@ -595,6 +595,12 @@ export class WebLogEngine {
   restore(state: unknown): void {
     this.digest.restore(state);
     this.digest.forget((key) => this.isDirect(key));
+  }
+
+  /** Quem é fonte confiável, para a contagem por rota; null sem nenhuma em vigor (nada a conferir por linha). */
+  private trustedPredicate(): ((ip: string) => boolean) | null {
+    const trusted = this.trusted;
+    return trusted.empty ? null : (ip) => trusted.sourceOf(ip) !== null;
   }
 
   /** A linha de base do abuso de API (`api-history.ts`), para a tarefa guardar entre reinícios. */

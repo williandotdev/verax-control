@@ -124,10 +124,43 @@ export function isAdminPath(segments: readonly string[]): boolean {
   return false;
 }
 
+/** Arquivos estáticos do site (scripts, estilos, imagens, fontes): o nome com hash não é identificador de nada. */
+const STATIC_EXTENSIONS: ReadonlySet<string> = new Set([
+  'js',
+  'mjs',
+  'css',
+  'map',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'svg',
+  'ico',
+  'webp',
+  'avif',
+  'woff',
+  'woff2',
+  'ttf',
+  'eot',
+]);
+
+/** O último segmento é um arquivo estático (pela extensão). */
+export function isStaticAsset(segments: readonly string[]): boolean {
+  const last = segments.at(-1) ?? '';
+  const dot = last.lastIndexOf('.');
+  return dot > 0 && STATIC_EXTENSIONS.has(last.slice(dot + 1));
+}
+
 /** O caminho mascarado tem um marcador de identificador (o que muda de uma requisição para outra). */
 export const hasIdMarker = (masked: string): boolean => masked.includes('{') && !masked.endsWith('{etc}');
 
-const hasDigit = (segment: string): boolean => {
+/** O segmento pode ter identificador: tem algarismo e não é versão de API (`v1`, `v10`), que está em quase todo caminho. */
+const maybeIdSegment = (segment: string): boolean => {
+  if (segment.length <= 3 && segment.charCodeAt(0) === 118) {
+    let digits = true;
+    for (let i = 1; i < segment.length; i += 1) digits &&= isDigit(segment.charCodeAt(i));
+    if (digits) return false;
+  }
   for (let i = 0; i < segment.length; i += 1) if (isDigit(segment.charCodeAt(i))) return true;
   return false;
 };
@@ -241,7 +274,8 @@ export class ApiWatch implements LineObserver {
   private readonly limits: WebLimits;
   private readonly tagOf: (ref: ClientRef) => number;
   private routes: RouteTable | null = null;
-  private trusted: (ip: string) => boolean = () => false;
+  /** null sem fonte confiável em vigor: nenhuma conta a fazer por endereço. */
+  private trusted: ((ip: string) => boolean) | null = null;
   private readonly trustedMemo = new Map<string, boolean>();
   private hashCells = 0;
   private readonly slots = new Set<Slot>();
@@ -255,7 +289,7 @@ export class ApiWatch implements LineObserver {
   readonly active = true;
 
   /** A configuração de agora: as rotas declaradas e as fontes confiáveis valem para as linhas seguintes. */
-  configure(routes: RouteTable, trusted: (ip: string) => boolean): void {
+  configure(routes: RouteTable, trusted: ((ip: string) => boolean) | null): void {
     this.routes = routes;
     this.trusted = trusted;
     this.trustedMemo.clear();
@@ -266,6 +300,7 @@ export class ApiWatch implements LineObserver {
   }
 
   private isTrusted(ref: ClientRef): boolean {
+    if (this.trusted === null) return false;
     const known = this.trustedMemo.get(ref.ip);
     if (known !== undefined) return known;
     const value = this.trusted(ref.ip);
@@ -298,8 +333,9 @@ export class ApiWatch implements LineObserver {
     // A rota de login declarada é da contagem de login; as outras declaradas (e as não declaradas) seguem aqui.
     const { family } = input;
     const script = SCRIPT_FAMILIES.has(family);
-    const admin = (ok || denied) && isAdminPath(segments);
-    const maybeId = ok && line.method === 'GET' && segments.some(hasDigit);
+    // Os arquivos estáticos de um painel administrativo mudam de nome a cada versão: não são rota nova.
+    const admin = (ok || denied) && !isStaticAsset(segments) && isAdminPath(segments);
+    const maybeId = ok && line.method === 'GET' && segments.some(maybeIdSegment) && !isStaticAsset(segments);
     if (!denied && !(ok && script) && !maybeId && !admin) return;
     const masked = input.masked();
     if (masked === null) return;
@@ -460,9 +496,12 @@ export class ApiWatch implements LineObserver {
     }
     if (withId && input.segments !== null) {
       route.idRequests += 1;
-      const added = this.addTo(data, route.ids, MAX_IDS_PER_ROUTE, this.hash.of(input.segments.join('/')));
-      route.ids = added.set;
-      if (added.measured) route.idMeasured += 1;
+      // Com o conjunto cheio, nada mais é medido: o hash (a parte cara) nem é feito.
+      if (route.ids?.full !== true) {
+        const added = this.addTo(data, route.ids, MAX_IDS_PER_ROUTE, this.hash.of(input.segments.join('/')));
+        route.ids = added.set;
+        if (added.measured) route.idMeasured += 1;
+      }
     }
     route.clients = this.addTo(data, route.clients, MAX_CLIENTS_PER_ROUTE, this.tagOf(ref)).set;
     countTop(route.top, ref, ok);

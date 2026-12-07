@@ -19,11 +19,13 @@ import {
   type ApiClientCount,
   type ApiRoute,
   isAdminPath,
+  isStaticAsset,
   type OkCount,
   SCRIPT_FAMILIES,
 } from './api-watch.js';
 import type { EvidenceNote, WebEvidence } from './evidence.js';
 import { MAX_EVIDENCE_CLIENTS, MAX_EVIDENCE_ROUTES, MAX_EVIDENCE_SAMPLES } from './evidence.js';
+import type { IntSet } from './hash.js';
 import { formatIpv4, parseIp } from './ip.js';
 import { SLOT_MS } from './limits.js';
 import type { RuleContext, Semantics, WebHit, WindowView } from './rules.js';
@@ -244,13 +246,13 @@ interface RouteSum {
   denied: number;
   families: Map<UaFamily, OkCount>;
   countries: Map<number, OkCount>;
-  ids: Set<number>;
-  /** Somados os distintos de cada slot (o que a linha de base guarda). */
+  /** Somados os distintos de cada slot (o que a linha de base guarda; e o teto da união). */
   idsBySlot: number;
   idRequests: number;
   /** As leituras com o conjunto de identificadores ainda aberto (`ApiRoute.idMeasured`). */
   idMeasured: number;
-  clients: Set<number>;
+  /** As rotas de cada slot: as uniões dos distintos (`distinctIds`, `distinctClients`) só são feitas quando a regra pede. */
+  parts: ApiRoute[];
   tops: Map<string, ApiClientCount>[];
   samples: RawSample[];
   uaSample: string | null;
@@ -301,11 +303,10 @@ function newSum(route: ApiRoute): RouteSum {
     denied: 0,
     families: new Map(),
     countries: new Map(),
-    ids: new Set(),
     idsBySlot: 0,
     idRequests: 0,
     idMeasured: 0,
-    clients: new Set(),
+    parts: [],
     tops: [],
     samples: [],
     uaSample: null,
@@ -322,11 +323,10 @@ function addRoute(sum: RouteSum, slot: Slot, route: ApiRoute, truncated: boolean
   sum.denied += route.denied;
   addCounts(sum.families, route.families);
   addCounts(sum.countries, route.countries);
-  route.ids?.addTo(sum.ids);
   sum.idsBySlot += route.ids?.size ?? 0;
   sum.idRequests += route.idRequests;
   sum.idMeasured += route.idMeasured;
-  route.clients?.addTo(sum.clients);
+  sum.parts.push(route);
   sum.tops.push(route.top);
   for (const sample of route.samples) if (sum.samples.length < MAX_EVIDENCE_SAMPLES) sum.samples.push(sample);
   sum.uaSample ??= route.uaSample;
@@ -336,6 +336,20 @@ function addRoute(sum: RouteSum, slot: Slot, route: ApiRoute, truncated: boolean
     sum.lastMs = Math.max(sum.lastMs, slot.startMs + route.last);
   }
 }
+
+/** O tamanho da união de conjuntos de hash (os de cada slot). */
+function unionSize(sets: readonly (IntSet | null)[]): number {
+  if (sets.length === 1) return sets[0]?.size ?? 0;
+  const union = new Set<number>();
+  for (const set of sets) set?.addTo(union);
+  return union.size;
+}
+
+/** Os identificadores distintos da janela: só para a rota que já passou do teto possível. */
+const distinctIds = (sum: RouteSum): number => unionSize(sum.parts.map((route) => route.ids));
+
+/** Os endereços distintos da janela. */
+const distinctClients = (sum: RouteSum): number => unionSize(sum.parts.map((route) => route.clients));
 
 /**
  * A rota do achado. A mascarada não tem tipo nem semântica: pode ser de login, de cadastro ou de leitura, e o motor não sabe
@@ -442,7 +456,16 @@ function slowBruteForceHits(
     let liveFailures = 0;
     for (const [failures] of route.hours.values()) liveFailures += failures;
     if (liveFailures === 0) continue;
-    let best: { hit: WebHit; score: number } | null = null;
+    let best: {
+      score: number;
+      hours: number;
+      failures: number;
+      attempts: number;
+      expected: Expected;
+      level: number;
+      learned: boolean;
+      active: { first: number; last: number };
+    } | null = null;
     for (const window of API_THRESHOLDS.slow) {
       let failures = 0;
       let attempts = 0;
@@ -471,23 +494,13 @@ function slowBruteForceHits(
       const score = level * 1e9 + failures;
       if (best !== null && best.score >= score) continue;
       const active = { first: firstActive ?? lastHour, last: lastActive ?? lastHour };
-      best = {
-        score,
-        hit: slowHit(
-          view,
-          route,
-          window.hours,
-          failures,
-          attempts,
-          expected,
-          level,
-          !learned,
-          lastHour,
-          active,
-        ),
-      };
+      best = { score, hours: window.hours, failures, attempts, expected, level, learned, active };
     }
-    if (best !== null) hits.push(best.hit);
+    // A evidência (a parte cara) só da janela escolhida.
+    if (best !== null) {
+      const { hours, failures, attempts, expected, level, learned, active } = best;
+      hits.push(slowHit(view, route, hours, failures, attempts, expected, level, !learned, lastHour, active));
+    }
   }
 }
 
@@ -617,7 +630,9 @@ function scriptHits(
     if (sum.sensitive || sum.ok === 0) continue;
     const record = api.history.templates.get(templateKey(sum.host, sum.label));
     const deniedNow = long.get(sum.key)?.denied ?? 0;
-    const admin = isAdminPath(sum.label.slice(1).split('/'));
+    const segments = sum.label.slice(1).split('/');
+    // O arquivo estático de um painel não exige credencial.
+    const admin = isAdminPath(segments) && !isStaticAsset(segments);
     const protectedRoute = deniedNow > 0 || (record?.protectedDay ?? -1) >= day - LEARN_DAYS || admin;
     if (!protectedRoute) continue;
     let ok = 0;
@@ -648,7 +663,12 @@ function scriptHits(
         firstMs: sum.firstMs,
         lastMs: sum.lastMs,
         ...windowOf(view, view.short),
-        counters: { requests: sum.requests, blocked: sum.blocked, answered: ok, clients: sum.clients.size },
+        counters: {
+          requests: sum.requests,
+          blocked: sum.blocked,
+          answered: ok,
+          clients: distinctClients(sum),
+        },
         participants: participantsOf(sum.tops),
         samples: sum.samples,
         notes,
@@ -676,7 +696,8 @@ function adminHits(
     host: string | null;
     paths: Map<string, { ok: number; denied: number; scriptOk: number; first: RawSample }>;
     requests: number;
-    clients: Set<number>;
+    /** Os conjuntos de endereços de cada slot: a união só no achado. */
+    clients: (IntSet | null)[];
     tops: Map<string, ApiClientCount>[];
     families: Set<UaFamily>;
     truncated: boolean;
@@ -692,7 +713,7 @@ function adminHits(
           host: entry.host,
           paths: new Map(),
           requests: 0,
-          clients: new Set(),
+          clients: [],
           tops: [],
           families: new Set(),
           truncated: false,
@@ -700,7 +721,7 @@ function adminHits(
         hosts.set(key, sum);
       }
       sum.requests += entry.requests;
-      entry.clients?.addTo(sum.clients);
+      sum.clients.push(entry.clients);
       sum.tops.push(entry.top);
       for (const family of entry.families.keys()) sum.families.add(family);
       sum.truncated ||= data.truncated || slot.truncated;
@@ -745,7 +766,7 @@ function adminHits(
           requests: sum.requests,
           answered: ok,
           distinctPaths: fresh.length,
-          clients: sum.clients.size,
+          clients: unionSize(sum.clients),
         },
         participants: participantsOf(sum.tops),
         samples,
@@ -771,8 +792,10 @@ function enumerationHits(
 ): void {
   const day = dayOf(view.endIndex * SLOT_MS - 1);
   for (const sum of long.values()) {
-    const ids = sum.ids.size;
-    const clients = sum.clients.size;
+    // A soma dos distintos de cada slot é o teto da união: abaixo do limite, a união nem é feita.
+    if (sum.idsBySlot < scaled(API_THRESHOLDS.enumIds, context.multiplier, sum.multiplier)) continue;
+    const ids = distinctIds(sum);
+    const clients = distinctClients(sum);
     // As proporções saem das leituras medidas: quem inunda a rota até o teto do conjunto não as tira do lugar.
     const reads = sum.idMeasured;
     if (ids < scaled(API_THRESHOLDS.enumIds, context.multiplier, sum.multiplier)) continue;
@@ -912,7 +935,7 @@ function sensitiveHits(
           requests: sum.requests,
           blocked: sum.blocked,
           answered: sum.ok,
-          clients: sum.clients.size,
+          clients: distinctClients(sum),
         },
         participants: participantsOf(sum.tops),
         samples: sum.samples,
@@ -927,20 +950,28 @@ function sensitiveHits(
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** As regras de abuso de API sobre uma janela (o objeto atrasado, sozinho, fica de fora: ele só entra na linha de base). */
-export function apiHits(view: WindowView, context: RuleContext, hits: WebHit[]): void {
+/**
+ * As regras de abuso de API sobre uma janela (o objeto atrasado, sozinho, fica de fora: ele só entra na linha de base). Um
+ * passo por regra: a avaliação devolve a vez ao laço de eventos entre elas.
+ */
+export function* apiHits(view: WindowView, context: RuleContext, hits: WebHit[]): Generator<void, void> {
   const api = context.api;
   if (api === null || view.late) return;
   const live = [...api.slots()].filter(
     (slot) => !slot.late && slot.index <= view.endIndex && !api.history.isSettled(slot),
   );
   const learned = api.history.learned(view.endIndex * SLOT_MS);
+  slowBruteForceHits(view, context, api, live, hits);
+  yield;
   const short = routeSums(view.short);
   const long = routeSums(view.long);
-  slowBruteForceHits(view, context, api, live, hits);
+  yield;
   scriptHits(view, context, api, short, long, learned, hits);
+  yield;
   adminHits(view, context, api, learned, hits);
+  yield;
   enumerationHits(view, context, api, long, hits);
+  yield;
   sensitiveHits(view, context, api, short, live, hits);
 }
 

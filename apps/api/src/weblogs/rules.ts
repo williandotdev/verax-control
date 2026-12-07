@@ -1020,7 +1020,7 @@ export function* evaluateWindow(view: WindowView, context: RuleContext): Generat
   yield;
   yield* clientHits(view, context, natKeys, hits);
   yield;
-  apiHits(view, context, hits);
+  yield* apiHits(view, context, hits);
   if (view.late) for (const hit of hits) hit.notes.add('late_object').add('counts_are_floor');
   return { hits, catchAllSuppressed, natKeys };
 }

@@ -69,6 +69,11 @@ export class TrustedSources {
     this.rejected = rejected;
   }
 
+  /** Nenhuma fonte confiável em vigor (a de proxy não conta: ela só muda a classe do endereço). */
+  get empty(): boolean {
+    return this.active.length === 0;
+  }
+
   /** A fonte confiável do endereço, ou null. */
   sourceOf(ip: string): string | null {
     const parsed = parseIp(ip);

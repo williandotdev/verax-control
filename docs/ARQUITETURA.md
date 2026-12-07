@@ -3811,6 +3811,16 @@ MiB), divididas entre as fontes do nó. No teto, sai a metade das rotas mascarad
 (`counts_are_floor`). As proporções da 990411 saem só das leituras feitas enquanto o conjunto de identificadores tinha lugar:
 quem inunda a rota não as tira do lugar.
 
+**O que não conta.** Arquivo estático pela extensão do último segmento (`.js`, `.css`, imagens, fontes, `.map`) não é
+identificador nem rota administrativa nova (o painel de administração troca o nome deles a cada versão), e a versão da API
+(`v1`, `v10`) não faz do caminho uma leitura por identificador. Sem fonte confiável em vigor, nenhuma conta por endereço.
+
+**Custo** (`scripts/bench-weblogs.mjs`, 300 mil linhas, na mesma máquina, com e sem as regras, alternados): tráfego comum
+(metade das linhas lendo um catálogo por identificador), de 16,6 a 17,7 s de CPU sem as regras para 20,1 a 22,7 s com elas
+(cerca de 25% a mais, quase tudo o hash do identificador e o caminho mascarado de cada leitura); enchente, de 38 para 48 s e
+4,6 MB de heap a mais. A avaliação fica no mesmo tempo e devolve a vez ao laço de eventos entre as regras; as uniões dos
+distintos só são feitas para a rota que já passou do teto possível.
+
 **Limites que ficam** (dizer ao cliente):
 
 1. Sem JA4, cabeçalho e usuário: a 990409 diz que tipo de cliente usou a credencial, não qual conta. Um script com

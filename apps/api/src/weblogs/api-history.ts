@@ -59,8 +59,20 @@ const MAX_COUNTRIES = 300;
  */
 export const CONCENTRATED_FAILURES = 20;
 
+/** A última conta de cada rota de login, enquanto ela não muda (a avaliação passa pelos mesmos slots várias vezes). */
+const spreadMemo = new WeakMap<LoginRoute, { attempts: number; cells: number; value: number }>();
+
 /** As falhas da rota no slot, sem as dos clientes concentrados (os da amostra do registro de expulsos também). */
 export function spreadFailures(route: LoginRoute): number {
+  const held = spreadMemo.get(route);
+  if (held !== undefined && held.attempts === route.attempts && held.cells === route.cells.size)
+    return held.value;
+  const value = concentratedOut(route);
+  spreadMemo.set(route, { attempts: route.attempts, cells: route.cells.size, value });
+  return value;
+}
+
+function concentratedOut(route: LoginRoute): number {
   let concentrated = 0;
   for (const { cell } of route.cells.values()) {
     if (cell.failures > CONCENTRATED_FAILURES) concentrated += cell.failures;

@@ -8834,10 +8834,12 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `docs/runbooks/ataques-web.md`.
 - **Migration:** `20261209100000_web_route_sensitive`, só alarga o CHECK de `WebRoute.kind`; **revisar linha a linha antes
   do merge**. **Dependências novas:** nenhuma. **Infra e IAM:** nada.
-- **Testes:** `src/weblogs` inteiro (15 arquivos, 830 testes, com os novos de cada regra: positivos, negativos, aprendizado,
-  fonte confiável, multiplicador e os hostis: rotas e identificadores inventados aos milhares, texto do atacante, troca de
-  User-Agent, estado guardado fora do formato); `test/detection-coverage` (catálogo e MITRE); `features/web-attacks` do
-  painel (56); typecheck da API. A suíte inteira da API e o e2e ficam para o CI.
+- **Testes:** `src/weblogs` inteiro (15 arquivos, 836 testes, com os novos de cada regra: positivos, negativos, aprendizado,
+  fonte confiável, multiplicador, aplicativo móvel, arquivo estático e os hostis: rotas e identificadores inventados aos
+  milhares, texto do atacante, troca de User-Agent, estado guardado fora do formato); `test/detection-coverage` (catálogo e
+  MITRE); os de integração do ALB (`test/web-logs*`, `alb-findings`, `finding-evidence`, `aws-onboarding-migration`...);
+  `features/web-attacks` do painel (56); typecheck da API. Custo medido no `bench-weblogs` (ARQUITETURA). A suíte inteira
+  da API e o e2e ficam para o CI.
 - **Limites que ficam:** sem JA4, cabeçalho e usuário no log do ALB (a conta usada e o JA4 que une os IPs ficam para o log
   do WAF e da aplicação); identificador na query não é lido; um endereço que enche o conjunto de identificadores de um slot
   antes da leitura espalhada deixa a 990411 cega naquele slot; rota administrativa fora do dicionário só declarada; o que
