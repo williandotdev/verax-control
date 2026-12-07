@@ -8700,6 +8700,105 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
 
+## cp-worker exige OWNER_PRINCIPALS e diz por que recusa o console ⚠️ altera `infra/` (só comentário e docs) (04/12/2026)
+
+- **Por quê (produção, 04/12/2026):** na AWS, o cp-worker subiu sem `OWNER_PRINCIPALS` (o parâmetro do SSM existia só
+  em `/verax-cp/admin/`, e o `deploy.sh` grava cada papel a partir de `/verax-cp/<papel>/`). Toda operação pedida pelo
+  console (`/internal/fleet/releases`, `/internal/fleet/inventory`, promover, e as dos clientes) voltava 403, porque o
+  `actor` nunca está numa lista vazia; o console mostrava só "O cp-worker recusou o console", e o cp-worker não registrava
+  o motivo (o 403 só ia ao log em `debug`). Corrigido à mão em produção com `/verax-cp/worker/OWNER_PRINCIPALS`.
+- **Partida:** `OWNER_PRINCIPALS` passa a ser obrigatória também com `ROLE=worker`, nas duas plataformas (o worker
+  confere o `actor` na GCP e na AWS); sem ela, o contêiner não sobe (`OWNER_PRINCIPALS: obrigatória e não definida`) e a
+  implantação volta à versão anterior. O cp-public continua sem ela.
+- **Log:** `requireOwnerActor` (`internal/worker-caller.ts`) troca o `ownerActorOf` + 403 repetido nos oito controladores
+  das operações do responsável (frota, ciclo de vida, revelação, comando de instalação, instalação, provisionar, retomar, senha do SMTP
+  dos nós) e registra cada recusa como a guarda já fazia: `event=worker_caller_refused`, `route` e `reason`
+  (`actor_not_owner`, `actor_missing`, `caller_not_console`, `owner_principals_unconfigured`, `caller_unknown`), nunca o
+  e-mail. A resposta continua 403 `actor_not_owner`.
+- **GCP:** o Terraform já põe `OWNER_PRINCIPALS` no cp-worker a partir de `owner_principals`; com a lista vazia e
+  `services_enabled = true`, o cp-worker agora não sobe (antes, subia e recusava as operações do responsável). O GUIA
+  (passo 2) diz isso; nenhuma mudança no Terraform.
+- **Arquivos:** `apps/control-plane/src/common/config/env.schema.ts`, `src/internal/worker-caller.ts`, os controladores
+  das rotas do responsável (`fleet/internal-fleet.controller.ts`, `lifecycle/lifecycle.controller.ts`,
+  `internal/internal-access.controller.ts`, `enrollment/internal-enrollment.controller.ts`,
+  `provisioning/{installation,node-mail,provisioning-resume,provisioning-start}.ts`), `.env.example`; testes
+  (`load-config.test.ts`, `worker-caller.test.ts`, `test/fleet-worker.test.ts` e os que sobem um worker sem a lista);
+  `scripts/test-control-plane-image.sh` (o worker com a lista, e sem ela não sobe);
+  `infra/aws/envs/control-plane/app/deploy.sh` (só o comentário) e `README.md`, `infra/gcp/GUIA.md`,
+  `docs/runbooks/console-do-responsavel.md` (seção 1.2 nova, com os motivos do log, e chamadas nas seções 7 e 10).
+- **Testes:** `pnpm --filter @verax/control-plane test` e `typecheck`; o log da recusa conferido pelo app inteiro do
+  worker (rota e motivo, sem o e-mail de quem não é responsável nem o da conta do console).
+- **Dependências novas:** nenhuma.
+- **Teste manual:** nada a fazer em produção (o parâmetro já existe). Na próxima pessoa nova no console, gravar nas duas
+  listas do SSM e rodar o `deploy.sh <tag>`.
+- **Fica para depois:** o texto do console para `worker_refused` (`apps/console/src/features/tenants/labels.ts`) ainda
+  fala só do `run.invoker` e do `ADMIN_SA_EMAIL` da GCP; poderia apontar para o log do cp-worker e para
+  `OWNER_PRINCIPALS`.
+
+## Radar sem os quadrantes por origem (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026 ("tirar a divisão de quadrantes por fonte para povoarmos o mapa
+  todo"). Num cliente só com AWS, todos os pontos ficavam num quarto do círculo e o resto ficava vazio.
+- **Ângulo** (`components/security/radar-geometry.ts`, `spreadAngles`): não depende mais da origem. Cada ponto parte do
+  hash do ID, na volta inteira; se ali encostaria num vizinho (com a folga `BLIP_GAP`, contando o tamanho da marca, do
+  caso e do anel do incidente) ou cobriria o rótulo de um anel, anda em volta do centro, na mesma distância, até o lugar
+  livre mais perto. Os pontos se põem na ordem dos IDs (UUID v7, que crescem com o tempo): o que chega se acomoda sem
+  empurrar os que já estavam, e a mesma leitura dá sempre os mesmos ângulos. A distância continua sendo a idade (anéis
+  de 1, 3, 6, 12 e 24 horas) e a forma e a cor, a severidade; a varredura e o brilho seguem iguais.
+- **Origem:** saem os quatro rótulos dos cantos (nome e total). A origem continua no nome e na dica de cada ponto e no
+  nome acessível do radar; abaixo do radar entra um resumo discreto, só das origens com detecção ("Detecções por origem:
+  AWS 12 · Agentes 3"; com os casos, "Alertas por origem"). "Como ler o radar" e o passo do tour deixam de dizer que o
+  canto é a origem. O contrato da API (`bySector`, `sector` do caso) não muda. O clique no ponto, o teclado, a lista e as
+  tabelas ao lado ficam como estavam.
+- **Testes:** Vitest da geometria (o ângulo igual em qualquer fonte, uma fonte só nos quatro quartos, nenhum ponto
+  encostado nem em cima de rótulo, a estabilidade com a detecção que chega, o radar lotado) e do componente (sem rótulo de
+  origem no desenho, o resumo por origem, só AWS no círculo inteiro); e2e mock (`radar`: os quatro quartos com ponto, só
+  os rótulos dos anéis no desenho, o resumo e a dica; `casos-torre`: o resumo dos alertas por origem).
+
+## Independência do motor de detecção: desenho e inventário (04/12/2026)
+
+- **Por quê:** decisão do responsável de 04/12/2026, depois da conferência sobre o Wazuh 5.0 (só a `v5.0.0-rc3`, que
+  quebra as regras XML, a correlação, o `wazuh-alerts-*` e a coleta da AWS): o Wazuh fica na 4.14.x e vira peça
+  trocável. Este PR é só documentação e não muda comportamento nenhum; ele orienta os PRs da fase 2.
+- **Desenho** (`docs/ARQUITETURA.md`, seção nova "Independência do motor de detecção"): o evento de detecção interno
+  (campos, ID Verax congelado com o número de hoje, severidade do catálogo, a referência do motor sem decidir nada e a
+  regra de mapeamento), o adaptador por motor em `apps/api/src/detection/engines/`, o catálogo com um arquivo por regra e
+  os IDs dela no motor, a correlação no produto (onde cada tipo de `if_*` e de contagem vai parar), o Sigma como fonte das
+  detecções novas da AWS com conversão própria para o XML da 4.x enquanto a fonte estiver no motor, o OCSF só como
+  vocabulário e exportação, o coletor próprio da AWS no worker (no molde do ALB, com a saída no avaliador do produto e o
+  medidor do volume da AWS) e a ordem de migração em 9 PRs. Na tabela de faixas de ID, a nota de que os números são IDs
+  Verax.
+- **Um evento, um alerta:** no Wazuh, o evento que completa uma contagem chega com o ID da correlação (o 6º login com
+  falha é 80255, e não 80254). Quando a correlação passa ao produto, o adaptador reemite esse evento como a regra de
+  base, em vez de descartá-lo. Só a 80255 sai do motor antes do coletor: a base dela (80254) é um achado por evento no
+  Postgres. A 100512 vai com o coletor do WAF, porque o achado da base dela junta Web ACL, IP e hora, e o Postgres não
+  guarda a contagem.
+- **Medidor:** o volume da AWS passa ao coletor, fonte por fonte (em sombra, sem cobrar). O dos agentes do Wazuh passa
+  pelo mesmo analysisd e continua medido por `GET /manager/daemons/stats` enquanto houver agente; na 5.0, sai das
+  estatísticas que ela grava no indexer.
+- **Inventário** (`docs/inventario-do-motor.md`, novo), conferido no código da `main` em `e3bfbf47`:
+  - as 44 regras XML da Verax: 7 com contagem (80252, 80255, 80443, 100400, 100401, 100503 e 100512; cinco delas,
+    80252, 80443, 100400, 100401 e 100503, com a base abaixo do corte do nó), 26 na cadeia de mães do CloudTrail (2
+    delas de silêncio), 7 refinamentos e 4 presas ao `<location>` do módulo; nenhuma com `different_*`. A 80252 nem
+    dispara na 4.14.9: a 80251 só vê os eventos da lista `aws-eventnames`, e o `DeleteObjects` não está nela;
+  - os pontos da API, do nó, dos testes, do contrato da API e do painel que leem `wazuh-alerts-*` ou campos do motor (o
+    `FindingDetail.rawEvent`, o "Evento bruto" e a alteração tirada do `data.aws` no detalhe do achado);
+  - a API do Wazuh: o único uso de produção de um caminho que some na 5.0 é o medidor de volume
+    (`GET /manager/daemons/stats`, tarefa `wazuh-usage`), anterior à regra;
+  - o que depende de `rule.id` e `rule.level`: o corte por nível, a severidade pelo nível, o ID com 6 dígitos no banco e
+    nos contratos (o UUID da 5.0 não cabe; daí o ID Verax congelado) e 16 tabelas de IDs do motor no código de
+    produção, mais o inventário do teste da cobertura e os cenários;
+  - a 80250 (`AccessDenied` num evento da lista `aws-eventnames`, nível 5) vira achado baixo e não está no catálogo.
+- **Lista "não fazer"** na ARQUITETURA. O `CLAUDE.md` não foi alterado: o texto curto da regra está no corpo do PR, para o
+  responsável aplicar ou autorizar.
+- **Arquivos:** `docs/ARQUITETURA.md`, `docs/inventario-do-motor.md` (novo) e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `prettier --check` nos três arquivos; um script de conferência (fora do repositório) leu as 246 referências
+  e contagens do inventário no código e não achou divergência. Nenhum código mudou.
+- **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
+  texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
+  passagem, em andamento); a regra no `CLAUDE.md`.
+
 ## Retomada da leitura do Wazuh sem reler a coleta, e o IP anterior do nó na 100202 ⚠️ altera o banco (migration) e `infra/` (04/12/2026)
 
 - **Por quê:** numa troca de máquina do nó com o banco restaurado e o volume do manager novo, o módulo da AWS do Wazuh

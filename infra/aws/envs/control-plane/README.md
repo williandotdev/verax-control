@@ -18,7 +18,12 @@ Cloud Run na saída da GCP (02/12/2026).
 1. `terraform -chdir=infra/aws/envs/control-plane init -backend-config=bucket=verax-tfstate-<conta>` e
    `apply -var account_id=<conta>`.
 2. Parâmetros no SSM (`/verax-cp/db-password` e `/verax-cp/{comum,public,admin,worker}/<VARIÁVEL>`, um valor por
-   linha); a lista das variáveis está na PR do código (`CP_PLATFORM=aws`).
+   linha); a lista das variáveis está na PR do código (`CP_PLATFORM=aws`). `OWNER_PRINCIPALS` (os e-mails dos
+   responsáveis, separados por vírgula) vai nos dois papéis, com a mesma lista: `/verax-cp/admin/OWNER_PRINCIPALS`
+   (quem entra no console) e `/verax-cp/worker/OWNER_PRINCIPALS` (o `actor` que o console manda em toda operação do
+   responsável tem de estar nela). Sem a do worker, o cp-worker não sobe; com uma pessoa só na do admin, o console
+   abre e o cp-worker recusa as operações dela ("O cp-worker recusou o console"; no log do cp-worker,
+   `worker_caller_refused` com `reason: actor_not_owner`).
 3. Copiar `app/` para `/opt/verax-cp` (Run Command), instalar o timer do backup e rodar `deploy.sh <tag> --so-env`.
 4. Importar os documentos exportados do Firestore (comando na PR do código) e rodar `deploy.sh <tag>`.
 5. DNS: `conta` e `admin` em registros A para o IP fixo, DNS only. O Caddy emite os certificados no primeiro acesso.

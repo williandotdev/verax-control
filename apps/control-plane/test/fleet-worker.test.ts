@@ -128,6 +128,27 @@ describe('cp-worker: atualização da frota', () => {
     );
   });
 
+  it('o console em nome de quem não está em OWNER_PRINCIPALS: 403, e o log diz a rota e o motivo, sem o e-mail', async () => {
+    const stranger = 'pessoa-de-fora@exemplo.example';
+    const from = capture.lines.length;
+    for (const route of ['/internal/fleet/releases', '/internal/fleet/inventory']) {
+      const response = await post(route, { actor: stranger }, CONSOLE);
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ code: 'actor_not_owner' });
+    }
+    const refusals = capture
+      .entries()
+      .slice(from)
+      .filter((entry) => entry['event'] === 'worker_caller_refused');
+    expect(refusals.map((entry) => [entry['route'], entry['reason']])).toEqual([
+      ['/internal/fleet/releases', 'actor_not_owner'],
+      ['/internal/fleet/inventory', 'actor_not_owner'],
+    ]);
+    const text = capture.lines.slice(from).join('');
+    expect(text).not.toContain(stranger);
+    expect(text).not.toContain(CONSOLE);
+  });
+
   it('as versões do bucket, conferidas: a sem o painel e a inválida aparecem com o motivo', async () => {
     const response = await post('/internal/fleet/releases', {});
     expect(response.status).toBe(200);

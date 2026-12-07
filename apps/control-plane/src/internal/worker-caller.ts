@@ -42,24 +42,72 @@ export function workerCallerOf(request: Request): string | undefined {
 }
 
 /**
+ * Por que uma operação do responsável foi recusada (vai ao log, nunca o e-mail):
+ * - `caller_unknown`: a requisição não passou pela guarda (sem quem chamou);
+ * - `owner_principals_unconfigured`: `OWNER_PRINCIPALS` vazia no cp-worker (a partida já a exige; fica como defesa);
+ * - `caller_not_console`: quem chamou não é responsável nem a conta do console;
+ * - `actor_missing`: o console não disse quem agiu;
+ * - `actor_not_owner`: o console disse alguém fora de `OWNER_PRINCIPALS` (a lista do cp-worker difere da do cp-admin).
+ */
+export type OwnerActorRefusal =
+  | 'caller_unknown'
+  | 'owner_principals_unconfigured'
+  | 'caller_not_console'
+  | 'actor_missing'
+  | 'actor_not_owner';
+
+/** O responsável que agiu (`owner:<e-mail>`), ou o motivo da recusa. */
+export function resolveOwnerActor(
+  request: Request,
+  config: AppConfig,
+  actor: string | undefined,
+): { ok: true; actor: string } | { ok: false; reason: OwnerActorRefusal } {
+  const caller = workerCallerOf(request);
+  if (caller === undefined) return { ok: false, reason: 'caller_unknown' };
+  const owners = new Set((config.OWNER_PRINCIPALS ?? []).map((email) => email.toLowerCase()));
+  if (owners.size === 0) return { ok: false, reason: 'owner_principals_unconfigured' };
+  if (owners.has(caller)) return { ok: true, actor: `owner:${caller}` };
+  const consoleAccount = callerIdentities(config).admin?.toLowerCase();
+  if (consoleAccount === undefined || caller !== consoleAccount)
+    return { ok: false, reason: 'caller_not_console' };
+  if (actor === undefined) return { ok: false, reason: 'actor_missing' };
+  const who = actor.toLowerCase();
+  return owners.has(who) ? { ok: true, actor: `owner:${who}` } : { ok: false, reason: 'actor_not_owner' };
+}
+
+/**
  * Quem agiu numa operação do responsável, para a auditoria: chamada direta de um responsável (`OWNER_PRINCIPALS`), o
  * próprio e-mail do token; chamada do console (`ADMIN_SA_EMAIL`), o `actor` do corpo, que tem de estar em
  * `OWNER_PRINCIPALS` (o console já conferiu a sessão dele). `undefined` quando o console não diz quem agiu, ou diz
- * alguém que não é responsável: a rota recusa (403).
+ * alguém que não é responsável: a rota recusa (403, `requireOwnerActor`).
  */
 export function ownerActorOf(
   request: Request,
   config: AppConfig,
   actor: string | undefined,
 ): string | undefined {
-  const caller = workerCallerOf(request);
-  if (caller === undefined) return undefined;
-  const owners = new Set((config.OWNER_PRINCIPALS ?? []).map((email) => email.toLowerCase()));
-  if (owners.has(caller)) return `owner:${caller}`;
-  const consoleAccount = callerIdentities(config).admin?.toLowerCase();
-  if (consoleAccount === undefined || caller !== consoleAccount || actor === undefined) return undefined;
-  const who = actor.toLowerCase();
-  return owners.has(who) ? `owner:${who}` : undefined;
+  const result = resolveOwnerActor(request, config, actor);
+  return result.ok ? result.actor : undefined;
+}
+
+/**
+ * Quem agiu (`ownerActorOf`), ou 403 `actor_not_owner`. A recusa vai ao log como as da guarda
+ * (`worker_caller_refused`), só com a rota e o motivo, nunca o e-mail: é o que diz, no cp-worker, por que o console
+ * mostrou "O cp-worker recusou o console".
+ */
+export function requireOwnerActor(
+  request: Request,
+  config: AppConfig,
+  actor: string | undefined,
+  logger: Pick<PinoLogger, 'warn'>,
+): string {
+  const result = resolveOwnerActor(request, config, actor);
+  if (result.ok) return result.actor;
+  logger.warn(
+    { event: 'worker_caller_refused', route: request.path, reason: result.reason },
+    'operação do responsável recusada',
+  );
+  throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
 }
 
 const WORKER_CALLERS_KEY = 'verax:workerCallers';
