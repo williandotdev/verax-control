@@ -8824,10 +8824,11 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `apps/web/src/lib/api-client.ts` (`getText`), `apps/web/src/pages/detections-page.tsx` e o teste,
   `apps/web/src/features/incidents/narrative.ts`, `apps/web/src/mocks/export-handlers.ts` (novo) e `handlers.ts`;
   `docs/ARQUITETURA.md`.
-- **Testes:** `ocsf.test.ts` (25: tabela, cada classe contra o esquema oficial, o validador recusa o que o esquema
-  recusa, a consulta); `ocsf-cursor.test.ts` (2); `test/ocsf-export.test.ts` (7, banco real: alerta, vulnerabilidade e
-  incidente, paginação sem pular nem repetir, recusas, sessão e isolamento entre clientes); no painel,
-  `ocsf-export.test.ts` (5) e dois casos novos em `detections-page.test.tsx`.
+- **Testes:** `ocsf.test.ts` (26: tabela, cada classe contra o esquema oficial, o validador recusa o que o esquema
+  recusa, o link do painel, a consulta); `ocsf-cursor.test.ts` (2); `test/ocsf-export.test.ts` (7, banco real: alerta,
+  vulnerabilidade e incidente, paginação sem pular nem repetir, recusas, sessão e isolamento entre clientes); no painel,
+  `ocsf-export.test.ts` (5) e dois casos novos em `detections-page.test.tsx`. O link do painel tira as barras do fim sem
+  expressão regular (o CodeQL apontou a `/\/+$/` como polinomial).
 - **Migration:** nenhuma. **Dependências novas:** nenhuma. **Infra/IAM:** nada.
 - **Fica para depois:** a postura como Compliance Finding (2003), o Parquet para o Security Lake e os filtros da tela na
   exportação.
