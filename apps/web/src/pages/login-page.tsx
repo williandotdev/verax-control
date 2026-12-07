@@ -20,6 +20,13 @@ import { API_URL } from '@/lib/env';
 export const SSO_REFUSED_MESSAGE =
   'Não foi possível entrar pelo Admin master. Tente de novo ou entre com e-mail e senha.';
 
+/**
+ * O login no console é antigo para o nó de um cliente (`?sso=reentrar`, mais de 15 minutos): a única recusa com motivo,
+ * porque só sair do console e entrar de novo resolve.
+ */
+export const SSO_REAUTH_MESSAGE =
+  'Seu login no Admin master tem mais de 15 minutos. Saia do Admin master, entre de novo e tente outra vez.';
+
 interface LoginState {
   from?: unknown;
   notice?: unknown;
@@ -44,7 +51,13 @@ export function LoginPage() {
   // Entrada única pelo console do responsável: só onde a equipe da Verax entra (o endereço dela na célula ou o nó
   // dedicado da Verax), quando a API diz onde fica o console.
   const adminMasterUrl = clientConfig.data?.adminMasterUrl ?? null;
-  const ssoRefused = params.get('sso') === 'recusado';
+  const ssoOutcome = params.get('sso');
+  const ssoMessage =
+    ssoOutcome === 'reentrar'
+      ? SSO_REAUTH_MESSAGE
+      : ssoOutcome === 'recusado'
+        ? SSO_REFUSED_MESSAGE
+        : undefined;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -95,7 +108,7 @@ export function LoginPage() {
     >
       <form className="space-y-4" onSubmit={(event) => void onSubmit(event)} noValidate>
         <FormNotice message={typeof state.notice === 'string' ? state.notice : undefined} />
-        <FormError message={error ?? (ssoRefused ? SSO_REFUSED_MESSAGE : undefined)} />
+        <FormError message={error ?? ssoMessage} />
         <Field
           label="E-mail"
           type="email"
