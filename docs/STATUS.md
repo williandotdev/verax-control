@@ -8828,8 +8828,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   de volta, a conferência no banco, e só então o Wazuh); o `no-verax.md` aponta para ele.
 - **Arquivos:** `apps/api/prisma/schema.prisma` e a migration `20261209120000_aws_source_resume_from`;
   `apps/api/src/aws/wazuh-sources.ts`, `wazuh-progress.ts` (o horário mais avançado de todas as regiões da fonte),
-  `wazuh-source-health.ts`, `wazuh-config.ts` e os testes; `apps/api/test/wazuh-source-health.test.ts` e
-  `wazuh-contract.test.ts` (a variável nova entre o host e o gerador); `infra/node/bin/wazuh-apply.sh`,
+  `wazuh-source-health.ts`, `wazuh-config.ts` e os testes; `apps/api/test/wazuh-source-health.test.ts`,
+  `wazuh-contract.test.ts` (a variável nova entre o host e o gerador) e `aws-onboarding-migration.test.ts` (a migration
+  nova na lista das que só acrescentam); `infra/node/bin/wazuh-apply.sh`,
   `infra/node/node.conf.example`, `infra/node/tests/wazuh-apply-test.sh`, `infra/wazuh/scripts/render-manager-config.py`,
   `infra/wazuh/scripts/test-rules.sh`, `infra/wazuh/tests/test_render_manager_config.py`,
   `infra/wazuh/config/manager/rules/verax_reader_rules.xml.tmpl` (só o comentário); `docs/ARQUITETURA.md`,
