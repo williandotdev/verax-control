@@ -1426,9 +1426,10 @@ protege a entrada nele continuam os da seção "Por que papel sem chave"; esta s
   evidência mínima.
 - **Toda escrita é auditada** na trilha do cliente, com quem, quando e o quê: `cloud_account.aws_connect` e
   `aws_verify` (com a escolha das autorizações, antes e depois), `aws_discovery_request`, `aws_source_authorized`,
-  `aws_source_revoked` e `aws_source_retry` (pelo usuário); `aws_check`, `aws_template`, `aws_discovery` e
-  `aws_source_collection` (pelo sistema). Na conta que a Verax cadastrou pelo console, o
-  cadastro continua do console (409 `CONSOLE_MANAGED`), e conectar, descobrir e autorizar são do cliente.
+  `aws_source_revoked` e `aws_source_retry` (pelo usuário); `aws_check`, `aws_template`, `aws_discovery`,
+  `aws_source_read_by_default` (do modelo 6, a leitura por padrão) e `aws_source_collection` (pelo sistema). Na conta
+  que a Verax cadastrou pelo console, o cadastro continua do console (409 `CONSOLE_MANAGED`), e conectar, descobrir e
+  autorizar são do cliente.
 
 ### O template v2 e as três autorizações
 
