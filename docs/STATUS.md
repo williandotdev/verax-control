@@ -8838,7 +8838,7 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `docs/inventario-do-motor.md` e `docs/STATUS.md`.
 - **Dependências novas:** nenhuma. **Migration:** nenhuma. **IAM e CloudFormation:** nada (as chamadas lidas já estão na
   trilha do cliente; a leitura não muda).
-- **Testes:** `scripts/test-rules.sh` no `wazuh-logtest` da imagem fixada: 348 verificações, 0 falhas (90 casos das
+- **Testes:** `scripts/test-rules.sh` no `wazuh-logtest` da imagem fixada: 349 verificações, 0 falhas (91 casos das
   regras novas e 4 da guarda das contagens); API (`src/alerts`, `src/cases`, `test/alerts` e `test/detection-coverage`,
   Postgres descartável): 28 arquivos e 697 testes passando, com limite de tempo maior (o teste de fingerprint do catálogo
   leva 84 s no Windows); `packages/shared` inteiro: 839 testes passando; `finding-explanation.test.tsx` do painel; `tsc`
