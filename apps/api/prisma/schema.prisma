@@ -813,7 +813,8 @@ enum FindingStatus {
 }
 
 /// Achado (T5.3 a T5.5): alerta do Wazuh já vinculado a um cliente pela T5.2. Aqui ficam os campos que o painel
-/// mostra e os estados humanos (status e comentários); o evento bruto continua no indexer e só vem no detalhe.
+/// mostra, os estados humanos (status e comentários) e, desde 04/12/2026, o evento do alerta enxuto e mascarado
+/// (`alertEvent`): a Verax nunca guarda o log bruto do cliente, e o indexer é só a fila de passagem da sincronização.
 /// `(source, sourceEventId)` é único: o sync relê uma janela de sobreposição sem duplicar achados.
 model Finding {
   id              String                @id @default(uuid(7)) @db.Uuid
@@ -826,7 +827,8 @@ model Finding {
   source          String                @db.VarChar(16)
   /// Chave do achado na origem, a mesma a cada releitura do evento (no Wazuh, `wazuh/<conta>/<tipo>:<id>:<regra>`).
   sourceEventId   String                @db.VarChar(128)
-  /// Só no Wazuh: ID do alerta da primeira leitura, por onde o detalhe busca o evento bruto no indexer.
+  /// Só no Wazuh: ID do alerta da primeira leitura. O detalhe só busca o evento no indexer por aqui quando o achado é de
+  /// antes do `alertEvent` (e só enquanto o índice o tem, 7 dias).
   rawEventId      String?               @db.VarChar(128)
   /// Fonte de log (`FINDING_SOURCES`): `cloudtrail`, `guardduty`, `waf`, `security_hub`, `inspector`...
   logSource       String                @db.VarChar(32)
@@ -901,6 +903,11 @@ model Finding {
   /// do WAF v2): o alerta anterior com a mesma chave, no mesmo cliente e na mesma conta, é o "antes". Índice parcial só no
   /// banco (`Finding_change_subject_idx`, migration `20261205120000_finding_change`).
   changeSubject   String?               @db.VarChar(320)
+  /// Só nos alertas lidos do indexer do Wazuh (04/12/2026): o evento do alerta enxuto e mascarado na chegada
+  /// (`alerts/alert-event.ts`): a regra, o agente, o decoder, a origem e os campos decodificados mais rasos, com texto e
+  /// listas cortados, nome de segredo sem valor e URLs mascaradas; nunca o `full_log` nem o `previous_output`. Um objeto
+  /// JSON de até 8 KiB (CHECK `Finding_alertEvent_check`). É o que o detalhe mostra; vai embora com o achado.
+  alertEvent      Json?
   createdAt       DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime              @updatedAt @db.Timestamptz(3)
   comments        FindingComment[]

@@ -337,6 +337,44 @@ cada cliente estão em `docs/runbooks/celula.md`. O que muda neste roteiro na c�
   Rode com a API e o worker parados (`docker compose ... stop api worker`) e reinicie o serviço depois:
   `sudo systemctl restart verax-node`.
 
+## Migração e restauração de um nó: só o banco e os segredos
+
+A Verax nunca guarda nem faz backup do log bruto do cliente (regra de 04/12/2026; `docs/ARQUITETURA.md`, "Sem cópia de
+log bruto"). Numa migração (outra nuvem, outra VM, outra conta) ou numa restauração, **só saem do nó o banco e os
+segredos**:
+
+1. **O banco:** um `pg_dump` novo (`sudo /opt/verax/bin/backup.sh`, o arquivo de `/var/lib/verax/backups`), com a API e o
+   worker parados para nada mudar depois dele. O achado já traz o evento do alerta enxuto e mascarado
+   (`Finding.alertEvent`): o detalhe não precisa do indexer.
+2. **Os segredos:** de `/var/lib/verax/secrets`, os que o nó novo precisa para abrir o que está no banco (a chave do
+   cofre de credenciais, o segredo de sessão e o de CSRF, a chave do segredo do MFA). As senhas internas do Wazuh não
+   precisam ir: o nó novo gera as dele. Os segredos vão por um canal cifrado, direto para o nó novo (o Session Manager,
+   um cofre), e nunca para um bucket ou disco de passagem.
+3. **No nó novo:** instale a versão com o instalador (o mesmo `node.conf`), pare a API e o worker, restaure o dump
+   (`pg_restore`, acima), ponha os segredos no lugar e suba o nó. O Wazuh do nó novo começa vazio: o módulo da AWS relê os
+   buckets do cliente a partir do `only_logs_after` de cada fonte, e a chave do achado descarta o que já existe (nada
+   duplica, a triagem não se perde).
+
+**Nunca:** copiar os volumes do Wazuh (`indexer-data`, `indexer-snapshots`, `manager-logs`, `manager-queue`,
+`filebeat-var` e os demais `manager-*`) nem o disco inteiro da VM para fora do nó, num `tar`, num bucket, num snapshot
+de disco levado para outra conta ou num "resgate". Eles têm o alerta com a linha inteira do log (`full_log`) e, num nó
+antigo, os arquivos `archives` e `firewall` do manager. O `infra/wazuh/tests/test_raw_log_guard.py` quebra o CI se um
+script de `infra/` citar o caminho no host desses volumes. Se uma cópia assim já existir (feita antes desta regra),
+apague-a depois de confirmar que o nó novo está no ar, e registre onde estava e quando saiu.
+
+Para conferir num nó que nada grava evento que não virou alerta:
+
+```bash
+manager=$(sudo docker ps -q --filter label=com.docker.compose.project=verax \
+  --filter label=com.docker.compose.service=wazuh.manager)
+sudo docker exec "$manager" sh -c \
+  'grep -E "<(logall|logall_json|alerts_log)>|log_alert_level" /var/ossec/etc/ossec.conf;
+   cat /var/ossec/etc/local_internal_options.conf;
+   wc -c /var/ossec/logs/archives/archives.log /var/ossec/logs/firewall/firewall.log'
+```
+
+Esperado: `no` nas três opções, o nível `5`, `analysisd.log_fw=0` e os dois arquivos com `0` bytes.
+
 ## Expurgo diário do histórico
 
 - O worker apaga do banco, uma vez por dia depois das 04:00 UTC (01:00 de Brasília), o que passou do prazo do plano

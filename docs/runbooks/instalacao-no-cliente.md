@@ -184,7 +184,10 @@ trocar as duas a cada 90 dias.
 
 No fim do contrato, a Verax apaga o que é dela (o túnel, o endereço, o painel e o cadastro). **A VM é do cliente, e
 quem a apaga é ele.** Antes, guarde o que quiser do banco (um backup novo, `sudo /opt/verax/bin/backup.sh`, e uma cópia
-de `/var/lib/verax/backups`). Depois, apague a VM e o disco dela ou, para manter a VM:
+de `/var/lib/verax/backups`). A Verax não leva cópia de nada da VM, e os volumes do Wazuh (os alertas e os logs do
+manager) não são para guardar: saem com o `docker volume rm` abaixo. Para levar o nó para outra VM, só o banco e os
+segredos (`docs/runbooks/no-verax.md`, "Migração e restauração de um nó"). Depois, apague a VM e o disco dela ou, para
+manter a VM:
 
 ```bash
 sudo systemctl disable --now verax-backup.timer verax-wazuh-alerts.timer verax-wazuh-apply.timer \

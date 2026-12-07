@@ -7,7 +7,7 @@ import { isAgentAlert } from './agent-alert.js';
 import { AccountDirectory, type RegisteredAwsAccount, resolveAlertOwner } from './alert-owner.js';
 import { awsAlertTitle } from './aws-rule-titles.js';
 import { type ActiveException, matchingException } from './exception-match.js';
-import { toFindingDraft } from './finding-draft.js';
+import { toFindingDraft, withAlertEvent } from './finding-draft.js';
 import { FindingStore, storeOptions, LastEvents, SyncLease, type UnownedRecord } from './finding-store.js';
 import {
   cursorFromSort,
@@ -104,7 +104,8 @@ function unownedRecord(
  *    o alerta vai para a fila que só `admin_verax` vê;
  * 5. grava o último evento de cada conta e até onde leu.
  *
- * Nada do evento bruto é gravado: o achado guarda os campos já validados, e o detalhe busca o evento no indexer.
+ * Nada do log bruto é gravado: o achado guarda os campos já validados e o evento do alerta enxuto e mascarado
+ * (`alert-event.ts`), que o detalhe mostra sem consultar o indexer.
  */
 export class AlertSync {
   private readonly name: string;
@@ -232,7 +233,7 @@ export class AlertSync {
       return;
     }
 
-    const draft = toFindingDraft(alert, owner);
+    const draft = withAlertEvent(toFindingDraft(alert, owner), hit.source);
     const exception = matchingException(draft, exceptions.get(owner.tenantId) ?? [], now);
 
     // O último evento da conta conta também os duplicados: depois de uma execução que falhou no meio, os achados já

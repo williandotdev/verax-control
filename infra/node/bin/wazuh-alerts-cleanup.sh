@@ -1,7 +1,17 @@
 #!/bin/bash
-# Apaga os alertas antigos do manager do Wazuh no nó de cliente (verax-wazuh-alerts.timer, perfil standard): os arquivos
-# diários compactados de /var/ossec/logs/alerts (`*.gz`) com mais de 7 dias. O Wazuh guarda esses arquivos sem prazo; o
-# filebeat lê só o alerts.json do dia, e o que serve para consulta fica no indexer (30 dias) e nos achados do Postgres.
+# Limpeza dos arquivos do manager do Wazuh no nó de cliente (verax-wazuh-alerts.timer, perfil standard). A Verax nunca
+# guarda nem faz backup do log bruto do cliente (regra de 04/12/2026): no disco do manager fica só o mínimo para a
+# sincronização dos achados.
+# - logs/alerts: os arquivos diários já compactados (`*.gz`) e os resumos deles (`*.sum`) com mais de 3 dias. O filebeat
+#   lê só o alerts.json do dia; o alerta fica no indexer (7 dias, a fila da sincronização) e no achado do Postgres (o
+#   evento enxuto e mascarado). Os 3 dias são a folga para reenviar à mão um dia que o indexer perdeu.
+# - logs/archives e logs/firewall: tudo o que não é o arquivo do dia, de qualquer idade. O analysisd abre os dois todo
+#   dia mesmo com o `logall` desligado, e o monitord os compacta na virada do dia: são arquivos vazios (conferido na
+#   4.14.9). O firewall.log também fica vazio com o `analysisd.log_fw=0` que o render-manager-config.py escreve; sem ele,
+#   o analysisd guardava ali todo evento de firewall decodificado, com ou sem alerta. Se o arquivo do dia tiver alguma
+#   coisa (um nó de antes ou uma configuração que escapou da guarda), ele é esvaziado, e o aviso vai para o log.
+# O arquivo do dia é o que tem dois nomes (o datado e o archives.log, archives.json ou firewall.log, o mesmo inode), e o
+# analysisd o mantém aberto para acrescentar: esvaziar pelo nome não o troca de lugar.
 # Roda dentro do contêiner do manager (sem caminho de volume no host). Com o manager parado, não faz nada.
 set -euo pipefail
 
@@ -14,6 +24,30 @@ if [[ -z $manager ]]; then
   echo 'Manager do Wazuh parado: nada a apagar.'
   exit 0
 fi
-# 7 dias em minutos: -mtime arredonda para dias inteiros.
-removed=$(docker exec "$manager" find /var/ossec/logs/alerts -type f -name '*.gz' -mmin +10080 -print -delete | wc -l)
+# 3 dias em minutos: -mtime arredonda para dias inteiros.
+removed=$(docker exec "$manager" find /var/ossec/logs/alerts -type f \( -name '*.gz' -o -name '*.sum' \) -mmin +4320 \
+  -print -delete | wc -l)
 echo "Alertas antigos do Wazuh apagados: $removed arquivo(s)."
+
+# shellcheck disable=SC2016 # expandido pelo sh do contêiner
+report=$(docker exec "$manager" sh -c '
+  removed=0
+  for dir in /var/ossec/logs/archives /var/ossec/logs/firewall; do
+    [ -d "$dir" ] || continue
+    count=$(find "$dir" -mindepth 2 -type f -links 1 -print -delete | wc -l)
+    removed=$((removed + count))
+    find "$dir" -mindepth 1 -type d -empty -delete
+    for current in "$dir"/*.log "$dir"/*.json; do
+      if [ -f "$current" ] && [ -s "$current" ]; then
+        : >"$current"
+        echo "emptied ${current#/var/ossec/logs/}"
+      fi
+    done
+  done
+  echo "removed $removed"')
+while read -r kind value; do
+  case $kind in
+    removed) echo "Arquivos de archives e firewall apagados: $value." ;;
+    emptied) echo "AVISO: $value tinha eventos gravados e foi esvaziado (a Verax não guarda log bruto)." >&2 ;;
+  esac
+done <<<"$report"

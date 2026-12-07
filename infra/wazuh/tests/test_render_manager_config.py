@@ -26,7 +26,20 @@ spec = importlib.util.spec_from_file_location("render_manager_config", SCRIPT)
 render = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(render)
 
-BASE_CONF = "<ossec_config>\n  <global/>\n</ossec_config>\n"
+# O mínimo que o gerador aceita (sem cópia de log bruto, `check_alerts_only`): o que gravaria evento escrito como `no` e o
+# corte dos alertas.
+BASE_CONF = (
+    "<ossec_config>\n"
+    "  <global>\n"
+    "    <alerts_log>no</alerts_log>\n"
+    "    <logall>no</logall>\n"
+    "    <logall_json>no</logall_json>\n"
+    "  </global>\n"
+    "  <alerts>\n"
+    "    <log_alert_level>5</log_alert_level>\n"
+    "  </alerts>\n"
+    "</ossec_config>\n"
+)
 NODE_IP = "203.0.113.10"
 OTHER_NODE_IP = "198.51.100.20"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -498,7 +511,9 @@ class AtomicAndRollbackTest(unittest.TestCase):
                     pass
             etc = pathlib.Path(root) / "config" / "etc"
             self.assertEqual((etc / "ossec.conf").read_text(encoding="utf-8"), old_conf)
-            self.assertEqual(sorted(path.name for path in etc.iterdir()), ["ossec.conf", "rules"])
+            self.assertEqual(
+                sorted(path.name for path in etc.iterdir()), ["local_internal_options.conf", "ossec.conf", "rules"]
+            )
 
     def test_leftovers_are_removed_and_the_token_is_kept(self):
         with tempfile.TemporaryDirectory() as root:

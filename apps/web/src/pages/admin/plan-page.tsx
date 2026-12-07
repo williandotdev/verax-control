@@ -256,7 +256,8 @@ function HistoryTile({ days }: { days: number | null }) {
     <Tile title="Histórico" titleId={id} value={days === null ? 'Sem limite' : plural(days, 'dia', 'dias')}>
       <p className="text-xs text-muted-foreground">
         Por quanto tempo alertas, incidentes e a postura ficam guardados, e até onde vão os filtros de
-        período. A trilha de auditoria fica ao menos 13 meses; o evento bruto do log,{' '}
+        período. A trilha de auditoria fica ao menos 13 meses. O log bruto nunca é guardado: do evento, só os
+        campos que explicam o alerta, mascarados, junto com ele. As amostras mascaradas dos ataques web ficam{' '}
         {RAW_EVENT_RETENTION_DAYS} dias.
       </p>
     </Tile>

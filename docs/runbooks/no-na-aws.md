@@ -240,6 +240,10 @@ instância, com a cifra padrão do bucket (SSE-KMS; o envio não passa `--sse`).
 sai com erro (o journal do `verax-backup` mostra o motivo). No bucket: Block Public Access, versionamento e as regras de
 ciclo de vida da retenção e dos envios em partes incompletos (o nó não apaga nada lá).
 
+Só o banco vai para o bucket: nunca o indexer nem os volumes do Wazuh, nem numa migração para a EC2 (a Verax não guarda
+log bruto do cliente; o roteiro da migração, só com o banco e os segredos, está em `docs/runbooks/no-verax.md`, "Migração
+e restauração de um nó").
+
 ## 9. O que não existe no nó na AWS
 
 A sincronização com o plano de controle (o console não vê o nó, não cadastra fontes nem pede usuários), o atualizador da

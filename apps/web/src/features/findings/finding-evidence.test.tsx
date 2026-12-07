@@ -275,20 +275,35 @@ describe('quando não há evidência', () => {
     expect(inside.querySelector('b')).toBeNull();
   });
 
-  it('o alerta de outra fonte não pede a evidência, e mostra o evento bruto de sempre', async () => {
+  it('o alerta de outra fonte não pede a evidência, e mostra o evento do alerta de sempre', async () => {
     const { requests } = open(
       { evidence: null, samplesPurgedAt: null },
       finding({ source: 'waf', ruleId: '80410' }),
     );
-    expect(screen.getByText('Evento bruto')).toBeInTheDocument();
+    expect(screen.getByText('Evento do alerta')).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(requests).toEqual([]);
     expect(screen.queryByRole('region', { name: 'Evidência' })).not.toBeInTheDocument();
   });
 
-  it('o alerta do ALB não oferece o evento bruto, que não existe', async () => {
+  it('o evento do alerta diz que o log bruto não é guardado e quantos campos ficaram de fora', () => {
+    open(
+      { evidence: null, samplesPurgedAt: null },
+      finding({
+        source: 'cloudtrail',
+        ruleId: '80202',
+        rawEvent: { rule: { id: '80202' }, _excerpt: { version: 1, omitted: 3 } },
+      }),
+    );
+    const note = screen.getByText(/O log bruto fica na conta de origem/);
+    expect(note).toHaveTextContent('a Verax não guarda cópia');
+    expect(note).toHaveTextContent('3 campos ficaram de fora.');
+    expect(screen.getByLabelText('Evento do alerta')).toHaveTextContent('"80202"');
+  });
+
+  it('o alerta do ALB não oferece o evento do alerta, que não existe', async () => {
     open({ evidence: evidence(), samplesPurgedAt: null });
     await region();
-    expect(screen.queryByText('Evento bruto')).not.toBeInTheDocument();
+    expect(screen.queryByText('Evento do alerta')).not.toBeInTheDocument();
   });
 });

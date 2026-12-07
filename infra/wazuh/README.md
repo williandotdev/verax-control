@@ -16,7 +16,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.9, sem dashboard). Roda em d
 | `scripts/init-certs.sh`            | Emite os certificados TLS com uma CA própria, uma vez.                                              |
 | `scripts/init-security.sh`         | Gera os usuários internos do indexer com o hash das senhas.                                         |
 | `scripts/security-admin.sh`        | Aplica a configuração de segurança no indexer (securityadmin).                                      |
-| `scripts/configure-indexer.sh`     | Retenção, 1 shard por índice de alertas e snapshot diário.                                          |
+| `scripts/configure-indexer.sh`     | Retenção (7 dias), 1 shard por índice de alertas e nenhum snapshot.                                 |
 | `scripts/render-manager-config.py` | Gera o `ossec.conf` do manager e os arquivos da AWS a partir das contas.                            |
 | `scripts/lib-passwords.sh`         | Formato, geração e conferência das senhas.                                                          |
 | `scripts/smoke-test.sh`            | Verificações de segurança, no fim de toda subida.                                                   |
@@ -48,7 +48,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.9, sem dashboard). Roda em d
   ignora, sobe e tenta criar os templates `wazuh-states-inventory-*` com a credencial do filebeat, falha (um aviso por
   índice a cada partida, no `ossec.log`) e não indexa nada, porque o inventário e o FIM estão desligados; o
   `ci-test.sh` confere que a tentativa falha. A senha do `admin` só é usada pelo smoke test; o `securityadmin` e os
-  scripts de retenção e restauração usam o certificado admin, que só o contêiner do indexer tem.
+  scripts de retenção usam o certificado admin, que só o contêiner do indexer tem.
 - **Sem dashboard** (fase 2, PR-W1): sem o contêiner, sem o par de certificados e sem o usuário de serviço dele
   (`kibanaserver`). A operação lê os alertas pelo próprio produto ou pela API do indexer, de dentro da VM (seção
   "Ler os alertas sem o dashboard").
@@ -65,7 +65,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.9, sem dashboard). Roda em d
   `own_index` para todos os usuários, que daria a qualquer usuário escrita num índice com o nome dele. A
   configuração de segurança é gerada inteira a cada subida (padrões da imagem + o bundle) e aplicada inteira.
 - **Menos ruído e menos índice:** sem SCA, inventário e detecção de vulnerabilidades do próprio contêiner; só alertas
-  de nível 5 para cima vão para o indexer, 1 shard por dia, guardados 30 dias.
+  de nível 5 para cima vão para o indexer, 1 shard por dia, guardados 7 dias (a fila da sincronização).
 - **Contêineres sem ganho de privilégio** (`no-new-privileges`). No nó, também sem capabilities (o manager recebe só
   as que o init da imagem usa), com limites de memória, CPU e processos e log com rotação.
 
@@ -114,8 +114,14 @@ metadados (`verax-metadata-guard`, antes do Docker e exigida por ele) não aceit
   `infra/node/bin/aws-token.sh`). Seção "Contas AWS dos clientes", abaixo.
 - **Memória e CPU:** indexer com 3 GiB, heap de 1,5 GiB travado e 1,5 CPU; manager com 1,5 GiB e 1 CPU. Com a
   aplicação, a soma dos limites fica em cerca de 6 GiB, numa VM de 8 GB (o CI confere).
-- **Alertas antigos:** o `verax-wazuh-alerts.timer` apaga todo dia os `logs/alerts/**/*.gz` do manager com mais de
-  7 dias (o Wazuh os guarda sem prazo).
+- **Sem cópia de log bruto (04/12/2026):** `logall`, `logall_json` e `alerts_log` em `no`, o corte em 5 e o
+  `analysisd.log_fw=0` (`etc/local_internal_options.conf`, escrito pelo gerador): sem ele, o analysisd guardava no
+  `logs/firewall/firewall.log` todo evento de firewall decodificado, com ou sem alerta. O gerador para sem escrever nada
+  se o `ossec.conf` desligar uma dessas proteções ou ganhar um destino novo de eventos (`check_alerts_only`), e o
+  `tests/test_raw_log_guard.py` quebra o CI no mesmo caso (`docs/ARQUITETURA.md`, "Sem cópia de log bruto").
+- **Arquivos do manager:** o `verax-wazuh-alerts.timer` apaga todo dia os `logs/alerts/**/*.gz` e `*.sum` com mais de
+  3 dias (o Wazuh os guarda sem prazo) e, em `logs/archives` e `logs/firewall`, tudo o que não é o arquivo do dia (o
+  analysisd os abre todo dia, vazios; o do dia com alguma coisa é esvaziado, com aviso no log).
 
 ### Agentes nas instâncias do cliente (opcional)
 
@@ -332,52 +338,25 @@ nível 12. O bloqueio de injeção não soma para a rajada genérica (80443). O 
 que não deve casar; o que é de um cliente (a rota, o limite, os endereços de um incidente) não entra aqui: vai nas regras
 por cliente do worker (`docs/runbooks/regras-por-cliente.md`).
 
-## Retenção e backup
+## Retenção, sem backup
 
-- **Retenção (decisão D-6 da fase 2):** a política ISM `verax-retencao` apaga os índices diários do Wazuh
-  (`wazuh-alerts-*`, `wazuh-monitoring-*` e `wazuh-statistics-*`) com 30 dias (`ALERT_RETENTION_DAYS`; o Terraform do
-  EC2 passa o dele). Ela vale para os índices novos, pelo `ism_template`, e é ligada aos que já existiam. Os achados
-  ficam no Postgres pelo prazo do plano; só o evento bruto do detalhe do achado expira com o índice.
+A Verax nunca guarda nem faz backup do log bruto do cliente (regra de 04/12/2026): o índice é só a fila de passagem da
+sincronização, e o alerta fica no achado do Postgres, com o evento enxuto e mascarado (`Finding.alertEvent`).
+
+- **Retenção:** a política ISM `verax-retencao` apaga os índices diários do Wazuh (`wazuh-alerts-*`,
+  `wazuh-monitoring-*` e `wazuh-statistics-*`) com 7 dias (`ALERT_RETENTION_DAYS`, de 1 a 7; acima disso o script
+  recusa, e o Terraform do EC2 tem o mesmo teto). Ela vale para os índices novos, pelo `ism_template`, e é ligada aos
+  que já existiam. Os 7 dias são a folga para um worker parado voltar sem perder alerta.
 - **1 shard por dia:** o template legado `verax-alertas` (order 1) vale por cima do template do Wazuh (3 shards) nos
-  índices `wazuh-alerts-4.x-*`: 1 shard e nenhuma réplica. Com 30 índices, ficam 30 shards.
-- **Snapshot diário:** a política de Snapshot Management `verax-diario` faz o snapshot dos índices `wazuh-*` às
-  02:00 de Brasília no repositório em disco `verax-snapshots` e mantém 7 dias (mínimo de 3 snapshots). No nó, ele
-  fica só no disco (contra erro lógico; o disco inteiro tem o snapshot diário da GCP), sem cópia para o bucket.
-- **Cópia no S3 (EC2):** às 03:00 de Brasília o timer `verax-snapshot-sync` espelha o repositório no bucket de backup
-  (saída `backup_bucket`), privado, cifrado com KMS e versionado. A imagem oficial do indexer não traz o plugin
-  `repository-s3`, por isso a cópia é feita pelo host.
+  índices `wazuh-alerts-4.x-*`: 1 shard e nenhuma réplica.
+- **Sem snapshot:** nenhuma política de Snapshot Management, nenhum snapshot e nenhuma cópia no S3. Num nó de antes, o
+  script apaga a política `verax-diario`, os snapshots e o registro do repositório `verax-snapshots`; o bootstrap do EC2
+  tira o timer `verax-snapshot-sync`. Um índice perdido não volta de backup: o alerta já está no achado, e o banco tem o
+  backup dele. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, até um PR seguinte.
 
 Tudo isso é aplicado a cada subida por `scripts/configure-indexer.sh`, de forma idempotente, usando o certificado
-admin do indexer (sem senha).
-
-### Restaurar o backup
-
-Roteiro testado em todo `ci-test.sh` (snapshot, índice apagado, restauração com e sem renomear, mesma contagem).
-Como root, em `/opt/verax/wazuh` no nó (com as variáveis `COMPOSE_*` da seção "Ler os alertas sem o dashboard") ou
-em `/opt/verax-wazuh` no EC2:
-
-1. **Escolha o que restaurar.** Para conferir o que existe:
-   `source scripts/lib-indexer.sh && indexer_admin GET '/_cat/snapshots/verax-snapshots?v' </dev/null && echo "$response_body"`.
-2. **Disco perdido:** no nó, restaure o snapshot do disco da GCP (traz o repositório junto). No EC2, suba o Wazuh pelo
-   documento de reaplicação e traga o repositório do S3 junto com a restauração, usando `--from-s3`.
-3. **Restaure:**
-   - para conferir dados antigos sem mexer nos atuais (recomendado), use `--rename`. Os índices voltam como
-     `restaurado-<nome>`, fora da política de retenção (índices com mais de 30 dias seriam apagados pela política se
-     voltassem com o nome original):
-
-     ```sh
-     bash scripts/restore-snapshot.sh --rename latest 'wazuh-alerts-4.x-2026.11.*'
-     ```
-
-   - para recompor os índices originais (perda de dados), os de mesmo nome não podem estar abertos. O script não
-     apaga nem fecha nada, para não perder dado por engano:
-
-     ```sh
-     bash scripts/restore-snapshot.sh --from-s3 latest 'wazuh-alerts-*'
-     ```
-
-4. **Confira** a contagem: `indexer_admin GET '/<índice>/_count' </dev/null`. Quando terminar a análise, apague os
-   índices `restaurado-*`.
+admin do indexer (sem senha). Numa migração ou restauração do nó, os volumes do Wazuh nunca saem dele: só o banco e os
+segredos (`docs/runbooks/no-verax.md`, "Migração e restauração de um nó").
 
 ## Diagnóstico
 
