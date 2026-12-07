@@ -1,7 +1,7 @@
 {
   "id": "SC-0030",
   "title": "Abuso de modelos de IA no Bedrock (LLMjacking)",
-  "goal": "Detectar o uso de modelos do Bedrock por quem roubou uma credencial: liberação de acesso aos modelos pedida com chave de longa duração (as chamadas da tela do console), muitas invocações em pouco tempo com chave de longa duração (200 em 10 minutos), chave de API do Bedrock criada, registro das invocações desligado e guardrail apagado. O custo do abuso cai na conta do cliente.",
+  "goal": "Detectar o uso de modelos do Bedrock por quem roubou uma credencial: liberação de acesso aos modelos pedida com credencial de usuário fora do console (as chamadas da tela do console), muitas invocações em pouco tempo com credencial de usuário fora do console (200 em 10 minutos), chave de API do Bedrock criada, registro das invocações desligado e guardrail apagado. Credencial de usuário fora do console é a chave de acesso do usuário IAM, a credencial temporária tirada dela (GetSessionToken, ou GetFederationToken, que vira usuário federado) e a chave de API do Bedrock; só a sessão do console fica de fora. O custo do abuso cai na conta do cliente.",
   "logSources": ["cloudtrail"],
   "rules": ["100345", "100346", "100347", "100348", "100350"],
   "providerDetection": false,

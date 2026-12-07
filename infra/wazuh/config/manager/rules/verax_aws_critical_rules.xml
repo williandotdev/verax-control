@@ -411,7 +411,11 @@
        validação ou a cifra; PutEventSelectors muda o que ela grava) é nível 10; os seletores que deixam de gravar os
        eventos de gerenciamento (includeManagementEvents false, ou seletores avançados sem a categoria Management) ou as
        escritas (readWriteType ReadOnly) são nível 12, como a trilha parada. Com mais de um seletor básico, um só sem
-       gerenciamento já casa (risco anotado no docs/STATUS.md). -->
+       gerenciamento já casa (risco anotado no docs/STATUS.md).
+       Nos seletores avançados, a procura pela categoria Management fica só dentro do valor de advancedEventSelectors (o
+       objeto ou a lista, com chaves e colchetes balanceados; um texto igual a "Management" em qualquer ponto dele basta
+       para não casar): todo evento de gerenciamento traz também o "eventCategory": "Management" do próprio registro,
+       fora do pedido, e uma procura até o fim do evento sempre o acharia. -->
 
   <rule id="100325" level="10">
     <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
@@ -429,7 +433,7 @@
   <rule id="100326" level="12">
     <if_sid>100325</if_sid>
     <field name="aws.eventName" type="pcre2">^PutEventSelectors$</field>
-    <regex type="pcre2">(?i)"includeManagementEvents"\s*:\s*false|"readWriteType"\s*:\s*"ReadOnly"|"advancedEventSelectors"\s*:\s*(?:\[\s*)?\{(?!.*"Management")</regex>
+    <regex type="pcre2">(?i)"includeManagementEvents"\s*:\s*false|"readWriteType"\s*:\s*"ReadOnly"|"advancedEventSelectors"\s*:\s*(?=\[?\s*\{)(\[(?:[^\[\]{}"]++|"(?!Management")(?:[^"\\]|\\.)*+"|(?1))*+\]|\{(?:[^\[\]{}"]++|"(?!Management")(?:[^"\\]|\\.)*+"|(?1))*+\})</regex>
     <options>no_full_log</options>
     <description>Verax Control: CloudTrail deixou de gravar eventos de gerenciamento ou de escrita (seletores de eventos).</description>
     <mitre>
@@ -651,13 +655,21 @@
        lugar é achado do próprio GuardDuty. Também ficam de fora a chamada que um serviço da AWS faz em nome de alguém
        (invokedBy) e a negada.
        - 100341 e 100342: GetSecretValue do Secrets Manager (o BatchGetSecretValue também grava um GetSecretValue por
-         segredo). A contagem pede 10 leituras em 5 min, da mesma conta e da mesma identidade, e no Wazuh o different_field
-         quer dizer "9 leituras anteriores de um secretId diferente do da leitura que completa a contagem": ler o mesmo
-         segredo em laço nunca conta, mas dois segredos alternados contam a partir de 18 leituras e três em ciclo a partir
-         de 14 (conferido no wazuh-logtest). A identidade só de pessoa ou de chave de longa duração é o que segura o ruído;
+         segredo). A contagem pede 10 leituras em 5 min, da mesma conta e da mesma identidade, e NÃO conta segredos
+         distintos (o Wazuh 4.x não sabe contar valores distintos): o different_field só exige que as 9 leituras
+         anteriores sejam de um secretId diferente do da leitura que completa a contagem. Por isso 2 segredos bastam: 9
+         leituras de um e 1 de outro alertam, e um script que lê um segredo sem parar alerta a cada leitura de um segundo
+         segredo que venha depois de mais 9 leituras do primeiro; dois segredos alternados alertam a partir de 18
+         leituras e três em ciclo a partir de 14. Ler um segredo só, em laço, nunca conta (conferido no wazuh-logtest). A contagem de segredos distintos fica para o coletor
+         próprio do CloudTrail; até lá, o que segura o ruído é a identidade só de pessoa ou de chave de longa duração;
        - 100343 e 100344: GetParameter, GetParameters, GetParametersByPath e GetParameterHistory do Parameter Store com
          withDecryption true. A contagem pede 20 leituras em 5 min, da mesma conta e da mesma identidade (os nomes vêm em
-         campos diferentes conforme a chamada, e cada página do GetParametersByPath traz até 10). -->
+         campos diferentes conforme a chamada, e cada página do GetParametersByPath traz até 10).
+       Toda contagem do Wazuh grava no alerta, em previous_output, o log inteiro de até 10 eventos de base que somaram, e
+       o Wazuh 4.x não tem opção para não gravar. As bases não viraram alerta e não podem ser guardadas (regra "sem
+       cópia de log bruto"): o pipeline dos alertas no indexer tira o previous_output antes de gravar
+       (scripts/configure-indexer.sh, conferido no scripts/ci-test.sh). Ele continua no alerts.json do manager, o
+       arquivo de passagem que o filebeat lê, apagado em 7 dias. -->
 
   <rule id="100341" level="3">
     <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
@@ -676,7 +688,7 @@
     <same_field>aws.userIdentity.arn</same_field>
     <different_field>aws.requestParameters.secretId</different_field>
     <options>no_full_log</options>
-    <description>Verax Control: Muitos segredos lidos em pouco tempo ($(aws.userIdentity.arn), Secrets Manager).</description>
+    <description>Verax Control: Muitas leituras de segredos em pouco tempo ($(aws.userIdentity.arn), Secrets Manager).</description>
     <mitre>
       <id>T1555</id>
     </mitre>
@@ -705,27 +717,30 @@
     </mitre>
   </rule>
 
-  <!-- Bedrock (LLMjacking: credencial vazada usada para revender ou consumir modelos na conta da vítima). "Chave de longa
-       duração" é a identidade IAMUser sem credencial temporária (accessKeyId AKIA, ou a chave de API do Bedrock, que
-       chega sem accessKeyId e com callWithBearerToken): a sessão de console do usuário (ASIA) fica de fora.
-       - 100345 (12): as chamadas de liberação de acesso aos modelos, feitas pela tela do console, vindas de chave de
-         longa duração;
+  <!-- Bedrock (LLMjacking: credencial vazada usada para revender ou consumir modelos na conta da vítima). Contam as
+       credenciais de usuário fora do console: a identidade IAMUser ou FederatedUser sem o "sessionCredentialFromConsole":
+       "true" que o CloudTrail põe na sessão do console. Entram a chave de acesso (AKIA), a credencial temporária tirada
+       dela (ASIA, do sts:GetSessionToken; o sts:GetFederationToken vira FederatedUser), que o atacante pede com a própria
+       chave roubada, e a chave de API do Bedrock, que chega sem accessKeyId e com callWithBearerToken. Fica de fora só a
+       sessão do console do usuário.
+       - 100345 (12): as chamadas de liberação de acesso aos modelos, feitas pela tela do console, vindas de credencial de
+         usuário fora do console;
        - 100346 (10): o registro das invocações apagado; 100347 (7): guardrail apagado;
        - 100348 (8): chave de API do Bedrock criada (credencial específica do serviço, que não expira por padrão);
        - 100349 e 100350: invocações (InvokeModel, InvokeModelWithResponseStream, Converse e ConverseStream, eventos de
-         gerenciamento de leitura) por chave de longa duração, abaixo do corte, e a contagem: 200 em 10 min da mesma
-         conta e da mesma identidade (um uso de 20 por minuto, sustentado). "IP novo" pede memória por chave e fica para
-         o coletor próprio do CloudTrail. -->
+         gerenciamento de leitura) por credencial de usuário fora do console, abaixo do corte, e a contagem: 200 em
+         10 min da mesma conta e da mesma identidade (um uso de 20 por minuto, sustentado). "IP novo" pede memória por
+         chave e fica para o coletor próprio do CloudTrail. -->
 
   <rule id="100345" level="12">
     <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
     <field name="aws.source" type="pcre2">^cloudtrail$</field>
     <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
     <field name="aws.eventName" type="pcre2">^(?:PutUseCaseForModelAccess|GetUseCaseForModelAccess|CreateFoundationModelAgreement|ListFoundationModelAgreementOffers|PutFoundationModelEntitlement|GetFoundationModelAvailability)$</field>
-    <field name="aws.userIdentity.type" type="pcre2">^IAMUser$</field>
-    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"accessKeyId"\s*:\s*"ASIA</match>
+    <field name="aws.userIdentity.type" type="pcre2">^(?:IAMUser|FederatedUser)$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"sessionCredentialFromConsole"\s*:\s*"true"</match>
     <options>no_full_log</options>
-    <description>Verax Control: Liberação de modelos do Bedrock com chave de longa duração ($(aws.eventName) por $(aws.userIdentity.userName)).</description>
+    <description>Verax Control: Liberação de modelos do Bedrock com credencial de usuário fora do console ($(aws.eventName) por $(aws.userIdentity.arn)).</description>
     <mitre>
       <id>T1496</id>
     </mitre>
@@ -776,10 +791,10 @@
     <field name="aws.source" type="pcre2">^cloudtrail$</field>
     <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
     <field name="aws.eventName" type="pcre2">^(?:InvokeModel|InvokeModelWithResponseStream|Converse|ConverseStream)$</field>
-    <field name="aws.userIdentity.type" type="pcre2">^IAMUser$</field>
-    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"accessKeyId"\s*:\s*"ASIA</match>
+    <field name="aws.userIdentity.type" type="pcre2">^(?:IAMUser|FederatedUser)$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"sessionCredentialFromConsole"\s*:\s*"true"</match>
     <options>no_full_log</options>
-    <description>Verax Control: Modelo do Bedrock invocado com chave de longa duração ($(aws.requestParameters.modelId)).</description>
+    <description>Verax Control: Modelo do Bedrock invocado com credencial de usuário fora do console ($(aws.requestParameters.modelId)).</description>
   </rule>
 
   <rule id="100350" level="10" frequency="200" timeframe="600">
@@ -787,7 +802,7 @@
     <same_field>aws.aws_account_id</same_field>
     <same_field>aws.userIdentity.arn</same_field>
     <options>no_full_log</options>
-    <description>Verax Control: Muitas invocações do Bedrock em pouco tempo com chave de longa duração ($(aws.userIdentity.arn)).</description>
+    <description>Verax Control: Muitas invocações do Bedrock em pouco tempo com credencial de usuário fora do console ($(aws.userIdentity.arn)).</description>
     <mitre>
       <id>T1496</id>
     </mitre>

@@ -47,8 +47,10 @@
 #     padrão passa do tamanho que o XML do Wazuh aceita;
 # 12a. contagens do consenso (100342, 100344 e 100350): abaixo do limite só a base, no nível 3 (abaixo do corte do
 #     nó); no limite, o alerta, com a contagem recomeçando depois dele; conta ou identidade diferentes não somam; o
-#     mesmo segredo lido em laço não conta; carga de trabalho (papel de instância), sessão de console do usuário no
-#     Bedrock, chamada negada e chamada de um serviço da AWS em nome de alguém ficam de fora; e a guarda dos números
+#     mesmo segredo lido em laço não conta, mas 2 segredos bastam (9 leituras de um e 1 de outro alertam: o
+#     different_field não conta segredos distintos); carga de trabalho (papel de instância), sessão de console do
+#     usuário no Bedrock, chamada negada e chamada de um serviço da AWS em nome de alguém ficam de fora, e a credencial
+#     temporária tirada da chave (GetSessionToken) e o usuário federado contam no Bedrock; e a guarda dos números
 #     (nível, quantidade, janela, mães, campos de agrupamento e o nível das bases).
 #
 # Logs das aplicações lidos do CloudWatch Logs (verax_app_rules.xml, 100500 a 100509), com a linha crua e o `location`
@@ -407,9 +409,10 @@ run_cases
 # --- regras críticas da AWS (verax_aws_critical_rules.xml) ---
 
 # Os eventos como o módulo os entrega ao analysisd: o json.dumps do wodle (", " e ": "), as listas de um item já como o
-# próprio item e o requestParameters ou o responseElements nulo como {"string": "None"}. Quem age (WHO), a origem
-# (FROM), o erro (ERROR), outros campos (EXTRA), o readOnly (READ_ONLY) e a conta da trilha lida (ACCOUNT, por padrão a
-# A) vêm por variável, só na chamada.
+# próprio item e o requestParameters ou o responseElements nulo como {"string": "None"}. Como no registro real, todo
+# evento traz o "eventCategory": "Management" depois do pedido e da resposta, e a sessão do console (usuario-console)
+# traz o "sessionCredentialFromConsole": "true". Quem age (WHO), a origem (FROM), o erro (ERROR), outros campos (EXTRA),
+# o readOnly (READ_ONLY) e a conta da trilha lida (ACCOUNT, por padrão a A) vêm por variável, só na chamada.
 NONE='{"string": "None"}'
 critical_identity() { # <root|root-servico|usuario|sso|sessao>
   local root="\"type\": \"Root\", \"principalId\": \"$ACCOUNT_A\", \"arn\": \"arn:aws:iam::$ACCOUNT_A:root\", \"accountId\": \"$ACCOUNT_A\""
@@ -421,8 +424,10 @@ critical_identity() { # <root|root-servico|usuario|sso|sessao>
     sso) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:dev", "arn": "arn:aws:sts::%s:assumed-role/AWSReservedSSO_Admin_0000000000000000/dev", "accountId": "%s"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     # O usuário IAM com chave de longa duração (AKIA), a mesma chave numa chamada que um serviço da AWS faz em nome
-    # dele, outro usuário com chave, o usuário pela sessão do console (ASIA), a chave de API do Bedrock (sem
-    # accessKeyId) e o papel de uma instância (credencial entregue pelo serviço de metadados).
+    # dele, outro usuário com chave, o usuário pela sessão do console (ASIA), o usuário com a credencial temporária que
+    # ele mesmo tirou da chave (ASIA do GetSessionToken, fora do console), o usuário federado do GetFederationToken, a
+    # chave de API do Bedrock (sem accessKeyId) e o papel de uma instância (credencial entregue pelo serviço de
+    # metadados).
     usuario-chave) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIA-EXEMPLO-0000000", "userName": "dev"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     usuario-chave-servico) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIA-EXEMPLO-0000000", "userName": "dev", "invokedBy": "cloudformation.amazonaws.com"}' \
@@ -431,6 +436,10 @@ critical_identity() { # <root|root-servico|usuario|sso|sessao>
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     usuario-console) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000000", "userName": "dev", "sessionContext": {"attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "true"}}}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    usuario-sessao) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000002", "userName": "dev", "sessionContext": {"attributes": {"creationDate": "2026-11-01T09:55:00Z", "mfaAuthenticated": "false"}}}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    federado) printf '{"type": "FederatedUser", "principalId": "%s:revenda", "arn": "arn:aws:sts::%s:federated-user/revenda", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000003", "sessionContext": {"sessionIssuer": {"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "userName": "dev"}, "attributes": {"creationDate": "2026-11-01T09:55:00Z", "mfaAuthenticated": "false"}}}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" ;;
     chave-api) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL3", "arn": "arn:aws:iam::%s:user/BedrockAPIKey-exemplo", "accountId": "%s", "userName": "BedrockAPIKey-exemplo"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     papel-instancia) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:i-0exemplo", "arn": "arn:aws:sts::%s:assumed-role/app/i-0exemplo", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000001", "sessionContext": {"sessionIssuer": {"type": "Role", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:role/app", "accountId": "%s", "userName": "app"}, "attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "false"}, "ec2RoleDelivery": "2.0"}}' \
@@ -439,11 +448,12 @@ critical_identity() { # <root|root-servico|usuario|sso|sessao>
   esac
 }
 ct() { # <eventSource> <eventName> <requestParameters> [responseElements]
-  local error=''
+  local error='' console=''
   if [[ -n ${ERROR:-} ]]; then error=", \"errorCode\": \"$ERROR\", \"errorMessage\": \"negado\""; fi
-  printf '{"integration": "aws", "aws": {"log_info": {"aws_account_alias": "", "log_file": "AWSLogs/%s/CloudTrail/sa-east-1/2026/11/01/t.json.gz", "s3bucket": "trilha-%s"}, "eventVersion": "1.09", "userIdentity": %s, "eventTime": "2026-11-01T10:00:00Z", "eventSource": "%s", "eventName": "%s", "awsRegion": "sa-east-1", "sourceIPAddress": "%s", "userAgent": "aws-cli/2.17.0"%s%s, "requestParameters": %s, "responseElements": %s, "readOnly": %s, "eventType": "AwsApiCall", "managementEvent": true, "recipientAccountId": "%s", "source": "cloudtrail", "aws_account_id": "%s"}}\n' \
+  if [[ ${WHO:-} == usuario-console ]]; then console=', "sessionCredentialFromConsole": "true"'; fi
+  printf '{"integration": "aws", "aws": {"log_info": {"aws_account_alias": "", "log_file": "AWSLogs/%s/CloudTrail/sa-east-1/2026/11/01/t.json.gz", "s3bucket": "trilha-%s"}, "eventVersion": "1.09", "userIdentity": %s, "eventTime": "2026-11-01T10:00:00Z", "eventSource": "%s", "eventName": "%s", "awsRegion": "sa-east-1", "sourceIPAddress": "%s", "userAgent": "aws-cli/2.17.0"%s%s, "requestParameters": %s, "responseElements": %s, "readOnly": %s, "eventType": "AwsApiCall", "managementEvent": true, "recipientAccountId": "%s", "eventCategory": "Management"%s, "source": "cloudtrail", "aws_account_id": "%s"}}\n' \
     "${ACCOUNT:-$ACCOUNT_A}" "${ACCOUNT:-$ACCOUNT_A}" "$(critical_identity "${WHO:-usuario}")" "$1" "$2" "${FROM:-$CUSTOMER_IP}" \
-    "$error" "${EXTRA:-}" "$3" "${4:-$NONE}" "${READ_ONLY:-false}" "${ACCOUNT:-$ACCOUNT_A}" "${ACCOUNT:-$ACCOUNT_A}"
+    "$error" "${EXTRA:-}" "$3" "${4:-$NONE}" "${READ_ONLY:-false}" "${ACCOUNT:-$ACCOUNT_A}" "$console" "${ACCOUNT:-$ACCOUNT_A}"
 }
 # Texto como valor JSON: a política vem como texto no CloudTrail (policyDocument), com aspas e quebras escapadas.
 json_text() {
@@ -686,8 +696,16 @@ check "seletor sem eventos de gerenciamento: nível 12" '100326 12 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": false, "dataResources": {}}}')"
 check "seletor só de leitura (as escritas deixam de ser gravadas): nível 12" '100326 12 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "ReadOnly", "includeManagementEvents": true}}')"
-check "seletores avançados só com eventos de dados: nível 12" '100326 12 T1562.008' \
+check "seletores avançados só com eventos de dados (o registro traz eventCategory Management): nível 12" '100326 12 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}}')"
+check "seletores avançados só de dados, repetidos na resposta: nível 12" '100326 12 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}}' \
+    '{"trailARN": "arn:aws:cloudtrail:sa-east-1:'"$ACCOUNT_A"':trail/trilha", "advancedEventSelectors": {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}}')"
+check "dois seletores avançados, os dois só de dados: nível 12" '100326 12 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": [{"name": "objetos", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}, {"name": "funcoes", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::Lambda::Function"}]}]}')"
+check "seletor avançado de gerenciamento, repetido na resposta: nível 10" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": {"name": "gerenciamento", "fieldSelectors": {"field": "eventCategory", "equals": "Management"}}}' \
+    '{"trailARN": "arn:aws:cloudtrail:sa-east-1:'"$ACCOUNT_A"':trail/trilha", "advancedEventSelectors": {"name": "gerenciamento", "fieldSelectors": {"field": "eventCategory", "equals": "Management"}}}')"
 check "seletores avançados com a categoria Management: nível 10" '100325 10 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": [{"name": "gerenciamento", "fieldSelectors": {"field": "eventCategory", "equals": "Management"}}, {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}]}')"
 check "UpdateTrail negado (fora da lista do Wazuh): nível 0, como antes" '80200 0 -' \
@@ -793,8 +811,14 @@ check "chave AKIA preenche o caso de uso do modelo: nível 12" '100345 12 T1496'
   "$(WHO=usuario-chave ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
 check "chave de API do Bedrock (sem accessKeyId) aceita o acordo do modelo: nível 12" '100345 12 T1496' \
   "$(WHO=chave-api EXTRA=', "additionalEventData": {"callWithBearerToken": true}' ct bedrock.amazonaws.com CreateFoundationModelAgreement '{"modelId": "exemplo.modelo-v1:0", "offerToken": "x"}')"
-check "o mesmo usuário pela sessão do console (ASIA): fora" '80200 0 -' \
+check "credencial temporária tirada da chave (GetSessionToken, fora do console) pede a liberação: nível 12" '100345 12 T1496' \
+  "$(WHO=usuario-sessao ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
+check "usuário federado (GetFederationToken) aceita o acordo do modelo: nível 12" '100345 12 T1496' \
+  "$(WHO=federado ct bedrock.amazonaws.com CreateFoundationModelAgreement '{"modelId": "exemplo.modelo-v1:0", "offerToken": "x"}')"
+check "o mesmo usuário pela sessão do console (sessionCredentialFromConsole): fora" '80200 0 -' \
   "$(WHO=usuario-console READ_ONLY=true ct bedrock.amazonaws.com GetFoundationModelAvailability '{"modelId": "exemplo.modelo-v1:0"}')"
+check "pedido negado com a credencial temporária: fora" '80200 0 -' \
+  "$(WHO=usuario-sessao ERROR=AccessDeniedException ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
 check "a sessão do IAM Identity Center no console: fora" '80200 0 -' \
   "$(WHO=sso ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
 check "registro das invocações do Bedrock apagado: nível 10" '100346 10 T1562.008' \
@@ -841,6 +865,17 @@ out=$(WHO=usuario-chave secret_reads 30 | logtest_levels)
 expect "30 segredos diferentes: um alerta a cada 10 (a contagem recomeça)" 3 "$(count "$mass_secrets" "$out")"
 out=$(WHO=usuario-chave secret_reads 40 1 | logtest_levels)
 expect "o mesmo segredo lido 40 vezes: nunca conta" "100341" "$(rules_in "$out")"
+# O different_field não conta segredos distintos (semântica documentada no XML, na arquitetura e no SC-0029): 9
+# leituras de um segredo e 1 de outro já completam a contagem, e o laço num segredo com um segundo a cada 10 leituras
+# alerta a cada vez.
+out=$({ WHO=usuario-chave secret_reads 9 1; WHO=usuario-chave secret_reads 2 2 | tail -n 1; } | logtest_levels)
+expect "9 leituras de um segredo e 1 de outro: alerta (2 segredos bastam)" "$mass_secrets" "$(tail -n 1 <<<"$out")"
+out=$(for _ in 1 2 3; do WHO=usuario-chave secret_reads 9 1; WHO=usuario-chave secret_reads 2 2 | tail -n 1; done | logtest_levels)
+expect "laço de 9 + 1, três vezes: um alerta a cada volta" 3 "$(count "$mass_secrets" "$out")"
+out=$(WHO=usuario-chave secret_reads 17 2 | logtest_levels)
+expect "dois segredos alternados, 17 leituras: sem contagem" "100341" "$(rules_in "$out")"
+out=$(WHO=usuario-chave secret_reads 18 2 | logtest_levels)
+expect "dois segredos alternados: alerta na 18ª leitura" "$mass_secrets" "$(tail -n 1 <<<"$out")"
 out=$(WHO=sso secret_reads 10 | logtest_levels)
 expect "sessão do IAM Identity Center: conta" 1 "$(count "$mass_secrets" "$out")"
 out=$(WHO=usuario-console secret_reads 10 | logtest_levels)
@@ -868,7 +903,7 @@ expect "papel de instância lendo parâmetros cifrados: fora" "80200" "$(rules_i
 out=$({ WHO=usuario-chave parameter_reads 10; ACCOUNT=$ACCOUNT_B WHO=usuario-chave parameter_reads 10; } | logtest_levels)
 expect "10 + 10 em contas diferentes: sem contagem" "100343" "$(rules_in "$out")"
 
-echo "== Regras do consenso: invocações do Bedrock com chave de longa duração (100349 e 100350, 200 em 600 s)"
+echo "== Regras do consenso: invocações do Bedrock com credencial de usuário fora do console (100349 e 100350, 200 em 600 s)"
 out=$(WHO=usuario-chave invocations 199 | logtest_levels)
 expect "199 invocações pela mesma chave AKIA: só a base, abaixo do corte" "199 100349" \
   "$(count "100349 3 -" "$out") $(rules_in "$out")"
@@ -876,8 +911,12 @@ out=$(WHO=usuario-chave invocations 200 | logtest_levels)
 expect "a 200ª alerta: nível 10, T1496" "$bedrock_volume" "$(tail -n 1 <<<"$out")"
 out=$(WHO=chave-api EXTRA=', "additionalEventData": {"callWithBearerToken": true}' invocations 200 | logtest_levels)
 expect "chave de API do Bedrock (sem accessKeyId): conta" 1 "$(count "$bedrock_volume" "$out")"
+out=$(WHO=usuario-sessao invocations 200 | logtest_levels)
+expect "credencial temporária tirada da chave (GetSessionToken, fora do console): conta" 1 "$(count "$bedrock_volume" "$out")"
+out=$(WHO=federado invocations 200 | logtest_levels)
+expect "usuário federado (GetFederationToken): conta" 1 "$(count "$bedrock_volume" "$out")"
 out=$(WHO=usuario-console invocations 200 | logtest_levels)
-expect "o usuário pela sessão do console (ASIA): fora" "80200" "$(rules_in "$out")"
+expect "o usuário pela sessão do console (sessionCredentialFromConsole): fora" "80200" "$(rules_in "$out")"
 out=$(WHO=papel-instancia invocations 200 | logtest_levels)
 expect "papel de instância: fora" "80200" "$(rules_in "$out")"
 out=$({ WHO=usuario-chave invocations 100; ACCOUNT=$ACCOUNT_B WHO=usuario-chave invocations 100; } | logtest_levels)
