@@ -42,7 +42,13 @@ export function MitreCoverage() {
           </p>
         </Card>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
+        // Rola por dentro no celular: o foco pelo teclado deixa ler as colunas da direita sem mouse.
+        <div
+          role="region"
+          aria-label="Tabela: cobertura de detecção por tática"
+          tabIndex={0}
+          className="overflow-x-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring"
+        >
           <table className="w-full text-sm">
             <caption className="sr-only">Cobertura de detecção por tática do MITRE ATT&CK</caption>
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
