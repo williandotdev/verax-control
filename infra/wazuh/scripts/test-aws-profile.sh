@@ -285,7 +285,7 @@ for account, region in ACCOUNTS:
     # A sessão a 14 min de vencer: o botocore já a trata como perto do fim e chama o ajudante a cada uso.
     first = session("A", 14)
     other = session("Q", 60)
-    host_writes([(account, first), ("999988887777", other)])
+    host_writes([(account, first), ("222222222222", other)])
     boto_session = boto3.Session(profile_name=profile)
     credentials = boto_session.get_credentials()
     expect("credencial do processo, apesar da chave de outra conta no ambiente", "custom-process", credentials.method)
@@ -304,19 +304,19 @@ for account, region in ACCOUNTS:
 
     # O host troca o arquivo (o timer, a cada 10 min): a sessão perto de vencer dá lugar à nova na próxima assinatura.
     renewed = session("B", 60)
-    host_writes([(account, renewed), ("999988887777", other)])
+    host_writes([(account, renewed), ("222222222222", other)])
     expect("perto de vencer, o botocore pede de novo e assina com a sessão nova", (renewed["id"], renewed["token"]),
            signed_with(client, calls))
 
     # Com a sessão nova longe de vencer, o botocore não chama mais o ajudante: a troca seguinte só vale depois.
     later = session("C", 60)
-    host_writes([(account, later), ("999988887777", other)])
+    host_writes([(account, later), ("222222222222", other)])
     expect("longe de vencer, a mesma sessão", (renewed["id"], renewed["token"]), signed_with(client, calls))
     expect("nenhuma credencial de outra conta", True, all(other["id"] not in text(c.headers.get("Authorization", ""))
                                                            for c in calls))
 
 # A conta sem sessão no arquivo (ficou de fora da última renovação): o erro traz só a frase fixa do ajudante.
-host_writes([("999988887777", session("Q", 60))])
+host_writes([("222222222222", session("Q", 60))])
 try:
     boto3.Session(profile_name="verax-111122223333").get_credentials()
     expect("conta sem sessão: erro", "CredentialRetrievalError", "nenhum")
@@ -330,9 +330,10 @@ sys.exit(1 if failures else 0)
 EOF
 
 echo "== boto3 da imagem com o ajudante das sessões (sem rede)"
-# A chave de outra conta no ambiente: com o profile explícito, o botocore a ignora (valores fictícios, com zeros).
+# A chave de outra conta no ambiente: com o profile explícito, o botocore a ignora (valores fictícios, fora do
+# formato de uma chave da AWS; o provedor do ambiente não confere o formato).
 docker create --name "$CHECK_HOST" --network none \
-  -e AWS_ACCESS_KEY_ID=ASIAEXEMPLO000000ZZZ -e AWS_SECRET_ACCESS_KEY=outra-chave-ficticia \
+  -e AWS_ACCESS_KEY_ID=DEMOCHAVEDEOUTRACONTA -e AWS_SECRET_ACCESS_KEY=outra-chave-ficticia \
   --entrypoint "$PYTHON" "$IMAGE" /verax/check_sessions.py >/dev/null
 mkdir -p "$work/check-host-in/verax"
 cp "$work/check_sessions.py" scripts/aws-session.py "$work/check-host-in/verax/"
