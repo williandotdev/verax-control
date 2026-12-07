@@ -46,8 +46,13 @@ export function assertInsightsCommand(command: unknown): void {
 
 /** Tempo máximo de cada chamada. */
 export const INSIGHTS_CALL_TIMEOUT_MS = 15_000;
+/** Tempo máximo do pedido para parar a consulta, que vale mesmo depois do cancelamento da execução. */
+export const INSIGHTS_STOP_TIMEOUT_MS = 5_000;
 
-/** O cliente com a trava, o sinal da execução e o tempo de cada chamada. */
+/**
+ * O cliente com a trava, o sinal da execução e o tempo de cada chamada. O `StopQuery` passa mesmo com a execução cancelada
+ * (o deploy, a concessão perdida): a execução parou, mas a consulta na conta do cliente continuaria varrendo, e cobrando.
+ */
 export function insightsClient(
   raw: LogsSender,
   signal: AbortSignal,
@@ -56,6 +61,9 @@ export function insightsClient(
   const target: { send(command: unknown, options: unknown): Promise<unknown> } = raw;
   const send = (command: unknown): Promise<unknown> => {
     assertInsightsCommand(command);
+    if (commandName(command) === 'StopQueryCommand') {
+      return target.send(command, { abortSignal: AbortSignal.timeout(INSIGHTS_STOP_TIMEOUT_MS) });
+    }
     signal.throwIfAborted();
     return target.send(command, {
       abortSignal: AbortSignal.any([signal, AbortSignal.timeout(callTimeoutMs)]),
@@ -140,8 +148,20 @@ export interface QueryRequest {
   queryString: string;
 }
 
+/**
+ * O medidor de uma consulta: quem chama sabe o que a AWS já cobrou em qualquer saída (o resultado, a falha, o
+ * cancelamento), e grava o volume antes de qualquer outra coisa.
+ */
+export interface QueryMeter {
+  /** A consulta começou na AWS (tem id): a varredura será cobrada. */
+  started(): void;
+  /** As estatísticas mais recentes da consulta (o volume varrido só cresce). */
+  scanned(statistics: InsightsStatistics): void;
+}
+
 export interface QueryOptions {
   signal: AbortSignal;
+  meter?: QueryMeter;
   /** Espera entre as leituras do resultado. */
   pollMs?: number;
   /** Tempo máximo da consulta inteira. */
@@ -154,14 +174,15 @@ export const INSIGHTS_POLL_MS = 1_000;
 export const INSIGHTS_QUERY_TIMEOUT_MS = 90_000;
 
 /**
- * Roda uma consulta e espera o resultado. Passado o tempo, pede à AWS que pare a consulta (`StopQuery`, que pode não ter a
- * permissão: a recusa é ignorada) e falha com `timeout`.
+ * Roda uma consulta e espera o resultado. Passado o tempo, ou cancelada a execução no meio, pede à AWS que pare a consulta
+ * (`StopQuery`, que pode não ter a permissão: a recusa é ignorada); passado o tempo, falha com `timeout`.
  */
 export async function runInsightsQuery(
   client: LogsSender,
   request: QueryRequest,
   {
     signal,
+    meter,
     pollMs = INSIGHTS_POLL_MS,
     timeoutMs = INSIGHTS_QUERY_TIMEOUT_MS,
     sleep = abortableSleep,
@@ -183,30 +204,40 @@ export async function runInsightsQuery(
     throw classify(error, 'logs:StartQuery', signal);
   }
   if (typeof queryId !== 'string' || queryId === '') throw new InsightsQueryError('failed', 'NoQueryId');
+  meter?.started();
   const begin = elapsed();
   let statistics = NO_STATISTICS;
-  for (;;) {
-    let response;
-    try {
-      response = await client.send(new GetQueryResultsCommand({ queryId }));
-    } catch (error) {
-      const failure = classify(error, 'logs:GetQueryResults', signal);
-      throw new InsightsQueryError(failure.failure, failure.detail, statistics);
+  try {
+    for (;;) {
+      let response;
+      try {
+        response = await client.send(new GetQueryResultsCommand({ queryId }));
+      } catch (error) {
+        const failure = classify(error, 'logs:GetQueryResults', signal);
+        throw new InsightsQueryError(failure.failure, failure.detail, statistics);
+      }
+      const latest = statisticsOf(response.statistics);
+      // A resposta sem estatísticas não desfaz o que a AWS já disse ter varrido.
+      if (latest.bytesScanned >= statistics.bytesScanned) statistics = latest;
+      meter?.scanned(statistics);
+      const status = response.status;
+      if (status === 'Complete') {
+        const rows = (response.results ?? []).map((row) => row.map(({ field, value }) => ({ field, value })));
+        return { rows, statistics };
+      }
+      if (status === 'Failed' || status === 'Cancelled' || status === 'Unknown') {
+        throw new InsightsQueryError('failed', `Query${status}`, statistics);
+      }
+      if (status === 'Timeout' || elapsed() - begin >= timeoutMs) {
+        if (status !== 'Timeout') await stopQuietly(client, queryId);
+        throw new InsightsQueryError('timeout', 'QueryTimeout', statistics);
+      }
+      await sleep(pollMs, signal);
     }
-    statistics = statisticsOf(response.statistics);
-    const status = response.status;
-    if (status === 'Complete') {
-      const rows = (response.results ?? []).map((row) => row.map(({ field, value }) => ({ field, value })));
-      return { rows, statistics };
-    }
-    if (status === 'Failed' || status === 'Cancelled' || status === 'Unknown') {
-      throw new InsightsQueryError('failed', `Query${status}`, statistics);
-    }
-    if (status === 'Timeout' || elapsed() - begin >= timeoutMs) {
-      if (status !== 'Timeout') await stopQuietly(client, queryId);
-      throw new InsightsQueryError('timeout', 'QueryTimeout', statistics);
-    }
-    await sleep(pollMs, signal);
+  } catch (error) {
+    // Cancelada a execução no meio (o deploy, a concessão perdida), a consulta não fica varrendo na conta do cliente.
+    if (signal.aborted) await stopQuietly(client, queryId);
+    throw error;
   }
 }
 

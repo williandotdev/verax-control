@@ -8811,7 +8811,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     espalhada em muitos endereços ou User-Agents; 990703 JA4 nova para o cliente em rota de autenticação ou sensível; 990704
     enumeração de identificadores numa rota; 990705 regra gerenciada em contagem que deixou passar. E a 990603: a lista
     `ja4` de IOCs (antes sem consumidor) vale nas regras `ioc_match`, no log do WAF.
-  - **Linha de base:** o tipo `waf_ja4` (resumo da impressão, aprendizado de 7 dias) diz a JA4 nova e a estabelecida.
+  - **Linha de base:** o tipo `waf_ja4` (resumo da impressão, aprendizado de 7 dias) diz a JA4 nova e a estabelecida. A
+    estabelecida nunca cala o script de programa nem a ferramenta (só a biblioteca de app móvel na 990700 e o navegador na
+    administração), e a impressão que gerou achado de ator na janela não é aprendida.
   - **Medidor:** o volume varrido fica à parte, como "analisado" (`AnalyzedUsageDay`), fora do `IngestUsage` e do
     `IngestUsageDay`; `GET /v1/plan/analyzed` e o quadro "Analisado de passagem" em "Plano e uso", com a estimativa do custo.
   - **Custo na conta do cliente:** US$ 0,005 por GB varrido, duas consultas por janela de 5 min (uns US$ 0,20 por dia com
@@ -8821,6 +8823,13 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     `permission_error` com a ação negada, com recuo de 15 min a 6 h.
   - **Evidência:** versão 2 do `FindingEvidence` (`findingWafEvidenceSchema`), mostrada no detalhe do alerta no lugar do
     evento bruto.
+  - **Revisão (07/12/2026):** o rótulo ruidoso do conjunto básico com a grafia da AWS (`NoUserAgent_Header`) e fora da
+    consulta, que lê o rótulo de ataque antes do de reputação; a escolha das fontes só entre as que estão na hora (o grupo
+    em recuo não ocupa a vaga); o volume da janela paga grava logo depois das consultas, a falha das detecções recua o
+    cursor (`detect_failed`), as listas de IOCs são lidas antes (`ioc_lists_failed`) e o cancelamento pede `StopQuery`; a
+    990704 da multidão só de JA4 nova depois do aprendizado ou de script; a 990702 conta os User-Agents pelas requisições;
+    o identificador contado cobre ObjectId e ULID, com a máscara da rota na ordem certa; o teto de linhas é o da AWS
+    (10.000), e a janela truncada conta no relatório e na fonte (`waf_rows_capped`).
 - **Arquivos:** `apps/api/src/waf-insights/` (novo: consultas, cliente com trava, linhas, regras, detecções, evidência,
   achado, linha de base, volume analisado, tarefa e testes), `apps/api/src/worker.ts`, `apps/api/src/aws/wazuh-sources.ts`,
   `apps/api/src/alerts/` (`finding-draft.ts`, `finding-evidence.ts`, `severity-adjust.ts`), `apps/api/src/baseline/`,

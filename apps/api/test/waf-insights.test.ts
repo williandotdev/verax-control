@@ -4,13 +4,18 @@ import { GetQueryResultsCommand, StartQueryCommand } from '@aws-sdk/client-cloud
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { analyzedUsageSchema, findingEvidenceSchema } from '@verax/shared';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { FindingStore } from '../src/alerts/finding-store.js';
 import type { DiscoveryClientFactory } from '../src/aws/discovery/clients.js';
 import { CollectorCursors } from '../src/collectors/collector-cursor.js';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
 import { findWazuhSourceRows, toWazuhSources } from '../src/aws/wazuh-sources.js';
 import { WAF_WINDOW_MS } from '../src/waf-insights/queries.js';
-import { WafInsights, wafInsightsStream } from '../src/waf-insights/waf-insights-job.js';
+import {
+  WAF_INSIGHTS_SOURCES_PER_RUN,
+  WafInsights,
+  wafInsightsStream,
+} from '../src/waf-insights/waf-insights-job.js';
 import { createSignedInUser } from './support/auth-helpers.js';
 import { createApp } from './support/create-app.js';
 
@@ -22,6 +27,7 @@ const REGION = 'us-east-1';
 const GROUP = 'aws-waf-logs-loja-api';
 const JA4_SCRIPT = 't13d1516h2_8daaf6152771_b0da82dd1658';
 const JA4_PROXY = 't12i0909h1_76e208dd3e22_ed8a5a6b3e4f';
+const JA4_BROWSER = 't13d1516h2_8daaf6152771_02713d6af862';
 
 type Row = Record<string, string>;
 
@@ -32,12 +38,15 @@ class FakeInsights {
   routeRows: Row[] = [];
   bytesPerQuery = 50_000_000;
   failWith: string | null = null;
+  /** O erro da AWS por grupo (os outros grupos respondem). */
+  readonly failGroups = new Map<string, string>();
   private readonly queries = new Map<string, 'ja4' | 'routes'>();
 
   send(command: unknown): Promise<unknown> {
     if (command instanceof StartQueryCommand) {
-      if (this.failWith !== null) {
-        return Promise.reject(Object.assign(new Error(this.failWith), { name: this.failWith }));
+      const failure = this.failGroups.get(command.input.logGroupNames?.[0] ?? '') ?? this.failWith;
+      if (failure !== null) {
+        return Promise.reject(Object.assign(new Error(failure), { name: failure }));
       }
       const query = command.input.queryString ?? '';
       this.started.push({
@@ -66,9 +75,21 @@ class FakeInsights {
 const insightsTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '');
 const WINDOW_START = Date.UTC(2026, 11, 4, 15, 0, 0);
 
-/** Um cliente de script percorrendo saldos e um JA4 espalhado em muitos endereços. */
+/** Um cliente de script percorrendo saldos e um JA4 espalhado em muitos endereços, no meio do navegador comum. */
 function attackRows(fake: FakeInsights): void {
   fake.ja4Rows = [
+    {
+      ja4: JA4_BROWSER,
+      requests: '900',
+      allowed_requests: '900',
+      clients: '300',
+      agents: '20',
+      countries: '2',
+      first_at: insightsTime(WINDOW_START),
+      last_at: insightsTime(WINDOW_START + 4 * MINUTE),
+      ip_sample: '203.0.113.80',
+      ua_sample: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0',
+    },
     {
       ja4: JA4_PROXY,
       requests: '60',
@@ -113,7 +134,8 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
     await app.close();
   });
 
-  async function newSource(name: string, overrides: { tenantId?: string } = {}) {
+  async function newSource(name: string, overrides: { tenantId?: string; group?: string } = {}) {
+    const group = overrides.group ?? GROUP;
     const tenantId =
       overrides.tenantId ??
       (await prisma.tenant.create({ data: { name: `Cliente Demo (${name})` }, select: { id: true } })).id;
@@ -134,9 +156,9 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
         cloudAccountId: account.id,
         kind: 'cloudwatch_log_group',
         region: REGION,
-        resourceId: GROUP,
-        name: GROUP,
-        details: { destinationType: 'cloudwatch', logGroup: GROUP, category: 'waf' },
+        resourceId: group,
+        name: group,
+        details: { destinationType: 'cloudwatch', logGroup: group, category: 'waf' },
         method: 'cloudwatch',
         availability: 'available',
         loggingState: null,
@@ -242,13 +264,14 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
     );
     expect(cursor.cursorAt?.getTime()).toBe(firstFrom + 3 * WAF_WINDOW_MS);
 
-    // A linha de base aprendeu a impressão da janela (só o resumo).
+    // A linha de base aprendeu a impressão do navegador (só o resumo); a do ataque, que gerou achado, ficou de fora.
     const learned = await prisma.tenantBaseline.findMany({
       where: { tenantId: site.tenantId, kind: 'waf_ja4' },
       select: { value: true },
     });
     expect(learned).toHaveLength(1);
     expect(learned[0]?.value).toMatch(/^[0-9a-f]{32}$/);
+    expect(report.truncated).toBe(0);
     // A primeira execução do arquivo aquece a API e o login (scrypt e MFA): o tempo padrão não basta no Windows.
   }, 120_000);
 
@@ -269,6 +292,82 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
     expect((await findings(site.tenantId)).length).toBe(before);
     const analyzed = await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: site.tenantId } });
     expect(analyzed.windows).toBe(first.windows + second.windows);
+  });
+
+  it('os grupos em recuo não ocupam a vaga: com 20 recusados, o 21º, que tem permissão, é lido', async () => {
+    const tenantId = (
+      await prisma.tenant.create({ data: { name: 'Cliente Demo (vagas)' }, select: { id: true } })
+    ).id;
+    const refused = Array.from(
+      { length: WAF_INSIGHTS_SOURCES_PER_RUN },
+      (_, i) => `aws-waf-logs-recusado-${i}`,
+    );
+    for (const group of refused) await newSource(`vagas ${group}`, { tenantId, group });
+    const healthy = await newSource('vagas saudável', { tenantId, group: 'aws-waf-logs-saudavel' });
+    // O saudável já tinha sido lido (a ordem antiga, pela última leitura, o deixava sempre atrás dos recusados).
+    await prisma.awsSource.update({
+      where: { id: healthy.sourceId },
+      data: { lastSyncAt: new Date(NOW - HOUR), state: 'collecting' },
+    });
+    const { fake, task, advance } = newTask([tenantId]);
+    attackRows(fake);
+    for (const group of refused) fake.failGroups.set(group, 'AccessDeniedException');
+    const first = await task.runOnce();
+    expect(first).toMatchObject({ sources: 21, deferred: 1, failed: 20, windows: 0 });
+    advance(3 * MINUTE);
+    const second = await task.runOnce();
+    expect(second).toMatchObject({ sources: 21, notDue: 20, failed: 0 });
+    expect(second.windows).toBeGreaterThanOrEqual(1);
+    expect(new Set(fake.started.map((query) => query.logGroup))).toContain('aws-waf-logs-saudavel');
+  });
+
+  it('a janela paga cuja gravação falha: o volume entra, o cursor recua e a fonte conta a falha', async () => {
+    const site = await newSource('falha na gravação');
+    const { fake, task, advance } = newTask([site.tenantId]);
+    attackRows(fake);
+    const persist = vi
+      .spyOn(FindingStore.prototype, 'persist')
+      .mockRejectedValue(new Error('lock da conta preso'));
+    try {
+      const report = await task.runOnce();
+      expect(report).toMatchObject({ windows: 0, queries: 2, failed: 1, failures: { detect_failed: 1 } });
+    } finally {
+      persist.mockRestore();
+    }
+    // A varredura foi cobrada: está no volume analisado (e conta no teto do dia), sem a janela.
+    const paid = await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: site.tenantId } });
+    expect(paid).toMatchObject({ queries: 2, windows: 0 });
+    expect(Number(paid.bytesScanned)).toBe(2 * fake.bytesPerQuery);
+    // O cursor não andou e recuou: a execução seguinte não consulta de novo na hora.
+    const key = { cloudAccountId: site.accountRow, stream: wafInsightsStream(GROUP), region: REGION };
+    const cursor = await new CollectorCursors(prisma).read(key, new Date(NOW));
+    expect(cursor).toMatchObject({ cursorAt: null, failures: 1 });
+    expect(cursor.nextRunAt.getTime()).toBeGreaterThan(NOW);
+    expect(await task.runOnce()).toMatchObject({ notDue: 1, queries: 0 });
+    // Passado o recuo, a janela é lida de novo e conta uma vez.
+    advance(6 * MINUTE);
+    const retry = await task.runOnce();
+    expect(retry.failed).toBe(0);
+    expect(retry.windows).toBeGreaterThanOrEqual(1);
+    const after = await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: site.tenantId } });
+    expect(after.windows).toBe(retry.windows);
+    expect(after.queries).toBe(2 + retry.queries);
+  });
+
+  it('a consulta que chega ao teto de linhas: a janela conta como truncada, no relatório e na fonte', async () => {
+    const site = await newSource('teto de linhas');
+    const { fake, task } = newTask([site.tenantId]);
+    attackRows(fake);
+    const browser = fake.ja4Rows[0];
+    if (browser === undefined) throw new Error('sem a linha do navegador');
+    fake.ja4Rows = Array.from({ length: 10_000 }, () => browser);
+    fake.routeRows = [];
+    const report = await task.runOnce();
+    expect(report.windows).toBeGreaterThanOrEqual(1);
+    expect(report.truncated).toBe(report.windows);
+    expect(
+      await prisma.awsSource.findUniqueOrThrow({ where: { id: site.sourceId }, select: { stateCode: true } }),
+    ).toEqual({ stateCode: 'waf_rows_capped' });
   });
 
   it('o Wazuh nunca lê o grupo do WAF: a lista do manager fica de fora dele', async () => {

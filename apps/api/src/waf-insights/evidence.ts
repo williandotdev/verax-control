@@ -24,6 +24,8 @@ export const WAF_EVIDENCE_NOTES = [
   'clients_summed',
   /** Cliente de script ou biblioteca HTTP (pelo User-Agent, que quem pede escolhe). */
   'script_client',
+  /** Biblioteca HTTP de app móvel (okhttp, Dart) com impressão nova: o app novo, ou quem o imita. */
+  'mobile_app_library',
   /** Um caminho de segredo (`.env`, `.git`, chaves, dumps) foi liberado pelo WAF. */
   'secret_path_allowed',
   /** Requisições até 1,5 vez os endereços: um endereço por requisição (proxies residenciais, botnet). */

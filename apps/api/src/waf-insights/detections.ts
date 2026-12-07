@@ -11,9 +11,15 @@ import type { Ja4Row, RouteRow, WafAction } from './rows.js';
  * (`waf-insights-job.ts`) traz as linhas das duas consultas, o que a linha de base do cliente sabe de cada impressão JA4
  * e as listas de IOCs; o que volta são as detecções, cada uma com o que a evidência precisa.
  *
- * O User-Agent é escolhido por quem pede: ele acusa (cliente de script) e descreve, e nunca isenta. A impressão JA4 é do
- * TLS do cliente; a de um navegador comum é a mesma para milhões de pessoas, e por isso a linha de base importa: a
+ * O User-Agent é escolhido por quem pede: ele acusa (cliente de script) e descreve, e sozinho nunca isenta. A impressão JA4
+ * é do TLS do cliente; a de um navegador comum é a mesma para milhões de pessoas, e por isso a linha de base importa: a
  * impressão já estabelecida no cliente (vista em muitas horas de vários dias) pede limites maiores, e a nova é o sinal.
+ *
+ * A impressão estabelecida nunca cala o cliente de script nem a ferramenta: a JA4 do python-requests ou do Go é a mesma
+ * para todo programa da mesma biblioteca, e o atacante ativo por dias a deixaria estabelecida. Ela só vale junto com o que
+ * o script não é: o navegador na administração (990701) e a biblioteca do app móvel (okhttp, Dart) na API (990700). A
+ * integração legítima de script entra como exceção do cliente. E a impressão que gerou achado na janela não é aprendida
+ * (`holdBaseline`): o ataque que dura não vira a linha de base.
  */
 
 /** Os limites, por janela de 5 minutos. É aqui que se ajustam (e o teste e a tabela da arquitetura junto). */
@@ -26,7 +32,11 @@ export const WAF_THRESHOLDS = {
   /** 990702: um endereço por requisição (requisições até 1,5 vez os endereços), com pelo menos estes endereços. */
   spreadClients: 30,
   spreadRatio: 1.5,
-  /** 990702: User-Agents distintos, e pelo menos esta fração dos endereços (o navegador comum tem poucos por endereço). */
+  /**
+   * 990702: User-Agents distintos, e pelo menos esta fração das requisições (um User-Agent quase por requisição). Pela
+   * fração dos endereços, a população pequena e variada de madrugada (versões de iOS e Chrome, navegadores dentro de apps)
+   * passaria do limite; a troca de User-Agent de um ator pesa nas requisições.
+   */
   rotationAgents: 10,
   rotationShare: 0.5,
   /** A impressão estabelecida no cliente multiplica os limites da 990702. */
@@ -39,8 +49,13 @@ export const WAF_THRESHOLDS = {
   enumIdentifiers: 30,
   enumShare: 0.5,
   enumCritical: 300,
-  /** 990704: com até estes endereços, a enumeração vale mesmo de uma impressão estabelecida. */
+  /**
+   * 990704: com até estes endereços, ou com pelo menos estes identificadores por endereço, a enumeração vale de qualquer
+   * impressão. Fora disso (a multidão, cada usuário lendo o próprio registro, identificadores perto dos endereços), só vale
+   * de impressão nova depois do aprendizado, ou de cliente de script.
+   */
   enumFewClients: 3,
+  enumPerClient: 10,
   /** 990705: requisições das listas de reputação que passaram (as de assinatura de ataque: 1 basta). */
   reputationRequests: 50,
   /** Achados de cada regra por janela; o resto é contado e fica de fora. */
@@ -236,6 +251,22 @@ export function isScriptRow(row: Pick<RouteRow, 'uaSample' | 'agent'>): boolean 
   return EXTRA_SCRIPT_AGENTS.some((word) => text.includes(word));
 }
 
+/**
+ * A biblioteca HTTP dos apps móveis (okhttp no Android, Dart no Flutter): é cliente de script para as regras, mas é também
+ * o app do próprio cliente, com a impressão TLS do sistema do celular. Só ela, e só com a impressão já conhecida do cliente,
+ * deixa de acusar na 990700; nas outras regras é script como as demais.
+ */
+export function isAppStackRow(row: Pick<RouteRow, 'uaSample' | 'agent'>): boolean {
+  if (familyOf(row) === 'okhttp') return true;
+  const text = uaText(row).toLowerCase();
+  return text.startsWith('dart') || text.includes('dart:io');
+}
+
+/** O script que não é a biblioteca de app móvel: a ferramenta e a biblioteca de programa (python, curl, Go, Node.js). */
+export function isToolingRow(row: Pick<RouteRow, 'uaSample' | 'agent'>): boolean {
+  return isScriptRow(row) && !isAppStackRow(row);
+}
+
 // --- O que a linha de base sabe ---
 
 /** O que a linha de base do cliente sabe de uma impressão. */
@@ -317,6 +348,13 @@ export interface WafHit {
   ja4SeenHours: number | null;
   notes: Set<string>;
   techniques: string[];
+  /**
+   * A impressão desta detecção não é aprendida pela linha de base nesta janela (o achado que virou exceção é aprendido:
+   * quem decide é quem grava). Vale nas regras de ator (990700, fora a biblioteca de app móvel, 990701, 990702, 990704 e
+   * 990603). A 990703 não segura: a JA4 nova legítima (a versão nova do navegador) precisa deixar de ser nova; e a 990705
+   * acusa o conteúdo da requisição, e não o cliente TLS.
+   */
+  holdBaseline: boolean;
   /** Só na 990603: a regra do cliente. */
   ioc?: { id: string; name: string; alerting: boolean };
 }
@@ -336,6 +374,8 @@ export interface DetectionOutput {
   hits: WafHit[];
   /** Detecções além do teto por regra, que ficaram de fora. */
   dropped: number;
+  /** As impressões das detecções de ator que ficaram além do teto: também não são aprendidas (`holdBaseline`). */
+  droppedJa4s: ReadonlySet<string>;
 }
 
 const ALLOWED: ReadonlySet<WafAction> = new Set(['allow']);
@@ -352,8 +392,21 @@ const ATTACK_GROUPS: ReadonlySet<string> = new Set([
   'atp',
   'acfp',
 ]);
-/** Regras do conjunto básico que o próprio cliente costuma deixar em contagem por falso positivo: não acusam sozinhas. */
-const NOISY_MANAGED = [/^core-rule-set:SizeRestrictions_/, /^core-rule-set:NoUserAgent_HEADER$/];
+/**
+ * Regras do conjunto básico que o próprio cliente costuma deixar em contagem por falso positivo: não acusam sozinhas. Pelo
+ * rótulo que a AWS grava (`core-rule-set:NoUserAgent_Header`, `core-rule-set:SizeRestrictions_Body`), sem diferenciar
+ * maiúsculas. A consulta já não as traz (`queries.ts`, `CORE_RULE_SET_ATTACKS`); aqui é a segunda trava.
+ */
+const NOISY_MANAGED = [/^core-rule-set:SizeRestrictions_/i, /^core-rule-set:NoUserAgent_Header$/i];
+
+/** As regras cujo achado segura o aprendizado da impressão (`WafHit.holdBaseline`). */
+const HOLDING_RULES: ReadonlySet<WafHitRule> = new Set([
+  '990700',
+  '990701',
+  '990702',
+  '990704',
+  WAF_IOC_JA4_RULE,
+]);
 
 function sumRows(rows: readonly RouteRow[], pick: (row: RouteRow) => number): number {
   return rows.reduce((sum, row) => Math.min(Number.MAX_SAFE_INTEGER, sum + pick(row)), 0);
@@ -437,6 +490,7 @@ function routeHit(
     ja4SeenHours: seen?.seenHours ?? null,
     notes,
     techniques: rule === WAF_IOC_JA4_RULE ? [] : [...WAF_INSIGHTS_RULES[rule].techniques],
+    holdBaseline: extra.holdBaseline ?? HOLDING_RULES.has(rule),
   };
 }
 
@@ -446,6 +500,9 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
   const ja4Rows = new Map(input.ja4Rows.map((row) => [row.ja4, row]));
   const context = { ja4Rows, knowledge, truncated: input.routesTruncated };
   const established = (ja4: string | null) => ja4 !== null && isEstablished(knowledge.seen(ja4), nowMs);
+  /** A impressão nova para o cliente, depois do aprendizado (sem impressão, não dá para dizer: não é nova). */
+  const fresh = (ja4: string | null) =>
+    ja4 !== null && !knowledge.learning && isNewJa4(knowledge.seen(ja4), nowMs);
   const rows = input.routeRows.map((row) => ({ row, info: routeInfo(row.route) }));
   const out: WafHit[] = [];
 
@@ -462,15 +519,22 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
       group.map(({ row }) => row),
       (row) => row.requests,
     );
-    if (!tool && (requests < WAF_THRESHOLDS.scriptRequests || established(ja4))) continue;
+    if (!tool && requests < WAF_THRESHOLDS.scriptRequests) continue;
+    // A biblioteca de app móvel só acusa com a impressão nova para o cliente, depois do aprendizado: a conhecida é o app
+    // dele, e sem impressão (o WAF que não grava a JA4) não dá para dizer que é nova. O script de programa e a ferramenta
+    // acusam sempre, de impressão estabelecida também.
+    const app = !tool && group.every(({ row }) => isAppStackRow(row));
+    if (app && !fresh(ja4)) continue;
     const sensitive = group.some(({ info }) => info.kind !== 'api');
     const notes = new Set<string>(['script_client']);
+    if (app) notes.add('mobile_app_library');
     out.push(
       routeHit(
         '990700',
         tool || sensitive ? 10 : 7,
         group.map(({ row }) => row),
-        { ja4, family, notes },
+        // A impressão nova do app aprende (deixa de ser nova em um dia); a do script fica de fora.
+        { ja4, family, notes, holdBaseline: !app },
         context,
       ),
     );
@@ -492,8 +556,10 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
       (row) => row.requests,
     );
     const probing = distinct >= WAF_THRESHOLDS.probeRoutes || requests >= WAF_THRESHOLDS.probeRequests;
-    // A administração vista pela impressão estabelecida é a equipe do cliente; a sonda de segredo nunca é.
-    if (!secret && (!probing || established(ja4))) continue;
+    // A administração vista pela impressão estabelecida, sem script, é a equipe do cliente no navegador. A sonda de
+    // segredo nunca é, e o script de programa ou a ferramenta também não (a impressão deles é a mesma da biblioteca).
+    const tooling = group.some(({ row }) => isToolingRow(row));
+    if (!secret && (!probing || (established(ja4) && !tooling))) continue;
     out.push(
       routeHit(
         '990701',
@@ -513,7 +579,7 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
       row.requests <= WAF_THRESHOLDS.spreadRatio * row.clients;
     const rotation =
       row.agents >= WAF_THRESHOLDS.rotationAgents * factor &&
-      row.agents >= WAF_THRESHOLDS.rotationShare * row.clients;
+      row.agents >= WAF_THRESHOLDS.rotationShare * row.requests;
     if (!spread && !rotation) continue;
     const notes = new Set<string>();
     if (spread) notes.add('one_client_per_request');
@@ -573,8 +639,14 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
     const clients = sumRows(list, (row) => row.clients);
     if (identifiers < WAF_THRESHOLDS.enumIdentifiers) continue;
     if (identifiers < WAF_THRESHOLDS.enumShare * requests) continue;
-    const scripted = list.some((row) => isScriptRow(row));
-    if (clients > WAF_THRESHOLDS.enumFewClients && established(ja4) && !scripted) continue;
+    // Poucos endereços, ou muitos identificadores por endereço: um ator percorrendo registros, de qualquer impressão. A
+    // multidão (cada usuário lendo o próprio registro: identificadores perto dos endereços) só acusa de impressão nova
+    // depois do aprendizado, ou de script de programa ou ferramenta. A biblioteca de app móvel não tira a isenção: o
+    // User-Agent é escolhido por quem pede.
+    const concentrated =
+      clients <= WAF_THRESHOLDS.enumFewClients ||
+      identifiers >= WAF_THRESHOLDS.enumPerClient * Math.max(1, clients);
+    if (!concentrated && !fresh(ja4) && !list.some((row) => isToolingRow(row))) continue;
     const notes = new Set<string>(['identifiers_enumerated']);
     if (clients > WAF_THRESHOLDS.enumFewClients) notes.add('distributed');
     out.push(
@@ -646,11 +718,14 @@ export function detectWafWindow(input: DetectionInput): DetectionOutput {
 
   // O teto por regra: as de mais requisições.
   const kept: WafHit[] = [];
+  const droppedJa4s = new Set<string>();
   let dropped = 0;
   for (const [, list] of groupBy(out, (hit) => `${hit.rule}|${hit.ioc?.id ?? ''}`)) {
     const sorted = [...list].sort((a, b) => b.level - a.level || b.counters.requests - a.counters.requests);
     kept.push(...sorted.slice(0, WAF_THRESHOLDS.maxPerRule));
-    dropped += Math.max(0, sorted.length - WAF_THRESHOLDS.maxPerRule);
+    const rest = sorted.slice(WAF_THRESHOLDS.maxPerRule);
+    dropped += rest.length;
+    for (const hit of rest) if (hit.holdBaseline && hit.ja4 !== null) droppedJa4s.add(hit.ja4);
   }
-  return { hits: kept, dropped };
+  return { hits: kept, dropped, droppedJa4s };
 }

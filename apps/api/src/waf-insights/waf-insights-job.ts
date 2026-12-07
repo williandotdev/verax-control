@@ -42,6 +42,7 @@ import {
   insightsClient,
   type LogsSender,
   NO_STATISTICS,
+  type QueryMeter,
   runInsightsQuery,
 } from './insights-client.js';
 import { Ja4Baseline } from './ja4-baseline.js';
@@ -84,17 +85,27 @@ export const WAF_INSIGHTS_REFUSAL_BACKOFF: Readonly<Backoff> = {
   baseMs: 15 * 60 * 1000,
   maxMs: 6 * 60 * 60 * 1000,
 };
-/** Fontes por execução (as mais atrasadas primeiro). */
+/** Fontes por execução: só as que estão na hora, a que espera há mais tempo primeiro. */
 export const WAF_INSIGHTS_SOURCES_PER_RUN = 20;
+/** Fontes lidas do banco por execução, para escolher as que estão na hora (muito acima do número real de grupos do WAF). */
+export const WAF_INSIGHTS_CANDIDATES = 1_000;
 
 const AUDIT_ACTION = 'cloud_account.aws_source_collection';
 const SCAN_BUDGET_CODE = 'waf_scan_budget';
+/** A janela chegou ao teto de linhas de uma das consultas (as contagens são piso). */
+const ROWS_CAPPED_CODE = 'waf_rows_capped';
+/** A janela consultada (e paga) não foi gravada: o volume, as detecções, os achados, a linha de base ou o cursor falharam. */
+const DETECT_FAILED_CODE = 'detect_failed';
+/** As listas de IOCs do cliente não foram lidas: a janela nem é consultada (a 990603 perderia a janela). */
+const IOC_LISTS_FAILED_CODE = 'ioc_lists_failed';
 /**
  * As transações que gravam o que a AWS já cobrou (a janela consultada, o volume de uma consulta que falhou), com a folga
  * das outras tarefas do worker em vez da do Prisma (2 s para pegar a conexão, 5 s para terminar): a janela que não
  * grava é consultada de novo, e o cliente paga a varredura duas vezes.
  */
 const PAID_TRANSACTION = { maxWait: 10_000, timeout: 30_000 } as const;
+/** A gravação do volume depois do cancelamento: a melhor possível, sem segurar o desligamento. */
+const ABORTED_TRANSACTION = { maxWait: 2_000, timeout: 5_000 } as const;
 
 export type WafInsightsCredentials = Pick<AwsReaderCredentials, 'credentialsFor'>;
 
@@ -108,6 +119,8 @@ export interface WafInsightsReport {
   windows: number;
   /** Janelas puladas: o atraso grande demais ou o teto do dia. */
   skipped: number;
+  /** Janelas em que uma consulta chegou ao teto de linhas (as contagens são piso). */
+  truncated: number;
   queries: number;
   bytesScanned: number;
   records: number;
@@ -198,6 +211,35 @@ interface RunContext {
   exceptions: ReadonlyMap<string, ActiveException[]>;
   iocs: Map<string, Promise<Ja4Ioc[]>>;
   exhausted: () => boolean;
+  /** O primeiro erro da execução (o tipo), para o `SyncState`. */
+  firstError: string | null;
+}
+
+/** O que as duas consultas de uma janela já custaram, em qualquer saída (o resultado, a falha, o cancelamento). */
+class WindowMeter {
+  /** Consultas que começaram na AWS. */
+  queries = 0;
+  private readonly scans: InsightsStatistics[] = [];
+
+  for(index: number): QueryMeter {
+    this.scans[index] = NO_STATISTICS;
+    return {
+      started: () => {
+        this.queries += 1;
+      },
+      scanned: (statistics) => {
+        this.scans[index] = statistics;
+      },
+    };
+  }
+
+  /** Os bytes das consultas somam (cada uma varre a janela); os eventos são os mesmos nas duas. */
+  total(): InsightsStatistics {
+    return {
+      bytesScanned: this.scans.reduce((sum, stats) => sum + stats.bytesScanned, 0),
+      recordsScanned: Math.max(0, ...this.scans.map((stats) => stats.recordsScanned)),
+    };
+  }
 }
 
 /**
@@ -206,17 +248,20 @@ interface RunContext {
  *
  * A cada execução (2 min), sob a concessão no banco:
  * 1. **Quem entra:** os grupos `aws-waf-logs-*` autorizados (`cloudwatch_log_group`, a autorização valendo e dentro da
- *    coleta), de conta ativa que entra no papel, de cliente coletado. O Wazuh nunca os lê (`aws/wazuh-sources.ts`).
+ *    coleta), de conta ativa que entra no papel, de cliente coletado. O Wazuh nunca os lê (`aws/wazuh-sources.ts`). Só os
+ *    que estão na hora (o cursor sem leitura marcada para depois), até 20 por execução: o grupo em recuo (a recusa, a
+ *    falha) não ocupa a vaga do que tem permissão.
  * 2. **A janela:** de 5 min, consultada 10 min depois do fim dela (o atraso da entrega do WAF ao CloudWatch Logs), a partir
  *    do cursor da fonte (`CollectorCursor`, um fluxo por grupo); a primeira, no máximo 1 h antes; até 3 por execução.
  *    Atrasada mais de 6 h, a fonte pula para a janela de agora, e as do meio são contadas como puladas.
  * 3. **As consultas:** duas por janela (`queries.ts`), ao mesmo tempo, com a trava que só deixa passar as chamadas das
  *    consultas (`insights-client.ts`). Nenhuma devolve linha de log.
- * 4. **As detecções** (`detections.ts`), com a linha de base das impressões JA4 do cliente antes da janela; os achados pelo
+ * 4. **O volume analisado** (`AnalyzedUsageDay`): o que as consultas varreram entra logo depois delas, numa transação
+ *    própria, com ou sem resultado (a AWS já cobrou). O volume do plano não muda.
+ * 5. **As detecções** (`detections.ts`), com a linha de base das impressões JA4 do cliente antes da janela; os achados pelo
  *    `FindingStore` (exceção, caso, aviso, IOC de endereço, severidade ajustada), com a autorização conferida na transação
- *    de cada um. Só então a linha de base aprende as impressões da janela.
- * 5. **O volume analisado** (`AnalyzedUsageDay`) e o cursor andam juntos, numa transação: a janela que conta é a que ficou
- *    lida, uma vez só. O volume do plano não muda.
+ *    de cada um. Só então a linha de base aprende as impressões da janela, fora as que geraram achado de ator. O cursor
+ *    anda por último, e a janela conta como analisada uma vez só. A falha aqui recua o cursor (`detect_failed`).
  * 6. **A saúde da fonte** (`finding-health.ts`, a mesma das fontes lidas por API): `collecting` com a última leitura;
  *    `permission_error` com a ação negada (`logs:StartQuery`, o papel sem a permissão); `source_missing` sem o grupo; o
  *    resto, `ingestion_error` na terceira falha seguida (`throttled`, `query_rejected`, `query_timeout` ou o nome do erro).
@@ -292,6 +337,7 @@ export class WafInsights {
       deferred: 0,
       windows: 0,
       skipped: 0,
+      truncated: 0,
       queries: 0,
       bytesScanned: 0,
       records: 0,
@@ -327,18 +373,19 @@ export class WafInsights {
         },
         select: { ...SOURCE_SELECT, cloudAccount: { select: ACCOUNT_SELECT } },
         orderBy: [{ lastSyncAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
-        take: WAF_INSIGHTS_SOURCES_PER_RUN,
+        take: WAF_INSIGHTS_CANDIDATES,
       });
-      const sources = rows.filter((row) => isAwsRegion(row.region));
-      report.sources = sources.length;
+      const eligible = rows.filter((row) => isAwsRegion(row.region));
+      report.sources = eligible.length;
+      const sources = await this.dueSources(eligible, startedAt, report);
       const context: RunContext = {
         signal: active,
         report,
         exceptions: sources.length === 0 ? new Map() : await this.store.activeExceptions(startedAt),
         iocs: new Map(),
         exhausted: () => this.elapsed() - startedClock >= this.runBudgetMs,
+        firstError: null,
       };
-      let firstError: string | null = null;
       for (const { cloudAccount, ...source } of sources) {
         active.throwIfAborted();
         if (context.exhausted()) {
@@ -351,7 +398,7 @@ export class WafInsights {
           if (active.aborted) throw error;
           // Um erro que não é da AWS (banco, gravação) numa fonte não para as outras.
           report.failed += 1;
-          firstError ??= errorKind(error);
+          context.firstError ??= errorKind(error);
         }
       }
       active.throwIfAborted();
@@ -359,8 +406,8 @@ export class WafInsights {
         where: { name: this.name },
         data: {
           lastRunAt: startedAt,
-          ...(firstError === null && { lastSuccessAt: this.now() }),
-          lastError: firstError,
+          ...(context.firstError === null && { lastSuccessAt: this.now() }),
+          lastError: context.firstError,
         },
       });
       return report;
@@ -386,24 +433,65 @@ export class WafInsights {
     }
   }
 
+  /**
+   * As fontes desta execução: só as que estão na hora (sem cursor, ou com a próxima leitura já chegada), da que espera há
+   * mais tempo para a mais recente, até o teto por execução (as outras ficam para a próxima, contadas em `deferred`). A
+   * fonte em recuo (a recusa, a falha) não ocupa vaga: o grupo que tem permissão não fica atrás dos que não têm.
+   */
+  private async dueSources<T extends SourceRow & { cloudAccount: AccountRow }>(
+    rows: readonly T[],
+    now: Date,
+    report: WafInsightsReport,
+  ): Promise<T[]> {
+    if (rows.length === 0) return [];
+    const keyOf = (account: string, stream: string, region: string) => `${account}|${stream}|${region}`;
+    const cursors = await this.prisma.collectorCursor.findMany({
+      where: {
+        cloudAccountId: { in: [...new Set(rows.map((row) => row.cloudAccount.id))] },
+        stream: { in: [...new Set(rows.map((row) => wafInsightsStream(row.resourceId)))] },
+      },
+      select: { cloudAccountId: true, stream: true, region: true, nextRunAt: true },
+    });
+    const nextRun = new Map(
+      cursors.map((cursor) => [
+        keyOf(cursor.cloudAccountId, cursor.stream, cursor.region),
+        cursor.nextRunAt.getTime(),
+      ]),
+    );
+    const due: { row: T; at: number }[] = [];
+    for (const row of rows) {
+      const at = nextRun.get(keyOf(row.cloudAccount.id, wafInsightsStream(row.resourceId), row.region));
+      if (at !== undefined && at > now.getTime()) {
+        report.notDue += 1;
+        continue;
+      }
+      // Sem cursor, a fonte nunca foi lida: vai na frente.
+      due.push({ row, at: at ?? 0 });
+    }
+    // A ordenação é estável: no empate, fica a ordem da consulta (a última leitura mais antiga primeiro).
+    due.sort((a, b) => a.at - b.at);
+    report.deferred += Math.max(0, due.length - WAF_INSIGHTS_SOURCES_PER_RUN);
+    return due.slice(0, WAF_INSIGHTS_SOURCES_PER_RUN).map(({ row }) => row);
+  }
+
+  /** As listas de IOCs com impressões JA4 do cliente, uma leitura por execução. A falha sobe (a fonte não anda sem elas). */
   private iocsOf(tenantId: string, context: RunContext): Promise<Ja4Ioc[]> {
     const known = context.iocs.get(tenantId);
     if (known !== undefined) return known;
-    const loaded = loadTenantDetections(this.prisma, tenantId, this.now())
-      .then((detections) =>
-        detections.iocs
-          .filter((rule) => rule.albTraffic && rule.ja4s.size > 0)
-          .map((rule) => ({
-            id: rule.id,
-            name: rule.name,
-            level: rule.level,
-            technique: rule.technique,
-            alerting: rule.alerting,
-            ja4s: rule.ja4s,
-          })),
-      )
-      // Sem as listas (a leitura falhou), a janela segue sem a regra de IOC.
-      .catch(() => []);
+    const loaded = loadTenantDetections(this.prisma, tenantId, this.now()).then((detections) =>
+      detections.iocs
+        .filter((rule) => rule.albTraffic && rule.ja4s.size > 0)
+        .map((rule) => ({
+          id: rule.id,
+          name: rule.name,
+          level: rule.level,
+          technique: rule.technique,
+          alerting: rule.alerting,
+          ja4s: rule.ja4s,
+        })),
+    );
+    // A promessa recusada fica no mapa (as outras fontes do cliente nesta execução falham igual), sem rejeição solta.
+    void loaded.catch(() => undefined);
     context.iocs.set(tenantId, loaded);
     return loaded;
   }
@@ -427,6 +515,15 @@ export class WafInsights {
       report.notDue += 1;
       return;
     }
+    // As listas antes das consultas: sem elas, a janela seria paga e a 990603 perderia aquela janela para sempre.
+    let iocs: Ja4Ioc[];
+    try {
+      iocs = await this.iocsOf(account.tenantId, context);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      await this.failWindow(account, source, key, IOC_LISTS_FAILED_CODE, error, now, context);
+      return;
+    }
     const ready = align(now.getTime() - WAF_SETTLE_MS);
     const authorizedMs = source.authorizedAt?.getTime() ?? now.getTime();
     const fromMs =
@@ -448,7 +545,7 @@ export class WafInsights {
         account,
         source,
         context,
-        { key, cursor: { fromMs, hours }, ready, target, now },
+        { key, cursor: { fromMs, hours }, ready, target, now, iocs },
         insightsClient(raw, signal),
       );
     } finally {
@@ -466,16 +563,18 @@ export class WafInsights {
       ready: number;
       target: WafSource;
       now: Date;
+      iocs: readonly Ja4Ioc[];
     },
     client: LogsSender,
   ): Promise<void> {
     const { report, signal } = context;
-    const { key, ready, target, now } = start;
+    const { key, ready, target, now, iocs } = start;
     const logGroup = target.logGroup;
     let { fromMs, hours } = start.cursor;
     let analyzed = 0;
     let newest: Date | null = null;
     let budgetHit = false;
+    let capped = false;
     let firstWindow = true;
 
     // Atrasada demais: pula para a janela de agora, e as do meio ficam contadas.
@@ -519,44 +618,61 @@ export class WafInsights {
         fromMs = window.toMs;
         continue;
       }
+      const meter = new WindowMeter();
       let results: [InsightsResult, InsightsResult];
       try {
-        results = await this.queryWindow(client, logGroup, window, signal);
+        results = await this.queryWindow(client, logGroup, window, signal, meter);
       } catch (error) {
+        // O que a AWS já varreu foi cobrado: entra no volume antes de tudo (a janela será consultada de novo).
+        await this.chargeScan(account, source, meter, at, context, signal.aborted);
         if (!(error instanceof InsightsQueryError) || signal.aborted) throw error;
         await this.failSource(account, source, key, error, at, context);
         return;
       }
-      report.queries += 2;
-      const statistics: InsightsStatistics = {
-        bytesScanned: results[0].statistics.bytesScanned + results[1].statistics.bytesScanned,
-        recordsScanned: Math.max(results[0].statistics.recordsScanned, results[1].statistics.recordsScanned),
-      };
-      report.bytesScanned += statistics.bytesScanned;
-      report.records += statistics.recordsScanned;
+      const statistics = meter.total();
       const ja4Rows = results[0].rows.flatMap((row) => parseJa4Row(row) ?? []);
       const routeRows = results[1].rows.flatMap((row) => parseRouteRow(row) ?? []);
-      const latest = Math.max(0, ...ja4Rows.map((row) => row.lastMs), ...routeRows.map((row) => row.lastMs));
+      const truncated = {
+        ja4s: results[0].rows.length >= JA4_QUERY_ROWS,
+        routes: results[1].rows.length >= ROUTES_QUERY_ROWS,
+      };
+      // Até 20 mil linhas: o maior sem espalhar a lista nos argumentos.
+      const latest = [...ja4Rows, ...routeRows].reduce((max, row) => Math.max(max, row.lastMs), 0);
+      try {
+        // A janela está paga: o volume grava já, antes das detecções, que podem falhar. A falha dele também recua o
+        // cursor: a janela não é consultada de novo a cada execução.
+        await this.chargeScan(account, source, meter, at, context, false);
+        await this.detect(
+          account,
+          source,
+          target,
+          window,
+          { ja4Rows, routeRows, truncated, statistics, iocs },
+          at,
+          context,
+        );
+        hours = addVolume(hours, at, statistics.recordsScanned, statistics.bytesScanned);
+        const advanced = await this.advance(
+          account,
+          source,
+          key,
+          window,
+          { skipped: 0, statistics: NO_STATISTICS, queries: 0, hours, windows: 1 },
+          at,
+        );
+        if (!advanced) return;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // A fonte saiu da coleta no meio da janela: nada a registrar nela.
+        if (error instanceof SourceNotCollected) return;
+        await this.failWindow(account, source, key, DETECT_FAILED_CODE, error, at, context);
+        return;
+      }
       if (latest > 0 && (newest === null || latest > newest.getTime())) newest = new Date(latest);
-      await this.detect(
-        account,
-        source,
-        target,
-        window,
-        { ja4Rows, routeRows, results, statistics },
-        at,
-        context,
-      );
-      hours = addVolume(hours, at, statistics.recordsScanned, statistics.bytesScanned);
-      const advanced = await this.advance(
-        account,
-        source,
-        key,
-        window,
-        { skipped: 0, statistics, queries: 2, hours, windows: 1 },
-        at,
-      );
-      if (!advanced) return;
+      if (truncated.ja4s || truncated.routes) {
+        report.truncated += 1;
+        capped = true;
+      }
       report.windows += 1;
       analyzed += 1;
       fromMs = window.toMs;
@@ -569,50 +685,85 @@ export class WafInsights {
       ingested: analyzed > 0,
       volume: volumeLast24h(hours, at),
     };
-    await this.record(account, source, outcome, at, context, budgetHit ? SCAN_BUDGET_CODE : null);
+    const code = budgetHit ? SCAN_BUDGET_CODE : capped ? ROWS_CAPPED_CODE : null;
+    await this.record(account, source, outcome, at, context, code);
   }
 
-  /** As duas consultas da janela, ao mesmo tempo. */
+  /**
+   * O que a AWS já varreu numa janela: no relatório e no volume analisado, numa transação própria, logo depois das
+   * consultas e antes de qualquer outra gravação, com ou sem resultado (a AWS já cobrou). A janela em si só conta quando o
+   * cursor anda (`advance`). Com a execução cancelada, a gravação é a melhor possível, e o cancelamento é o que sobe.
+   */
+  private async chargeScan(
+    account: AccountRow,
+    source: SourceRow,
+    meter: WindowMeter,
+    now: Date,
+    context: RunContext,
+    aborted: boolean,
+  ): Promise<void> {
+    const { report } = context;
+    const total = meter.total();
+    report.queries += meter.queries;
+    report.bytesScanned += total.bytesScanned;
+    report.records += total.recordsScanned;
+    if (meter.queries === 0 && total.bytesScanned === 0) return;
+    const write = this.prisma.$transaction(
+      (tx) =>
+        addAnalyzed(tx, {
+          tenantId: account.tenantId,
+          sourceId: source.id,
+          at: now,
+          bytesScanned: total.bytesScanned,
+          records: total.recordsScanned,
+          queries: meter.queries,
+          windows: 0,
+          skipped: 0,
+        }),
+      aborted ? ABORTED_TRANSACTION : PAID_TRANSACTION,
+    );
+    if (!aborted) {
+      await write;
+      return;
+    }
+    await write.catch(() => undefined);
+  }
+
+  /** As duas consultas da janela, ao mesmo tempo; o medidor sabe o que cada uma varreu, em qualquer saída. */
   private async queryWindow(
     client: LogsSender,
     logGroup: string,
     window: QueryWindow,
     signal: AbortSignal,
+    meter: WindowMeter,
   ): Promise<[InsightsResult, InsightsResult]> {
     const range = queryRange(window);
-    const options = {
+    const options = (index: number) => ({
       signal,
+      meter: meter.for(index),
       ...(this.sleep !== undefined && { sleep: this.sleep }),
       ...(this.pollMs !== undefined && { pollMs: this.pollMs }),
       ...(this.queryTimeoutMs !== undefined && { timeoutMs: this.queryTimeoutMs }),
       elapsed: this.elapsed,
-    };
+    });
     const settled = await Promise.allSettled([
-      runInsightsQuery(client, { logGroup, ...range, queryString: ja4Query(window) }, options),
-      runInsightsQuery(client, { logGroup, ...range, queryString: routesQuery(window) }, options),
+      runInsightsQuery(client, { logGroup, ...range, queryString: ja4Query(window) }, options(0)),
+      runInsightsQuery(client, { logGroup, ...range, queryString: routesQuery(window) }, options(1)),
     ]);
     const [ja4s, routes] = settled;
     if (ja4s.status === 'fulfilled' && routes.status === 'fulfilled') return [ja4s.value, routes.value];
-    // O que a consulta que deu certo varreu também custou: vai junto no erro, para o medidor.
-    const failure = settled.find((result) => result.status === 'rejected');
-    const reason: unknown = failure?.status === 'rejected' ? failure.reason : undefined;
-    if (!(reason instanceof InsightsQueryError)) throw reason;
-    const done = settled.flatMap((result) =>
-      result.status === 'fulfilled' ? [result.value.statistics] : [],
+    // O erro que não é da consulta (o cancelamento, a sessão que caiu) vale antes do da AWS.
+    const reasons = settled.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as unknown] : [],
     );
-    const other = settled.flatMap((result) =>
-      result.status === 'rejected' && result.reason instanceof InsightsQueryError && result.reason !== reason
-        ? [result.reason.statistics]
-        : [],
-    );
-    const bytes = [reason.statistics, ...done, ...other].reduce((sum, stats) => sum + stats.bytesScanned, 0);
-    throw new InsightsQueryError(reason.failure, reason.detail, {
-      bytesScanned: bytes,
-      recordsScanned: reason.statistics.recordsScanned,
-    });
+    throw reasons.find((reason) => !(reason instanceof InsightsQueryError)) ?? reasons[0];
   }
 
-  /** As detecções da janela e a gravação dos achados; depois, a linha de base aprende as impressões da janela. */
+  /**
+   * As detecções da janela e a gravação dos achados; depois, a linha de base aprende as impressões da janela, fora as que
+   * geraram achado de ator (`WafHit.holdBaseline`, também as que ficaram além do teto por regra e as de IOC em
+   * observação): o ataque que dura dias não vira impressão conhecida. A que virou exceção do cliente aprende.
+   */
   private async detect(
     account: AccountRow,
     source: SourceRow,
@@ -621,8 +772,9 @@ export class WafInsights {
     data: {
       ja4Rows: Ja4Row[];
       routeRows: RouteRow[];
-      results: [InsightsResult, InsightsResult];
+      truncated: { ja4s: boolean; routes: boolean };
       statistics: InsightsStatistics;
+      iocs: readonly Ja4Ioc[];
     },
     now: Date,
     context: RunContext,
@@ -638,14 +790,15 @@ export class WafInsights {
     const output = detectWafWindow({
       window,
       ja4Rows: data.ja4Rows,
-      ja4Truncated: data.results[0].rows.length >= JA4_QUERY_ROWS,
+      ja4Truncated: data.truncated.ja4s,
       routeRows: data.routeRows,
-      routesTruncated: data.results[1].rows.length >= ROUTES_QUERY_ROWS,
+      routesTruncated: data.truncated.routes,
       knowledge: view,
-      iocs: await this.iocsOf(account.tenantId, context),
+      iocs: data.iocs,
       nowMs: now.getTime(),
     });
     report.dropped += output.dropped;
+    const held = new Set(output.droppedJa4s);
     const authorize = async (tx: Prisma.TransactionClient): Promise<void> => {
       await lockAwsOnboarding(tx, account.id);
       const still = await scopeToTenant(tx, account.tenantId).awsSource.count({
@@ -673,6 +826,7 @@ export class WafInsights {
           draft.recurrence?.sourceEventId ?? draft.sourceEventId,
           now,
         );
+        if (hit.ja4 !== null) held.add(hit.ja4);
         report.observed += 1;
         continue;
       }
@@ -680,6 +834,7 @@ export class WafInsights {
       const outcome = await this.store.persist(draft, exception, now, authorize);
       if (outcome !== 'duplicate') report.findings += 1;
       if (outcome === 'excepted') report.excepted += 1;
+      if (hit.holdBaseline && hit.ja4 !== null && outcome !== 'excepted') held.add(hit.ja4);
       if (hit.ioc !== undefined) {
         await this.countIoc(
           account.tenantId,
@@ -690,7 +845,7 @@ export class WafInsights {
       }
     }
     await view.learn(
-      data.ja4Rows.map((row) => row.ja4),
+      data.ja4Rows.flatMap((row) => (held.has(row.ja4) ? [] : [row.ja4])),
       now,
     );
   }
@@ -712,9 +867,9 @@ export class WafInsights {
   }
 
   /**
-   * O cursor anda e o volume analisado soma, na mesma transação e só se o cursor ainda estiver antes do fim da janela
-   * (outra réplica, ou esta mesma numa execução anterior, não conta de novo). Sob o lock da conta, só com a fonte ainda
-   * na coleta. Devolve se andou.
+   * O cursor anda e a janela conta (analisada ou pulada) no volume analisado, na mesma transação e só se o cursor ainda
+   * estiver antes do fim da janela (outra réplica, ou esta mesma numa execução anterior, não conta de novo). O volume
+   * varrido já entrou antes (`chargeScan`). Sob o lock da conta, só com a fonte ainda na coleta. Devolve se andou.
    */
   private async advance(
     account: AccountRow,
@@ -793,28 +948,11 @@ export class WafInsights {
               : error.detail;
     report.failed += 1;
     report.failures = { ...report.failures, [code]: (report.failures?.[code] ?? 0) + 1 };
-    report.bytesScanned += error.statistics.bytesScanned;
     const refused = error.failure === 'denied' || error.failure === 'missing';
+    // O volume que a consulta já varreu entrou antes (`chargeScan`).
     const cursor = await this.cursors.fail(key, error, now, {
       backoff: refused ? WAF_INSIGHTS_REFUSAL_BACKOFF : WAF_INSIGHTS_BACKOFF,
     });
-    // O que a AWS já varreu foi cobrado: entra no volume analisado, sem a janela (que será consultada de novo).
-    if (error.statistics.bytesScanned > 0) {
-      await this.prisma.$transaction(
-        (tx) =>
-          addAnalyzed(tx, {
-            tenantId: account.tenantId,
-            sourceId: source.id,
-            at: now,
-            bytesScanned: error.statistics.bytesScanned,
-            records: 0,
-            queries: 2,
-            windows: 0,
-            skipped: 0,
-          }),
-        PAID_TRANSACTION,
-      );
-    }
     const outcome: SourceOutcome =
       error.failure === 'denied'
         ? { type: 'permission', detail: error.detail }
@@ -822,6 +960,35 @@ export class WafInsights {
           ? { type: 'missing', code: 'not_found' }
           : { type: 'failed', code, failures: cursor.failures };
     await this.record(account, source, outcome, now, context, null);
+  }
+
+  /**
+   * A falha que não é da consulta (as listas de IOCs, as detecções, os achados, a linha de base, o cursor): o cursor não
+   * anda e recua (5 min a 1 h, a janela é consultada de novo depois, e o volume dela já entrou), e a fonte conta a falha
+   * com o código (na terceira seguida, `ingestion_error`). O tipo do erro vai para o `SyncState`.
+   */
+  private async failWindow(
+    account: AccountRow,
+    source: SourceRow,
+    key: CursorKey,
+    code: string,
+    error: unknown,
+    now: Date,
+    context: RunContext,
+  ): Promise<void> {
+    const { report } = context;
+    const cursor = await this.cursors.fail(key, error, now, { backoff: WAF_INSIGHTS_BACKOFF });
+    await this.record(
+      account,
+      source,
+      { type: 'failed', code, failures: cursor.failures },
+      now,
+      context,
+      null,
+    );
+    report.failed += 1;
+    report.failures = { ...report.failures, [code]: (report.failures?.[code] ?? 0) + 1 };
+    context.firstError ??= errorKind(error);
   }
 
   /** Grava o estado e a saúde da fonte, sob o lock da conta, só se a autorização ainda valer. */

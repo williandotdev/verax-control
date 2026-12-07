@@ -28,7 +28,16 @@ import {
   type LogsSender,
   runInsightsQuery,
 } from './insights-client.js';
-import { ja4Query, queryRange, routesQuery, WAF_WINDOW_MS } from './queries.js';
+import {
+  ATTACK_LABEL,
+  ja4Query,
+  queryRange,
+  REPUTATION_LABEL,
+  RID_PATTERN,
+  ROUTE_MASKS,
+  routesQuery,
+  WAF_WINDOW_MS,
+} from './queries.js';
 import {
   insightsTime,
   type Ja4Row,
@@ -126,7 +135,67 @@ describe('as consultas do log do WAF', () => {
 
   it('a rota sai mascarada da própria consulta: o identificador vira 0', () => {
     expect(routesQuery(window)).toContain('regexReplace(');
-    expect(routesQuery(window)).toContain('"/[0-9]+", "/0"');
+    expect(routesQuery(window)).toContain('"/[0-9]+/", "/0/"');
+    for (const [pattern] of ROUTE_MASKS) expect(routesQuery(window)).toContain(`"${pattern}"`);
+  });
+
+  /** Um padrão das consultas como regex do JavaScript, para conferir contra linhas de exemplo. */
+  const compile = (pattern: string, flags?: string): RegExp =>
+    // eslint-disable-next-line security/detect-non-literal-regexp -- os padrões fixos de `queries.ts`, não da requisição
+    new RegExp(pattern, flags);
+  /** A máscara da consulta, aplicada como o Insights (`regexReplace` troca todas as ocorrências). */
+  const mask = (path: string): string =>
+    ROUTE_MASKS.reduce(
+      (text, [pattern, replacement]) => text.replace(compile(pattern, 'g'), replacement),
+      path,
+    );
+  const rid = (path: string): string | null => compile(RID_PATTERN).exec(path)?.groups?.['rid'] ?? null;
+
+  it('a máscara e o identificador contado andam juntos: número, UUID, ObjectId e ULID', () => {
+    const objectId = '507f1f77bcf86cd799439011';
+    const ulid = '01arz3ndektsv4rrffq69g5fav';
+    const uuid = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+    for (const [path, id] of [
+      [`/api/users/${objectId}/statement`, objectId],
+      [`/api/orders/${ulid}`, ulid],
+      [`/api/wallet/${uuid}/balance`, uuid],
+      ['/api/v2/accounts/12345/balance', '12345'],
+    ] as const) {
+      expect(rid(path), path).toBe(id);
+      expect(mask(path), path).not.toContain(id);
+      expect(routeInfo(mask(path)).parametrized, path).toBe(true);
+    }
+    // O número só como segmento inteiro: a palavra que começa com algarismo fica.
+    expect(mask('/api/2fa/verify')).toBe('/api/2fa/verify');
+    expect(routeInfo(mask('/api/2fa/verify')).kind).toBe('auth');
+    // A palavra longa da rota não é identificador contado (a máscara a troca, mas a enumeração não a conta).
+    expect(rid('/api/notification-preferences-settings/list')).toBeNull();
+    expect(rid('/api/v1/events')).toBeNull();
+  });
+
+  it('o rótulo de ataque vale mesmo depois de um rótulo ruidoso ou de reputação na mesma requisição', () => {
+    const attack = compile(`"name":"awswaf:managed:aws:(?<attack>${ATTACK_LABEL})"`);
+    const reputation = compile(`"name":"awswaf:managed:aws:(?<reputation>${REPUTATION_LABEL})"`);
+    /** Os rótulos como o WAF os grava no log (exemplos da documentação da AWS). */
+    const message = (...labels: string[]) =>
+      `{"action":"ALLOW","labels":[${labels.map((name) => `{"name":"awswaf:managed:aws:${name}"}`).join(',')}]}`;
+    const both = message(
+      'amazon-ip-reputation-list:AWSManagedIPReputationList',
+      'core-rule-set:NoUserAgent_Header',
+      'core-rule-set:SizeRestrictions_Body',
+      'sql-database:SQLi_Body',
+    );
+    expect(attack.exec(both)?.groups?.['attack']).toBe('sql-database:SQLi_Body');
+    expect(reputation.exec(both)?.groups?.['reputation']).toBe(
+      'amazon-ip-reputation-list:AWSManagedIPReputationList',
+    );
+    // As ruidosas do conjunto básico não são de ataque; as de ataque dele, sim.
+    expect(attack.exec(message('core-rule-set:NoUserAgent_Header'))).toBeNull();
+    expect(attack.exec(message('core-rule-set:SizeRestrictions_QueryString'))).toBeNull();
+    expect(attack.exec(message('core-rule-set:CrossSiteScripting_QueryArguments'))?.groups?.['attack']).toBe(
+      'core-rule-set:CrossSiteScripting_QueryArguments',
+    );
+    expect(routesQuery(window)).toContain('coalesce(attack, reputation, "-") as rule');
   });
 
   it('o intervalo da chamada cobre a janela inteira, em segundos; janela inválida é recusada', () => {
@@ -295,10 +364,18 @@ describe('o cliente das consultas', () => {
         results: [[{ field: 'ja4', value: JA4_A }]],
       }),
     ]);
+    const seen = { started: 0, bytes: [] as number[] };
     const result = await runInsightsQuery(client, request, {
       signal: new AbortController().signal,
       sleep: noSleep,
+      meter: {
+        started: () => {
+          seen.started += 1;
+        },
+        scanned: (statistics) => seen.bytes.push(statistics.bytesScanned),
+      },
     });
+    expect(seen).toEqual({ started: 1, bytes: [10, 2048] });
     expect(result).toEqual({
       rows: [[{ field: 'ja4', value: JA4_A }]],
       statistics: { bytesScanned: 2048, recordsScanned: 30 },
@@ -367,6 +444,37 @@ describe('o cliente das consultas', () => {
     expect(sent.at(-1)).toBeInstanceOf(StopQueryCommand);
   });
 
+  it('cancelada a execução no meio, pede para parar a consulta na conta do cliente', async () => {
+    const controller = new AbortController();
+    const { client, sent } = fakeLogs([
+      () => ({ queryId: 'q-4' }),
+      () => ({ status: 'Running', statistics: { bytesScanned: 300 } }),
+      () => ({}),
+    ]);
+    const guarded = insightsClient(client, controller.signal);
+    let scanned = 0;
+    await expect(
+      runInsightsQuery(guarded, request, {
+        signal: controller.signal,
+        meter: {
+          started: () => undefined,
+          scanned: (statistics) => {
+            scanned = statistics.bytesScanned;
+          },
+        },
+        sleep: (_ms, signal) => {
+          controller.abort(new Error('parada do worker'));
+          return Promise.reject(signal.reason as Error);
+        },
+      }),
+    ).rejects.toThrow('parada do worker');
+    // O StopQuery passa pela trava mesmo com a execução cancelada; o resto não.
+    expect(sent.at(-1)).toBeInstanceOf(StopQueryCommand);
+    expect((sent.at(-1) as StopQueryCommand).input).toEqual({ queryId: 'q-4' });
+    expect(scanned).toBe(300);
+    expect(() => guarded.send(new GetQueryResultsCommand({ queryId: 'q-4' }))).toThrow('parada do worker');
+  });
+
   it('a consulta que falhou na AWS é falha, com o que varreu', async () => {
     const { client } = fakeLogs([
       () => ({ queryId: 'q-3' }),
@@ -433,9 +541,10 @@ describe('as regras do log do WAF', () => {
     ).toEqual([]);
     expect(rulesOf(input({ routeRows: [routeRow({ action: 'block' })] }))).toEqual([]);
     expect(rulesOf(input({ routeRows: [routeRow({ route: '/sobre' })] }))).toEqual([]);
+    // A impressão estabelecida não cala o script: a JA4 do python-requests é a de todo programa com a mesma biblioteca.
     expect(
       rulesOf(input({ routeRows: [routeRow()], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) })),
-    ).toEqual([]);
+    ).toEqual(['990700']);
     // Ferramenta de ataque: uma requisição basta, e é alta.
     const tool = detectWafWindow(
       input({
@@ -465,6 +574,38 @@ describe('as regras do log do WAF', () => {
     }
   });
 
+  it('990700: o atacante que dura dias continua acusado, e a impressão dele não é aprendida', () => {
+    // python-requests numa impressão já estabelecida, 500 requisições liberadas de 480 endereços na rota do saldo.
+    const attack = routeRow({ route: '/api/v1/saldo', requests: 500, clients: 480 });
+    const hits = detectWafWindow(
+      input({ routeRows: [attack], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }),
+    ).hits;
+    expect(hits.find((hit) => hit.rule === '990700')).toMatchObject({ level: 10, holdBaseline: true });
+  });
+
+  it('990700: a biblioteca de app móvel com a impressão conhecida é o app do cliente; com a nova, acusa e aprende', () => {
+    const app = routeRow({
+      route: '/api/v1/accounts/0/balance',
+      agent: 'okhttp',
+      uaSample: 'okhttp/4.12.0',
+      requests: 420,
+      clients: 350,
+    });
+    expect(rulesOf(input({ routeRows: [app], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toEqual([]);
+    // No aprendizado, nada é novo.
+    expect(rulesOf(input({ routeRows: [app], knowledge: knowledge({}, true) }))).toEqual([]);
+    const flutter = { ...app, agent: 'dart', uaSample: 'Dart/3.4 (dart:io)' };
+    expect(rulesOf(input({ routeRows: [flutter], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toEqual(
+      [],
+    );
+    // Sem impressão (o WAF que não grava a JA4), não dá para dizer que é nova.
+    expect(rulesOf(input({ routeRows: [{ ...app, ja4: null }] }))).toEqual([]);
+    // A impressão nova: acusa, e aprende (a versão nova do app deixa de ser nova em um dia).
+    const fresh = detectWafWindow(input({ routeRows: [app] })).hits.find((hit) => hit.rule === '990700');
+    expect(fresh).toMatchObject({ holdBaseline: false });
+    expect([...(fresh?.notes ?? [])]).toContain('mobile_app_library');
+  });
+
   it('990701: segredo liberado basta; administração só com várias rotas e de impressão não estabelecida', () => {
     const secret = detectWafWindow(
       input({
@@ -479,6 +620,13 @@ describe('as regras do log do WAF', () => {
     expect(rulesOf(input({ routeRows: admin }))).toEqual(['990701']);
     expect(rulesOf(input({ routeRows: admin, knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toEqual([]);
     expect(rulesOf(input({ routeRows: admin.slice(0, 1) }))).toEqual([]);
+    // O script de programa sondando a administração acusa de impressão estabelecida também.
+    const go = ['/admin', '/admin/users'].map((route) =>
+      routeRow({ route, requests: 6, agent: 'go-http-client', uaSample: 'Go-http-client/2.0' }),
+    );
+    expect(rulesOf(input({ routeRows: go, knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toContain(
+      '990701',
+    );
     expect(
       rulesOf(
         input({
@@ -493,8 +641,13 @@ describe('as regras do log do WAF', () => {
   it('990702: um endereço por requisição, ou muitos User-Agents; o navegador comum não', () => {
     const spread = ja4Row({ ja4: JA4_C, requests: 40, clients: 38, agents: 3 });
     expect(rulesOf(input({ ja4Rows: [spread] }))).toEqual(['990702']);
-    const rotation = ja4Row({ ja4: JA4_C, requests: 200, clients: 20, agents: 12 });
+    // Um User-Agent quase por requisição.
+    const rotation = ja4Row({ ja4: JA4_C, requests: 20, clients: 20, agents: 12 });
     expect(rulesOf(input({ ja4Rows: [rotation] }))).toEqual(['990702']);
+    expect(detectWafWindow(input({ ja4Rows: [rotation] })).hits[0]?.holdBaseline).toBe(true);
+    // A população pequena e variada de madrugada (versões de iOS e Chrome, navegadores dentro de apps) não.
+    const night = ja4Row({ requests: 400, clients: 60, agents: 32 });
+    expect(rulesOf(input({ ja4Rows: [night], knowledge: knowledge({ [JA4_A]: ESTABLISHED }) }))).toEqual([]);
     // O navegador de muitos usuários: muitas requisições por endereço e poucos User-Agents por endereço.
     const browser = ja4Row({ requests: 9_000, clients: 1_200, agents: 90 });
     expect(rulesOf(input({ ja4Rows: [browser] }))).toEqual([]);
@@ -529,9 +682,12 @@ describe('as regras do log do WAF', () => {
       agent: 'mozilla',
       uaSample: 'Mozilla/5.0',
     });
-    expect(
-      detectWafWindow(input({ routeRows: [balance] })).hits.find((hit) => hit.rule === '990703')?.level,
-    ).toBe(10);
+    const newcomer = detectWafWindow(input({ routeRows: [balance] })).hits.find(
+      (hit) => hit.rule === '990703',
+    );
+    expect(newcomer?.level).toBe(10);
+    // A JA4 nova legítima (a versão nova do navegador) precisa deixar de ser nova: a 990703 não segura o aprendizado.
+    expect(newcomer?.holdBaseline).toBe(false);
   });
 
   it('990704: muitos identificadores numa rota; o navegador estabelecido de muita gente não', () => {
@@ -563,11 +719,36 @@ describe('as regras do log do WAF', () => {
     expect(
       detectWafWindow(input({ routeRows: [proxies] })).hits.find((hit) => hit.rule === '990704')?.level,
     ).toBe(12);
+    // Abaixo dos 30 identificadores, não (o script em si é a 990700).
     expect(
       rulesOf(
         input({ routeRows: [{ ...walk, identifiers: 10 }], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }),
       ),
-    ).toEqual([]);
+    ).toEqual(['990700']);
+  });
+
+  it('990704: a multidão legítima não acusa (o app móvel estabelecido, o navegador no aprendizado)', () => {
+    // 350 usuários do app Android lendo o próprio saldo em 5 min.
+    const app = routeRow({
+      route: '/api/v1/accounts/0/balance',
+      agent: 'okhttp',
+      uaSample: 'okhttp/4.12.0',
+      requests: 420,
+      clients: 350,
+      identifiers: 350,
+    });
+    expect(rulesOf(input({ routeRows: [app], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toEqual([]);
+    // A primeira semana do cliente, com o navegador comum.
+    const browser = { ...app, agent: 'mozilla', uaSample: 'Mozilla/5.0 Chrome/120' };
+    expect(rulesOf(input({ routeRows: [browser], knowledge: knowledge({}, true) }))).toEqual([]);
+    // Os proxies residenciais com python-requests acusam já no aprendizado (o script acusa).
+    const proxies = { ...app, agent: 'python-requests', uaSample: 'python-requests/2.32.3' };
+    expect(rulesOf(input({ routeRows: [proxies], knowledge: knowledge({}, true) }))).toContain('990704');
+    // Poucos endereços com muitos identificadores cada: um ator, de qualquer impressão.
+    const few = { ...browser, clients: 8, requests: 400, identifiers: 390 };
+    expect(rulesOf(input({ routeRows: [few], knowledge: knowledge({ [JA4_B]: ESTABLISHED }) }))).toEqual([
+      '990704',
+    ]);
   });
 
   it('990705: regra de ataque em contagem que deixou passar; reputação só com volume; as ruidosas não', () => {
@@ -585,9 +766,22 @@ describe('as regras do log do WAF', () => {
     const reputation = { ...sqli, managed: 'amazon-ip-reputation-list:AWSManagedIPReputationList' };
     expect(rulesOf(input({ routeRows: [reputation] }))).toEqual([]);
     expect(rulesOf(input({ routeRows: [{ ...reputation, requests: 60 }] }))).toEqual(['990705']);
-    expect(
-      rulesOf(input({ routeRows: [{ ...sqli, managed: 'core-rule-set:SizeRestrictions_BODY' }] })),
-    ).toEqual([]);
+    // Os rótulos ruidosos como a AWS os grava (e em qualquer caixa).
+    for (const managed of [
+      'core-rule-set:NoUserAgent_Header',
+      'core-rule-set:SizeRestrictions_Body',
+      'core-rule-set:SizeRestrictions_BODY',
+      'core-rule-set:NOUSERAGENT_HEADER',
+    ]) {
+      expect(rulesOf(input({ routeRows: [{ ...sqli, managed }] })), managed).toEqual([]);
+    }
+    // A requisição liberada sem User-Agent com o conjunto básico em contagem não vira 990705 nível 10.
+    const noAgent = { ...sqli, managed: 'core-rule-set:NoUserAgent_Header', agent: null, uaSample: null };
+    expect(detectWafWindow(input({ routeRows: [noAgent] })).hits.some((hit) => hit.rule === '990705')).toBe(
+      false,
+    );
+    // O conteúdo da requisição não diz nada do cliente TLS: a 990705 não segura o aprendizado.
+    expect(detectWafWindow(input({ routeRows: [sqli] })).hits[0]?.holdBaseline).toBe(false);
   });
 
   it('990603: a impressão de uma lista de IOCs do cliente, com o nível e o modo da regra dele', () => {
@@ -611,6 +805,8 @@ describe('as regras do log do WAF', () => {
     const output = detectWafWindow(input({ routeRows: many }));
     expect(output.hits).toHaveLength(WAF_THRESHOLDS.maxPerRule);
     expect(output.dropped).toBe(3);
+    // As impressões das que ficaram de fora também não são aprendidas.
+    expect(output.droppedJa4s.size).toBe(3);
     expect(Math.min(...output.hits.map((hit) => hit.counters.requests))).toBe(23);
   });
 });

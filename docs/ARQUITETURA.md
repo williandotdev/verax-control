@@ -3897,45 +3897,62 @@ passagem do objeto, em fluxo, com agregação em memória (como o motor do ALB),
 
 **As janelas** (`waf-insights-job.ts`). A cada 2 min, sob a concessão `SyncState('waf-insights')`, cada grupo anda em janelas
 de 5 min, consultadas 10 min depois do fim delas (o atraso de entrega do WAF ao CloudWatch Logs), até 3 por execução, a partir
-do cursor (`CollectorCursor`, fluxo `waf_insights_<resumo do nome>`). A primeira janela é de no máximo 1 h antes (sem
+do cursor (`CollectorCursor`, fluxo `waf_insights_<resumo do nome>`). Entram na execução só os grupos que estão na hora (sem
+cursor, ou com a próxima leitura já chegada), o que espera há mais tempo primeiro, até 20; o resto fica para a próxima
+(`deferred`). O grupo em recuo (sem a permissão, com falha) não ocupa vaga: 20 grupos recusados não deixam o 21º, que tem
+permissão, sem leitura. A primeira janela é de no máximo 1 h antes (sem
 histórico). Atrasada mais de 6 h, a fonte pula para agora, e as janelas do meio são contadas como puladas. O filtro exato da
 janela está na própria consulta (o `StartQuery` pede segundos inteiros, com o fim incluído): nenhuma requisição conta duas vezes.
 
 **As consultas** (`queries.ts`, texto fixo, sem nada do cliente: o grupo vai no parâmetro e a janela são dois números), duas
 por janela, ao mesmo tempo:
 
-| Consulta               | Agrupa por                                                                    | Devolve                                                                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Impressões (até 1.000) | `ja4`                                                                         | Requisições, liberadas, endereços, User-Agents e países distintos, primeira e última, o último endereço e o último User-Agent |
-| Rotas (até 2.000)      | `ja4`, rota mascarada, ação, primeira palavra do User-Agent, regra gerenciada | Requisições, endereços e identificadores distintos, primeira e última, o último endereço e o último User-Agent                |
+| Consulta                | Agrupa por                                                                    | Devolve                                                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Impressões (até 10.000) | `ja4`                                                                         | Requisições, liberadas, endereços, User-Agents e países distintos, primeira e última, o último endereço e o último User-Agent |
+| Rotas (até 10.000)      | `ja4`, rota mascarada, ação, primeira palavra do User-Agent, regra gerenciada | Requisições, endereços e identificadores distintos, primeira e última, o último endereço e o último User-Agent                |
 
 A consulta das rotas só olha o que importa às regras: cliente de script ou sem User-Agent, caminho de administração, de sonda,
 de autenticação ou sensível (palavras genéricas, sem nada de um cliente), caminho com identificador e requisição com rótulo de
-regra gerenciada de ataque. A rota sai mascarada da própria consulta (o identificador numérico, o UUID e o token longo viram
-`0`) e passa pela máscara do nó (`weblogs/path.ts`) antes de qualquer evidência. Nenhuma consulta lê a query string, o corpo
-ou outro cabeçalho além do User-Agent. Chegou no teto de linhas, as contagens são piso (`counts_are_floor`).
+regra gerenciada de ataque ou de reputação. A rota sai mascarada da própria consulta (o UUID e o token longo primeiro, depois o
+número como segmento inteiro: `/2fa` fica) e passa pela máscara do nó (`weblogs/path.ts`) antes de qualquer evidência. O
+identificador contado cobre os formatos que a máscara troca: número de 2 algarismos ou mais, UUID, hexadecimal de 24 a 64
+(ObjectId) e ULID. O rótulo da regra gerenciada vem de dois `parse`: o de ataque (os grupos de ataque e, do conjunto básico, só
+as regras de ataque, sem `NoUserAgent_Header` e `SizeRestrictions_*`, que o cliente costuma deixar em contagem) vale antes do
+de reputação; assim o rótulo ruidoso ou de reputação que vem antes na requisição não esconde o de ataque. Nenhuma consulta lê
+a query string, o corpo ou outro cabeçalho além do User-Agent. O teto de linhas é o da AWS (10.000; a AWS cobra o volume
+varrido, e não as linhas). Chegou nele, as contagens são piso (`counts_are_floor`), a janela conta em `truncated` no relatório
+e a fonte fica com o código `waf_rows_capped`.
 
 **A trava.** O cliente das consultas (`insights-client.ts`) só deixa passar `StartQuery`, `GetQueryResults` e `StopQuery`
-(esta só para parar a consulta da Verax que passou de 90 s; sem a permissão, a AWS para sozinha). Qualquer outro comando é
-recusado antes da rede.
+(esta só para parar a consulta da Verax que passou de 90 s, ou que ficou para trás quando a execução foi cancelada no meio:
+o deploy, a concessão perdida; o `StopQuery` passa mesmo com a execução cancelada, com 5 s de prazo; sem a permissão, a AWS
+para sozinha). Qualquer outro comando é recusado antes da rede.
 
 **As regras** (`detections.ts`, por janela de 5 min; os limites ficam em `WAF_THRESHOLDS`):
 
-| Regra  | Nível      | O que acusa                                                                                                                                                                                                                | MITRE                          |
-| ------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 990700 | 7 a 10     | Cliente de script (python, httpx, curl, Go, Node.js, undici, okhttp, Java...) ou sem User-Agent com 20 requisições liberadas em rota da aplicação; ferramenta de ataque, 1 basta. Não acusa a impressão estabelecida       | Reconnaissance, T1595          |
-| 990701 | 10         | Caminho de segredo (`.env`, `.git`, chaves, dumps) liberado, ou 3 rotas (ou 10 requisições) de administração ou sonda liberadas para impressão não estabelecida                                                            | Reconnaissance, T1595.003      |
-| 990702 | 10         | A mesma JA4 em 30 endereços ou mais com até 1,5 requisição por endereço (proxies residenciais), ou com 10 User-Agents ou mais e pelo menos metade dos endereços; estabelecida, os limites valem 3 vezes                    | Command and Control, T1090.002 |
-| 990703 | 7 a 10     | JA4 nova para o cliente (fora da linha de base) com 5 requisições ou 3 endereços numa rota de autenticação ou sensível; alta com 50 liberadas ou na rota sensível                                                          | Credential Access, T1110       |
-| 990704 | 10, 12     | 30 identificadores distintos liberados na mesma rota com parâmetro, pelo menos um por duas requisições, de impressão não estabelecida, de script ou de até 3 endereços; 300 ou mais é crítico                              | Collection, T1119              |
-| 990705 | 7, 10      | Regra gerenciada de ataque da AWS que casou (o rótulo `awswaf:managed:aws:...`) numa requisição liberada: está em contagem; as de reputação, com 50 requisições. `SizeRestrictions_*` e `NoUserAgent_HEADER` ficam de fora | Initial Access, T1190          |
-| 990603 | o da regra | A JA4 de uma lista `ja4` de finalidade `ioc` de uma regra `ioc_match` do cliente (com "procurar no tráfego")                                                                                                               | o da regra                     |
+| Regra  | Nível      | O que acusa                                                                                                                                                                                                                                                                                                                              | MITRE                          |
+| ------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 990700 | 7 a 10     | Cliente de script (python, httpx, curl, Go, Node.js, undici, okhttp, Java...) ou sem User-Agent com 20 requisições liberadas em rota da aplicação; ferramenta de ataque, 1 basta. De impressão estabelecida também; só a biblioteca de app móvel (okhttp, Dart) com impressão já conhecida, sem impressão ou no aprendizado fica de fora | Reconnaissance, T1595          |
+| 990701 | 10         | Caminho de segredo (`.env`, `.git`, chaves, dumps) liberado, ou 3 rotas (ou 10 requisições) de administração ou sonda liberadas; a impressão estabelecida só isenta sem script de programa ou ferramenta (a equipe no navegador)                                                                                                         | Reconnaissance, T1595.003      |
+| 990702 | 10         | A mesma JA4 em 30 endereços ou mais com até 1,5 requisição por endereço (proxies residenciais), ou com 10 User-Agents ou mais e pelo menos um para cada duas requisições; estabelecida, os limites valem 3 vezes                                                                                                                         | Command and Control, T1090.002 |
+| 990703 | 7 a 10     | JA4 nova para o cliente (fora da linha de base) com 5 requisições ou 3 endereços numa rota de autenticação ou sensível; alta com 50 liberadas ou na rota sensível                                                                                                                                                                        | Credential Access, T1110       |
+| 990704 | 10, 12     | 30 identificadores distintos liberados na mesma rota com parâmetro, pelo menos um por duas requisições: de até 3 endereços ou com 10 identificadores por endereço; da multidão, só de JA4 nova depois do aprendizado ou de script; 300 é crítico                                                                                         | Collection, T1119              |
+| 990705 | 7, 10      | Regra gerenciada de ataque da AWS que casou (o rótulo `awswaf:managed:aws:...`) numa requisição liberada: está em contagem; as de reputação, com 50 requisições. `SizeRestrictions_*` e `NoUserAgent_Header` ficam de fora (sem diferenciar maiúsculas)                                                                                  | Initial Access, T1190          |
+| 990603 | o da regra | A JA4 de uma lista `ja4` de finalidade `ioc` de uma regra `ioc_match` do cliente (com "procurar no tráfego")                                                                                                                                                                                                                             | o da regra                     |
 
-No máximo 10 achados por regra e janela (os mais graves e de mais requisições). O User-Agent só acusa e descreve, nunca isenta.
+No máximo 10 achados por regra e janela (os mais graves e de mais requisições). O User-Agent acusa e descreve, e sozinho nunca
+isenta. A impressão estabelecida nunca cala o script de programa nem a ferramenta: a JA4 do python-requests ou do Go é a mesma
+para todo programa da mesma biblioteca, e o atacante ativo por dias a deixaria estabelecida. A integração legítima de script
+entra como exceção do cliente. A biblioteca de app móvel (okhttp, Dart) é o caso à parte na 990700: o app do próprio cliente,
+com a impressão TLS do celular; só com a impressão nova depois do aprendizado acusa (`mobile_app_library`), e aprende. Sem
+impressão (o WAF que não grava a JA4), não dá para dizer que é nova, e não acusa.
 
 **A linha de base das impressões** (`ja4-baseline.ts`, o tipo `waf_ja4` de `TenantBaseline`): cada janela lê o que o cliente
 já viu das impressões dela (o resumo SHA-256 com o cliente, nunca a impressão) e só depois de gravar os achados aprende as da
-janela. **Estabelecida:** vista em 48 horas diferentes, há 3 dias ou mais, e na última semana. **Nova:** nunca vista, vista pela
+janela, fora as que geraram achado de ator (990700 de script, 990701, 990702, 990704, 990603, também as além do teto por
+regra e as de IOC em observação): o ataque que dura dias não vira impressão conhecida. O achado que virou exceção aprende; a
+990703 e a 990705 não seguram (a JA4 nova legítima precisa deixar de ser nova, e a regra gerenciada acusa o conteúdo). **Estabelecida:** vista em 48 horas diferentes, há 3 dias ou mais, e na última semana. **Nova:** nunca vista, vista pela
 primeira vez há menos de um dia, ou sumida há 7 dias (volta como nova). Nos primeiros 7 dias do cliente, nenhuma é nova. Teto
 de 20 mil por cliente; expurgo de 90 dias, como os outros tipos.
 
@@ -3952,11 +3969,12 @@ até 5 ponteiros (o grupo e o minuto, na conta do cliente), o volume varrido e a
 amostra do User-Agent saem em 30 dias pelo mesmo expurgo do ALB; as contagens ficam com o achado.
 
 **O volume analisado** (`AnalyzedUsageDay`, `analyzed-usage.ts`): por fonte e dia de Brasília, os bytes varridos, os eventos
-analisados, as consultas e as janelas (e as puladas). Somado na mesma transação que avança o cursor (a janela conta uma vez). **Não
-entra no `IngestUsage` nem no `IngestUsageDay`** (decisão do responsável): não conta no volume do plano nem na franquia. O que
-uma consulta que falhou já varreu também entra (foi cobrado). Fica 400 dias. As duas transações que gravam o que a AWS já
-cobrou (a janela consultada e o volume da consulta que falhou) têm a folga das outras tarefas do worker (10 s para pegar a
-conexão, 30 s para terminar): a janela que não grava seria consultada de novo, e paga duas vezes.
+analisados, as consultas e as janelas (e as puladas). O volume varrido entra logo depois das consultas, numa transação
+própria, com ou sem resultado (a consulta que falhou, a que passou do tempo, a cancelada no meio, a janela cujas detecções
+falharam): foi cobrado, e conta no teto do dia. A janela conta na transação que avança o cursor (uma vez só). **Não entra no
+`IngestUsage` nem no `IngestUsageDay`** (decisão do responsável): não conta no volume do plano nem na franquia. Fica 400 dias.
+As transações que gravam o que a AWS já cobrou têm a folga das outras tarefas do worker (10 s para pegar a conexão, 30 s para
+terminar); depois do cancelamento, a gravação é a melhor possível (2 s e 5 s).
 
 **O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
 WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
@@ -3969,7 +3987,9 @@ passagem") e em cada evidência.
 `permission_error` com a ação negada (`logs:StartQuery`: o papel ainda sem a permissão das consultas, que vem com a atualização
 da pilha; recuo de 15 min a 6 h, cada tentativa é uma linha no CloudTrail do cliente); `source_missing` sem o grupo; e
 `ingestion_error` na terceira falha seguida (`throttled`, `query_rejected`, `query_timeout` ou o nome do erro), com recuo de 5 min
-a 1 h. A mudança de estado entra na trilha do cliente.
+a 1 h. A falha depois das consultas (as detecções, os achados, a linha de base, o cursor: `detect_failed`) e a das listas de
+IOCs do cliente, que são lidas antes das consultas (`ioc_lists_failed`: sem elas a janela nem é consultada), seguem o mesmo
+caminho: o cursor não anda e recua, e a janela é consultada de novo depois. A mudança de estado entra na trilha do cliente.
 
 **O papel de leitura.** Esta fatia não muda o template: o `logs:StartQuery`, o `logs:GetQueryResults` (e, recomendado, o
 `logs:StopQuery`) e a leitura do grupo sem a etiqueta vêm com a leitura da conta toda (outra fatia). Até lá, o grupo autorizado

@@ -43,6 +43,8 @@ const NOTE_TEXTS: Readonly<Record<string, string>> = {
     'Os endereços foram somados de várias rotas: o mesmo endereço pode ter contado mais de uma vez.',
   script_client:
     'O cliente se identificou como biblioteca HTTP ou ferramenta (o User-Agent, que ele mesmo escolhe).',
+  mobile_app_library:
+    'A biblioteca é a de apps móveis (okhttp, Dart), com uma impressão TLS nova neste ambiente: pode ser a versão nova do seu app, ou alguém imitando o app.',
   secret_path_allowed:
     'Um caminho de segredo (.env, .git, chaves, cópias de banco) foi liberado pelo WAF. Confira o que a aplicação respondeu.',
   one_client_per_request:

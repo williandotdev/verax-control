@@ -6,7 +6,9 @@ import { usageDay } from '../usage/usage-meter.js';
  * do calendário de Brasília. À parte do plano: nada daqui entra no `IngestUsage` nem no `IngestUsageDay` (decisão do
  * responsável de 04/12/2026), e o custo das consultas é da AWS, na conta do cliente.
  *
- * Somado na mesma transação que avança o cursor da fonte: a janela que conta é a que ficou lida, uma vez só.
+ * Duas gravações por janela: o volume varrido logo depois das consultas, com ou sem resultado (a AWS já cobrou, e a janela
+ * que falhou depois é consultada de novo, e paga de novo); e a janela (analisada ou pulada) na mesma transação que avança
+ * o cursor, uma vez só.
  */
 export interface AnalyzedWindow {
   tenantId: string;
@@ -15,7 +17,7 @@ export interface AnalyzedWindow {
   bytesScanned: number;
   records: number;
   queries: number;
-  /** 1 pela janela analisada; 0 pela janela pulada (o teto do dia), que soma em `skipped`. */
+  /** 1 pela janela analisada; 0 pelo volume das consultas e pela janela pulada (o teto do dia), que soma em `skipped`. */
   windows: number;
   skipped: number;
 }

@@ -4,12 +4,14 @@ import { JA4_FORGET_MS, type Ja4Knowledge, type Ja4Seen } from './detections.js'
 
 /**
  * As impressões JA4 já vistas no log do WAF de cada cliente (o tipo `waf_ja4` da linha de base, `baseline/`): o que diz se
- * uma impressão é nova (990703) ou já estabelecida (limites maiores na 990702 e nenhum alerta de script da 990700).
+ * uma impressão é nova (990703, a multidão da 990704, a biblioteca de app móvel da 990700) ou já estabelecida (limites
+ * maiores na 990702, a administração no navegador da 990701). Nunca cala o script de programa nem a ferramenta.
  *
  * - **Só o resumo:** o valor é o SHA-256 da impressão com o cliente e o tipo, cortado em 32 hexadecimais. O mesmo JA4 em
  *   dois clientes dá dois valores.
  * - **De passagem:** a consulta das impressões de cada janela traz as impressões vistas (só a contagem por impressão); a
- *   tarefa avalia a janela com o que a linha de base sabia antes dela, e só depois aprende.
+ *   tarefa avalia a janela com o que a linha de base sabia antes dela, e só depois aprende, fora as impressões que geraram
+ *   achado de ator na janela (o ataque que dura dias não vira impressão conhecida).
  * - **Aprendizado:** 7 dias desde a primeira janela do cliente; antes disso, nenhuma impressão é dita nova.
  * - **Horas vistas:** a última vez é gravada no máximo uma vez por hora, e cada gravação soma uma hora (`seenHours`). A
  *   impressão que some por 7 dias volta como nova: a primeira vez recomeça.
