@@ -15,7 +15,7 @@ import { CasesView } from '@/features/cases/cases-view';
 import { OperationsPanel } from '@/features/cases/operations-panel';
 import { VIEW_LABELS, viewsOf } from '@/features/cases/views';
 import { DetectionDetailModal } from '@/features/detections/detail-modal';
-import { type DetectionItem, neighborsOf } from '@/features/detections/detail-neighbors';
+import { type DetectionItem, useDetailNeighbors } from '@/features/detections/detail-neighbors';
 import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list';
 import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
@@ -294,7 +294,8 @@ function DetectionsContent({
       : view === 'alerts'
         ? (findings.data?.items ?? []).map((item) => ({ kind: 'finding', id: item.id }))
         : caseOrder.map((id) => ({ kind: 'case', id }));
-  const neighbors = neighborsOf(order, selection);
+  // O item decidido que sai da lista relida (a fila "a validar", os casos pendentes) mantém "Anterior" e "Próximo".
+  const neighbors = useDetailNeighbors(order, selection);
   // O alerta (ou o incidente) aberto de dentro de um caso volta para ele.
   const back =
     cases.mode !== 'off' && parentCaseOf(params, selection) !== null

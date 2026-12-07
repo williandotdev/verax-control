@@ -102,10 +102,11 @@ function listRegion(): HTMLElement | null {
  * decisão, triagem, Bloquear IP, exceção, comentários e o evento bruto), numa janela modal grande por cima da tela. O radar, a
  * situação e a lista ficam onde estão, por trás; no celular, a janela ocupa a tela inteira.
  *
- * É o diálogo acessível de sempre: o foco vai para o título ao abrir e fica preso na janela; Esc, o X ou um clique fora fecham,
- * e o foco volta para quem abriu (`returnFocus`, ou o que tinha o foco ao abrir; sem nenhum dos dois, a lista). A janela abre
- * pela URL (`?alerta=`, `?caso=`, `?incidente=`), sem gatilho do Radix. Aberto a partir da lista, "Anterior" e "Próximo"
- * passam ao vizinho da página sem fechar.
+ * É o diálogo acessível de sempre: o foco vai para o título ao abrir e fica preso na janela; Esc ou o X fecham, e o foco volta
+ * para quem abriu (`returnFocus`, ou o que tinha o foco ao abrir; sem nenhum dos dois, a lista). Um clique no fundo não fecha:
+ * o comentário, o porquê da decisão e o motivo da exceção ficam só na tela até serem enviados, e um clique fora (para tirar o
+ * foco da caixa de texto, ou por engano) os perderia. A janela abre pela URL (`?alerta=`, `?caso=`, `?incidente=`), sem
+ * gatilho do Radix. Com o item na página da lista que está na tela, "Anterior" e "Próximo" passam ao vizinho sem fechar.
  *
  * O fundo escuro é uma `div` comum, e não o `Dialog.Overlay`: a trava de rolagem do overlay injeta um `<style>` na página, que a
  * CSP de produção (`style-src 'self'`) recusa. A trava fica numa regra do `index.css` (`data-sheet`), como na `Sheet`.
@@ -186,6 +187,8 @@ export function DetectionDetailModal({
             opener.current = null;
             target?.focus();
           }}
+          // Um clique no fundo não fecha (e não perde o texto ainda não enviado): só Esc ou o X.
+          onPointerDownOutside={(event) => event.preventDefault()}
           className={cn(
             'fixed z-50 flex flex-col bg-surface shadow-lg focus:outline-none',
             // No celular, a tela inteira; do tablet para cima, uma janela grande no centro, da mesma altura em todo item.
@@ -230,9 +233,20 @@ export function DetectionDetailModal({
                 Anterior
               </Button>
               <p aria-live="polite" className="text-sm text-muted-foreground tabular-nums">
-                <span className="sr-only">{labels.item} </span>
-                {neighbors.index + 1} de {neighbors.total}
-                <span className="sr-only"> nesta página da lista</span>
+                {neighbors.index === null ? (
+                  // Decidido, o item saiu da lista relida: "Próximo" leva ao que ocupou o lugar dele.
+                  <>
+                    <span className="sr-only">{labels.item}: </span>
+                    Fora da lista
+                    <span className="sr-only"> com os filtros de agora</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="sr-only">{labels.item} </span>
+                    {neighbors.index + 1} de {neighbors.total}
+                    <span className="sr-only"> nesta página da lista</span>
+                  </>
+                )}
               </p>
               <Button
                 variant="ghost"

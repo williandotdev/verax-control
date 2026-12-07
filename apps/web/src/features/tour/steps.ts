@@ -107,7 +107,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('incidente-resumo')],
     permission: 'incidents:read',
     title: 'Detalhe do incidente',
-    body: 'O detalhe abre numa janela por cima da tela, com o radar e a lista por trás: a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados e os ativos. Aberto da lista, "Anterior" e "Próximo" passam ao vizinho; Esc ou o X fecham.',
+    body: 'O detalhe abre numa janela por cima da tela, com o radar e a lista por trás: a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados e os ativos. Com o item na lista, "Anterior" e "Próximo" passam ao vizinho; Esc ou o X fecham.',
   },
   {
     id: 'alerta-validacao',

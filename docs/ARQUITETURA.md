@@ -4229,15 +4229,20 @@ sempre à vista. O que mudou é a apresentação:
   qualquer largura, por cima da tela: o radar, a situação, a lista e a análise aberta ficam onde estão, por trás. Antes, no
   computador, o detalhe tomava o lugar do radar (ou uma coluna ao lado da lista) e, abaixo de 1280 px, uma gaveta. É o
   `Dialog` do Radix, sem o `Dialog.Overlay` (a CSP recusa o `<style>` dele; a trava de rolagem é a regra `data-sheet` do
-  `index.css`): o foco vai para o título ao abrir e fica preso na janela; Esc, o X ou um clique fora fecham; o foco volta
-  ao item da lista ou ao ponto do radar que abriu (um `<g>` do SVG) e, sem ele, à lista. No celular, a janela ocupa a
-  tela inteira. O endereço não muda: `?alerta=`, `?caso=` e `?incidente=` abrem a janela (o link direto, o e-mail, o
-  tour), e fechar tira o parâmetro; o ponto do radar não tira mais a análise aberta. Aberto a partir da lista,
-  "Anterior" e "Próximo" (no rodapé, com "N de M" para o leitor de tela) passam ao vizinho da página sem fechar
-  (`detail-neighbors.ts`; os casos dizem a ordem pela `onRows` da lista); a lista agrupada das vulnerabilidades, o
-  radar e o alerta aberto de dentro do caso ficam sem eles. Depois de passar, fechar devolve o foco ao item aberto por
-  último. A lista não esconde mais colunas por causa do detalhe (só abaixo de 1280 px ou ao lado do radar). As janelas
-  que nascem dentro do detalhe (promover a incidente, Bloquear IP, exceção, triagem em massa) abrem por cima dela.
+  `index.css`): o foco vai para o título ao abrir e fica preso na janela; Esc ou o X fecham; o foco volta ao item da
+  lista ou ao ponto do radar que abriu (um `<g>` do SVG) e, sem ele, à lista. Um clique no fundo não fecha (07/12/2026):
+  o comentário, o porquê da decisão e o motivo da exceção ficam só na tela até serem enviados, e um clique fora os
+  perderia. No celular, a janela ocupa a tela inteira. O endereço não muda: `?alerta=`, `?caso=` e `?incidente=` abrem
+  a janela (o link direto, o e-mail, o tour), e fechar tira o parâmetro; o ponto do radar não tira mais a análise
+  aberta. Com o item na página da lista que está na tela, venha ele da lista, do radar ou de um link, "Anterior" e
+  "Próximo" (no rodapé, com "N de M" para o leitor de tela) passam ao vizinho sem fechar (`detail-neighbors.ts`; os
+  casos dizem a ordem pela `onRows` da lista). Sem eles quando o item não está nessa página: a lista agrupada das
+  vulnerabilidades, o alerta aberto de dentro do caso, um item de outra página. O item decidido que sai da lista relida
+  (a fila "a validar", os casos pendentes) guarda o lugar que ocupava (07/12/2026): o rodapé diz "Fora da lista", e
+  "Próximo" leva ao que ocupou o lugar dele, para a triagem seguir em sequência. Depois de passar, fechar devolve o foco
+  ao item aberto por último. A lista não esconde mais colunas por causa do detalhe (só abaixo de 1280 px ou ao lado do
+  radar). As janelas que nascem dentro do detalhe (promover a incidente, Bloquear IP, exceção, triagem em massa) abrem
+  por cima dela.
 - **Painel do alerta:** um quadro só, "O que você decide?", logo abaixo dos selos (no alerta do balanceador, antes da
   evidência), com "É uma ameaça real" (o diálogo de promover de sempre), "É esperado (falso positivo)" (legítimo, com a
   oferta da exceção) e "Ainda não sei" (em análise), nenhuma em destaque; "Mais opções" guarda anexar, resolver e

@@ -703,6 +703,43 @@ describe('Detecções: o detalhe e a triagem', () => {
     await waitFor(() => expect(second).toHaveFocus());
   });
 
+  it('na fila "a validar", o alerta decidido sai da lista e "Próximo" continua, levando ao seguinte', async () => {
+    const router = renderAt('/?visao=alertas&status=new');
+    const openers = within(await list()).getAllByRole('button', { name: /^Abrir o alerta: / });
+    expect(openers.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = openers as [HTMLElement, HTMLElement];
+    const nextTitle = second.getAttribute('aria-label')?.replace(/^Abrir o alerta: /, '') ?? '';
+    await userEvent.click(first);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
+    const firstId = search(router).get('alerta');
+    const decision = await within(dialog).findByRole('region', { name: 'O que você decide?' }, SLOW);
+    await userEvent.click(within(decision).getByRole('button', { name: 'Ainda não sei' }));
+
+    // A lista relida já não tem o alerta (ele saiu do filtro), e a janela continua com "Anterior" e "Próximo".
+    expect(
+      await within(dialog).findByText(
+        (_, element) =>
+          element?.tagName === 'P' && element.textContent === 'Alerta: Fora da lista com os filtros de agora',
+        undefined,
+        SLOW,
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Alerta anterior' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Próximo alerta' }));
+    await waitFor(() => expect(search(router).get('alerta')).not.toBe(firstId));
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    await screen.findByRole('dialog', { name: nextTitle }, SLOW);
+    // O seguinte é agora o primeiro da lista relida.
+    expect(
+      within(dialog).getByText(
+        (_, element) =>
+          element?.tagName === 'P' &&
+          /^Alerta 1 de \d+ nesta página da lista$/.test(element.textContent ?? ''),
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('aberto por um link direto, fora da lista da tela, a janela não tem "Anterior" nem "Próximo"', async () => {
     renderAt(`/?visao=incidentes&alerta=${BUCKET_ALERT}`);
     const dialog = await screen.findByRole('dialog', {
