@@ -282,6 +282,14 @@ const ENGINE_NOTE_TEXTS: Readonly<Record<string, { title: string; text: string }
     title: 'As contagens são o mínimo.',
     text: 'Houve mais endereços ou caminhos do que cabe na memória da detecção. Os ataques maiores continuam aparecendo.',
   },
+  api_truncated: {
+    title: 'A contagem por rota chegou ao limite de memória.',
+    text: 'As rotas com mais movimento deixaram de ser medidas por inteiro, e os números delas são o mínimo. As rotas quietas continuam medidas, para a leitura em série de identificadores aparecer nelas.',
+  },
+  api_baseline_full: {
+    title: 'O normal das rotas está no limite.',
+    text: 'Nas últimas 24 horas, alguma rota nova não pôde entrar no normal guardado (pode ser alguém inventando caminhos). As rotas com 7 dias de história nunca saem por isso. A que ficou de fora segue sem normal próprio, e nela as regras que dependem do normal só contam na observação.',
+  },
 };
 
 export function engineNoteText(note: string): { title: string; text: string | null } {

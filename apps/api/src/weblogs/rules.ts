@@ -1,3 +1,4 @@
+import { markPointed } from './api-history.js';
 import { type ApiContext, apiHits, API_RULES } from './api-rules.js';
 import type { ClientClass } from './client-class.js';
 import { type EvidenceNote, MAX_EVIDENCE_SAMPLES, type WebEvidence } from './evidence.js';
@@ -656,6 +657,7 @@ function bruteForceHits(
         failures >= limit(THRESHOLDS.failures) &&
         failures >= THRESHOLDS.failureRatio * (failures + successes)
       ) {
+        markPointed(pair.cells);
         hits.push(
           loginHit(view, view.short, '990405', group, meaning, pair, nat, {
             level: failures >= limit(THRESHOLDS.failuresHigh) ? 10 : 7,
@@ -665,6 +667,7 @@ function bruteForceHits(
           }),
         );
       } else if (meaning === 'unknown' && attempts >= limit(THRESHOLDS.volumePosts)) {
+        markPointed(pair.cells);
         hits.push(
           loginHit(view, view.short, '990405', group, meaning, pair, nat, {
             level: 7,

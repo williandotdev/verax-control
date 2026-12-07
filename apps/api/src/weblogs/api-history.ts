@@ -4,7 +4,7 @@ import type { ApiRoute } from './api-watch.js';
 import { every, isDigit, isLower } from './ascii.js';
 import { isMaskedPath } from './path.js';
 import { WEB_ROUTE_KINDS, type WebRouteKind } from './routes.js';
-import { type LoginRoute, OVERFLOW_HOST, type Slot } from './tally.js';
+import { type LoginCell, type LoginRoute, OVERFLOW_HOST, type Slot } from './tally.js';
 import type { CountryLookup } from './traffic.js';
 import { UA_FAMILIES, type UaFamily } from './user-agent.js';
 
@@ -15,25 +15,31 @@ import { UA_FAMILIES, type UaFamily } from './user-agent.js';
  *
  * **O que é guardado** (nunca a linha, nunca um endereço):
  *
- * | Parte        | Chave                                   | Valores                                                       |
- * | ------------ | --------------------------------------- | ------------------------------------------------------------- |
- * | `login`      | host + rota de login (a do motor)       | falhas espalhadas e tentativas por hora, 8 dias               |
- * | `sensitive`  | rota declarada como sensível            | 2xx por hora (8 dias); famílias de User-Agent e países com 2xx |
- * | `templates`  | host + caminho mascarado                | o último dia com 401/403; famílias de script com 2xx; o pico   |
- * |              |                                         | de identificadores distintos por hora de cada dia (8 dias)     |
- * | `admin`      | host                                    | resumos (SHA-256 cortado) das rotas administrativas respondidas |
+ * | Parte        | Chave                                   | Valores                                                         |
+ * | ------------ | --------------------------------------- | --------------------------------------------------------------- |
+ * | `login`      | host + rota de login (a do motor)       | falhas e tentativas espalhadas por hora, 8 dias                 |
+ * | `sensitive`  | rota declarada como sensível            | 2xx por hora (8 dias); famílias de User-Agent e países com 2xx  |
+ * | `templates`  | caminho mascarado (todos os hosts)      | o último dia com 401/403; famílias de script com 2xx; o pico de |
+ * |              |                                         | identificadores distintos por hora de cada dia (8 dias)         |
+ * | `admin`      | o balanceador                           | resumos (SHA-256 cortado) das rotas administrativas respondidas |
  *
  * As famílias, os países e as rotas administrativas valem por 30 dias depois da última vez vistos. País é o código ISO (o
- * índice da tabela muda com a versão dela).
+ * índice da tabela muda com a versão dela). O SNI não é chave de nada aqui: quem pede o escolhe (`api-watch.ts`).
  *
  * **Aprendizado.** Uma rota só é comparada com o próprio normal depois de 7 dias de história (`LEARN_DAYS`); o balanceador,
  * depois de 7 dias desde que a linha de base começou (`since`). Antes disso, o que passaria dos limites vai para a
  * observação (conta, não alerta). O que estava lá durante o aprendizado vira o normal, inclusive um atacante que já
  * estivesse agindo: é o limite de toda linha de base, e o texto da regra diz isso.
  *
+ * **Tetos.** Chave nova não tira chave com história. No teto, só sai a que ainda aprende (menos de 7 dias) e não é declarada,
+ * a de menos movimento; sem nenhuma assim, a chave nova fica de fora. Quem inventa caminhos que respondem 401, rotas de
+ * login ou SNIs não apaga o normal da rota de verdade. Cada descarte fica à vista na nota do motor `api_baseline_full`.
+ *
  * **Contas idempotentes.** Como no resumo do dia (`digest.ts`): o slot entra uma vez, quando sai da memória (`settle`), e o
  * `settledThrough` diz até onde. Num reinício, a tarefa relê os 70 minutos depois dele, e o que já foi assentado não soma de
- * novo. O que o motor de atraso lê não entra na linha de base (o estado dele é descartado).
+ * novo. O que o motor de atraso lê não entra na linha de base (o estado dele é descartado). O objeto atrasado que o motor
+ * acha na varredura de hora em hora não passa pelas regras de abuso de API: dele só entram as contas de login, e nenhuma
+ * família, rota administrativa ou rota que recusa vira conhecida sem ter sido avaliada.
  */
 
 export const HOUR_MS = 60 * 60_000;
@@ -48,39 +54,66 @@ export const KNOWN_DAYS = 30;
 const MAX_LOGIN = 64;
 const MAX_SENSITIVE = 64;
 const MAX_TEMPLATES = 300;
-const MAX_ADMIN_HOSTS = 32;
 const MAX_ADMIN_PATHS = 200;
 const MAX_COUNTRIES = 300;
+const MAX_SLOTS = 1_000_000;
 
-/**
- * O cliente com mais falhas que isto num slot de 5 minutos numa rota de login já é da força bruta por endereço (990405, que
- * pede 20 em 15 minutos): as falhas dele ficam fora da soma da 990408, que é a do ataque lento ou espalhado. Sem isso, a
- * mesma força bruta de um endereço viraria dois achados.
- */
-export const CONCENTRATED_FAILURES = 20;
+// ---------------------------------------------------------------------------------------------------------------------
+// As falhas espalhadas (990408)
+// ---------------------------------------------------------------------------------------------------------------------
 
-/** A última conta de cada rota de login, enquanto ela não muda (a avaliação passa pelos mesmos slots várias vezes). */
-const spreadMemo = new WeakMap<LoginRoute, { attempts: number; cells: number; value: number }>();
-
-/** As falhas da rota no slot, sem as dos clientes concentrados (os da amostra do registro de expulsos também). */
-export function spreadFailures(route: LoginRoute): number {
-  const held = spreadMemo.get(route);
-  if (held !== undefined && held.attempts === route.attempts && held.cells === route.cells.size)
-    return held.value;
-  const value = concentratedOut(route);
-  spreadMemo.set(route, { attempts: route.attempts, cells: route.cells.size, value });
-  return value;
+/** As falhas e as tentativas de uma rota de login num slot, sem as dos clientes que a 990405 apontou. */
+export interface Spread {
+  failures: number;
+  attempts: number;
 }
 
-function concentratedOut(route: LoginRoute): number {
-  let concentrated = 0;
+/** Muda a cada célula apontada: a conta guardada de cada rota deixa de valer. */
+let pointedVersion = 0;
+const spreadMemo = new WeakMap<
+  LoginRoute,
+  { attempts: number; cells: number; version: number; value: Spread }
+>();
+
+/**
+ * A 990405 apontou o cliente (o par de cliente e rota, em cada slot da janela dela): as falhas dele já são de um achado, e
+ * ficam fora da soma da 990408. Só o que ela apontou: o cliente que não é direto, o que está atrás de NAT abaixo do limite
+ * dela e o que acerta demais para ela continuam na soma, e é justamente ali que a 990408 é a única que vê.
+ */
+export function markPointed(cells: readonly { cell: LoginCell }[]): void {
+  for (const { cell } of cells) {
+    if (cell.pointed) continue;
+    cell.pointed = true;
+    pointedVersion += 1;
+  }
+}
+
+/** As falhas e as tentativas da rota no slot, fora as dos clientes apontados pela 990405. */
+export function spreadOf(route: LoginRoute): Spread {
+  const held = spreadMemo.get(route);
+  if (
+    held !== undefined &&
+    held.attempts === route.attempts &&
+    held.cells === route.cells.size &&
+    held.version === pointedVersion
+  ) {
+    return held.value;
+  }
+  let failures = route.failures - route.pointedFailures;
+  let attempts = route.attempts - route.pointedAttempts;
   for (const { cell } of route.cells.values()) {
-    if (cell.failures > CONCENTRATED_FAILURES) concentrated += cell.failures;
+    if (!cell.pointed) continue;
+    failures -= cell.failures;
+    attempts -= cell.attempts;
   }
-  for (const [, failures] of route.evicted?.entries() ?? []) {
-    if (failures > CONCENTRATED_FAILURES) concentrated += failures;
-  }
-  return Math.max(0, route.failures - concentrated);
+  const value = { failures: Math.max(0, failures), attempts: Math.max(0, attempts) };
+  spreadMemo.set(route, {
+    attempts: route.attempts,
+    cells: route.cells.size,
+    version: pointedVersion,
+    value,
+  });
+  return value;
 }
 
 export const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS);
@@ -118,7 +151,7 @@ const loginSchema = z.strictObject({
   label,
   kind: z.enum(WEB_ROUTE_KINDS),
   firstHour: count,
-  /** Hora, falhas espalhadas (`spreadFailures`), tentativas. */
+  /** Hora, falhas espalhadas, tentativas espalhadas (`spreadOf`). */
   hours: z.array(z.tuple([count, count, count])).max(KEEP_HOURS),
 });
 const sensitiveSchema = z.strictObject({
@@ -131,10 +164,11 @@ const sensitiveSchema = z.strictObject({
   countries: known(z.string().regex(/^[A-Z]{2}$/), MAX_COUNTRIES),
 });
 const templateSchema = z.strictObject({
-  host,
   label,
   firstDay: count,
   lastDay: count,
+  /** Os slots em que a rota apareceu: o movimento, para o teto. */
+  slots: count.max(MAX_SLOTS),
   protectedDay: count.nullable(),
   families: known(family, UA_FAMILIES.length),
   /** Dia, o maior número de identificadores distintos numa hora dele (somados os slots). */
@@ -143,9 +177,9 @@ const templateSchema = z.strictObject({
   hour: z.tuple([count, count]).nullable(),
 });
 const adminSchema = z.strictObject({
-  host,
   firstDay: count,
-  paths: known(z.string().regex(/^[0-9a-f]{16}$/), MAX_ADMIN_PATHS),
+  /** Resumo, o último dia em que foi respondida, a primeira hora em que foi vista. */
+  paths: z.array(z.tuple([z.string().regex(/^[0-9a-f]{16}$/), count, count])).max(MAX_ADMIN_PATHS),
 });
 
 export const apiHistoryStateSchema = z.strictObject({
@@ -156,7 +190,7 @@ export const apiHistoryStateSchema = z.strictObject({
   login: z.array(loginSchema).max(MAX_LOGIN),
   sensitive: z.array(sensitiveSchema).max(MAX_SENSITIVE),
   templates: z.array(templateSchema).max(MAX_TEMPLATES),
-  admin: z.array(adminSchema).max(MAX_ADMIN_HOSTS),
+  admin: adminSchema.nullable(),
 });
 export type ApiHistoryState = z.infer<typeof apiHistoryStateSchema>;
 
@@ -184,24 +218,29 @@ export interface SensitiveRecord {
 }
 
 export interface TemplateRecord {
-  host: string | null;
   label: string;
   firstDay: number;
   lastDay: number;
+  slots: number;
   protectedDay: number | null;
   families: Map<UaFamily, number>;
   peaks: Map<number, number>;
   hour: [number, number] | null;
 }
 
+export interface AdminSeen {
+  lastDay: number;
+  firstHour: number;
+}
+
 export interface AdminRecord {
-  host: string | null;
   firstDay: number;
-  paths: Map<string, number>;
+  paths: Map<string, AdminSeen>;
 }
 
 export const loginKey = (host: string | null, routeId: string): string => `${host ?? ''}|${routeId}`;
-export const templateKey = (host: string | null, label: string): string => `${host ?? ''}|m:${label}`;
+/** A chave da rota mascarada: o caminho, em qualquer host (a mesma de `ApiRoute.key`). */
+export const templateKey = (masked: string): string => `m:${masked}`;
 
 /** A mediana; 0 sem valores. */
 export function median(values: readonly number[]): number {
@@ -245,13 +284,21 @@ export function expectedOf(
   return { value, days };
 }
 
+const sumOf = (values: Iterable<number>): number => {
+  let total = 0;
+  for (const value of values) total += value;
+  return total;
+};
+
 export class ApiHistory {
   since: number;
   private settledThrough: number | null = null;
   readonly login = new Map<string, LoginRecord>();
   readonly sensitive = new Map<string, SensitiveRecord>();
   readonly templates = new Map<string, TemplateRecord>();
-  readonly admin = new Map<string, AdminRecord>();
+  admin: AdminRecord | null = null;
+  /** A última vez que uma chave saiu ou ficou de fora por causa do teto (a nota `api_baseline_full`); null se nunca. */
+  shedAt: number | null = null;
   private readonly countries: CountryLookup | null;
 
   constructor(now: number, countries: CountryLookup | null) {
@@ -262,6 +309,11 @@ export class ApiHistory {
   /** O balanceador já tem 7 dias de linha de base. */
   learned(nowMs: number): boolean {
     return nowMs - this.since >= LEARN_DAYS * DAY_MS;
+  }
+
+  /** Alguma chave saiu ou ficou de fora no teto, nas últimas 24 horas. */
+  fullSince(nowMs: number): boolean {
+    return this.shedAt !== null && nowMs - this.shedAt < DAY_MS;
   }
 
   /** O slot já está na linha de base. O objeto atrasado é outro: chega uma vez só e entra sozinho. */
@@ -278,33 +330,36 @@ export class ApiHistory {
     if (hour < hourOf(now) - KEEP_HOURS) return;
     for (const route of slot.login.values()) {
       if (route.host === OVERFLOW_HOST || route.routeId === 'h:*' || route.attempts === 0) continue;
-      const record = this.loginRecord(route.host, route.routeId, route.label, route.kind, hour);
+      const record = this.loginRecord(route, hour, now);
+      if (record === null) continue;
+      const spread = spreadOf(route);
       const held = record.hours.get(hour) ?? [0, 0];
-      record.hours.set(hour, [held[0] + spreadFailures(route), held[1] + route.attempts]);
+      record.hours.set(hour, [held[0] + spread.failures, held[1] + spread.attempts]);
     }
-    const data = slot.api;
+    // O objeto atrasado não passou pelas regras de abuso de API: nada dele vira conhecido.
+    const data = slot.late ? null : slot.api;
     if (data !== null) {
       for (const route of data.routes.values()) {
-        if (route.sensitive) this.settleSensitive(route, hour, day);
-        else this.settleTemplate(route, hour, day);
+        if (route.sensitive) this.settleSensitive(route, hour, day, now);
+        else this.settleTemplate(route, hour, day, now);
       }
-      for (const entry of data.admin.values()) {
-        const record = this.adminRecord(entry.host, day);
-        for (const [path, counts] of entry.paths) {
-          if (counts.ok + counts.denied > 0) record.paths.set(adminDigest(path), day);
-        }
-        capKnown(record.paths, MAX_ADMIN_PATHS);
-      }
+      if (data.admin !== null) this.settleAdmin(data.admin.paths, hour, day, now);
     }
     this.prune(now);
   }
 
-  private settleSensitive(route: ApiRoute, hour: number, day: number): void {
+  private settleSensitive(route: ApiRoute, hour: number, day: number, now: number): void {
     const id = route.declaredId ?? route.key;
     let record = this.sensitive.get(id);
     if (record === undefined) {
-      if (this.sensitive.size >= MAX_SENSITIVE)
-        shedOldest(this.sensitive, (item) => lastHourOf(item.hours, item.firstHour));
+      const room = this.makeRoom(
+        this.sensitive,
+        MAX_SENSITIVE,
+        (item) => item.firstHour > hourOf(now) - LEARN_DAYS * 24,
+        (item) => sumOf(item.hours.values()),
+        now,
+      );
+      if (!room) return;
       record = {
         id,
         label: route.label,
@@ -326,16 +381,23 @@ export class ApiHistory {
     capKnown(record.countries, MAX_COUNTRIES);
   }
 
-  private settleTemplate(route: ApiRoute, hour: number, day: number): void {
-    const key = templateKey(route.host, route.label);
+  private settleTemplate(route: ApiRoute, hour: number, day: number, now: number): void {
+    const key = templateKey(route.label);
     let record = this.templates.get(key);
     if (record === undefined) {
-      if (this.templates.size >= MAX_TEMPLATES) shedOldest(this.templates, (item) => item.lastDay);
+      const room = this.makeRoom(
+        this.templates,
+        MAX_TEMPLATES,
+        (item) => item.firstDay > dayOf(now) - LEARN_DAYS,
+        (item) => item.slots,
+        now,
+      );
+      if (!room) return;
       record = {
-        host: route.host,
         label: route.label,
         firstDay: day,
         lastDay: day,
+        slots: 0,
         protectedDay: null,
         families: new Map(),
         peaks: new Map(),
@@ -344,9 +406,12 @@ export class ApiHistory {
       this.templates.set(key, record);
     }
     record.lastDay = Math.max(record.lastDay, day);
+    record.slots = Math.min(MAX_SLOTS, record.slots + 1);
     if (route.denied > 0) record.protectedDay = Math.max(record.protectedDay ?? 0, day);
     for (const [name, counts] of route.families) if (counts.ok > 0) record.families.set(name, day);
-    const ids = route.ids?.size ?? 0;
+    // Com o conjunto cortado, os distintos são piso: o normal guarda as leituras (o teto), e a regra fica mais difícil, nunca
+    // mais fácil, de disparar.
+    const ids = route.idsCapped ? Math.max(route.ids?.size ?? 0, route.idRequests) : (route.ids?.size ?? 0);
     if (ids > 0) {
       const sum = (record.hour !== null && record.hour[0] === hour ? record.hour[1] : 0) + ids;
       record.hour = [hour, sum];
@@ -354,46 +419,115 @@ export class ApiHistory {
     }
   }
 
-  private loginRecord(
-    routeHost: string | null,
-    routeId: string,
-    routeLabel: string,
-    kind: WebRouteKind,
+  private settleAdmin(
+    paths: ReadonlyMap<string, { ok: number; denied: number }>,
     hour: number,
-  ): LoginRecord {
-    const key = loginKey(routeHost, routeId);
+    day: number,
+    now: number,
+  ): void {
+    this.admin ??= { firstDay: day, paths: new Map() };
+    const record = this.admin;
+    const youngFrom = hourOf(now) - LEARN_DAYS * 24;
+    for (const [path, counts] of paths) {
+      if (counts.ok + counts.denied === 0) continue;
+      const digest = adminDigest(path);
+      const held = record.paths.get(digest);
+      if (held !== undefined) {
+        held.lastDay = Math.max(held.lastDay, day);
+        continue;
+      }
+      // No teto, sai a rota vista há menos de 7 dias e há mais tempo respondida; as de sempre ficam.
+      if (record.paths.size >= MAX_ADMIN_PATHS) {
+        this.shedAt = now;
+        let victim: string | null = null;
+        let at: AdminSeen | null = null;
+        for (const [key, seen] of record.paths) {
+          if (seen.firstHour <= youngFrom) continue;
+          if (
+            at === null ||
+            seen.lastDay < at.lastDay ||
+            (seen.lastDay === at.lastDay && seen.firstHour > at.firstHour)
+          ) {
+            victim = key;
+            at = seen;
+          }
+        }
+        if (victim === null) continue;
+        record.paths.delete(victim);
+      }
+      record.paths.set(digest, { lastDay: day, firstHour: hour });
+    }
+  }
+
+  private loginRecord(route: LoginRoute, hour: number, now: number): LoginRecord | null {
+    const key = loginKey(route.host, route.routeId);
     let record = this.login.get(key);
     if (record === undefined) {
-      if (this.login.size >= MAX_LOGIN)
-        shedOldest(this.login, (item) => lastHourOf(item.hours, item.firstHour));
-      record = { host: routeHost, routeId, label: routeLabel, kind, firstHour: hour, hours: new Map() };
+      // A rota declarada nunca sai para uma observada; nenhuma com história sai para uma nova.
+      const room = this.makeRoom(
+        this.login,
+        MAX_LOGIN,
+        (item) => !item.routeId.startsWith('d:') && item.firstHour > hourOf(now) - LEARN_DAYS * 24,
+        (item) => sumOf([...item.hours.values()].map(([, attempts]) => attempts)),
+        now,
+      );
+      if (!room) return null;
+      record = {
+        host: route.host,
+        routeId: route.routeId,
+        label: route.label,
+        kind: route.kind,
+        firstHour: hour,
+        hours: new Map(),
+      };
       this.login.set(key, record);
     }
     return record;
   }
 
-  private adminRecord(adminHost: string | null, day: number): AdminRecord {
-    const key = adminHost ?? '';
-    let record = this.admin.get(key);
-    if (record === undefined) {
-      if (this.admin.size >= MAX_ADMIN_HOSTS)
-        shedOldest(this.admin, (item) => Math.max(item.firstDay, ...item.paths.values()));
-      record = { host: adminHost, firstDay: day, paths: new Map() };
-      this.admin.set(key, record);
+  /**
+   * Lugar para uma chave nova no teto: sai, entre as que ainda aprendem (`young`), a de menos movimento; sem nenhuma, a nova
+   * fica de fora. Os dois casos ficam à vista (`shedAt`).
+   */
+  private makeRoom<T>(
+    records: Map<string, T>,
+    max: number,
+    young: (record: T) => boolean,
+    movement: (record: T) => number,
+    now: number,
+  ): boolean {
+    if (records.size < max) return true;
+    this.shedAt = now;
+    let victim: string | null = null;
+    let least = Infinity;
+    for (const [key, record] of records) {
+      if (!young(record)) continue;
+      const value = movement(record);
+      if (value < least) {
+        least = value;
+        victim = key;
+      }
     }
-    return record;
+    if (victim === null) return false;
+    records.delete(victim);
+    return true;
   }
 
-  /** Esquece as horas, os dias e os valores conhecidos que não valem mais. */
+  /** Esquece as horas, os dias e os valores conhecidos que não valem mais, e as chaves que ficaram vazias. */
   prune(now: number): void {
     const oldestHour = hourOf(now) - KEEP_HOURS;
     const oldestDay = dayOf(now) - KNOWN_DAYS;
     const oldestPeak = dayOf(now) - LEARN_DAYS - 1;
-    for (const record of this.login.values()) dropBefore(record.hours, oldestHour);
-    for (const record of this.sensitive.values()) {
+    for (const [key, record] of this.login) {
+      dropBefore(record.hours, oldestHour);
+      if (record.hours.size === 0 && record.firstHour < oldestHour) this.login.delete(key);
+    }
+    for (const [key, record] of this.sensitive) {
       dropBefore(record.hours, oldestHour);
       dropBefore(record.families, oldestDay, true);
       dropBefore(record.countries, oldestDay, true);
+      const empty = record.hours.size === 0 && record.families.size === 0 && record.countries.size === 0;
+      if (empty && record.firstHour < oldestHour) this.sensitive.delete(key);
     }
     for (const [key, record] of this.templates) {
       if (record.lastDay < oldestDay) {
@@ -404,7 +538,9 @@ export class ApiHistory {
       dropBefore(record.peaks, oldestPeak);
       if (record.protectedDay !== null && record.protectedDay < oldestDay) record.protectedDay = null;
     }
-    for (const record of this.admin.values()) dropBefore(record.paths, oldestDay, true);
+    if (this.admin !== null) {
+      for (const [key, seen] of this.admin.paths) if (seen.lastDay < oldestDay) this.admin.paths.delete(key);
+    }
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -433,20 +569,22 @@ export class ApiHistory {
         countries: [...record.countries],
       })),
       templates: [...this.templates.values()].map((record) => ({
-        host: record.host,
         label: record.label,
         firstDay: record.firstDay,
         lastDay: record.lastDay,
+        slots: record.slots,
         protectedDay: record.protectedDay,
         families: [...record.families],
         peaks: [...record.peaks],
         hour: record.hour,
       })),
-      admin: [...this.admin.values()].map((record) => ({
-        host: record.host,
-        firstDay: record.firstDay,
-        paths: [...record.paths],
-      })),
+      admin:
+        this.admin === null
+          ? null
+          : {
+              firstDay: this.admin.firstDay,
+              paths: [...this.admin.paths].map(([digest, seen]) => [digest, seen.lastDay, seen.firstHour]),
+            },
     };
   }
 
@@ -456,7 +594,7 @@ export class ApiHistory {
     this.login.clear();
     this.sensitive.clear();
     this.templates.clear();
-    this.admin.clear();
+    this.admin = null;
     // Uma data no futuro (relógio trocado) não adia o aprendizado para sempre.
     this.since = Math.min(parsed.since, now);
     this.settledThrough = parsed.settledThrough;
@@ -475,37 +613,22 @@ export class ApiHistory {
       });
     }
     for (const record of parsed.templates) {
-      this.templates.set(templateKey(record.host, record.label), {
+      this.templates.set(templateKey(record.label), {
         ...record,
         families: new Map(record.families),
         peaks: new Map(record.peaks),
       });
     }
-    for (const record of parsed.admin) {
-      this.admin.set(record.host ?? '', { ...record, paths: new Map(record.paths) });
+    if (parsed.admin !== null) {
+      this.admin = {
+        firstDay: parsed.admin.firstDay,
+        paths: new Map(
+          parsed.admin.paths.map(([digest, lastDay, firstHour]) => [digest, { lastDay, firstHour }]),
+        ),
+      };
     }
     this.prune(now);
   }
-}
-
-function lastHourOf(hours: ReadonlyMap<number, unknown>, fallback: number): number {
-  let last = fallback;
-  for (const hour of hours.keys()) last = Math.max(last, hour);
-  return last;
-}
-
-/** No teto, sai o que teve atividade há mais tempo. */
-function shedOldest<T>(records: Map<string, T>, lastOf: (record: T) => number): void {
-  let oldest: string | null = null;
-  let at = Infinity;
-  for (const [key, record] of records) {
-    const last = lastOf(record);
-    if (last < at) {
-      at = last;
-      oldest = key;
-    }
-  }
-  if (oldest !== null) records.delete(oldest);
 }
 
 /** Os conhecidos acima do teto: saem os vistos há mais tempo. */

@@ -219,6 +219,8 @@ export class LoginCell {
   /** As três primeiras falhas e, da quarta em diante, a série de 10 s. */
   early: number[] = [];
   series = -1;
+  /** A 990405 apontou este cliente nesta rota: as falhas dele ficam fora da soma da 990408 (`api-history.ts`). */
+  pointed = false;
 
   get failures(): number {
     return this.open + this.blocked;
@@ -238,6 +240,12 @@ export interface LoginRoute {
   attempts: number;
   /** Todas as falhas (as barradas pelo WAF também), de todos os clientes: a soma da 990408, que sobrevive aos tetos. */
   failures: number;
+  /**
+   * As falhas e as tentativas das células apontadas pela 990405 que já saíram da lista (`LoginCell.pointed`): continuam
+   * fora da soma da 990408.
+   */
+  pointedFailures: number;
+  pointedAttempts: number;
   /** Recusas da aplicação que não são limite de taxa: provam que a rota distingue falha de sucesso. */
   hard: number;
   cells: Map<string, { client: ClientRef; cell: LoginCell }>;
@@ -1007,6 +1015,8 @@ export class WebTally {
       ...identity,
       attempts: 0,
       failures: 0,
+      pointedFailures: 0,
+      pointedAttempts: 0,
       hard: 0,
       cells: new Map(),
       evicted: null,
@@ -1070,6 +1080,8 @@ export class WebTally {
   private absorb(slot: Slot, target: LoginRoute, source: LoginRoute): void {
     target.attempts += source.attempts;
     target.failures += source.failures;
+    target.pointedFailures += source.pointedFailures;
+    target.pointedAttempts += source.pointedAttempts;
     target.hard += source.hard;
     this.absorbLedger(slot, target, source);
     for (const [key, item] of source.cells) {
@@ -1095,6 +1107,7 @@ export class WebTally {
     target.successes += source.successes;
     target.first = Math.min(target.first, source.first);
     target.last = Math.max(target.last, source.last);
+    target.pointed ||= source.pointed;
     target.lastSuccess = Math.max(target.lastSuccess, source.lastSuccess);
     if (source.firstSuccess !== NO_OFFSET) {
       target.firstSuccess =
@@ -1169,6 +1182,7 @@ export class WebTally {
         if (score === cut) left -= 1;
         route.cells.delete(key);
         this.loginCells -= 1;
+        keepPointed(route, cell);
         this.keepCount(slot, route, client, cell.failures);
       }
     }
@@ -1374,6 +1388,7 @@ export class WebTally {
         if (cell.open > 0) continue;
         route.cells.delete(key);
         this.loginCells -= 1;
+        keepPointed(route, cell);
       }
     }
   }
@@ -1387,6 +1402,13 @@ export class WebTally {
     this.observer?.release(slot);
     (slot.late ? this.late : this.slots).delete(slot.index);
   }
+}
+
+/** A célula apontada pela 990405 que sai da lista continua fora da soma da 990408. */
+function keepPointed(route: LoginRoute, cell: LoginCell): void {
+  if (!cell.pointed) return;
+  route.pointedFailures += cell.failures;
+  route.pointedAttempts += cell.attempts;
 }
 
 /** As contas por classe do slot e as marcas do resumo, quando a classe de um registro muda para uma indireta. */

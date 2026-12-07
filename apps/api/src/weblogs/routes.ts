@@ -121,6 +121,21 @@ export class RouteTable {
     }
     return null;
   }
+
+  /**
+   * A rota de um tipo que casa com o caminho em qualquer host. O host da linha é o SNI do TLS, que quem pede escolhe ou
+   * omite (o balanceador encaminha pelo cabeçalho Host, que o log não traz): a rota sensível não deixa de casar só porque
+   * o SNI veio vazio ou trocado.
+   */
+  matchKindAnyHost(kind: WebRouteKind, method: string, segments: readonly string[]): CompiledRoute | null {
+    for (const entry of this.byLength.get(segments.length) ?? []) {
+      const { route } = entry;
+      if (route.kind !== kind) continue;
+      if (route.method !== 'ANY' && route.method !== method) continue;
+      if (entry.segments.every((segment, i) => segment === '*' || segment === segments[i])) return entry;
+    }
+    return null;
+  }
 }
 
 /**

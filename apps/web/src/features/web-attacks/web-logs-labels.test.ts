@@ -62,6 +62,8 @@ const ENGINE_NOTES = [
   'proxy_ranges_unavailable',
   'trusted_rejected',
   'truncated',
+  'api_truncated',
+  'api_baseline_full',
 ];
 const EVIDENCE_NOTES = [
   'counts_are_floor',

@@ -148,6 +148,10 @@ export const ENGINE_NOTES = [
   'proxy_ranges_unavailable',
   'trusted_rejected',
   'truncated',
+  /** A contagem por rota do abuso de API chegou ao orçamento de memória: as rotas movimentadas param de ser medidas. */
+  'api_truncated',
+  /** A linha de base do abuso de API está no teto: alguma rota nova ficou de fora (`api-history.ts`), nas últimas 24 h. */
+  'api_baseline_full',
 ] as const;
 export type EngineNote = (typeof ENGINE_NOTES)[number];
 
@@ -428,7 +432,7 @@ export class WebLogEngine {
 
     const result: EvaluateResult = {
       drafts,
-      notes: this.notes(),
+      notes: this.notes(now),
       counters: { ...this.tally.counters },
       suppressed: [...suppressed]
         .map(([label, clients]) => {
@@ -526,17 +530,19 @@ export class WebLogEngine {
     return out;
   }
 
-  private notes(): EngineNote[] {
+  private notes(now: number): EngineNote[] {
     const notes: EngineNote[] = [];
     let lines = 0;
     let direct = 0;
     let unverified = 0;
     let truncated = false;
+    let squeezed = false;
     for (const slot of this.tally.slots.values()) {
       lines += slot.lines;
       direct += slot.direct;
       unverified += slot.unverified;
       truncated ||= slot.truncated;
+      squeezed ||= slot.api?.squeezed ?? false;
     }
     const known = lines - unverified;
     if (known > 0 && known - direct >= 0.5 * known) notes.push('behind_proxy');
@@ -544,6 +550,8 @@ export class WebLogEngine {
     if (this.classifier.status === 'unavailable') notes.push('proxy_ranges_unavailable');
     if (this.trusted.rejected.length > 0) notes.push('trusted_rejected');
     if (truncated) notes.push('truncated');
+    if (squeezed) notes.push('api_truncated');
+    if (this.history.fullSince(now)) notes.push('api_baseline_full');
     return notes;
   }
 

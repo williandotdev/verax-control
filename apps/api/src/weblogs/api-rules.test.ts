@@ -13,8 +13,8 @@ import { classifyUserAgent } from './user-agent.js';
 
 /**
  * Abuso de API pelos logs do ALB (990408 a 990412): cada regra com o caso que ela pega e os que ela não pode pegar (o normal
- * da rota, a abertura de vendas, o aplicativo, a fonte confiável) e o aprendizado antes de alertar. Só dado fictício: IPs
- * de documentação (RFC 5737) e rotas genéricas.
+ * da rota, o pico de acesso, o aplicativo, a fonte confiável) e o aprendizado antes de alertar. Só dado fictício: IPs de
+ * documentação (RFC 5737) e rotas genéricas.
  */
 
 const HOST = 'loja.exemplo.com.br';
@@ -44,7 +44,7 @@ function learned(over: Partial<ApiHistoryState> = {}): ApiHistoryState {
     login: [],
     sensitive: [],
     templates: [],
-    admin: [],
+    admin: null,
     ...over,
   };
 }
@@ -271,6 +271,58 @@ describe('990408 força bruta lenta, somando todos os endereços', () => {
     expect(one(result.learning, '990408').evidence.notes).not.toContain('above_baseline');
   });
 
+  it('pico de acesso: tentativas 15 vezes o normal com a mesma taxa de falha (10%), nada', () => {
+    // O normal: 100 tentativas e 10 falhas por hora. Agora, 1.500 tentativas de 500 endereços, 150 falhas.
+    const client = (i: number): string => (i < 250 ? ip(i) : brazil(i - 250));
+    const lines = times(1500, (i) => ({ ...login(0, i % 10 === 0 ? 401 : 200), client: client(i % 500) }));
+    const result = run(engine({}, quiet(10)), [lines]);
+    expect(of([...result.drafts, ...result.learning], '990408')).toEqual([]);
+  });
+
+  it('a taxa de falha que sobe (de 10% para 30%) com o volume: a 990408 vê', () => {
+    const lines = times(300, (i) => ({
+      ...login(i % 150, i % 10 < 3 ? 401 : 200),
+      client: i < 150 ? ip(i) : brazil(i),
+    }));
+    const draft = one(run(engine({}, quiet(10)), [lines]).drafts, '990408');
+    expect(draft.evidence.counters.failures).toBe(90);
+    expect(draft.eventName).toContain('(30% das tentativas)');
+  });
+
+  it('o que a 990405 não aponta continua na soma: CDN, multiplicador, razão abaixo de 70% e NAT', () => {
+    // 150 falhas de 5 bordas de CDN de teste (30 cada): as regras por endereço não valem para elas.
+    const edges = times(150, (i) => ({ ...login(0), client: `203.0.113.${130 + (i % 5)}` }));
+    const cdn = run(engine({}, quiet(0)), [edges]);
+    expect(of(cdn.drafts, '990405')).toEqual([]);
+    expect(one(cdn.drafts, '990408').evidence.counters.failures).toBe(150);
+    // Com o multiplicador 2, 3 endereços com 30 falhas cada ficam abaixo da 990405 (40) e acima do piso da 990408 (60).
+    const harness = engine({}, quiet(0));
+    harness.feed(times(90, (i) => login(i % 3)));
+    const doubled = harness.evaluate(T0 + 60_000, { multiplier: 2 });
+    expect(of(doubled.drafts, '990405')).toEqual([]);
+    expect(one(doubled.drafts, '990408').evidence.counters.failures).toBe(90);
+    // 3 endereços com 30 falhas e 20 acertos cada (60% de falha): a 990405 não aponta.
+    const mixed = run(engine({}, quiet(0)), [
+      [...times(90, (i) => login(i % 3)), ...times(60, (i) => login(i % 3, 200))],
+    ]);
+    expect(of(mixed.drafts, '990405')).toEqual([]);
+    expect(one(mixed.drafts, '990408').evidence.counters.failures).toBe(90);
+    // Atrás de NAT (25 User-Agents e 5 logins limpos noutra rota), o limite da 990405 vale 5 vezes: 60 falhas ficam abaixo
+    // dele, e continuam na soma da 990408.
+    const office = ip(7);
+    const people = times(25, (i) => ({
+      ...login(7, 302),
+      path: '/conta/entrar',
+      userAgent: `navegador-${i}`,
+    }));
+    const failing = times(60, () => ({ ...login(7), userAgent: 'navegador-0' }));
+    const nat = run(engine({}, quiet(0)), [[...people, ...failing]]);
+    expect(of(nat.drafts, '990405')).toEqual([]);
+    const draft = one(nat.drafts, '990408');
+    expect(draft.evidence.counters.failures).toBe(60);
+    expect(draft.evidence.clients[0]?.client).toBe(`${office.slice(0, office.lastIndexOf('.'))}.0/24`);
+  });
+
   it('com a história, a 990407 usa o normal da rota: 250 falhas de 50 endereços numa rota quieta', () => {
     const lines = times(250, (i) => login(i % 50));
     expect(of(run(engine({}, null), [lines]).drafts, '990407')).toEqual([]);
@@ -328,10 +380,10 @@ describe('990409 cliente de script com sucesso numa rota que exige credencial', 
     const history = learned({
       templates: [
         {
-          host: HOST,
           label: '/api/v2/orders',
           firstDay: TODAY - 10,
           lastDay: TODAY - 1,
+          slots: 500,
           protectedDay: TODAY - 1,
           families: [['python', TODAY - 1]],
           peaks: [],
@@ -348,13 +400,16 @@ describe('990409 cliente de script com sucesso numa rota que exige credencial', 
     expect(one(go.drafts, '990409').evidence.userAgents.families).toEqual(['go']);
   });
 
-  it('o aplicativo móvel (OkHttp em 3 rotas do host) não é novo numa rota que ele ainda não usava', () => {
-    const app = (label: string, host = HOST): ApiHistoryState['templates'][number] => ({
-      host,
+  it('o aplicativo móvel (OkHttp em 3 rotas que recusam anônimo) não é novo numa rota que ele ainda não usava', () => {
+    const app = (
+      label: string,
+      protectedDay: number | null = TODAY - 1,
+    ): ApiHistoryState['templates'][number] => ({
       label,
       firstDay: TODAY - 20,
       lastDay: TODAY - 1,
-      protectedDay: null,
+      slots: 500,
+      protectedDay,
       families: [['okhttp', TODAY - 1]],
       peaks: [],
       hour: null,
@@ -364,13 +419,44 @@ describe('990409 cliente de script com sucesso numa rota que exige credencial', 
       templates: ['/api/v2/events', '/api/v2/cart', '/api/v2/me'].map((label) => app(label)),
     });
     expect(of(run(engine({}, regular), [lines]).drafts, '990409')).toEqual([]);
-    // Em 2 rotas só, ou em 3 rotas de outro host, ainda é novo.
+    // Em 2 rotas só, ou em 3 rotas públicas (que aprendem qualquer família sem avaliação), ainda é novo.
     const two = learned({ templates: ['/api/v2/events', '/api/v2/cart'].map((label) => app(label)) });
     expect(of(run(engine({}, two), [lines]).drafts, '990409')).toHaveLength(1);
-    const elsewhere = learned({
-      templates: ['/a', '/b', '/c'].map((label) => app(label, 'outra.exemplo.com.br')),
+    const open = learned({ templates: ['/a', '/b', '/c'].map((label) => app(label, null)) });
+    expect(of(run(engine({}, open), [lines]).drafts, '990409')).toHaveLength(1);
+  });
+
+  it('ritmo lento: uma resposta a Python numa rota que recusa anônimo já é nível 5, e não vira conhecida em silêncio', () => {
+    const history = learned({
+      templates: [
+        {
+          label: '/api/v2/orders',
+          firstDay: TODAY - 10,
+          lastDay: TODAY - 1,
+          slots: 500,
+          protectedDay: TODAY - 1,
+          families: [],
+          peaks: [],
+          hour: null,
+        },
+      ],
     });
-    expect(of(run(engine({}, elsewhere), [lines]).drafts, '990409')).toHaveLength(1);
+    const draft = one(
+      run(engine({}, history), [[orders({ client: ip(1), userAgent: PYTHON })]]).drafts,
+      '990409',
+    );
+    expect(draft.ruleLevel).toBe(5);
+    expect(draft.evidence.counters.answered).toBe(1);
+  });
+
+  it('o 403 do WAF (limite de taxa) não faz a rota pública parecer protegida', () => {
+    const result = run(engine(), [
+      [
+        ...times(5, (i) => orders({ client: ip(i), userAgent: PYTHON })),
+        orders({ client: brazil(1), status: 403, target: '-', actions: 'waf' }),
+      ],
+    ]);
+    expect(of([...result.drafts, ...result.learning], '990409')).toEqual([]);
   });
 
   it('rota pública (nunca recusou ninguém): nada', () => {
@@ -419,6 +505,9 @@ describe('990410 sondagem de rotas administrativas respondidas', () => {
     ...(userAgent !== undefined && { userAgent }),
   });
 
+  /** O balanceador responde 404 ao que não existe: não é um site que dá a mesma página a qualquer caminho. */
+  const missing: LineSpec = { client: ip(200), path: '/nao-existe', status: 404 };
+
   it('6 rotas administrativas que respondem 401 e 403, de 6 endereços', () => {
     const result = run(engine(), [PATHS.map((path, i) => probe(path, i, i % 2 === 0 ? 401 : 403))]);
     const draft = one(result.drafts, '990410');
@@ -429,11 +518,71 @@ describe('990410 sondagem de rotas administrativas respondidas', () => {
     expect(draft.mitreTechniques).toEqual(['T1595.003']);
   });
 
-  it('uma rota administrativa nova com 2xx a curl já é alta', () => {
+  it('uma rota administrativa nova com 2xx a curl é média; duas, ou uma escrita, é alta', () => {
+    const single = one(run(engine(), [[probe('/admin/export', 1, 200, CURL), missing]]).drafts, '990410');
+    expect(single.ruleLevel).toBe(7);
+    expect(single.evidence.notes).toContain('new_agent');
+    const two = run(engine(), [
+      [probe('/admin/export', 1, 200, CURL), { ...probe('/sidekiq', 2, 200, CURL), sent: 9000 }, missing],
+    ]);
+    expect(one(two.drafts, '990410').ruleLevel).toBe(10);
+    const write = run(engine(), [[{ ...probe('/api/payouts', 1, 200, CURL), method: 'POST' }, missing]]);
+    expect(one(write.drafts, '990410').ruleLevel).toBe(10);
+  });
+
+  it('a varredura barrada pelo WAF (403 do WAF, sem alvo) não prova rota nenhuma, e a evidência conta o bloqueio', () => {
+    const waf = (path: string, i: number): LineSpec => ({
+      ...probe(path, i, 403),
+      target: '-',
+      actions: 'waf',
+    });
+    const blocked = run(engine(), [PATHS.map((path, i) => waf(path, i))]);
+    expect(of([...blocked.drafts, ...blocked.learning], '990410')).toEqual([]);
+    const mixed = run(engine(), [
+      [...PATHS.map((path, i) => probe(path, i)), ...times(3, (i) => waf('/wp-admin', i))],
+    ]);
+    expect(one(mixed.drafts, '990410').evidence.counters.blocked).toBe(3);
+  });
+
+  it('o site que dá a mesma página a qualquer caminho (SPA): o 2xx a script não é rota administrativa', () => {
+    // A página inicial, pedida por dois visitantes, tem o mesmo tamanho da resposta às sondas.
+    const home = times(2, (i): LineSpec => ({ client: brazil(i), path: '/' }));
+    for (const path of ['/wp-admin/install.php', '/administrator/index.php', '/admin/config.json']) {
+      const result = run(engine(), [[...home, missing, probe(path, 1, 200, 'Go-http-client/2.0')]]);
+      expect(of([...result.drafts, ...result.learning], '990410'), path).toEqual([]);
+    }
+    // Sem nenhum 404 da aplicação na janela, o 2xx também não prova nada.
     const result = run(engine(), [[probe('/admin/export', 1, 200, CURL)]]);
-    const draft = one(result.drafts, '990410');
-    expect(draft.ruleLevel).toBe(10);
-    expect(draft.evidence.notes).toContain('new_agent');
+    expect(of([...result.drafts, ...result.learning], '990410')).toEqual([]);
+  });
+
+  it('ritmo lento: 4 rotas novas nas últimas 24 h e mais 1 agora é nível 5', () => {
+    const history = learned({
+      admin: {
+        firstDay: TODAY - 20,
+        paths: PATHS.slice(0, 4).map((path, i): [string, number, number] => [
+          adminDigest(path),
+          TODAY,
+          LAST_HOUR - 3 * i,
+        ]),
+      },
+    });
+    const draft = one(run(engine({}, history), [[probe(PATHS[5] ?? '', 1)]]).drafts, '990410');
+    expect(draft.ruleLevel).toBe(5);
+    expect(draft.eventName).toContain('em 24 h');
+    expect(draft.evidence.counters.distinctPaths).toBe(5);
+    // As 4 vistas há mais de 24 h já são do dia a dia: 1 nova sozinha fica abaixo.
+    const old = learned({
+      admin: {
+        firstDay: TODAY - 20,
+        paths: PATHS.slice(0, 4).map((path): [string, number, number] => [
+          adminDigest(path),
+          TODAY,
+          LAST_HOUR - 48,
+        ]),
+      },
+    });
+    expect(of(run(engine({}, old), [[probe(PATHS[5] ?? '', 1)]]).drafts, '990410')).toEqual([]);
   });
 
   it('os arquivos estáticos do painel administrativo (nome novo a cada versão): nada', () => {
@@ -449,18 +598,19 @@ describe('990410 sondagem de rotas administrativas respondidas', () => {
     expect(of(result.drafts, '990410')).toEqual([]);
   });
 
-  it('as que o host já respondia (a administração do dia a dia): nada', () => {
+  it('as que o balanceador já respondia (a administração do dia a dia): nada', () => {
     const history = learned({
-      admin: [
-        { host: HOST, firstDay: TODAY - 20, paths: PATHS.map((path) => [adminDigest(path), TODAY - 2]) },
-      ],
+      admin: {
+        firstDay: TODAY - 20,
+        paths: PATHS.map((path): [string, number, number] => [adminDigest(path), TODAY - 2, LAST_HOUR - 300]),
+      },
     });
     const result = run(engine({}, history), [PATHS.map((path, i) => probe(path, i, 200))]);
     expect(of(result.drafts, '990410')).toEqual([]);
   });
 
   it('4 rotas novas com navegador ficam abaixo do limite', () => {
-    const result = run(engine(), [PATHS.slice(0, 4).map((path, i) => probe(path, i, 200))]);
+    const result = run(engine(), [[...PATHS.slice(0, 4).map((path, i) => probe(path, i, 200)), missing]]);
     expect(of(result.drafts, '990410')).toEqual([]);
   });
 
@@ -474,19 +624,19 @@ describe('990410 sondagem de rotas administrativas respondidas', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('990411 enumeração distribuída de identificadores', () => {
-  const ticket = (id: number, client: string, over: LineSpec = {}): LineSpec => ({
+  const record = (id: number, client: string, over: LineSpec = {}): LineSpec => ({
     client,
-    path: `/api/tickets/${id}`,
+    path: `/api/records/${id}`,
     ...over,
   });
   const template = (peak: number, protectedDay: number | null = null) =>
     learned({
       templates: [
         {
-          host: HOST,
-          label: '/api/tickets/{num}',
+          label: '/api/records/{num}',
           firstDay: TODAY - 10,
           lastDay: TODAY - 1,
+          slots: 500,
           protectedDay,
           families: [],
           peaks: Array.from({ length: 7 }, (_, i): [number, number] => [TODAY - 7 + i, peak]),
@@ -494,13 +644,15 @@ describe('990411 enumeração distribuída de identificadores', () => {
         },
       ],
     });
+  /** Um endereço por índice, sem repetir até 500 (os dois blocos de documentação). */
+  const many = (i: number): string => (i < 250 ? ip(i) : brazil(i - 250));
 
   it('40 identificadores de 20 endereços, 2 cada: a 990404 não vê (é tudo 200), a 990411 vê', () => {
-    const result = run(engine({}, template(5)), [times(40, (i) => ticket(1000 + i, ip(i % 20)))]);
+    const result = run(engine({}, template(5)), [times(40, (i) => record(1000 + i, ip(i % 20)))]);
     expect(of(result.drafts, '990404')).toEqual([]);
     const draft = one(result.drafts, '990411');
     expect(draft.ruleLevel).toBe(7);
-    expect(draft.evidence.route).toBe('/api/tickets/{num}');
+    expect(draft.evidence.route).toBe('/api/records/{num}');
     expect(draft.evidence.counters.distinctPaths).toBe(40);
     expect(draft.evidence.counters.clients).toBe(20);
     expect(draft.evidence.notes).toContain('above_baseline');
@@ -508,17 +660,47 @@ describe('990411 enumeração distribuída de identificadores', () => {
   });
 
   it('rota que exige credencial é alta', () => {
-    const result = run(engine({}, template(5, TODAY - 1)), [times(40, (i) => ticket(1000 + i, ip(i % 20)))]);
+    const result = run(engine({}, template(5, TODAY - 1)), [times(40, (i) => record(1000 + i, ip(i % 20)))]);
     expect(one(result.drafts, '990411').ruleLevel).toBe(10);
   });
 
-  it('abertura de vendas: 200 pessoas pedindo os mesmos 5 ingressos, nada', () => {
-    const result = run(engine({}, template(5)), [times(400, (i) => ticket(1000 + (i % 5), ip(i % 200)))]);
+  it('um conjunto fixo de endereços, cada um lendo dezenas: sem teto por endereço, a regra vê', () => {
+    // 15 endereços com 6 identificadores novos cada, em cada um dos 12 slots da hora.
+    const slots = times(12, (slot) => times(90, (i) => record(10_000 + slot * 90 + i, ip(i % 15))));
+    const result = run(engine({}, template(5)), slots);
+    expect(one(result.drafts, '990411').evidence.counters.distinctPaths).toBe(1080);
+    // 20 endereços com 20 cada, e 30 com 5, num slot só.
+    for (const [clients, each] of [
+      [20, 20],
+      [30, 5],
+      [50, 10],
+    ] as const) {
+      const lines = times(clients * each, (i) => record(20_000 + i, ip(i % clients)));
+      expect(of(run(engine({}, template(5)), [lines]).drafts, '990411'), `${clients}x${each}`).toHaveLength(
+        1,
+      );
+    }
+  });
+
+  it('poucos endereços lendo milhares de identificadores: a regra vê', () => {
+    const result = run(engine({}, template(5)), [times(1500, (i) => record(30_000 + i, ip(i % 3)))]);
+    const draft = one(result.drafts, '990411');
+    expect(draft.evidence.counters.clients).toBe(3);
+    expect(draft.eventName).toContain('por 3 endereços');
+  });
+
+  it('pico de acesso: 200 pessoas pedindo os mesmos 5 itens, nada', () => {
+    const result = run(engine({}, template(5)), [times(400, (i) => record(1000 + (i % 5), many(i % 200)))]);
     expect(of(result.drafts, '990411')).toEqual([]);
   });
 
   it('rota de catálogo movimentada: 40 identificadores é o normal dela', () => {
-    const result = run(engine({}, template(100)), [times(40, (i) => ticket(1000 + i, ip(i % 20)))]);
+    const result = run(engine({}, template(100)), [times(40, (i) => record(1000 + i, ip(i % 20)))]);
+    expect(of(result.drafts, '990411')).toEqual([]);
+  });
+
+  it('o painel de quem administra (cada endereço lendo muitos), no volume de sempre: nada', () => {
+    const result = run(engine({}, template(60)), [times(80, (i) => record(1000 + (i % 40), ip(i % 10)))]);
     expect(of(result.drafts, '990411')).toEqual([]);
   });
 
@@ -532,18 +714,13 @@ describe('990411 enumeração distribuída de identificadores', () => {
     expect(of([...result.drafts, ...result.learning], '990411')).toEqual([]);
   });
 
-  it('um endereço só lendo 40 identificadores não é distribuído', () => {
-    const result = run(engine({}, template(5)), [times(40, (i) => ticket(1000 + i, ip(1)))]);
-    expect(of(result.drafts, '990411')).toEqual([]);
-  });
-
-  it('cada endereço lendo muitos (o painel do produtor) não é espalhado', () => {
-    const result = run(engine({}, template(5)), [times(80, (i) => ticket(1000 + (i % 40), ip(i % 10)))]);
+  it('um endereço só lendo 40 identificadores fica abaixo do limite de poucos endereços', () => {
+    const result = run(engine({}, template(5)), [times(40, (i) => record(1000 + i, ip(1)))]);
     expect(of(result.drafts, '990411')).toEqual([]);
   });
 
   it('sem 7 dias da rota, só a observação', () => {
-    const result = run(engine(), [times(40, (i) => ticket(1000 + i, ip(i % 20)))]);
+    const result = run(engine(), [times(40, (i) => record(1000 + i, ip(i % 20)))]);
     expect(of(result.drafts, '990411')).toEqual([]);
     expect(of(result.learning, '990411')).toHaveLength(1);
   });
@@ -661,7 +838,7 @@ describe('linha de base: o slot entra uma vez, e volta do banco', () => {
     { client: ip(9), method: 'POST', path: '/login', status: 200 },
     { client: ip(1), path: '/api/v2/orders', status: 401 },
     { client: ip(2), path: '/api/v2/orders', userAgent: PYTHON },
-    ...times(4, (i) => ({ client: ip(i), path: `/api/tickets/${500 + i}` })),
+    ...times(4, (i) => ({ client: ip(i), path: `/api/records/${500 + i}` })),
     { client: ip(3), path: '/admin', status: 403 },
     { client: brazil(1), path: '/api/balance/1', userAgent: OKHTTP },
   ];
@@ -689,9 +866,9 @@ describe('linha de base: o slot entra uma vez, e volta do banco', () => {
       },
     ]);
     const orders = state.templates.find((item) => item.label === '/api/v2/orders');
-    expect(orders).toMatchObject({ host: HOST, protectedDay: TODAY, families: [['python', TODAY]] });
-    const tickets = state.templates.find((item) => item.label === '/api/tickets/{num}');
-    expect(tickets).toMatchObject({ peaks: [[TODAY, 4]], hour: [LAST_HOUR, 4] });
+    expect(orders).toMatchObject({ protectedDay: TODAY, slots: 1, families: [['python', TODAY]] });
+    const records = state.templates.find((item) => item.label === '/api/records/{num}');
+    expect(records).toMatchObject({ peaks: [[TODAY, 4]], hour: [LAST_HOUR, 4] });
     expect(state.sensitive).toEqual([
       {
         id: 'saldo',
@@ -702,7 +879,9 @@ describe('linha de base: o slot entra uma vez, e volta do banco', () => {
         countries: [['BR', TODAY]],
       },
     ]);
-    expect(state.admin).toEqual([{ host: HOST, firstDay: TODAY, paths: [[adminDigest('/admin'), TODAY]] }]);
+    expect(state.admin).toEqual({ firstDay: TODAY, paths: [[adminDigest('/admin'), TODAY, LAST_HOUR]] });
+    // Nem o host: o SNI é de quem pede.
+    expect(JSON.stringify(state.templates)).not.toContain(HOST);
     // Nada de endereço, User-Agent ou caminho fora do mascarado.
     const text = JSON.stringify(state);
     for (const value of ['198.51.100', '192.0.2', PYTHON, 'okhttp/4', '/api/balance/1"']) {
@@ -726,10 +905,34 @@ describe('linha de base: o slot entra uma vez, e volta do banco', () => {
     const harness = new Harness();
     const bad = [
       { ...state, templates: [{ ...state.templates[0], label: '/API/Orders' }] },
-      { ...state, admin: [{ host: '198.51.100.7:443', firstDay: TODAY, paths: [] }] },
+      { ...state, admin: { firstDay: TODAY, paths: [['198.51.100.7:443', TODAY, LAST_HOUR]] } },
       { ...state, version: 2 },
     ];
     for (const item of bad) expect(() => harness.engine.restoreHistory(item, T0)).toThrow();
+  });
+
+  it('o objeto atrasado não ensina a linha de base: o mesmo ataque, depois, ainda alerta', () => {
+    const MINUTE = 60_000;
+    const harness = new Harness({ countries: COUNTRIES });
+    harness.engine.restoreHistory(learned(), T0);
+    const attack: LineSpec[] = [
+      ...times(5, (i) => ({ client: ip(i), path: '/api/v2/orders', userAgent: CURL })),
+      { client: ip(9), path: '/api/v2/orders', status: 401 },
+      ...['/admin', '/admin/users', '/sidekiq', '/api/payouts', '/v1/withdrawals', '/internal/config'].map(
+        (path, i): LineSpec => ({ client: ip(i), path, status: 401 }),
+      ),
+    ];
+    harness.evaluate(T0 + 10 * MINUTE);
+    expect(harness.feed(attack, T0, T0 + 11 * MINUTE).late).toBe(true);
+    harness.evaluate(T0 + 11 * MINUTE);
+    const state = harness.engine.historySnapshot();
+    expect(state.templates.find((item) => item.label === '/api/v2/orders')).toBeUndefined();
+    expect(state.admin).toBeNull();
+    const later = T0 + 20 * MINUTE;
+    harness.feed(attack, later, later + MINUTE);
+    const result = harness.evaluate(later + MINUTE);
+    expect(of(result.drafts, '990409')).toHaveLength(1);
+    expect(of(result.drafts, '990410')).toHaveLength(1);
   });
 
   it('o aprendizado não vai para o futuro com o relógio trocado', () => {

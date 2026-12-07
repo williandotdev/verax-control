@@ -1,7 +1,6 @@
 import {
   type ApiHistory,
   adminDigest,
-  CONCENTRATED_FAILURES,
   dayOf,
   type Expected,
   expectedOf,
@@ -11,11 +10,12 @@ import {
   LEARN_DAYS,
   loginKey,
   median,
-  spreadFailures,
+  spreadOf,
   templateKey,
 } from './api-history.js';
 import {
   AUTOMATION_FAMILIES,
+  type AdminPath,
   type ApiClientCount,
   type ApiRoute,
   isAdminPath,
@@ -29,32 +29,34 @@ import type { IntSet } from './hash.js';
 import { formatIpv4, parseIp } from './ip.js';
 import { SLOT_MS } from './limits.js';
 import type { RuleContext, Semantics, WebHit, WindowView } from './rules.js';
-import { type ClientRef, OVERFLOW_HOST, type RawSample, type Slot } from './tally.js';
+import { catchAllGuard, type ClientRef, OVERFLOW_HOST, type RawSample, type Slot } from './tally.js';
 import { UA_FAMILIES, type UaFamily } from './user-agent.js';
 
 /**
- * Abuso de API pelos logs do ALB (04/12/2026): as regras 990408 a 990412, sobre a contagem por rota (`api-watch.ts`) e a
- * linha de base (`api-history.ts`). O que faltou num ataque real a um cliente piloto: um IP por requisição, ritmo lento,
- * clientes de script com credencial válida, leitura em série de identificadores e as rotas de dinheiro.
+ * Abuso de API pelos logs do ALB: as regras 990408 a 990412, sobre a contagem por rota (`api-watch.ts`) e a linha de base
+ * (`api-history.ts`). O que as regras por endereço não pegam: um IP por requisição, ritmo lento, clientes de script com
+ * credencial válida, leitura em série de identificadores e as rotas de dinheiro e de gestão.
  *
- * Todas somam **todos os endereços** (a chave é a rota ou o host, nunca o IP): o achado sai sem `sourceIp`, com os maiores
- * na evidência. Nenhuma é calada por fonte confiável (a fonte confiável já fica fora da contagem, em `api-watch.ts`, menos
- * nas falhas de login, que contam como na 990407). Nada que o atacante escolhe entra em título ou evento: só contagens,
- * nomes de família de User-Agent e códigos de país das tabelas do nó. Na 990408, as falhas do endereço que passou de 20 num
- * slot ficam fora da soma (`spreadFailures`): esse já é da força bruta por endereço (990405), e não vira dois achados.
+ * Todas somam **todos os endereços** (a chave é a rota ou o balanceador, nunca o IP nem o SNI): o achado sai sem `sourceIp`,
+ * com os maiores na evidência. Nenhuma é calada por fonte confiável (a fonte confiável já fica fora da contagem, em
+ * `api-watch.ts`, menos nas falhas de login, que contam como na 990407). Nada que o atacante escolhe entra em título ou
+ * evento: só contagens, nomes de família de User-Agent e códigos de país das tabelas do nó. Na 990408, as falhas dos clientes
+ * que a 990405 apontou ficam fora da soma (`spreadOf`): esses já estão num achado, e não viram dois.
  *
- * **Falso positivo** (abertura de vendas, aplicativo, PDV atrás de NAT): cada regra compara com o normal da própria rota
- * (`api-history.ts`), e nenhuma alerta antes de 7 dias de história. Até lá, o que passaria dos limites vai para a observação
- * do balanceador (`learning`), que conta e não alerta. A abertura de vendas não vira enumeração: o público pede os mesmos
- * identificadores (a regra exige que a maioria das leituras seja de identificadores diferentes) e muitas rotas por pessoa.
+ * **Falso positivo** (pico de acesso, aplicativo, ponto de venda atrás de NAT): cada regra compara com o normal da própria
+ * rota (`api-history.ts`), e nenhuma alerta antes de 7 dias de história. Até lá, o que passaria dos limites vai para a
+ * observação do balanceador (`learning`), que conta e não alerta. No pico de acesso, as tentativas de login sobem junto com
+ * as falhas (a 990408 exige que a taxa de falha suba), e o público pede os mesmos identificadores (a 990411 exige que a
+ * maioria das leituras seja de identificadores diferentes).
  *
- * | Regra    | O que soma                                                     | Dispara                                                        |
- * | -------- | -------------------------------------------------------------- | -------------------------------------------------------------- |
- * | `990408` | falhas espalhadas de login por rota, em 1 h, 6 h e 24 h        | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal |
- * | `990409` | 2xx a família de script nova numa rota que recusa anônimo      | 3 em 15 min (a família de 3 rotas do host não é nova)          |
- * | `990410` | rotas administrativas novas respondidas (2xx, 401, 403)        | 5 em 60 min; uma com 2xx a script já é alta                    |
- * | `990411` | identificadores distintos lidos com 2xx numa rota              | 30 em 60 min de 10 endereços, até 3 cada, e 5× o pico normal    |
- * | `990412` | rota sensível declarada: família, país e volume                | família de automação ou país novos com 2xx; ou 5× o normal     |
+ * | Regra    | O que soma                                                     | Dispara                                                          |
+ * | -------- | -------------------------------------------------------------- | ---------------------------------------------------------------- |
+ * | `990408` | falhas espalhadas de login por rota, em 1 h, 6 h e 24 h        | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal;  |
+ * |          |                                                                | e a taxa de falha a 2× a normal (ou 50%)                         |
+ * | `990409` | 2xx a família de script nova numa rota que recusa anônimo      | 3 em 15 min; abaixo disso, nível 5 (a família regular não é nova) |
+ * | `990410` | rotas administrativas novas respondidas (2xx, 401, 403)        | 5 em 60 min, ou 1 com 2xx a script; 5 em 24 h, nível 5           |
+ * | `990411` | identificadores distintos lidos com 2xx numa rota              | 30 em 60 min de 10 endereços (200 com menos) e 5× o pico normal  |
+ * | `990412` | rota sensível declarada: família, país e volume                | família de automação ou país novos com 2xx; ou 5× o normal       |
  */
 
 export const API_RULES = {
@@ -97,22 +99,30 @@ export const API_THRESHOLDS = {
   /** 990408 alta: 4 vezes o piso e 10 vezes o normal. */
   slowHighFloor: 4,
   slowHighFactor: 10,
-  /** 990409: respostas 2xx a famílias de script novas, em 15 min. */
+  /**
+   * 990408: a taxa de falha de agora, contra a normal da mesma hora: pelo menos 2 vezes ela, ou 50%. No pico de acesso as
+   * tentativas e as falhas sobem juntas, e a taxa não muda.
+   */
+  slowRateFactor: 2,
+  slowRateCeiling: 0.5,
+  /** 990409: respostas 2xx a famílias de script novas, em 15 min (abaixo disso, uma basta para o nível 5). */
   scriptOk: 3,
   /**
-   * 990409: a família de script atendida com 2xx em tantas rotas do host (nos últimos 30 dias) é cliente de sempre da API
-   * (o aplicativo móvel, a integração), e não é nova numa rota que ela ainda não usava.
+   * 990409: a família de script atendida com 2xx em tantas rotas que recusam anônimo (nos últimos 30 dias) é cliente de
+   * sempre da API (o aplicativo móvel), e não é nova numa rota que ela ainda não usava.
    */
   scriptHostRoutes: 3,
-  /** 990410: rotas administrativas novas respondidas, em 60 min. */
+  /** 990410: rotas administrativas novas respondidas, em 60 min (ou em 24 h, no nível 5). */
   adminPaths: 5,
+  /** 990410: rotas com 2xx a script para o nível 10 (ou uma escrita). */
+  adminScriptedHigh: 2,
   /** 990411. */
   enumIds: 30,
   enumClients: 10,
-  /** A maioria das leituras é de identificador diferente (o público de uma venda pede os mesmos). */
+  /** Com menos de 10 endereços, só com muitos identificadores distintos. */
+  enumFewClientsIds: 200,
+  /** A maioria das leituras é de identificador diferente (o público de um pico de acesso pede os mesmos). */
   enumDistinctShare: 0.5,
-  /** Até 3 leituras por endereço, na média. */
-  enumPerClient: 3,
   enumFactor: 5,
   /** 990412: as horas do volume, o piso de 2xx nelas e o fator sobre o normal. */
   sensitiveHours: 2,
@@ -236,6 +246,8 @@ const windowOf = (view: WindowView, slots: readonly Slot[]): { fromMs: number; t
 interface RouteSum {
   key: string;
   host: string | null;
+  /** Mais de um SNI na janela: o host não é mostrado. */
+  mixedHosts: boolean;
   label: string;
   sensitive: boolean;
   declaredId: string | null;
@@ -293,6 +305,7 @@ function newSum(route: ApiRoute): RouteSum {
   return {
     key: route.key,
     host: route.host,
+    mixedHosts: route.mixedHosts,
     label: route.label,
     sensitive: route.sensitive,
     declaredId: route.declaredId,
@@ -317,6 +330,7 @@ function newSum(route: ApiRoute): RouteSum {
 }
 
 function addRoute(sum: RouteSum, slot: Slot, route: ApiRoute, truncated: boolean): void {
+  if (route.mixedHosts || route.host !== sum.host) sum.mixedHosts = true;
   sum.requests += route.requests;
   sum.blocked += route.blocked;
   sum.ok += route.ok;
@@ -350,6 +364,9 @@ const distinctIds = (sum: RouteSum): number => unionSize(sum.parts.map((route) =
 
 /** Os endereços distintos da janela. */
 const distinctClients = (sum: RouteSum): number => unionSize(sum.parts.map((route) => route.clients));
+
+/** O host que se mostra: o declarado, ou o SNI quando foi um só. */
+const shownHost = (sum: RouteSum): string | null => (sum.mixedHosts ? null : sum.host);
 
 /**
  * A rota do achado. A mascarada não tem tipo nem semântica: pode ser de login, de cadastro ou de leitura, e o motor não sabe
@@ -413,8 +430,9 @@ function slowBruteForceHits(
         routes.set(route.routeId, item);
       }
       item.firstHour = Math.min(item.firstHour, hour);
+      const spread = spreadOf(route);
       const held = item.hours.get(hour) ?? [0, 0];
-      item.hours.set(hour, [held[0] + spreadFailures(route), held[1] + route.attempts]);
+      item.hours.set(hour, [held[0] + spread.failures, held[1] + spread.attempts]);
     }
   }
   const records = new Map<string, { firstHour: number; hours: Map<number, [number, number]>[] }>();
@@ -485,6 +503,8 @@ function slowBruteForceHits(
       if (failures < floor) continue;
       const expected = expectedOf((hour) => past(hour)[0], firstHour, lastHour, window.hours);
       if (failures < window.factor * expected.value) continue;
+      const normalAttempts = expectedOf((hour) => past(hour)[1], firstHour, lastHour, window.hours).value;
+      if (!failureRateRises(failures, attempts, expected.value, normalAttempts)) continue;
       const learned = expected.days >= LEARN_DAYS;
       const high =
         learned &&
@@ -502,6 +522,23 @@ function slowBruteForceHits(
       hits.push(slowHit(view, route, hours, failures, attempts, expected, level, !learned, lastHour, active));
     }
   }
+}
+
+/**
+ * A taxa de falha de agora passou de 2 vezes a normal da mesma hora (ou de 50%). Sem tentativas no normal, não há taxa para
+ * comparar, e vale só a contagem.
+ */
+function failureRateRises(
+  failures: number,
+  attempts: number,
+  normalFailures: number,
+  normalAttempts: number,
+): boolean {
+  if (normalAttempts <= 0 || attempts <= 0) return true;
+  const normal = Math.min(1, normalFailures / normalAttempts);
+  return (
+    failures / attempts >= Math.min(API_THRESHOLDS.slowRateFactor * normal, API_THRESHOLDS.slowRateCeiling)
+  );
 }
 
 function slowHit(
@@ -526,8 +563,8 @@ function slowHit(
     for (const login of slot.login.values()) {
       if (login.routeId !== route.routeId) continue;
       for (const { client, cell } of login.cells.values()) {
-        // O concentrado é da 990405 e ficou fora da soma: fica fora da evidência também.
-        if (cell.failures === 0 || cell.failures > CONCENTRATED_FAILURES) continue;
+        // O apontado pela 990405 ficou fora da soma: fica fora da evidência também.
+        if (cell.failures === 0 || cell.pointed) continue;
         clients.add(client.key);
         lastMs = Math.max(lastMs, slot.startMs + cell.last);
         if (client.cls !== 'direct') continue;
@@ -572,7 +609,7 @@ function slowHit(
       kind: route.kind,
       semantics: route.routeId.startsWith('d:') ? 'declared' : 'observed',
     },
-    eventName: `${plural(failures, 'falha', 'falhas')} de login em ${hours} h nesta rota, somando todos os endereços, fora os que a força bruta por endereço já aponta (${normal})`,
+    eventName: `${plural(failures, 'falha', 'falhas')} de login em ${hours} h nesta rota (${Math.round((100 * failures) / Math.max(1, attempts))}% das tentativas), somando todos os endereços, fora os que a força bruta por endereço já aponta (${normal})`,
     weight: failures,
     // O começo e o fim são os da atividade (a primeira e a última hora com falha), não os da janela.
     firstMs: active.first * HOUR_MS,
@@ -592,25 +629,25 @@ function slowHit(
 
 const knownSince = (day: number): number => day - KNOWN_DAYS;
 
-/** As famílias de script de cada host conhecidas em pelo menos `scriptHostRoutes` rotas dele. */
-function hostFamilies(api: ApiContext, day: number): Map<string, Set<UaFamily>> {
-  const counts = new Map<string, Map<UaFamily, number>>();
+/** A rota recusou anônimo (401 ou 403 da aplicação) nos últimos 7 dias. */
+const recentlyProtected = (protectedDay: number | null | undefined, day: number): boolean =>
+  (protectedDay ?? -1) >= day - LEARN_DAYS;
+
+/**
+ * As famílias de script regulares do balanceador: atendidas com 2xx em pelo menos `scriptHostRoutes` rotas que recusam
+ * anônimo (o aplicativo móvel). Só as rotas protegidas contam: as públicas aprendem qualquer família sem avaliação, e quem
+ * as visitasse com um script o tornaria "regular".
+ */
+function regularFamilies(api: ApiContext, day: number): Set<UaFamily> {
+  const counts = new Map<UaFamily, number>();
   for (const record of api.history.templates.values()) {
-    const host = record.host ?? '';
-    let held = counts.get(host);
-    if (held === undefined) {
-      held = new Map();
-      counts.set(host, held);
-    }
+    if (!recentlyProtected(record.protectedDay, day)) continue;
     for (const [family, lastDay] of record.families) {
-      if (lastDay >= knownSince(day)) held.set(family, (held.get(family) ?? 0) + 1);
+      if (lastDay >= knownSince(day)) counts.set(family, (counts.get(family) ?? 0) + 1);
     }
   }
-  const out = new Map<string, Set<UaFamily>>();
-  for (const [host, families] of counts) {
-    const known = [...families].filter(([, routes]) => routes >= API_THRESHOLDS.scriptHostRoutes);
-    if (known.length > 0) out.set(host, new Set(known.map(([family]) => family)));
-  }
+  const out = new Set<UaFamily>();
+  for (const [family, routes] of counts) if (routes >= API_THRESHOLDS.scriptHostRoutes) out.add(family);
   return out;
 }
 
@@ -624,39 +661,42 @@ function scriptHits(
   hits: WebHit[],
 ): void {
   const day = dayOf(view.endIndex * SLOT_MS - 1);
-  let regulars: Map<string, Set<UaFamily>> | null = null;
+  let regulars: Set<UaFamily> | null = null;
   for (const sum of short.values()) {
     // A rota sensível declarada é da 990412.
     if (sum.sensitive || sum.ok === 0) continue;
-    const record = api.history.templates.get(templateKey(sum.host, sum.label));
+    const record = api.history.templates.get(templateKey(sum.label));
     const deniedNow = long.get(sum.key)?.denied ?? 0;
+    // A prova de que a rota exige credencial é a recusa da aplicação (o 403 do WAF não conta: `api-watch.ts`).
+    if (deniedNow === 0 && !recentlyProtected(record?.protectedDay, day)) continue;
     const segments = sum.label.slice(1).split('/');
-    // O arquivo estático de um painel não exige credencial.
     const admin = isAdminPath(segments) && !isStaticAsset(segments);
-    const protectedRoute = deniedNow > 0 || (record?.protectedDay ?? -1) >= day - LEARN_DAYS || admin;
-    if (!protectedRoute) continue;
     let ok = 0;
     let writes = 0;
     const fresh: UaFamily[] = [];
     for (const [family, counts] of sum.families) {
       if (!SCRIPT_FAMILIES.has(family) || counts.ok === 0) continue;
       if ((record?.families.get(family) ?? -1) >= knownSince(day)) continue;
-      regulars ??= hostFamilies(api, day);
-      if (regulars.get(sum.host ?? '')?.has(family) === true) continue;
+      regulars ??= regularFamilies(api, day);
+      if (regulars.has(family)) continue;
       fresh.push(family);
       ok += counts.ok;
       writes += counts.writes;
     }
-    if (ok < scaled(API_THRESHOLDS.scriptOk, context.multiplier)) continue;
+    if (ok === 0) continue;
+    // Abaixo do limite, o nível 5: o que passa por aqui vira conhecido da rota quando o slot sai da memória, e o ritmo
+    // lento não pode chegar lá sem ter sido apontado.
+    const many = ok >= scaled(API_THRESHOLDS.scriptOk, context.multiplier);
+    const level = many ? (writes > 0 || admin ? 10 : 7) : writes > 0 ? 7 : 5;
     const notes: EvidenceNote[] = ['new_agent', 'protected_route', 'valid_account_possible'];
     if (writes > 0) notes.push('write_success');
     const names = ordered(fresh);
     hits.push(
       apiHit({
         rule: '990409',
-        level: writes > 0 || admin ? 10 : 7,
+        level,
         learning: !learned,
-        host: sum.host,
+        host: shownHost(sum),
         route: routeOf(sum),
         eventName: `${plural(ok, 'resposta 2xx', 'respostas 2xx')} a cliente de script sem histórico nesta rota (${names.join(', ')}) em 15 min; a rota recusa quem não tem credencial`,
         weight: ok,
@@ -684,6 +724,34 @@ function scriptHits(
 // 990410: sondagem de rotas administrativas respondidas
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** O mesmo tamanho, com 2% de folga (como na guarda do catch-all da 990403). */
+const sameBytes = (a: number, b: number): boolean => Math.abs(a - b) <= 0.02 * Math.max(a, b);
+
+/**
+ * A resposta 2xx parece a página que o site dá a qualquer caminho: nenhuma resposta 404 da aplicação na janela, outra rota
+ * administrativa nova com o mesmo tamanho, ou o tamanho da página inicial de algum host (ou o de 3 sondas diferentes, pela
+ * guarda da 990403).
+ */
+function catchAllOf(
+  slots: readonly Slot[],
+  notFound: number,
+  sizes: readonly number[],
+): (bytes: number) => boolean {
+  const hosts = new Set<string>();
+  for (const slot of slots) {
+    for (const key of slot.roots.keys()) hosts.add(key);
+    for (const key of slot.probeSizes.keys()) hosts.add(key);
+  }
+  return (bytes) => {
+    if (notFound === 0) return true;
+    if (sizes.filter((size) => sameBytes(size, bytes)).length >= 2) return true;
+    for (const key of hosts) {
+      if (catchAllGuard(slots, { host: key === '' ? null : key, bytes })(null)) return true;
+    }
+    return false;
+  };
+}
+
 function adminHits(
   view: WindowView,
   context: RuleContext,
@@ -692,91 +760,107 @@ function adminHits(
   hits: WebHit[],
 ): void {
   const day = dayOf(view.endIndex * SLOT_MS - 1);
-  interface HostSum {
-    host: string | null;
-    paths: Map<string, { ok: number; denied: number; scriptOk: number; first: RawSample }>;
-    requests: number;
-    /** Os conjuntos de endereços de cada slot: a união só no achado. */
-    clients: (IntSet | null)[];
-    tops: Map<string, ApiClientCount>[];
-    families: Set<UaFamily>;
-    truncated: boolean;
-  }
-  const hosts = new Map<string, HostSum>();
+  const lastHour = hourOf(view.endIndex * SLOT_MS - 1);
+  const paths = new Map<string, AdminPath>();
+  let host: string | null = null;
+  let mixedHosts = false;
+  let seen = false;
+  let requests = 0;
+  let blocked = 0;
+  let notFound = 0;
+  let truncated = false;
+  const clients: (IntSet | null)[] = [];
+  const tops: Map<string, ApiClientCount>[] = [];
+  const families = new Set<UaFamily>();
   for (const slot of view.long) {
     const data = slot.api;
     if (data === null) continue;
-    for (const [key, entry] of data.admin) {
-      let sum = hosts.get(key);
-      if (sum === undefined) {
-        sum = {
-          host: entry.host,
-          paths: new Map(),
-          requests: 0,
-          clients: [],
-          tops: [],
-          families: new Set(),
-          truncated: false,
-        };
-        hosts.set(key, sum);
-      }
-      sum.requests += entry.requests;
-      sum.clients.push(entry.clients);
-      sum.tops.push(entry.top);
-      for (const family of entry.families.keys()) sum.families.add(family);
-      sum.truncated ||= data.truncated || slot.truncated;
-      for (const [path, counts] of entry.paths) {
-        const held = sum.paths.get(path);
-        if (held === undefined) sum.paths.set(path, { ...counts });
-        else {
-          held.ok += counts.ok;
-          held.denied += counts.denied;
-          held.scriptOk += counts.scriptOk;
-          if (counts.first.atMs < held.first.atMs) held.first = counts.first;
-        }
+    notFound += data.notFound;
+    const bucket = data.admin;
+    if (bucket === null) continue;
+    if (!seen) {
+      host = bucket.host;
+      seen = true;
+    }
+    mixedHosts ||= bucket.mixedHosts || bucket.host !== host;
+    requests += bucket.requests;
+    blocked += bucket.blocked;
+    clients.push(bucket.clients);
+    tops.push(bucket.top);
+    for (const family of bucket.families.keys()) families.add(family);
+    truncated ||= data.truncated || slot.truncated;
+    for (const [path, counts] of bucket.paths) {
+      const held = paths.get(path);
+      if (held === undefined) paths.set(path, { ...counts });
+      else {
+        held.ok += counts.ok;
+        held.denied += counts.denied;
+        held.scriptOk += counts.scriptOk;
+        held.scriptWrites += counts.scriptWrites;
+        if (held.okBytes < 0) held.okBytes = counts.okBytes;
+        if (counts.first.atMs < held.first.atMs) held.first = counts.first;
       }
     }
   }
-  for (const [key, sum] of hosts) {
-    const known = api.history.admin.get(key)?.paths;
-    const fresh = [...sum.paths]
-      .filter(([path, counts]) => {
-        if (counts.ok + counts.denied === 0) return false;
-        return (known?.get(adminDigest(path)) ?? -1) < knownSince(day);
-      })
-      .sort(([a, x], [b, y]) => y.ok + y.denied - (x.ok + x.denied) || (a < b ? -1 : 1));
-    const scripted = fresh.some(([, counts]) => counts.scriptOk > 0);
-    if (fresh.length < scaled(API_THRESHOLDS.adminPaths, context.multiplier) && !scripted) continue;
-    const ok = fresh.reduce((total, [, counts]) => total + counts.ok, 0);
-    const denied = fresh.reduce((total, [, counts]) => total + counts.denied, 0);
-    const samples = fresh.map(([, counts]) => counts.first).sort((a, b) => a.atMs - b.atMs);
-    hits.push(
-      apiHit({
-        rule: '990410',
-        level: scripted ? 10 : 7,
-        learning: !learned,
-        host: sum.host,
-        route: null,
-        eventName: `${plural(fresh.length, 'rota administrativa nova respondida', 'rotas administrativas novas respondidas')} (${ok} com 2xx, ${denied} com 401 ou 403) em 60 min`,
-        weight: fresh.length,
-        firstMs: samples[0]?.atMs ?? view.endIndex * SLOT_MS - 1,
-        lastMs: Math.max(...samples.map((sample) => sample.atMs), 0),
-        ...windowOf(view, view.long),
-        counters: {
-          requests: sum.requests,
-          answered: ok,
-          distinctPaths: fresh.length,
-          clients: unionSize(sum.clients),
-        },
-        participants: participantsOf(sum.tops),
-        samples,
-        notes: scripted ? ['new_agent'] : [],
-        truncated: sum.truncated,
-        families: ordered(sum.families),
-        routes: fresh.map(([path, counts]) => ({ path, count: counts.ok + counts.denied })),
-      }),
-    );
-  }
+  if (paths.size === 0) return;
+  const record = api.history.admin;
+  const unknown = [...paths].filter(
+    ([path]) => (record?.paths.get(adminDigest(path))?.lastDay ?? -1) < knownSince(day),
+  );
+  const catchAll = catchAllOf(
+    view.long,
+    notFound,
+    unknown.flatMap(([, counts]) => (counts.ok > 0 && counts.okBytes >= 0 ? [counts.okBytes] : [])),
+  );
+  // Respondida: 401 ou 403 da aplicação, ou 2xx que não é a página de qualquer caminho.
+  const realOk = (counts: AdminPath): boolean => counts.ok > 0 && !catchAll(counts.okBytes);
+  const fresh = unknown
+    .filter(([, counts]) => counts.denied > 0 || realOk(counts))
+    .sort(([a, x], [b, y]) => y.ok + y.denied - (x.ok + x.denied) || (a < b ? -1 : 1));
+  if (fresh.length === 0) return;
+  const scripted = fresh.filter(([, counts]) => counts.scriptOk > 0 && realOk(counts));
+  const scriptedWrite = scripted.some(([, counts]) => counts.scriptWrites > 0);
+  const floor = scaled(API_THRESHOLDS.adminPaths, context.multiplier);
+  // As novas das últimas 24 h que já estão na linha de base: quem sonda 4 por hora soma aqui.
+  let recent = 0;
+  for (const item of record?.paths.values() ?? []) if (item.firstHour >= lastHour - 23) recent += 1;
+  let level: number;
+  let span: string;
+  if (scripted.length >= API_THRESHOLDS.adminScriptedHigh || scriptedWrite) [level, span] = [10, '60 min'];
+  else if (fresh.length >= floor || scripted.length > 0) [level, span] = [7, '60 min'];
+  else if (fresh.length + recent >= floor) [level, span] = [5, '24 h'];
+  else return;
+  const ok = fresh.reduce((total, [, counts]) => total + (realOk(counts) ? counts.ok : 0), 0);
+  const denied = fresh.reduce((total, [, counts]) => total + counts.denied, 0);
+  const samples = fresh.map(([, counts]) => counts.first).sort((a, b) => a.atMs - b.atMs);
+  const total = span === '24 h' ? fresh.length + recent : fresh.length;
+  hits.push(
+    apiHit({
+      rule: '990410',
+      level,
+      learning: !learned,
+      host: mixedHosts ? null : host,
+      route: null,
+      eventName: `${plural(total, 'rota administrativa nova respondida', 'rotas administrativas novas respondidas')} em ${span} (nesta hora: ${ok} com 2xx, ${denied} com 401 ou 403)`,
+      weight: total,
+      firstMs: samples[0]?.atMs ?? view.endIndex * SLOT_MS - 1,
+      lastMs: Math.max(...samples.map((sample) => sample.atMs), 0),
+      ...windowOf(view, view.long),
+      counters: {
+        requests,
+        blocked,
+        answered: ok,
+        distinctPaths: total,
+        clients: unionSize(clients),
+      },
+      participants: participantsOf(tops),
+      samples,
+      notes: scripted.length > 0 ? ['new_agent'] : [],
+      truncated,
+      families: ordered(families),
+      routes: fresh.map(([path, counts]) => ({ path, count: counts.ok + counts.denied })),
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -792,17 +876,19 @@ function enumerationHits(
 ): void {
   const day = dayOf(view.endIndex * SLOT_MS - 1);
   for (const sum of long.values()) {
+    const floor = scaled(API_THRESHOLDS.enumIds, context.multiplier, sum.multiplier);
     // A soma dos distintos de cada slot é o teto da união: abaixo do limite, a união nem é feita.
-    if (sum.idsBySlot < scaled(API_THRESHOLDS.enumIds, context.multiplier, sum.multiplier)) continue;
+    if (sum.idsBySlot < floor) continue;
     const ids = distinctIds(sum);
+    if (ids < floor) continue;
     const clients = distinctClients(sum);
-    // As proporções saem das leituras medidas: quem inunda a rota até o teto do conjunto não as tira do lugar.
-    const reads = sum.idMeasured;
-    if (ids < scaled(API_THRESHOLDS.enumIds, context.multiplier, sum.multiplier)) continue;
-    if (clients < API_THRESHOLDS.enumClients) continue;
-    if (ids < API_THRESHOLDS.enumDistinctShare * reads || reads > API_THRESHOLDS.enumPerClient * clients)
-      continue;
-    const record = sum.sensitive ? undefined : api.history.templates.get(templateKey(sum.host, sum.label));
+    // Poucos endereços lendo em série: só com muitos identificadores. Não há teto por endereço: um conjunto fixo de
+    // endereços, cada um lendo dezenas, é o caso mais comum.
+    const few = scaled(API_THRESHOLDS.enumFewClientsIds, context.multiplier, sum.multiplier);
+    if (clients < API_THRESHOLDS.enumClients && ids < few) continue;
+    // A proporção sai das leituras medidas: quem inunda a rota até o teto do conjunto não a tira do lugar.
+    if (ids < API_THRESHOLDS.enumDistinctShare * sum.idMeasured) continue;
+    const record = sum.sensitive ? undefined : api.history.templates.get(templateKey(sum.label));
     // A linha de base é o pico de identificadores por hora de cada dia; da rota sensível, não há (a regra dela é a 990412).
     const prior: number[] = [];
     if (record !== undefined) {
@@ -813,19 +899,19 @@ function enumerationHits(
     const normal = median(prior);
     if (sum.idsBySlot < API_THRESHOLDS.enumFactor * normal) continue;
     const learned = prior.length >= LEARN_DAYS;
-    const protectedRoute =
-      sum.sensitive || sum.denied > 0 || (record?.protectedDay ?? -1) >= day - LEARN_DAYS;
+    const protectedRoute = sum.sensitive || sum.denied > 0 || recentlyProtected(record?.protectedDay, day);
     const notes: EvidenceNote[] = [];
     if (learned) notes.push('above_baseline');
     if (protectedRoute) notes.push('protected_route');
+    const average = clients > 0 ? `, ${(sum.idRequests / clients).toFixed(1)} leituras cada, em média` : '';
     hits.push(
       apiHit({
         rule: '990411',
         level: protectedRoute ? 10 : 7,
         learning: !learned,
-        host: sum.host,
+        host: shownHost(sum),
         route: routeOf(sum),
-        eventName: `${ids} identificadores distintos lidos com sucesso nesta rota em 60 min, por ${clients} endereços (${(reads / clients).toFixed(1)} leituras cada, em média)`,
+        eventName: `${ids} identificadores distintos lidos com sucesso nesta rota em 60 min, por ${plural(clients, 'endereço', 'endereços')}${average}`,
         weight: ids,
         firstMs: sum.firstMs,
         lastMs: sum.lastMs,
@@ -924,7 +1010,7 @@ function sensitiveHits(
         rule: '990412',
         level: writes > 0 || reasons.length >= 2 ? 10 : 7,
         learning: !learned,
-        host: sum.host,
+        host: shownHost(sum),
         route: routeOf(sum),
         eventName: `Rota sensível: ${parts.join('; ')}`,
         weight: sum.ok,

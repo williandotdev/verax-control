@@ -15,26 +15,36 @@ import {
 import { sampleUserAgent, TOOL_FAMILIES, type UaFamily } from './user-agent.js';
 
 /**
- * Abuso de API pelos logs do ALB (04/12/2026): a contagem **por rota, somando todos os endereços**, ao lado da contagem por
- * cliente do motor (`tally.ts`). É o que as regras 990409 a 990412 leem (`api-rules.ts`), e o que a linha de base
- * (`api-history.ts`) guarda quando o slot sai da memória.
+ * Abuso de API pelos logs do ALB: a contagem **por rota, somando todos os endereços**, ao lado da contagem por cliente do
+ * motor (`tally.ts`). É o que as regras 990409 a 990412 leem (`api-rules.ts`), e o que a linha de base (`api-history.ts`)
+ * guarda quando o slot sai da memória.
  *
  * Um IP por requisição (proxies residenciais) não chega a nenhum limite por endereço: aqui a chave é a rota (o caminho
- * mascarado, `path.ts`, ou a rota declarada como `sensitive`) e o host administrativo. Só entra o que alguma regra usa:
+ * mascarado, `path.ts`, ou a rota declarada como `sensitive`) e o balanceador inteiro, para as rotas administrativas. Só entra o
+ * que alguma regra usa:
  *
  * - **rota sensível declarada:** toda linha (as respostas 2xx por família de User-Agent, por país e as escritas);
- * - **rota que recusa** (401 ou 403): a prova de que a rota exige credencial;
+ * - **rota que recusa** (401 ou 403 da aplicação): a prova de que a rota exige credencial;
  * - **2xx de cliente de script** (curl, wget, Python, Go, OkHttp, Java, Node, PHP, Postman, ou sem User-Agent);
  * - **2xx de GET num caminho com identificador** (`{num}`, `{uuid}`, `{hex}`, `{token}`, `{email}`): os identificadores
  *   distintos, só pelo hash com chave, que nunca é gravado;
- * - **rota administrativa respondida** (2xx, 401 ou 403, e não 404): o dicionário `ADMIN_WORDS`.
+ * - **rota administrativa respondida** (2xx, 401 ou 403 da aplicação, e não 404): o dicionário `ADMIN_WORDS`.
+ *
+ * **O SNI não é chave.** O host da linha é o SNI do TLS, que quem pede escolhe ou omite (o balanceador encaminha pelo
+ * cabeçalho Host, que o log não traz). A rota mascarada soma todos os hosts, as rotas administrativas são do balanceador
+ * inteiro e a rota sensível declarada casa pelo caminho em qualquer SNI. O host só é mostrado na evidência, quando é um só.
+ *
+ * **O que a aplicação respondeu.** 2xx, 401, 403 e 404 são os do alvo (`targetStatus`). A linha barrada pelo WAF, ou sem alvo
+ * (resposta fixa do próprio balanceador), não prova que a rota existe nem que ela recusa anônimo: só conta como bloqueada.
  *
  * A fonte confiável do cliente (monitor, escritório, parceiro, pentest) não entra: a integração conhecida não vira "cliente de
  * script novo". O User-Agent nunca isenta ninguém.
  *
- * **Memória:** rotas por slot (`maxApiRoutes`) e posições de hash somadas (`maxApiHashCells`), com teto. No teto, sai a metade
- * de rotas com menos movimento (nunca a declarada), e o slot fica marcado como piso (`truncated`). Nada do que fica guardado é
- * a linha: contagens, o caminho mascarado, até 4 amostras mascaradas e o User-Agent limpo de até 120 caracteres.
+ * **Memória:** rotas por slot (`maxApiRoutes`) e posições de hash somadas (`maxApiHashCells`), com teto. No teto de rotas,
+ * sai a metade com menos movimento (nunca a declarada). Um quarto das posições fica para os conjuntos pequenos (até 64
+ * valores): uma rota movimentada para de crescer antes, e a rota quieta que começa a ser lida em série ainda é medida. Todo
+ * corte marca o slot como piso (`truncated`); o do orçamento vira também a nota do motor `api_truncated`. Nada do que fica
+ * guardado é a linha: contagens, o caminho mascarado, até 4 amostras mascaradas e o User-Agent limpo de até 120 caracteres.
  */
 
 /** Scripts e bibliotecas HTTP (o grupo `script` das regras por cliente) e o pedido sem User-Agent. */
@@ -181,11 +191,17 @@ export interface ApiClientCount {
   ok: number;
 }
 
-/** Uma rota num slot. */
-export interface ApiRoute {
-  /** `d:<id da rota declarada>` ou `<host>|m:<caminho mascarado>`. */
-  key: string;
+/** O host que se mostra: o declarado, ou o SNI quando foi um só. */
+interface HostSeen {
   host: string | null;
+  /** Mais de um SNI (ou um e nenhum): o host não é mostrado. */
+  mixedHosts: boolean;
+}
+
+/** Uma rota num slot. */
+export interface ApiRoute extends HostSeen {
+  /** `d:<id da rota declarada>` ou `m:<caminho mascarado>` (todos os hosts somados). */
+  key: string;
   /** O caminho declarado (com `*`) ou o mascarado. */
   label: string;
   /** Rota declarada pelo cliente como sensível. */
@@ -194,10 +210,11 @@ export interface ApiRoute {
   declaredId: string | null;
   multiplier: number;
   requests: number;
+  /** Barradas pelo WAF. */
   blocked: number;
   ok: number;
   writesOk: number;
-  /** 401 ou 403: a rota exige credencial. */
+  /** 401 ou 403 da aplicação: a rota exige credencial. */
   denied: number;
   /** 2xx por família de User-Agent: todas na sensível, só as de script nas outras. */
   families: Map<UaFamily, OkCount>;
@@ -208,10 +225,12 @@ export interface ApiRoute {
   /** GET com 2xx num caminho com identificador. */
   idRequests: number;
   /**
-   * As dessas leituras feitas enquanto o conjunto de identificadores tinha lugar: as proporções da 990411 (identificadores
-   * diferentes por leitura, leituras por endereço) saem só delas, para que o teto do conjunto não as distorça.
+   * As dessas leituras feitas enquanto o conjunto de identificadores tinha lugar: a proporção da 990411 (identificadores
+   * diferentes por leitura) sai só delas, para que o teto do conjunto não a distorça.
    */
   idMeasured: number;
+  /** O conjunto de identificadores parou de crescer (o teto dele ou o da memória): os distintos são piso. */
+  idsCapped: boolean;
   /** Clientes distintos (o hash com chave do endereço ou do /64). */
   clients: IntSet | null;
   /** Os primeiros clientes, para a evidência. */
@@ -223,19 +242,25 @@ export interface ApiRoute {
   uaSample: string | null;
 }
 
-/** Uma rota administrativa respondida, num host e num slot. */
+/** Uma rota administrativa respondida pela aplicação, num slot. */
 export interface AdminPath {
   ok: number;
   denied: number;
   /** 2xx a cliente de script ou sem User-Agent. */
   scriptOk: number;
+  /** Dessas, as escritas. */
+  scriptWrites: number;
+  /** O tamanho da primeira resposta 2xx (a página que o site dá a qualquer caminho tem sempre o mesmo); -1 sem 2xx. */
+  okBytes: number;
   first: RawSample;
 }
 
-export interface AdminHost {
-  host: string | null;
+/** As rotas administrativas do balanceador num slot, somados os hosts (o SNI é de quem pede). */
+export interface AdminBucket extends HostSeen {
   paths: Map<string, AdminPath>;
   requests: number;
+  /** Sondas barradas pelo WAF: contam aqui, e nunca como rota respondida. */
+  blocked: number;
   clients: IntSet | null;
   top: Map<string, ApiClientCount>;
   first: number;
@@ -246,20 +271,30 @@ export interface AdminHost {
 /** O que o abuso de API contou num slot (`Slot.api`). */
 export class ApiSlot {
   readonly routes = new Map<string, ApiRoute>();
-  readonly admin = new Map<string, AdminHost>();
+  admin: AdminBucket | null = null;
+  /** Respostas 404 da aplicação: prova de que o balanceador não responde 2xx a qualquer caminho. */
+  notFound = 0;
   /** Posições de hash deste slot (para devolver ao largar). */
   cells = 0;
   truncated = false;
+  /** O orçamento de memória (e não o teto de um conjunto) cortou alguma contagem: a nota `api_truncated`. */
+  squeezed = false;
 }
 
 const MAX_IDS_PER_ROUTE = 2_048;
 const MAX_CLIENTS_PER_ROUTE = 2_048;
 const MAX_TOP = 16;
 const MAX_SAMPLES = 4;
-const MAX_ADMIN_HOSTS = 16;
-const MAX_ADMIN_PATHS = 64;
+const MAX_ADMIN_PATHS = 256;
 const MAX_COUNTRIES = 64;
 const MEMO_ENTRIES = 8_192;
+/** As posições que só os conjuntos pequenos usam: a rota movimentada não cega a enumeração numa rota quieta. */
+const RESERVED_SHARE = 0.25;
+/** Até aqui (64 valores), o conjunto é pequeno e pode usar a reserva. */
+const SMALL_SET_CELLS = 128;
+const FIRST_SET_CELLS = 32;
+
+const isOk = (status: number): boolean => status >= 200 && status <= 299;
 
 export interface ApiWatchOptions {
   hash: KeyedHash;
@@ -272,6 +307,8 @@ export interface ApiWatchOptions {
 export class ApiWatch implements LineObserver {
   private readonly hash: KeyedHash;
   private readonly limits: WebLimits;
+  /** O orçamento dos conjuntos grandes (o resto é a reserva dos pequenos). */
+  private readonly sharedCells: number;
   private readonly tagOf: (ref: ClientRef) => number;
   private routes: RouteTable | null = null;
   /** null sem fonte confiável em vigor: nenhuma conta a fazer por endereço. */
@@ -283,6 +320,7 @@ export class ApiWatch implements LineObserver {
   constructor(options: ApiWatchOptions) {
     this.hash = options.hash;
     this.limits = options.limits;
+    this.sharedCells = Math.floor(options.limits.maxApiHashCells * (1 - RESERVED_SHARE));
     this.tagOf = options.tagOf;
   }
 
@@ -312,14 +350,19 @@ export class ApiWatch implements LineObserver {
   see(slot: Slot, input: ObservedLine): void {
     const { line, ref, segments } = input;
     if (segments === null || this.isTrusted(ref)) return;
-    const status = line.elbStatus;
-    const ok = status >= 200 && status <= 299;
-    const denied = status === 401 || status === 403;
+    // O que a aplicação respondeu: a linha barrada pelo WAF, ou sem alvo, não diz nada da rota.
+    const answered = !line.blocked && line.targetStatus > 0;
+    const status = line.targetStatus;
+    const ok = answered && isOk(status);
+    const denied = answered && (status === 401 || status === 403);
     const offset = Math.min(SLOT_MS - 1, Math.max(0, line.timeMs - slot.startMs));
     const routes = this.routes;
+    // A rota sensível casa pelo caminho, em qualquer SNI.
     const declared =
-      routes === null || routes.empty ? null : routes.match(line.domainName, line.method ?? '', segments);
-    if (declared !== null && declared.route.kind === 'sensitive') {
+      routes === null || routes.empty
+        ? null
+        : routes.matchKindAnyHost('sensitive', line.method ?? '', segments);
+    if (declared !== null) {
       const route = this.routeOf(slot, `d:${declared.route.id}`, {
         host: declared.route.host,
         label: declared.route.path,
@@ -330,11 +373,12 @@ export class ApiWatch implements LineObserver {
       if (route !== null) this.count(slot, route, input, offset, ok, denied);
       return;
     }
+    if (answered && status === 404) this.dataOf(slot).notFound += 1;
     // A rota de login declarada é da contagem de login; as outras declaradas (e as não declaradas) seguem aqui.
     const { family } = input;
     const script = SCRIPT_FAMILIES.has(family);
     // Os arquivos estáticos de um painel administrativo mudam de nome a cada versão: não são rota nova.
-    const admin = (ok || denied) && !isStaticAsset(segments) && isAdminPath(segments);
+    const admin = (ok || denied || line.blocked) && !isStaticAsset(segments) && isAdminPath(segments);
     const maybeId = ok && line.method === 'GET' && segments.some(maybeIdSegment) && !isStaticAsset(segments);
     if (!denied && !(ok && script) && !maybeId && !admin) return;
     const masked = input.masked();
@@ -343,14 +387,16 @@ export class ApiWatch implements LineObserver {
     if (admin) this.countAdmin(slot, host, masked, input, offset, ok, denied, script);
     const withId = maybeId && hasIdMarker(masked);
     if (!denied && !(ok && script) && !withId) return;
-    const route = this.routeOf(slot, `${host ?? ''}|m:${masked}`, {
+    const route = this.routeOf(slot, `m:${masked}`, {
       host,
       label: masked,
       sensitive: false,
       declaredId: null,
       multiplier: 1,
     });
-    if (route !== null) this.count(slot, route, input, offset, ok, denied, withId);
+    if (route === null) return;
+    noteHost(route, host);
+    this.count(slot, route, input, offset, ok, denied, withId);
   }
 
   release(slot: Slot): void {
@@ -385,6 +431,7 @@ export class ApiWatch implements LineObserver {
     const route: ApiRoute = {
       key: detach(key),
       host: meta.host,
+      mixedHosts: false,
       label: detach(meta.label),
       sensitive: meta.sensitive,
       declaredId: meta.declaredId,
@@ -399,6 +446,7 @@ export class ApiWatch implements LineObserver {
       ids: null,
       idRequests: 0,
       idMeasured: 0,
+      idsCapped: false,
       clients: null,
       top: new Map(),
       first: SLOT_MS,
@@ -432,8 +480,9 @@ export class ApiWatch implements LineObserver {
   }
 
   /**
-   * Acrescenta ao conjunto, dentro do orçamento de posições; sem lugar, o slot vira piso. `measured` diz se o valor foi
-   * contado de verdade (entrou agora, ou já estava, com o conjunto ainda aberto).
+   * Acrescenta ao conjunto, dentro do orçamento de posições; sem lugar, o slot vira piso. O conjunto grande (mais de 64
+   * valores) só cresce até três quartos do orçamento: o resto fica para os pequenos. `measured` diz se o valor foi contado
+   * de verdade (entrou agora, ou já estava, com o conjunto ainda aberto).
    */
   private addTo(
     data: ApiSlot,
@@ -443,8 +492,8 @@ export class ApiWatch implements LineObserver {
   ): { set: IntSet | null; measured: boolean } {
     let target = set;
     if (target === null) {
-      if (this.hashCells + 32 > this.limits.maxApiHashCells) {
-        data.truncated = true;
+      if (this.hashCells + FIRST_SET_CELLS > this.limits.maxApiHashCells) {
+        squeeze(data);
         return { set: null, measured: false };
       }
       target = new IntSet(cap);
@@ -452,9 +501,13 @@ export class ApiWatch implements LineObserver {
       this.hashCells += target.cells;
     }
     const before = target.cells;
-    if (this.hashCells + before > this.limits.maxApiHashCells && target.size * 2 >= before) {
-      data.truncated = true;
-      return { set: target, measured: false };
+    // O próximo valor novo dobra a tabela: só se couber.
+    if (target.size * 2 >= before) {
+      const limit = before * 2 > SMALL_SET_CELLS ? this.sharedCells : this.limits.maxApiHashCells;
+      if (this.hashCells + before > limit) {
+        squeeze(data);
+        return { set: target, measured: false };
+      }
     }
     const wasFull = target.full;
     target.add(value);
@@ -497,10 +550,12 @@ export class ApiWatch implements LineObserver {
     if (withId && input.segments !== null) {
       route.idRequests += 1;
       // Com o conjunto cheio, nada mais é medido: o hash (a parte cara) nem é feito.
-      if (route.ids?.full !== true) {
+      if (route.ids?.full === true) route.idsCapped = true;
+      else {
         const added = this.addTo(data, route.ids, MAX_IDS_PER_ROUTE, this.hash.of(input.segments.join('/')));
         route.ids = added.set;
         if (added.measured) route.idMeasured += 1;
+        else route.idsCapped = true;
       }
     }
     route.clients = this.addTo(data, route.clients, MAX_CLIENTS_PER_ROUTE, this.tagOf(ref)).set;
@@ -523,46 +578,71 @@ export class ApiWatch implements LineObserver {
     script: boolean,
   ): void {
     const data = this.dataOf(slot);
-    const key = host ?? '';
-    let entry = data.admin.get(key);
-    if (entry === undefined) {
-      if (data.admin.size >= MAX_ADMIN_HOSTS) {
-        data.truncated = true;
-        return;
-      }
-      entry = {
+    let bucket = data.admin;
+    if (bucket === null) {
+      bucket = {
         host,
+        mixedHosts: false,
         paths: new Map(),
         requests: 0,
+        blocked: 0,
         clients: null,
         top: new Map(),
         first: SLOT_MS,
         last: 0,
         families: new Map(),
       };
-      data.admin.set(key, entry);
+      data.admin = bucket;
     }
-    let path = entry.paths.get(masked);
+    noteHost(bucket, host);
+    bucket.requests += 1;
+    if (offset < bucket.first) bucket.first = offset;
+    if (offset > bucket.last) bucket.last = offset;
+    bucket.clients = this.addTo(data, bucket.clients, MAX_CLIENTS_PER_ROUTE, this.tagOf(input.ref)).set;
+    countTop(bucket.top, input.ref, ok);
+    // A sonda barrada pelo WAF entra na evidência, e nunca como rota que existe.
+    if (input.line.blocked) {
+      bucket.blocked += 1;
+      return;
+    }
+    let path = bucket.paths.get(masked);
     if (path === undefined) {
-      if (entry.paths.size >= MAX_ADMIN_PATHS) {
+      if (bucket.paths.size >= MAX_ADMIN_PATHS) {
         data.truncated = true;
         return;
       }
-      path = { ok: 0, denied: 0, scriptOk: 0, first: sampleOf(slot, offset, input, masked) };
-      entry.paths.set(detach(masked), path);
+      path = {
+        ok: 0,
+        denied: 0,
+        scriptOk: 0,
+        scriptWrites: 0,
+        okBytes: -1,
+        first: sampleOf(slot, offset, input, masked),
+      };
+      bucket.paths.set(detach(masked), path);
     }
-    entry.requests += 1;
-    if (offset < entry.first) entry.first = offset;
-    if (offset > entry.last) entry.last = offset;
     if (ok) {
+      const write = isWrite(input.line.method);
       path.ok += 1;
-      if (script) path.scriptOk += 1;
-      bump(entry.families, input.family, isWrite(input.line.method));
+      if (path.okBytes < 0) path.okBytes = input.line.sentBytes;
+      if (script) {
+        path.scriptOk += 1;
+        if (write) path.scriptWrites += 1;
+      }
+      bump(bucket.families, input.family, write);
     }
     if (denied) path.denied += 1;
-    entry.clients = this.addTo(data, entry.clients, MAX_CLIENTS_PER_ROUTE, this.tagOf(input.ref)).set;
-    countTop(entry.top, input.ref, ok);
   }
+}
+
+function squeeze(data: ApiSlot): void {
+  data.truncated = true;
+  data.squeezed = true;
+}
+
+/** O SNI de mais uma linha: diferente do primeiro, o host deixa de ser mostrado. */
+function noteHost(item: HostSeen, host: string | null): void {
+  if (!item.mixedHosts && item.host !== host) item.mixedHosts = true;
 }
 
 function bump<K>(counts: Map<K, OkCount>, key: K, write: boolean): void {

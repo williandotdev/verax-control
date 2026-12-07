@@ -9,11 +9,12 @@ import {
   T0,
   times,
 } from '../../test/support/alb-lines.js';
+import { type ApiHistoryState, DAY_MS, HOUR_MS } from './api-history.js';
 import type { WebFindingDraft } from './draft.js';
 import { MAX_EVIDENCE_BYTES, webEvidenceSchema } from './evidence.js';
 import { EvictedLedger, isSampled } from './evicted.js';
 import { clientKeyOf, parseIp } from './ip.js';
-import { DEFAULT_LIMITS, type WebLimits } from './limits.js';
+import { DEFAULT_LIMITS, divideLimits, type WebLimits } from './limits.js';
 import type { WebRoute } from './routes.js';
 import type { WebRuleId } from './rules.js';
 
@@ -761,8 +762,13 @@ describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
     successCodes: [],
     multiplier: 1,
   };
-  /** Um balanceador que já aprendeu: 8 dias de linha de base, sem nada de conhecido. */
-  const learned = (options: ConstructorParameters<typeof Harness>[0] = {}): Harness => {
+  const TODAY = Math.floor((T0 - 1) / DAY_MS);
+  const LAST_HOUR = Math.floor((T0 - 1) / HOUR_MS);
+  /** Um balanceador que já aprendeu: 8 dias de linha de base, com o que for dado. */
+  const learned = (
+    options: ConstructorParameters<typeof Harness>[0] = {},
+    over: Partial<ApiHistoryState> = {},
+  ): Harness => {
     const harness = new Harness(options);
     harness.engine.restoreHistory(
       {
@@ -772,14 +778,60 @@ describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
         login: [],
         sensitive: [],
         templates: [],
-        admin: [],
+        admin: null,
+        ...over,
       },
       T0,
     );
     return harness;
   };
+  /** A rota lida em série, com 7 dias de história e o pico de 5 identificadores por hora. */
+  const records: ApiHistoryState['templates'][number] = {
+    label: '/api/records/{num}',
+    firstDay: TODAY - 10,
+    lastDay: TODAY - 1,
+    slots: 2_000,
+    protectedDay: null,
+    families: [],
+    peaks: times(7, (i): [number, number] => [TODAY - 7 + i, 5]),
+    hour: null,
+  };
+  /** E a que recusa anônimo. */
+  const orders: ApiHistoryState['templates'][number] = {
+    ...records,
+    label: '/api/v2/orders',
+    protectedDay: TODAY - 1,
+    peaks: [],
+  };
+  const enumeration = (extra: LineSpec = {}): LineSpec[] =>
+    times(40, (i) => ({ client: visitor(i % 20), path: `/api/records/${1000 + i}`, ...extra }));
+  const scripted = (extra: LineSpec = {}): LineSpec[] =>
+    times(5, (i) => ({
+      client: visitor(100 + i),
+      path: '/api/v2/orders',
+      userAgent: 'curl/8.5.0',
+      ...extra,
+    }));
+  const ADMIN = [
+    '/admin',
+    '/admin/users',
+    '/sidekiq',
+    '/api/payouts',
+    '/v1/withdrawals',
+    '/internal/config',
+    '/manage',
+    '/console',
+  ];
+  /** Letras só: o caminho inventado não vira identificador mascarado. */
+  const word = (i: number): string =>
+    `w${times(3, (k) => String.fromCharCode(97 + (Math.floor(i / 26 ** k) % 26))).join('')}`;
   const apiDrafts = (result: { drafts: WebFindingDraft[]; learning: WebFindingDraft[] }) =>
     [...result.drafts, ...result.learning].filter((draft) => Number(draft.ruleId) >= 990408);
+  const one = (drafts: readonly WebFindingDraft[], rule: WebRuleId): WebFindingDraft => {
+    const found = of(drafts, rule);
+    expect(found).toHaveLength(1);
+    return found[0] as WebFindingDraft;
+  };
 
   it('20 mil rotas inventadas não passam do teto, e a rota sensível declarada continua contada', () => {
     const harness = learned({ routes: [SENSITIVE] });
@@ -803,7 +855,7 @@ describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
   it('100 mil identificadores numa rota: o conjunto tem teto, a memória também, e o corte é dito', () => {
     const limits: WebLimits = { ...DEFAULT_LIMITS, maxApiHashCells: 32_768 };
     const harness = learned({ limits });
-    harness.feed(times(100_000, (i) => ({ client: visitor(i % 5_000), path: `/api/tickets/${i}` })));
+    harness.feed(times(100_000, (i) => ({ client: visitor(i % 5_000), path: `/api/records/${i}` })));
     expect(harness.engine.usage.apiHashCells).toBeLessThanOrEqual(limits.maxApiHashCells);
     const result = harness.evaluate();
     const draft = apiDrafts(result).find((item) => item.ruleId === '990411');
@@ -849,6 +901,103 @@ describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
     expect(draft?.evidence.userAgents.families).toEqual(['curl', 'wget', 'python', 'go', 'okhttp', 'node']);
   });
 
+  it('o SNI é de quem pede: vazio, trocado ou inventado, a rota e o balanceador continuam os mesmos', () => {
+    for (const domain of [undefined, '-', 'outro.exemplo.org']) {
+      const harness = learned({}, { templates: [records, orders] });
+      const extra: LineSpec = domain === undefined ? {} : { domain };
+      harness.feed([...enumeration(extra), ...scripted(extra)]);
+      const drafts = harness.evaluate().drafts;
+      expect(of(drafts, '990411'), String(domain)).toHaveLength(1);
+      expect(of(drafts, '990409'), String(domain)).toHaveLength(1);
+    }
+    // 16 SNIs inventados antes, e as 8 sondas no host de verdade: o balanceador é um só, nada é descartado.
+    const filled = learned();
+    filled.feed([
+      ...times(16, (i) => ({ client: visitor(i), path: '/admin', status: 401, domain: `x${i}.exemplo.org` })),
+      ...ADMIN.map((path, i) => ({ client: visitor(50 + i), path, status: 401 })),
+    ]);
+    expect(of(filled.evaluate().drafts, '990410')).toHaveLength(1);
+    // As 8 divididas em 2 SNIs (4 cada) somam.
+    const split = learned();
+    split.feed(
+      ADMIN.map((path, i) => ({ client: visitor(i), path, status: 401, domain: `h${i % 2}.exemplo.org` })),
+    );
+    const draft = one(split.evaluate().drafts, '990410');
+    expect(draft.evidence.counters.distinctPaths).toBe(8);
+    expect(draft.evidence.host).toBeNull();
+  });
+
+  it('a linha de base no teto: chaves inventadas não tiram a rota com história, e o descarte fica à vista', () => {
+    const history = {
+      templates: [records],
+      login: [
+        {
+          host: 'loja.exemplo.com.br',
+          routeId: 'h:/login',
+          label: '/login',
+          kind: 'login' as const,
+          firstHour: LAST_HOUR - 10 * 24,
+          hours: times(191, (i): [number, number, number] => [LAST_HOUR - 191 + i, 0, 0]),
+        },
+      ],
+    };
+    const harness = learned({}, history);
+    // 400 caminhos inventados que respondem 401 e 80 rotas de login inventadas, em 4 slots: tudo chave nova.
+    for (let slot = 0; slot < 4; slot += 1) {
+      harness.feed(
+        [
+          ...times(100, (i) => ({ client: visitor(i), path: `/api/${word(slot * 100 + i)}`, status: 401 })),
+          ...times(20, (i) => ({
+            client: visitor(500 + i),
+            method: 'POST',
+            path: `/${word(slot * 20 + i)}/login`,
+            status: 401,
+          })),
+        ],
+        T0 - (3 - slot) * SLOT,
+      );
+    }
+    // Duas horas depois, os 4 slots saíram da memória e entraram na linha de base.
+    const later = T0 + 2 * 60 * 60_000;
+    harness.evaluate(later);
+    const state = harness.engine.historySnapshot();
+    expect(state.templates.length).toBeLessThanOrEqual(300);
+    expect(state.templates.some((item) => item.label === '/api/records/{num}')).toBe(true);
+    expect(state.login.some((item) => item.routeId === 'h:/login')).toBe(true);
+    // A mesma enumeração e a mesma força bruta lenta continuam alertando (e não só na observação).
+    harness.feed(
+      [
+        ...enumeration(),
+        ...times(40, (i) => ({ client: visitor(700 + i), method: 'POST', path: '/login', status: 401 })),
+      ],
+      later,
+      later + 60_000,
+    );
+    const result = harness.evaluate(later + 60_000);
+    expect(of(result.drafts, '990411')).toHaveLength(1);
+    expect(of(result.drafts, '990408')).toHaveLength(1);
+    expect(result.notes).toContain('api_baseline_full');
+  });
+
+  it('a rota movimentada não cega a enumeração numa rota quieta, e o corte vira nota do motor', () => {
+    const limits = divideLimits(DEFAULT_LIMITS, 4);
+    const harness = learned({ limits }, { templates: [records] });
+    for (let slot = 0; slot < 12; slot += 1) {
+      harness.feed(
+        times(2_100, (i) => ({
+          client: visitor(slot * 3_000 + i),
+          path: `/api/catalog/${slot * 3_000 + i}`,
+        })),
+        T0 - (11 - slot) * SLOT,
+      );
+    }
+    harness.feed(enumeration());
+    expect(harness.engine.usage.apiHashCells).toBeLessThanOrEqual(limits.maxApiHashCells);
+    const result = harness.evaluate();
+    expect(of(result.drafts, '990411').map((draft) => draft.evidence.route)).toContain('/api/records/{num}');
+    expect(result.notes).toContain('api_truncated');
+  });
+
   it('a linha de base guardada de fora do formato, ou grande demais, é recusada inteira', () => {
     const harness = new Harness();
     const base = {
@@ -858,13 +1007,13 @@ describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
       login: [],
       sensitive: [],
       templates: [],
-      admin: [],
+      admin: null,
     };
     const tooMany = {
       ...base,
-      admin: times(33, (i) => ({ host: `h${i}.exemplo.com.br`, firstDay: 1, paths: [] })),
+      admin: { firstDay: 1, paths: times(201, (i) => [i.toString(16).padStart(16, '0'), 1, 1]) },
     };
-    const foreign = { ...base, admin: [{ host: null, firstDay: 1, paths: [['../../etc/passwd', 1]] }] };
+    const foreign = { ...base, admin: { firstDay: 1, paths: [['../../etc/passwd', 1, 1]] } };
     for (const state of [tooMany, foreign, { ...base, extra: 1 }]) {
       expect(() => harness.engine.restoreHistory(state, T0)).toThrow();
     }

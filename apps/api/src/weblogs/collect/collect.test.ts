@@ -612,21 +612,20 @@ describe('estado guardado do motor', () => {
         families: UA_FAMILIES.map((family): [UaFamily, number] => [family, day]),
         countries: codes.map((code): [string, number] => [code, day]),
       })),
-      templates: times(300, (i) => ({
-        host: `h${i}.exemplo.com.br`,
+      templates: times(300, () => ({
         label,
         firstDay: day,
         lastDay: day,
+        slots: 999_999,
         protectedDay: day,
         families: UA_FAMILIES.map((family): [UaFamily, number] => [family, day]),
         peaks: times(9, (back): [number, number] => [day - back, 123_456]),
         hour: [480_000, 123_456] as [number, number],
       })),
-      admin: times(32, (i) => ({
-        host: `h${i}.exemplo.com.br`,
+      admin: {
         firstDay: day,
-        paths: times(200, (j): [string, number] => [j.toString(16).padStart(16, '0'), day]),
-      })),
+        paths: times(200, (j): [string, number, number] => [j.toString(16).padStart(16, '0'), day, 480_000]),
+      },
     };
     expect(apiHistoryStateSchema.safeParse(api).success).toBe(true);
     const state = base();
