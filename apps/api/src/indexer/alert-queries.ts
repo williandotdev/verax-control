@@ -48,6 +48,10 @@ const MAX_TERMS = 100;
 // Data e hora ISO 8601 com fuso (validador do zod, sem regex própria).
 const isoTimestamp = z.iso.datetime({ offset: true });
 const ALERT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+/** O id do alerta do Wazuh está no formato que as consultas aceitam? */
+export function isAlertId(id: string): boolean {
+  return ALERT_ID.test(id);
+}
 // Texto livre não entra no indexer: valor de filtro é curto e sem caractere de controle.
 const SAFE_TEXT = /^[^\p{Cc}]{1,256}$/u;
 
@@ -135,6 +139,27 @@ export function alertById(id: string): AlertSearch {
   return {
     index: ALERTS_INDEX,
     body: { size: 1, track_total_hits: false, query: { bool: { filter: [{ term: { id } }] } } },
+  };
+}
+
+/**
+ * Vários alertas pelos ids do Wazuh, de uma vez (o preenchimento do evento dos achados de antes do `alertEvent`,
+ * `alerts/alert-event-backfill.ts`): de 1 a 100 ids, cada um no formato do id do alerta, num `terms`.
+ */
+export function alertsByIds(ids: readonly string[]): AlertSearch {
+  if (ids.length === 0 || ids.length > MAX_TERMS) {
+    throw new RangeError(`ids: de 1 a ${MAX_TERMS}`);
+  }
+  if (!ids.every(isAlertId)) {
+    throw new RangeError('id de alerta inválido');
+  }
+  return {
+    index: ALERTS_INDEX,
+    body: {
+      size: ids.length,
+      track_total_hits: false,
+      query: { bool: { filter: [{ terms: { id: [...ids] } }] } },
+    },
   };
 }
 

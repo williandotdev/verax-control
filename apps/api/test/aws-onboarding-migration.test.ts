@@ -78,6 +78,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/** O evento do alerta guardado com o achado (sem cópia de log bruto): uma coluna que aceita nulo e um CHECK `NOT VALID`. */
+const FINDING_ALERT_EVENT = '20261209120000_finding_alert_event';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +149,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      FINDING_ALERT_EVENT,
     ]);
     const additive = [
       MIGRATION,

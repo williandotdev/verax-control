@@ -4,11 +4,12 @@ import {
   alertEventExcerpt,
   MAX_ALERT_EVENT_BYTES,
   secretField,
+  sensitiveField,
   storedAlertEvent,
 } from '../../src/alerts/alert-event.js';
 import { evidenceBytes } from '../../src/alerts/finding-evidence.js';
 import { REDACTED, TRUNCATED } from '../../src/alerts/raw-url-mask.js';
-import { agentAlert } from './agent-fixtures.js';
+import { agentAlert, fimAlert } from './agent-fixtures.js';
 import { cloudTrailAlert, wafAlert } from './fixtures.js';
 
 type Json = Record<string, unknown>;
@@ -105,8 +106,8 @@ describe('evento do alerta guardado com o achado (sem log bruto, 04/12/2026)', (
     );
     const params = awsOf(event)['requestParameters'] as Json;
     expect(params['secretId']).toBe('arn:aws:secretsmanager:sa-east-1:111111111111:secret:app/banco');
-    // O nome com `password` sai mesmo quando só diz algo da senha: errar para o lado de guardar menos.
-    expect(params['passwordResetRequired']).toBe(REDACTED);
+    // Verdadeiro e falso nunca são segredo, nem com `password` no nome (o Wazuh os grava como texto).
+    expect(params['passwordResetRequired']).toBe('true');
     expect(params['password']).toBe(REDACTED);
     expect(params['tokenCode']).toBe(REDACTED);
     expect(params['nested']).toEqual({
@@ -129,10 +130,186 @@ describe('evento do alerta guardado com o achado (sem log bruto, 04/12/2026)', (
     ['secretId', false],
     ['passwordLastUsed', true],
     ['mfaAuthenticated', false],
-    ['sessionContext', false],
     ['errorCode', false],
+    // A lista de nomes da máscara das URLs (`sensitiveName`), inclusive em português.
+    ['senha', true],
+    ['secret_key', true],
+    ['secretKey', true],
+    ['sessionid', true],
+    ['credential', true],
+    ['chave', true],
+    ['signature', true],
+    ['DB_PASSWORD', true],
+    ['code', true],
+    ['authorizationCode', true],
+    // O que só identifica ou descreve o segredo, o código que não é segredo e o SID do Windows ficam.
+    ['keyName', false],
+    ['kmsKeyId', false],
+    ['secretArn', false],
+    ['tokenType', false],
+    ['httpStatusCode', false],
+    ['subjectUserSid', false],
+    ['TicketEncryptionType', false],
+    ['userName', false],
   ])('nome de segredo: %s → %s', (name, secret) => {
     expect(secretField(name)).toBe(secret);
+  });
+
+  it('objeto que só reúne campos sobre o segredo é aberto; texto com o mesmo nome sai', () => {
+    expect(sensitiveField('sessionContext', true)).toBeNull();
+    expect(sensitiveField('accessKeyDetails', true)).toBeNull();
+    expect(sensitiveField('accessKeyDetails')).toBe('secret');
+    expect(sensitiveField('credentials', true)).toBe('secret');
+  });
+
+  it.each([
+    ['email', 'personal'],
+    ['userEmail', 'personal'],
+    ['telefone', 'personal'],
+    ['phoneNumber', 'personal'],
+    ['cpf', 'personal'],
+    ['firstName', 'personal'],
+    ['dataNascimento', 'personal'],
+    ['MobileVersion', null],
+    ['emailVerified', null],
+  ])('nome de dado pessoal: %s → %s', (name, kind) => {
+    expect(sensitiveField(name)).toBe(kind);
+  });
+
+  it('segredo e dado pessoal pelo nome do campo, em qualquer nível, e no par { name, value }', () => {
+    const event = excerpt(
+      agentAlert({
+        decoder: 'json',
+        data: {
+          senha: senhaDeTeste,
+          secret_key: senhaDeTeste,
+          secretKey: senhaDeTeste,
+          sessionid: senhaDeTeste,
+          credential: senhaDeTeste,
+          chave: senhaDeTeste,
+          signature: senhaDeTeste,
+          email: 'ana@cliente.example',
+          telefone: '+55 11 91234-5678',
+          app: { usuario: 'ana', login: 'falhou', tentativa: 3, mfaAuthenticated: 'false' },
+          env: [
+            { name: 'DB_PASSWORD', value: senhaDeTeste },
+            { name: 'AMBIENTE', value: 'producao' },
+          ],
+          tags: [{ Key: 'api_token', Value: senhaDeTeste }],
+        },
+      }),
+    );
+    const data = event['data'] as Json;
+    for (const name of [
+      'senha',
+      'secret_key',
+      'secretKey',
+      'sessionid',
+      'credential',
+      'chave',
+      'signature',
+    ]) {
+      expect(data[name], name).toBe(REDACTED);
+    }
+    expect(data['email']).toBe(REDACTED);
+    expect(data['telefone']).toBe(REDACTED);
+    expect(data['app']).toEqual({ usuario: 'ana', login: 'falhou', tentativa: 3, mfaAuthenticated: 'false' });
+    // O nome do par fica (diz o que era); o valor sai pelo nome que ele carrega.
+    expect(data['env']).toEqual([
+      { name: 'DB_PASSWORD', value: REDACTED },
+      { name: 'AMBIENTE', value: 'producao' },
+    ]);
+    expect(data['tags']).toEqual([{ Key: 'api_token', Value: REDACTED }]);
+    const text = JSON.stringify(event);
+    expect(text).not.toContain(senhaDeTeste);
+    expect(text).not.toContain('ana@cliente.example');
+    expect(text).not.toContain('91234');
+  });
+
+  it('documento num texto solto sai; ids, hashes, contas e e-mail de quem agiu ficam', () => {
+    const hash = 'a'.repeat(8) + '12345678901234' + 'b'.repeat(42);
+    const event = excerpt(
+      agentAlert({
+        data: {
+          msg: 'cadastro recusado para o cpf 123.456.789-09 e o cnpj 12345678000195, cartão 4111111111111111',
+          colado: 'cliente12345678909',
+          conta: '111111111111',
+          instancia: 'i-0123456789abcdef0',
+          sha256: hash,
+          arn: 'arn:aws:sts::111111111111:assumed-role/Admin/ana@cliente.example',
+        },
+      }),
+    );
+    const data = event['data'] as Json;
+    expect(data['msg']).toBe(
+      `cadastro recusado para o cpf ${REDACTED} e o cnpj ${REDACTED}, cartão ${REDACTED}`,
+    );
+    expect(data['colado']).toBe(`cliente${REDACTED}`);
+    expect(data['conta']).toBe('111111111111');
+    expect(data['instancia']).toBe('i-0123456789abcdef0');
+    expect(data['sha256']).toBe(hash);
+    expect(data['arn']).toBe('arn:aws:sts::111111111111:assumed-role/Admin/ana@cliente.example');
+  });
+
+  it('o caminho do objeto no S3 (`key` ao lado do `bucketName`) fica; uma chave solta, não', () => {
+    const event = excerpt(
+      cloudTrailAlert({
+        eventName: 'GetObject',
+        requestParameters: {
+          bucketName: 'dados-do-cliente',
+          key: 'relatorios/2026/11/vendas.csv',
+          outro: { key: senhaDeTeste },
+        },
+      }),
+    );
+    expect(awsOf(event)['requestParameters']).toEqual({
+      bucketName: 'dados-do-cliente',
+      key: 'relatorios/2026/11/vendas.csv',
+      outro: { key: REDACTED },
+    });
+  });
+
+  it('integridade de arquivo (FIM) do agente: o caminho, o que mudou e quem mudou; nunca o conteúdo (diff)', () => {
+    const alert = fimAlert() as Json & { syscheck: Json };
+    const event = excerpt({
+      ...alert,
+      syscheck: {
+        ...alert.syscheck,
+        event: 'modified',
+        changed_attributes: ['size', 'md5', 'sha256'],
+        size_before: '700',
+        perm_after: 'rw-r-----',
+        uname_after: 'root',
+        md5_before: '0123456789abcdef0123456789abcdef',
+        sha256_after: 'f'.repeat(64),
+        diff: 'linha nova: deploy ALL=(ALL) NOPASSWD: ALL',
+        audit: { user: { id: '1000', name: 'deploy' }, process: { id: '4321', name: '/usr/bin/vim' } },
+        tags: ['rotulo-do-cliente'],
+      },
+    });
+    expect(event['syscheck']).toEqual({
+      path: '/etc/sudoers',
+      event: 'modified',
+      mode: 'scheduled',
+      changed_attributes: ['size', 'md5', 'sha256'],
+      audit: { user: { id: '1000', name: 'deploy' }, process: { id: '4321', name: '/usr/bin/vim' } },
+      size_before: '700',
+      size_after: '755',
+      perm_after: 'rw-r-----',
+      uname_after: 'root',
+      md5_before: '0123456789abcdef0123456789abcdef',
+      sha256_after: 'f'.repeat(64),
+    });
+    expect(event['location']).toBe('syscheck');
+    const text = JSON.stringify(event);
+    expect(text).not.toContain('NOPASSWD');
+    expect(text).not.toContain('rotulo-do-cliente');
+    expect(text).not.toContain("File '/etc/sudoers' modified");
+  });
+
+  it('a lista fica na ordem de origem, mesmo com itens de profundidades diferentes', () => {
+    const event = excerpt(agentAlert({ data: { lista: [{ a: { b: 1 } }, 'x', { c: 2 }, ['y']] } }));
+    expect((event['data'] as Json)['lista']).toEqual([{ a: { b: 1 } }, 'x', { c: 2 }, ['y']]);
   });
 
   it('texto longo cortado, lista longa cortada e o que passou do teto contado, nunca guardado', () => {
