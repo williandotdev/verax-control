@@ -60,8 +60,16 @@ Um balanceador recriado com o mesmo nome é outro: a observação de 72 horas re
 **Abuso de API (990408 a 990412).** Somam todos os endereços de uma rota e comparam com o normal dela: nenhuma alerta nos 7
 primeiros dias da linha de base (só contam na observação, mesmo em `alert`). Logo depois de autorizar, combinar com o cliente:
 declarar como `sensitive` as rotas de dinheiro e de gestão dele (saldo, saque, conciliação, estorno, relatórios) e como fonte
-confiável as integrações dele por script (o tráfego delas fica fora da conta). Abertura de vendas que dispare a 990412 numa
-rota sensível: subir o multiplicador daquela rota, não o do balanceador.
+confiável as integrações dele por script (o tráfego delas fica fora da conta, sem contador à vista: declarar só a faixa da
+integração, nunca a do escritório inteiro). Pico de acesso esperado (campanha, lançamento) que dispare a 990412 numa rota
+sensível: subir o multiplicador daquela rota, não o do balanceador. A rota sensível casa pelo caminho em qualquer host: o
+host da rota declarada não a restringe nas regras de abuso de API.
+
+Notas do motor desse grupo: `api_truncated` (a contagem por rota chegou ao limite de memória; as rotas movimentadas viram
+piso, as quietas continuam medidas) e `api_baseline_full` (nas últimas 24 h, alguma rota nova não coube na linha de base,
+que está cheia; costuma ser alguém inventando caminhos). Com a segunda por dias seguidos, olhar a observação e os achados
+990410 do balanceador: as rotas com 7 dias de história nunca saem por isso, mas a rota nova de verdade fica sem normal
+próprio até as inventadas saírem por falta de uso.
 
 ## Desligar
 

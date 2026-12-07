@@ -1,4 +1,4 @@
--- Rota declarada do tipo `sensitive` (abuso de API pelos logs do ALB, 04/12/2026): a rota de dinheiro ou de gestão do
+-- Rota declarada do tipo `sensitive` (abuso de API pelos logs do ALB): a rota de dinheiro ou de gestão do
 -- cliente (saldo, saque, conciliação, estorno, relatórios), cujo acesso fora do padrão vira o alerta 990412. Só alarga o
 -- CHECK de `WebRoute.kind`; nenhuma coluna, tabela ou índice muda.
 --

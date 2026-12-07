@@ -43,7 +43,7 @@ import { UA_FAMILIES, type UaFamily } from './user-agent.js';
  * evento: só contagens, nomes de família de User-Agent e códigos de país das tabelas do nó. Na 990408, as falhas dos clientes
  * que a 990405 apontou ficam fora da soma (`spreadOf`): esses já estão num achado, e não viram dois.
  *
- * **Falso positivo** (pico de acesso, aplicativo, ponto de venda atrás de NAT): cada regra compara com o normal da própria
+ * **Falso positivo** (pico de acesso, aplicativo, loja ou escritório atrás de NAT): cada regra compara com o normal da própria
  * rota (`api-history.ts`), e nenhuma alerta antes de 7 dias de história. Até lá, o que passaria dos limites vai para a
  * observação do balanceador (`learning`), que conta e não alerta. No pico de acesso, as tentativas de login sobem junto com
  * as falhas (a 990408 exige que a taxa de falha suba), e o público pede os mesmos identificadores (a 990411 exige que a
