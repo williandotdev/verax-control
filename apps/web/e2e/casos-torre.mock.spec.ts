@@ -147,7 +147,7 @@ test.describe('casos na situação (modo mock): acessibilidade', () => {
         const strip = await open(page, path);
         await expect(radarOf(strip)).toBeVisible();
         await noHorizontalScroll(page, `${path} em ${width} px`);
-        // Nada sai do cartão: o radar e os rótulos dos setores cabem nele.
+        // Nada sai do cartão: o radar, a legenda e o resumo por origem cabem nele.
         expect(
           await strip.evaluate((element) => element.scrollWidth - element.clientWidth),
           `o resumo em ${width} px`,
@@ -167,6 +167,8 @@ test.describe('casos na situação (modo mock): uso', () => {
     const strip = await open(page);
     const radar = radarOf(strip);
     const points = await radar.getByRole('link').count();
+    // As origens contam alertas, no resumo abaixo do radar (o ângulo do ponto não diz a origem).
+    await expect(strip.locator('[data-radar-sources]')).toHaveText(/^Alertas por origem: AWS \d+/);
     await expect(strip.getByText(/^\d+ alertas em \d+ casos$/)).toHaveText(
       `${await total(radar, 'com')} alertas em ${points} casos`,
     );

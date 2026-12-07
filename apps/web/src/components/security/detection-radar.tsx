@@ -9,6 +9,7 @@ import {
 } from '@verax/shared';
 import { ChevronRight } from 'lucide-react';
 import {
+  Fragment,
   type KeyboardEvent,
   memo,
   type PointerEvent,
@@ -34,6 +35,7 @@ import {
   type BlipPosition,
   capNotice,
   type CaseBlip,
+  caseSeverity,
   echoDelay,
   freshIds,
   RADAR_CENTER,
@@ -42,23 +44,18 @@ import {
   radarBlips,
   radarCaseBlips,
   radarRings,
+  ringLabelAt,
+  shapeOf,
   shapePoints,
+  TREATED_SHAPE,
 } from './radar-geometry';
 
-/** Nome curto de cada setor, no canto do radar e na tabela. */
+/** Nome curto de cada origem (o setor das contagens), no resumo abaixo do radar, no nome acessível e na tabela. */
 const RADAR_SECTOR_LABELS: Readonly<Record<RadarSector, string>> = {
   aws: 'AWS',
   gcp: 'GCP',
   cloudflare: 'Cloudflare',
   agents: 'Agentes',
-};
-
-/** Canto de cada setor (o setor do topo à direita é o primeiro, no sentido horário). */
-const SECTOR_CORNERS: Readonly<Record<RadarSector, { x: number; y: number; anchor: 'start' | 'end' }>> = {
-  aws: { x: RADAR_SIZE - 6, y: 18, anchor: 'end' },
-  gcp: { x: RADAR_SIZE - 6, y: RADAR_SIZE - 22, anchor: 'end' },
-  cloudflare: { x: 6, y: RADAR_SIZE - 22, anchor: 'start' },
-  agents: { x: 6, y: 18, anchor: 'start' },
 };
 
 /** Quantas detecções a lista ao lado do radar mostra; as outras ficam na tabela. */
@@ -103,10 +100,6 @@ function describe(detection: RadarDetection, now: Date): string {
 }
 
 const alerts = (count: number): string => plural(count, 'alerta', 'alertas');
-
-/** A gravidade do caso: a pior pendente ou, sem nada pendente, a do incidente aberto em que ele está. */
-const caseSeverity = (item: RadarCase): FindingSeverity | null =>
-  item.severity ?? (item.incident?.open ? item.incident.severity : null);
 
 const NOTHING_PENDING = 'Nada pendente';
 const caseSeverityText = (item: RadarCase): string => {
@@ -158,7 +151,6 @@ const detectionPoint = (blip: Blip, now: Date): RadarPoint => ({
   scale: 1,
   ringed: blip.detection.incident?.open === true,
   label: describe(blip.detection, now),
-  sector: blip.sector,
   angle: blip.angle,
   radius: blip.radius,
   x: blip.x,
@@ -171,7 +163,6 @@ const casePoint = (blip: CaseBlip, windowHours: number, now: Date): RadarPoint =
   scale: blip.scale,
   ringed: blip.item.incident?.open === true,
   label: describeCase(blip.item, windowHours, now),
-  sector: blip.sector,
   angle: blip.angle,
   radius: blip.radius,
   x: blip.x,
@@ -179,11 +170,12 @@ const casePoint = (blip: CaseBlip, windowHours: number, now: Date): RadarPoint =
 });
 
 /**
- * Radar de detecções da Torre: os achados das últimas 24 horas num radar que gira, como o de navegação. O ângulo é a
- * origem (um setor por fonte), a distância do centro é a idade (o centro é agora, o anel de fora o começo da janela) e
- * a forma, o tamanho e a cor são a severidade. O incidente aberto ganha um anel em volta do ponto. A varredura e o
- * brilho são só CSS; com menos movimento pedido, o radar fica parado e completo. Tudo o que o radar mostra está
- * também na lista e na tabela ao lado, com link para o achado: nada depende da cor, do mouse ou da animação.
+ * Radar de detecções da Torre: os achados das últimas 24 horas num radar que gira, como o de navegação. Os pontos se
+ * espalham pela volta inteira (o ângulo não diz nada), a distância do centro é a idade (o centro é agora, o anel de fora
+ * o começo da janela) e a forma, o tamanho e a cor são a severidade. O incidente aberto ganha um anel em volta do ponto.
+ * A origem está na dica de cada ponto e no resumo por origem, abaixo do radar. A varredura e o brilho são só CSS; com
+ * menos movimento pedido, o radar fica parado e completo. Tudo o que o radar mostra está também na lista e na tabela ao
+ * lado, com link para o achado: nada depende da cor, do mouse ou da animação.
  *
  * Com os casos (`radar.cases`), os pontos são os casos de detecção ativos na janela, do tamanho dos alertas que guardam, e
  * levam ao caso; as contagens por severidade e por origem continuam sendo de alertas. Sem eles, é o radar de sempre.
@@ -245,11 +237,10 @@ export function DetectionRadar({
         compact ? 'items-start' : 'lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start',
       )}
     >
-      {/* Sem fundo, mas com a mesma folga de antes: os rótulos dos setores, nos cantos, não passam da borda. */}
+      {/* Sem fundo, com a folga de sempre em volta do radar. */}
       <div className={cn('p-3 sm:p-4', compact && 'mx-auto w-full max-w-[28rem]')}>
         <RadarScope
           points={points}
-          counts={radar.bySector}
           windowHours={radar.windowHours}
           label={scopeLabel(radar)}
           tipOf={tipOf}
@@ -258,6 +249,7 @@ export function DetectionRadar({
           onOpen={open}
         />
         <RadarLegend
+          counts={radar.bySector}
           windowHours={radar.windowHours}
           cases={cases !== undefined}
           treated={cases?.items.some((item) => caseSeverity(item) === null) === true}
@@ -403,7 +395,6 @@ function CasesSentence({
 
 function RadarScope({
   points,
-  counts,
   windowHours,
   label,
   tipOf,
@@ -412,7 +403,6 @@ function RadarScope({
   onOpen,
 }: {
   points: readonly RadarPoint[];
-  counts: Record<RadarSector, number>;
   windowHours: number;
   /** O nome acessível do radar inteiro. */
   label: string;
@@ -560,24 +550,12 @@ function RadarScope({
           {rings.map((ring) => (
             <text
               key={ring.hours}
-              x={RADAR_CENTER + 4}
-              y={RADAR_CENTER - ring.radius - 3}
+              {...ringLabelAt(ring.radius)}
               className="fill-muted-foreground text-[12px] tabular-nums"
             >
               {ring.hours} h
             </text>
           ))}
-          {RADAR_SECTORS.map((sector) => {
-            const corner = SECTOR_CORNERS[sector];
-            return (
-              <text key={sector} x={corner.x} y={corner.y} textAnchor={corner.anchor} className="text-[13px]">
-                <tspan className="fill-foreground font-semibold">{RADAR_SECTOR_LABELS[sector]}</tspan>
-                <tspan x={corner.x} dy={15} className="fill-muted-foreground text-[12px] tabular-nums">
-                  {plural(counts[sector], 'detecção', 'detecções')}
-                </tspan>
-              </text>
-            );
-          })}
         </g>
         {drawn.map((point) => (
           <BlipMark
@@ -667,16 +645,13 @@ function TipSeverity({ severity }: { severity: FindingSeverity }) {
   );
 }
 
-/** O caso sem nada pendente: um círculo vazado, em tinta neutra. */
-const TREATED_SHAPE = { shape: 'circle', radius: 4.5 } as const;
+/** O caso sem nada pendente: o círculo vazado (`TREATED_SHAPE`), em tinta neutra. */
 const TREATED_MARKS = {
   fill: 'fill-muted-foreground',
   stroke: 'stroke-muted-foreground',
   mark: 'fill-surface stroke-muted-foreground',
 } as const;
 
-const shapeOf = (severity: FindingSeverity | null) =>
-  severity === null ? TREATED_SHAPE : BLIP_SHAPES[severity];
 const marksOf = (severity: FindingSeverity | null) => {
   if (severity === null) return TREATED_MARKS;
   const { fill, stroke } = SEVERITY_MARKS[severity];
@@ -793,12 +768,36 @@ const BlipMark = memo(function BlipMark({
   );
 });
 
-/** A chave do radar: a forma de cada severidade, o anel do incidente aberto e como ler a distância. */
+/**
+ * O resumo por origem, logo abaixo do radar: o ângulo não diz a origem, então ela fica aqui, só das origens com detecção
+ * na janela inteira (as contagens vêm da API, como as da severidade). Com os casos, conta alertas, como o nome do radar.
+ */
+function RadarSources({ counts, cases }: { counts: Readonly<Record<RadarSector, number>>; cases: boolean }) {
+  const present = RADAR_SECTORS.filter((sector) => counts[sector] > 0);
+  if (present.length === 0) return null;
+  return (
+    <p data-radar-sources>
+      {cases ? 'Alertas' : 'Detecções'} por origem:{' '}
+      {present.map((sector, index) => (
+        <Fragment key={sector}>
+          {index > 0 && ' · '}
+          <span className="text-foreground">{RADAR_SECTOR_LABELS[sector]}</span>{' '}
+          <span className="tabular-nums">{formatCount(counts[sector])}</span>
+        </Fragment>
+      ))}
+    </p>
+  );
+}
+
+/** A chave do radar: as origens, a forma de cada severidade, o anel do incidente aberto e como ler a distância. */
 function RadarLegend({
+  counts,
   windowHours,
   cases,
   treated,
 }: {
+  /** As detecções (ou, com os casos, os alertas) da janela por origem. */
+  counts: Readonly<Record<RadarSector, number>>;
   windowHours: number;
   /** Os pontos são casos. */
   cases: boolean;
@@ -807,6 +806,7 @@ function RadarLegend({
 }) {
   return (
     <div className="mt-3 space-y-1.5 text-xs text-muted-foreground">
+      <RadarSources counts={counts} cases={cases} />
       <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label="Legenda do radar">
         {(['critical', 'high', 'medium', 'low'] as const).map((severity) => {
           const { shape, radius } = BLIP_SHAPES[severity];
@@ -852,14 +852,14 @@ function RadarLegend({
           </li>
         )}
       </ul>
-      {/* R-03: os anéis e os setores têm rótulo no desenho; a explicação fica a um clique. */}
+      {/* R-03: os anéis têm rótulo no desenho; a explicação fica a um clique. */}
       <Explainer label="Como ler o radar">
         <p className="text-xs">
           Centro: agora. Anéis a {formatList(radarRings(windowHours).map((ring) => `${ring.hours}`))} horas
           atrás (as horas recentes têm mais espaço).{' '}
-          {cases
-            ? 'Cada ponto é um caso de detecção: o tamanho é quantos alertas ele reúne, e o setor, a origem.'
-            : 'O setor é a origem da detecção.'}
+          {cases ? 'Cada ponto é um caso de detecção, e o tamanho é quantos alertas ele reúne. ' : ''}A
+          posição em volta do centro não diz a origem: os pontos se espalham pelo círculo todo, e a origem
+          fica na dica de cada ponto e no resumo abaixo do radar.
         </p>
       </Explainer>
     </div>
