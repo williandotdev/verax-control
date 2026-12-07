@@ -47,12 +47,26 @@ async function onlyActiveTenant(prisma: PrismaService): Promise<string | null> {
   return tenants.length === 1 && tenants[0] !== undefined ? tenants[0].id : null;
 }
 
+/**
+ * A sessão tem a marca do console (`Session.consoleMfa`)? A marca fica só no servidor: o Better Auth não a devolve
+ * (`returned: false`, nem no `get-session` nem no `list-sessions`), então ela é lida do banco.
+ */
+async function consoleMarked(prisma: PrismaService, id: string): Promise<boolean> {
+  const row = await prisma.session.findUnique({ where: { id }, select: { consoleMfa: true } });
+  return row?.consoleMfa === true;
+}
+
 /** Como a sessão é conferida: na célula, o endereço; no nó dedicado da Verax, a visão de cliente da equipe. */
 export interface SessionOptions {
   /** Na célula (CE-01), o cliente do endereço da requisição (`sessionHostOf`); `undefined` no nó dedicado. */
   cell?: { host: HostTenant | undefined } | undefined;
   /** `STAFF_CUSTOMER_VIEW` (só no nó dedicado da Verax): o `admin_verax` vê o painel como o cliente do nó. */
   staffCustomerView?: boolean | undefined;
+  /**
+   * O nó em que a conta da Verax entra só pelo console (`consoleOnlyNode`: o dedicado de um cliente, com a entrada única
+   * configurada). Sem informar, `false`.
+   */
+  consoleOnlyStaff?: boolean | undefined;
 }
 
 /**
@@ -67,6 +81,14 @@ export interface SessionOptions {
  *   `admin_verax`, só no endereço da equipe). O cookie levado a outro endereço não vale lá; o navegador nunca o leva
  *   (o cookie não tem `Domain`), então isso só acontece com um cookie copiado.
  *
+ * A sessão do console (`Session.consoleMfa`: a entrada única no nó dedicado de um cliente, decisão de 04/12/2026; só o
+ * plugin da entrada única grava a marca) vale com a senha e o MFA do console, que o token provou (`amr` com `pwd` e
+ * `otp`): o MFA conta como cumprido e a troca de senha não é pedida, mesmo que a conta tenha uma senha temporária (vencida
+ * ou não) ou nenhum MFA do painel. Com `consoleOnlyStaff`, a conta da Verax (o `admin_verax` sem cliente) só vale com a
+ * marca, e a marca só vale nela e nesse nó: a sessão de senha dessa conta (de antes da entrada única voltar) e a sessão
+ * marcada num nó que deixou de ser "só pelo console" (as linhas `SSO_*` tiradas, por exemplo numa resposta a incidente)
+ * são apagadas.
+ *
  * Com `staffCustomerView` (`STAFF_CUSTOMER_VIEW`, só no nó dedicado da Verax; decisão de 17/11/2026), o `admin_verax`
  * sem cliente vale como o `admin_cliente` do único cliente ativo do nó: o mesmo painel, as mesmas permissões e o mesmo
  * escopo que o cliente tem. Com nenhum ou mais de um cliente ativo, nada muda (a equipe nunca cai no cliente errado).
@@ -76,10 +98,13 @@ export interface SessionOptions {
 export async function resolveSession(
   prisma: PrismaService,
   { session, user }: SessionData,
-  { cell, staffCustomerView = false }: SessionOptions = {},
+  { cell, staffCustomerView = false, consoleOnlyStaff = false }: SessionOptions = {},
 ): Promise<RequestAuth | undefined> {
   const now = Date.now();
   const tenantId = user.tenantId ?? null;
+  // Só a conta da Verax sem cliente pode ter a marca do console: para as outras, nenhuma consulta a mais.
+  const verax = user.role === 'admin_verax' && tenantId === null;
+  const viaConsole = verax && (await consoleMarked(prisma, session.id));
   const onItsHost =
     cell === undefined ||
     (cell.host !== undefined &&
@@ -91,7 +116,10 @@ export async function resolveSession(
     new Date(session.expiresAt).getTime() - now <= SESSION_IDLE_TIMEOUT_SECONDS * 1000 + EXPIRY_SLACK_MS &&
     user.status === 'active' &&
     ROLES.has(user.role) &&
-    !temporaryPasswordExpired(user, now) &&
+    // A conta "só pelo console" vale só com a marca, e a marca só nela (`consoleOnlyStaff`).
+    viaConsole === (consoleOnlyStaff && verax) &&
+    // A sessão do console não usa a senha do painel: a temporária (vencida ou não) não conta.
+    (viaConsole || !temporaryPasswordExpired(user, now)) &&
     (tenantId === null || (await isTenantActive(prisma, tenantId)));
   if (!valid) {
     await prisma.session.deleteMany({ where: { id: session.id } });
@@ -103,8 +131,9 @@ export async function resolveSession(
     sessionId: session.id,
     userId: user.id,
     email: user.email,
-    mfaEnabled: user.twoFactorEnabled === true,
-    mustChangePassword: user.mustChangePassword === true,
+    mfaEnabled: viaConsole || user.twoFactorEnabled === true,
+    mustChangePassword: !viaConsole && user.mustChangePassword === true,
+    ...(viaConsole && { consoleMfa: true as const }),
   };
   if (staffCustomerView && role === 'admin_verax' && tenantId === null) {
     const customer = await onlyActiveTenant(prisma);

@@ -249,6 +249,10 @@ model Session {
   /// Célula (CE-01): o cliente do endereço (`Host`) onde a sessão nasceu. Ela só vale nesse endereço. Nulo no nó dedicado.
   hostTenantId   String?  @db.Uuid
   hostTenant     Tenant?  @relation("SessionHostTenant", fields: [hostTenantId], references: [id], onDelete: Cascade)
+  /// Aberta pela entrada única do console no nó de um cliente (decisão de 04/12/2026): a senha e o MFA que valem são os
+  /// do console (o token prova os dois, `amr`), e a conta da Verax do nó não tem cadastro local. Só o plugin da entrada
+  /// única grava `true`; o login com senha nunca.
+  consoleMfa     Boolean  @default(false)
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
