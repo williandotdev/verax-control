@@ -335,7 +335,9 @@ cada cliente estão em `docs/runbooks/celula.md`. O que muda neste roteiro na c�
   ```
 
   Rode com a API e o worker parados (`docker compose ... stop api worker`) e reinicie o serviço depois:
-  `sudo systemctl restart verax-node`.
+  `sudo systemctl restart verax-node`. No perfil `standard` (com o Wazuh), e em toda troca de máquina do nó, siga a
+  ordem de `docs/runbooks/migracao-no-wazuh.md`: o Wazuh só sobe depois de o worker gravar o ponto de retomada das
+  fontes da AWS, senão o módulo relê a coleta do início.
 
 ## Expurgo diário do histórico
 

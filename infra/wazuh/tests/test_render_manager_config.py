@@ -6,6 +6,7 @@ Os IDs de conta são os de exemplo da documentação da AWS; os IPs, os de docum
 """
 
 import configparser
+import datetime
 import importlib.util
 import io
 import json
@@ -284,6 +285,76 @@ class ReaderRulesTest(unittest.TestCase):
         with Run([account_a()], egress=f"{NODE_IP}/32,{OTHER_NODE_IP}/32") as first:
             with Run([account_a()], egress=f"{OTHER_NODE_IP}/32,{NODE_IP}/32") as second:
                 self.assertEqual(first.stdout, second.stdout)
+
+
+OLD_NODE_IP = "192.0.2.44"
+TODAY = datetime.date(2026, 12, 4)
+
+
+class PreviousEgressTest(unittest.TestCase):
+    """Numa troca de máquina, o IP anterior do nó conta como dele até o último dia dado (no máximo 7 dias à frente)."""
+
+    def render(self, previous, today=TODAY, egress=f"{NODE_IP}/32"):
+        """(código, regras do papel ou None, hash, saída de erro) com o NODE_PREVIOUS_EGRESS_IPS e o dia de hoje."""
+        env = {} if previous is None else {"VERAX_NODE_PREVIOUS_EGRESS_IPS": previous}
+        with mock.patch.object(render, "utc_today", return_value=today), \
+                Run([account_a()], egress=egress, env=env) as run:
+            rules = run.reader_rules if run.code == 0 else None
+            return run.code, rules, run.stdout, run.stderr
+
+    def test_the_previous_ip_counts_as_the_node_until_its_last_day(self):
+        code, rules, _, stderr = self.render(f"{OLD_NODE_IP}/32@2026-12-06")
+        self.assertEqual(code, 0, stderr)
+        ElementTree.fromstring(rules)
+        # Nas duas regras do próprio nó (nível 0) e nas duas de fora dele (nível 12, a 100202 e a 100203).
+        alternation = r"192\.0\.2\.44|203\.0\.113\.10"
+        self.assertEqual(rules.count(f"^(?:{alternation})$"), 2)
+        self.assertEqual(rules.count(f"^(?!(?:{alternation})$)[0-9A-Fa-f:.]+$"), 2)
+        self.assertIn("1 IP(s) de saída anterior(es) do nó", stderr)
+
+    def test_the_window_goes_from_today_to_seven_days_ahead(self):
+        _, without, without_hash, _ = self.render(None)
+        for last_day, counts in (("2026-12-04", True), ("2026-12-11", True), ("2026-12-03", False),
+                                 ("2026-12-12", False), ("2027-12-04", False)):
+            with self.subTest(last_day=last_day):
+                code, rules, digest, stderr = self.render(f"{OLD_NODE_IP}/32@{last_day}")
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual(OLD_NODE_IP.replace(".", r"\.") in rules, counts)
+                if counts:
+                    self.assertNotEqual(digest, without_hash)
+                else:
+                    # Vencido ou com prazo longo demais: as regras e o hash são os de sem o IP anterior, com o aviso.
+                    self.assertEqual((rules, digest), (without, without_hash))
+                    self.assertIn("AVISO: 1 IP(s) de saída anterior(es) do nó fora do prazo", stderr)
+
+    def test_the_day_after_the_window_the_hash_goes_back_once(self):
+        """O prazo é conferido a cada geração: no dia seguinte ao último, a regra volta à de antes (um reinício só)."""
+        previous = f"{OLD_NODE_IP}/32@2026-12-06"
+        _, _, without_hash, _ = self.render(None)
+        hashes = [self.render(previous, today=TODAY + datetime.timedelta(days=days))[2] for days in range(6)]
+        self.assertEqual(len(set(hashes[:3])), 1)
+        self.assertNotEqual(hashes[0], without_hash)
+        self.assertEqual(hashes[3:], [without_hash] * 3)
+
+    def test_only_with_the_current_ip_and_without_repeating_it(self):
+        for egress in ("", None):
+            with self.subTest(egress=egress):
+                code, rules, _, stderr = self.render(f"{OLD_NODE_IP}/32@2026-12-06", egress=egress)
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual(re.findall(r'<rule id="(\d+)"', rules), ["100204", "100205"])
+        _, same, same_hash, _ = self.render(f"{NODE_IP}/32@2026-12-06")
+        _, alone, alone_hash, _ = self.render(None)
+        self.assertEqual((same, same_hash), (alone, alone_hash))
+
+    def test_out_of_format_fails_without_writing(self):
+        for previous in (f"{OLD_NODE_IP}/32", f"{OLD_NODE_IP}@2026-12-06", f"{OLD_NODE_IP}/24@2026-12-06",
+                         f"{OLD_NODE_IP}/32@2026-13-45", f"{OLD_NODE_IP}/32@2026-02-30", f"{OLD_NODE_IP}/32@06-12-2026",
+                         f"{OLD_NODE_IP}/32@2026-12-06,", f"{OLD_NODE_IP}/32@2026-12-06\n<rule>",
+                         ",".join(f"192.0.2.{n}/32@2026-12-06" for n in range(1, 6))):
+            with self.subTest(previous=previous):
+                code, _, stdout, stderr = self.render(previous)
+                self.assertEqual((code, stdout), (1, ""))
+                self.assertIn("VERAX_NODE_PREVIOUS_EGRESS_IPS", stderr)
 
 
 class HashTest(unittest.TestCase):

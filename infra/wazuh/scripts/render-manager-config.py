@@ -29,6 +29,14 @@ que o manager lê ao subir (o ossec.conf e as regras), que o wazuh-apply.sh comp
 o resumo vai para a saída de erro. A ordem da lista não muda nada (as contas saem em ordem de ID), e um campo que só
 vai para os profiles (a região) não muda o hash: o boto3 relê o /root/.aws/config a cada execução do módulo.
 
+Numa troca de máquina, o IP de saída anterior do nó segue valendo como dele por um prazo (variável opcional
+VERAX_NODE_PREVIOUS_EGRESS_IPS, o NODE_PREVIOUS_EGRESS_IPS do node.conf: `<ip>/32@<último dia, AAAA-MM-DD>`, até 4,
+separados por vírgula): o módulo relê no máximo um dia de eventos, que trazem as leituras do nó antigo, e a sessão dele
+ainda vale por até 1 hora. Só entra o IP cujo último dia é hoje ou depois (UTC) e no máximo MAX_PREVIOUS_EGRESS_DAYS
+dias à frente; o vencido, ou com prazo longo demais, fica de fora com o aviso. Sem o IP de agora, nenhum entra (as regras
+por IP saem todas). O prazo é conferido a cada geração: no primeiro dia depois dele, a regra muda, o hash também, e o
+wazuh-apply.sh (pelo timer de 15 min) reinicia o manager uma vez.
+
 A lista (onboarding self-service da AWS: as fontes que o cliente autorizou). Formato 2, um objeto com a versão:
 
     {"version": 2, "accounts": [{"accountId", "region", "s3": [...], "logGroups": [...]}]}
@@ -78,6 +86,7 @@ import re
 import shutil
 import sys
 import tempfile
+from datetime import date, datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
 ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
@@ -171,6 +180,12 @@ READER_RULES = "verax_reader_rules.xml"
 EGRESS_MARKER = "@NODE_EGRESS_IPS@"
 IP_RULES_BLOCK = re.compile(r"\n[ ]*<!-- verax:ip-rules -->\n.*?\n[ ]*<!-- /verax:ip-rules -->\n", re.S)
 IP_RULES_TAGS = re.compile(r"\n[ ]*<!-- /?verax:ip-rules -->\n")
+# IPs de saída anteriores do nó, numa troca de máquina (o NODE_PREVIOUS_EGRESS_IPS do node.conf): cada um com o último
+# dia em que ainda conta como do nó. O prazo é curto de propósito: o IP que o nó largou pode ir para outro cliente da
+# nuvem, e uma sessão do papel usada de lá deixaria de ser alerta.
+PREVIOUS_EGRESS_VARIABLE = "VERAX_NODE_PREVIOUS_EGRESS_IPS"
+PREVIOUS_EGRESS = re.compile(rf"^({OCTET}(?:\.{OCTET}){{3}})/32@([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})$")
+MAX_PREVIOUS_EGRESS_DAYS = 7
 
 # Agentes: as variáveis do compose.wazuh-agents.yaml, os blocos do ossec.conf que o modo troca e o formato da senha de
 # registro (a do install.sh: letras e dígitos, sem nada que precise de escape no comando de instalação).
@@ -401,15 +416,58 @@ def validate(raw):
     return sorted(accounts, key=lambda account: account["accountId"])
 
 
+def utc_today():
+    """O dia de hoje (UTC), para o prazo dos IPs anteriores do nó (os testes o trocam)."""
+    return datetime.now(timezone.utc).date()
+
+
+def previous_egress_ips(today):
+    """Os IPs de saída anteriores do nó ainda no prazo, sem o /32 (vazio sem a variável).
+
+    Fora do formato (sem o último dia, uma data que não existe, mais de 4), para tudo, como o IP de agora. No formato, só
+    entra o IP cujo último dia vai de hoje a MAX_PREVIOUS_EGRESS_DAYS dias à frente; os outros ficam de fora, com o
+    aviso na saída de erro (só a contagem).
+    """
+    raw = os.environ.get(PREVIOUS_EGRESS_VARIABLE, "")
+    if not raw:
+        return []
+    problem = f"{PREVIOUS_EGRESS_VARIABLE} fora do formato (até {MAX_EGRESS_IPS} <IPv4>/32@<AAAA-MM-DD>)"
+    items = raw.split(",")
+    if len(items) > MAX_EGRESS_IPS or not all(matches(PREVIOUS_EGRESS, item) for item in items):
+        raise InvalidSources(problem)
+    valid, ignored = set(), 0
+    for item in items:
+        address, _, until = item.partition("@")
+        try:
+            last_day = date.fromisoformat(until)
+        except ValueError:
+            raise InvalidSources(problem) from None
+        if today <= last_day <= today + timedelta(days=MAX_PREVIOUS_EGRESS_DAYS):
+            valid.add(address[: -len("/32")])
+        else:
+            ignored += 1
+    if ignored:
+        print(f"AVISO: {ignored} IP(s) de saída anterior(es) do nó fora do prazo (vencido ou a mais de "
+              f"{MAX_PREVIOUS_EGRESS_DAYS} dias): ficaram de fora das regras do papel de leitura.", file=sys.stderr)
+    return sorted(valid)
+
+
 def node_egress_ips():
-    """Os IPs de saída do nó, sem o /32, em ordem e sem repetir; vazio sem a variável."""
+    """Os IPs de saída do nó, sem o /32, em ordem e sem repetir; vazio sem a variável. Com eles, os anteriores ainda no
+    prazo (`previous_egress_ips`): sem o IP de agora, nenhum anterior entra."""
+    previous = previous_egress_ips(utc_today())
     raw = os.environ.get(EGRESS_VARIABLE, "")
     if not raw:
         return []
     items = raw.split(",")
     if len(items) > MAX_EGRESS_IPS or not all(matches(EGRESS_IP, item) for item in items):
         raise InvalidSources(f"{EGRESS_VARIABLE} fora do formato (até {MAX_EGRESS_IPS} IPv4 com /32)")
-    return sorted({item[: -len("/32")] for item in items})
+    current = {item[: -len("/32")] for item in items}
+    added = set(previous) - current
+    if added:
+        print(f"Com {len(added)} IP(s) de saída anterior(es) do nó nas regras do papel de leitura, no prazo.",
+              file=sys.stderr)
+    return sorted(current | added)
 
 
 def profile_name(account):

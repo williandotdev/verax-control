@@ -328,7 +328,11 @@ describe("AWS sem chave no Wazuh do nó: o template, o gerador, o host e o worke
   });
 
   it('o host e o gerador falam pelas mesmas variáveis, e o CLI do Compose existe', () => {
-    for (const name of ['VERAX_NODE_EGRESS_IPS', 'VERAX_MANAGER_CONFIG_ROLLBACK']) {
+    for (const name of [
+      'VERAX_NODE_EGRESS_IPS',
+      'VERAX_NODE_PREVIOUS_EGRESS_IPS',
+      'VERAX_MANAGER_CONFIG_ROLLBACK',
+    ]) {
       expect(renderer).toContain(`"${name}"`);
       expect(apply).toContain(`${name}=`);
     }

@@ -103,6 +103,29 @@ if [[ -n ${NODE_EGRESS_IPS:-} ]]; then
       'IP do nó.' >&2
   fi
 fi
+# Numa troca de máquina, os IPs de saída anteriores do nó (NODE_PREVIOUS_EGRESS_IPS, opcional), cada um com o último dia
+# em que ainda conta como dele: `<ip>/32@AAAA-MM-DD`. O gerador confere de novo e só usa os que estão no prazo. Fora do
+# formato (um dia que não existe no calendário incluído), ficam de fora, com o aviso: as regras saem só com o IP de
+# agora (a leitura do nó antigo vira alerta), e a lista das contas segue para o manager.
+previous_ip="$egress_ip@[0-9]{4}-[0-9]{2}-[0-9]{2}"
+previous_days_exist() { # <lista já no formato>: cada último dia existe no calendário (o `date` recusa 2026-02-30)
+  local items item day
+  IFS=, read -ra items <<<"$1"
+  for item in "${items[@]}"; do
+    day=${item#*@}
+    [[ $(date -u -d "$day" +%Y-%m-%d 2>/dev/null || true) == "$day" ]] || return 1
+  done
+}
+previous_egress=''
+if [[ -n ${NODE_PREVIOUS_EGRESS_IPS:-} ]]; then
+  if [[ $NODE_PREVIOUS_EGRESS_IPS =~ ^$previous_ip(,$previous_ip){0,3}$ ]] &&
+    previous_days_exist "$NODE_PREVIOUS_EGRESS_IPS"; then
+    previous_egress=$NODE_PREVIOUS_EGRESS_IPS
+  else
+    echo 'AVISO: NODE_PREVIOUS_EGRESS_IPS fora do formato em /etc/verax/node.conf: as regras do papel de leitura saem' \
+      'só com o IP de saída de agora.' >&2
+  fi
+fi
 
 # O sinal para o worker: troca atômica, legível pelo grupo dele, sem segredo.
 signal_applied() { # <geração, ou vazio> <ok|error>
@@ -150,7 +173,8 @@ generation=$(printf '%s' "$sources" | sha256sum | cut -c1-64)
 static_keys=0
 if [[ ${NODE_PLATFORM:-gcp} == vm || ${NODE_PLATFORM:-gcp} == aws ]]; then static_keys=1; fi
 hash=$(printf '%s\n' "$sources" |
-  compose --profile setup run --rm -T -e "VERAX_NODE_EGRESS_IPS=$egress" -e "VERAX_AWS_STATIC_KEYS=$static_keys" \
+  compose --profile setup run --rm -T -e "VERAX_NODE_EGRESS_IPS=$egress" \
+    -e "VERAX_NODE_PREVIOUS_EGRESS_IPS=$previous_egress" -e "VERAX_AWS_STATIC_KEYS=$static_keys" \
     manager-config) || status=$?
 if ((status != 0)) || [[ ! $hash =~ ^[0-9a-f]{64}$ ]]; then
   echo 'ERRO: o gerador recusou a lista das contas AWS: a configuração do manager fica como está.' >&2

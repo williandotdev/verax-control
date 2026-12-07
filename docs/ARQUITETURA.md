@@ -844,7 +844,11 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
    - **Regras locais** (`verax_reader_rules.xml`, gerado do modelo com o IP de saída do nó): as leituras e a entrada no
      papel vindas do IP do nó, nível 0 (100200 e 100201); a sessão do papel ou o token usados de outro IP, nível 12
      com MITRE T1078.004 (100202 e 100203); qualquer alteração no papel ou nas duas políticas da pilha, nível 5 (100204
-     e 100205). Sem o `NODE_EGRESS_IPS` no `node.conf`, só as de alteração.
+     e 100205). Sem o `NODE_EGRESS_IPS` no `node.conf`, só as de alteração. Numa troca de máquina, o IP de saída
+     anterior conta como do nó por um prazo (`NODE_PREVIOUS_EGRESS_IPS=<ip>/32@<último dia>`, opcional, até 4): o
+     gerador só o põe nas regras com o último dia de hoje (UTC) a 7 dias à frente, e confere o prazo a cada geração (no
+     dia seguinte ao último, a regra volta à de antes, com um reinício do manager pelo timer de 15 min). Sem a data,
+     vencido ou com prazo longo demais, não vale: o IP que o nó largou pode ir para outro cliente da nuvem.
    - **Regras críticas** (`verax_aws_critical_rules.xml`, 100300 a 100324, PR-V7): o subconjunto crítico do catálogo
      da AWS (root, permissão de administrador, papel aberto a qualquer conta, CloudTrail e GuardDuty desligados, bucket
      e snapshot públicos, grupo de segurança aberto para a internet, domínio, organização) e o WAF desligado ou
@@ -1440,7 +1444,29 @@ conhece e ainda aceita a lista simples de antes (a que uma API de versão anteri
   (`AWSLogs/<conta>/WAFLogs/<região ou cloudfront>/<nome>/`), montado no gerador dos campos conferidos (esse caminho
   foi derivado do código do módulo, e não conferido com objetos de verdade). Os grupos do CloudWatch Logs viram um
   serviço `cloudwatchlogs` por conta, região e dia de início. Cada fonte começa no dia da própria autorização
-  (`only_logs_after`), sem histórico.
+  (`only_logs_after`), sem histórico, ou do ponto de retomada dela, quando ele é depois (abaixo).
+- **Retomada sem o marcador do módulo** (`AwsSource.resumeFrom`; `wazuhReadFrom` e `resumeDay`): o módulo da AWS do
+  Wazuh 4.14 começa cada fonte do maior entre o `only_logs_after` e o último objeto que ele já leu dela (o marcador, no
+  SQLite do volume do manager; nos grupos, o fim do último intervalo lido), e só grava os marcadores no fim da passagem
+  pelo bucket. Sem o marcador (o nó trocou de máquina com o banco restaurado, o volume se perdeu ou voltou de uma
+  cópia antiga), sobrava o `only_logs_after` do início da coleta, e a leitura recomeçava de lá: todos os dias da coleta
+  relidos, com os alertas repetidos e o volume contado de novo no medidor (e as leituras do nó antigo, de outro IP,
+  viravam a 100202). A fonte que já leu algo guarda o dia do último evento lido (`lastEventAt`, com 30 min de folga na
+  virada do dia, nunca depois de agora) como ponto de retomada, e a lista sai do mais recente entre ele e o início da
+  coleta. A lista é a geração, e cada mudança reinicia o manager; por isso o ponto só é gravado com motivo, e nunca
+  porque o dia virou ou a leitura andou: (1) quando o manager vai subir ou reiniciar de qualquer jeito, antes de
+  calcular a geração e sem auditoria: na partida do nó, sem o sinal `applied` (a pasta dos sinais nasce vazia a cada
+  partida, e o `wazuh-apply.sh` o escreve antes de subir o manager; o worker sobe no `start.sh up`, e o `wazuh-up` ainda
+  sobe o indexer antes de ler a lista), para a primeira configuração do manager já sair do dia certo; e com a lista de
+  agora diferente da que o host tentou por último (uma fonte nova, o banco restaurado com o manager no ar), no mesmo
+  reinício que essa lista traz. O host lê a lista direto do banco (o CLI `wazuh-sources`), então uma lista aplicada
+  antes de o worker rodar (o banco restaurado com o worker parado e o timer do host no meio) sai sem o ponto; o runbook
+  da troca de máquina põe o Wazuh parado até a conferência, e o item 2 cobre o resto; (2) com o nó no ar, quando o sinal `progress` mostra o módulo sem o marcador da fonte (o banco do módulo novo ou sem
+  ela) ou com o marcador mais avançado dela antes do dia do ponto, uma vez só, com auditoria
+  (`cloud_account.aws_source_collection`, com `resumeFrom` e `resumeReason`). Só anda para a frente e vale para todo
+  tipo lido pelo Wazuh: trilha, flow logs, export do GuardDuty, WAF, grupos do CloudWatch Logs e o cadastro anterior. O
+  que a retomada relê é no máximo o dia do último evento (o `only_logs_after` é um dia). O procedimento da troca de
+  máquina está em `docs/runbooks/migracao-no-wazuh.md`.
 - **Nada é apagado na origem:** `remove_from_bucket no` em todo bucket e `remove_log_streams no` em todo serviço, sempre
   escritos (e o papel nega qualquer escrita nos logs).
 - **O que entra no analysisd:** os flow logs com o tráfego aceito descartado no módulo (`discard_regex` em `ACCEPT`),
@@ -1501,8 +1527,9 @@ Gravada pela tarefa `wazuh-config`, em `apps/api/src/aws/wazuh-source-health.ts`
   todas as fontes); ou a lista de agora não foi aplicada (`wazuh_apply_failed`) e a fonte ainda não tinha entrado no
   manager. A que o manager já lia segue pelo marcador dela.
 - A gravação é pelo escopo do cliente da fonte, só se ela ainda estiver como foi lida. A trilha de auditoria
-  (`cloud_account.aws_source_collection`, ator sistema) só recebe a primeira coleta de cada fonte e a entrada e a saída
-  de um erro ou de uma parada; a espera e os horários de cada leitura não. Na célula, a tarefa não grava a saúde.
+  (`cloud_account.aws_source_collection`, ator sistema) só recebe a primeira coleta de cada fonte, a entrada e a saída
+  de um erro ou de uma parada e a retomada por marcador perdido; a espera, os horários de cada leitura e o ponto de
+  retomada gravado na partida do nó não. Na célula, a tarefa não grava a saúde (nem o ponto de retomada).
 
 ### Regras de Flow Logs
 

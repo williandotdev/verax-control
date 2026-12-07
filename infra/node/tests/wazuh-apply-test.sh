@@ -94,6 +94,7 @@ case " $* " in
   *' run --rm -T -e VERAX_NODE_EGRESS_IPS='*' manager-config '*)
     cat >"$state/render.in"
     printf '%s\n' "$*" | grep -oE 'VERAX_NODE_EGRESS_IPS=[^ ]*' >"$state/render.egress"
+    printf '%s\n' "$*" | grep -oE 'VERAX_NODE_PREVIOUS_EGRESS_IPS=[^ ]*' >"$state/render.previous"
     [[ ! -f $state/render.fail ]] || { echo 'ERRO: lista de contas AWS (simulado)' >&2; exit 1; }
     if [[ -x $state/generator ]]; then
       VERAX_NODE_EGRESS_IPS=$(cut -d= -f2- "$state/render.egress") "$state/generator" <"$state/render.in"
@@ -525,6 +526,23 @@ echo "== wazuh-apply.sh: o projeto do Compose e o IP de saída do node.conf"
 scenario NODE_EGRESS_IPS=203.0.113.10/24
 expect "IP de saída fora do formato: aviso, e as regras sem o IP" '0 VERAX_NODE_EGRESS_IPS= 1' \
   "$(code_of wazuh-apply) $(cat "$state/render.egress") $(grep -c 'AVISO: NODE_EGRESS_IPS fora do formato' "$state/out")"
+# Numa troca de máquina, os IPs anteriores do nó com o último dia vão ao gerador, que confere o prazo.
+scenario
+code_of wazuh-apply >/dev/null
+expect "sem IP anterior no node.conf: a variável vai vazia" 'VERAX_NODE_PREVIOUS_EGRESS_IPS=' "$(cat "$state/render.previous")"
+scenario NODE_PREVIOUS_EGRESS_IPS=198.51.100.7/32@2026-12-06,192.0.2.44/32@2026-12-05
+expect "os IPs anteriores com o último dia de cada um, sem aviso" \
+  '0 VERAX_NODE_PREVIOUS_EGRESS_IPS=198\.51\.100\.7/32@2026-12-06,192\.0\.2\.44/32@2026-12-05 0' \
+  "$(code_of wazuh-apply) $(cat "$state/render.previous") $(grep -c AVISO "$state/out" || true)"
+# Um dia que não existe no calendário (passa pelo formato) também fica de fora aqui, e não derruba o gerador.
+for previous in 198.51.100.7/32 198.51.100.7/24@2026-12-06 '198.51.100.7/32@06-12-2026' \
+  '198.51.100.7/32@2026-12-06,' "$(printf '192.0.2.%s/32@2026-12-06,' 1 2 3 4)192.0.2.5/32@2026-12-06" \
+  '198.51.100.7/32@2026-02-30' '198.51.100.7/32@2026-12-06,192.0.2.44/32@2026-13-01'; do
+  scenario "NODE_PREVIOUS_EGRESS_IPS=$previous"
+  expect "IP anterior fora do formato (${previous:0:28}): aviso, e as regras só com o IP de agora" \
+    '0 VERAX_NODE_PREVIOUS_EGRESS_IPS= VERAX_NODE_EGRESS_IPS=203\.0\.113\.10/32 1' \
+    "$(code_of wazuh-apply) $(cat "$state/render.previous") $(cat "$state/render.egress") $(grep -c 'AVISO: NODE_PREVIOUS_EGRESS_IPS fora do formato' "$state/out")"
+done
 scenario WAZUH_AGENTS=true CREDENTIALS_VAULT=true
 code_of wazuh-apply >/dev/null
 expect "com os agentes e o cofre, os arquivos do projeto do start.sh" \
