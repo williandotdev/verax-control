@@ -50,7 +50,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     path: '/',
     target: [tour('deteccoes-radar'), tour('deteccoes-situacao')],
     title: 'Radar das últimas 24 horas',
-    body: 'Cada ponto é um caso de detecção: o canto é a origem (AWS, GCP, Cloudflare ou agentes), a distância do centro é a idade, a forma e a cor, a severidade, e o tamanho, quantos alertas reúne; o anel marca incidente aberto. Passe o mouse, use as setas ou "Ver em tabela"; Enter abre o caso.',
+    body: 'Cada ponto é um caso de detecção: a distância do centro é a idade, a forma e a cor, a severidade, e o tamanho, quantos alertas reúne; o anel marca incidente aberto. A origem fica na dica e no resumo abaixo. Passe o mouse, use as setas ou "Ver em tabela"; Enter abre o caso.',
   },
   {
     id: 'deteccoes-origens',

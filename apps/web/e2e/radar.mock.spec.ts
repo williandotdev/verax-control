@@ -5,7 +5,8 @@ import { skipDemoTour } from './demo-tour';
 /**
  * Radar de detecções no resumo da tela Detecções, no navegador, sobre a demonstração (`dev:mock`): sem violação de acessibilidade (WCAG 2.2
  * AA, inclusive contraste) com a dica aberta pelo teclado e a tabela aberta, nos dois temas, no computador e no celular
- * (sem rolagem horizontal da página); a varredura girando só pelo CSS; e, com menos movimento pedido, parado e completo.
+ * (sem rolagem horizontal da página); os pontos no círculo inteiro, com a origem no resumo e na dica; a varredura girando
+ * só pelo CSS; e, com menos movimento pedido, parado e completo.
  * Com os casos desligados: o radar de alertas, o de sempre. O de casos está em `casos-torre.mock.spec.ts`.
  */
 
@@ -70,6 +71,39 @@ test.describe('radar de detecções da tela Detecções (modo mock)', () => {
       });
     }
   }
+
+  test('os pontos ocupam o círculo inteiro, sem rótulo de origem no desenho; a origem fica no resumo e na dica', async ({
+    page,
+  }) => {
+    const card = await openTower(page);
+    const radar = card.getByRole('group', { name: /^Radar de detecções das últimas 24 horas/ });
+    await expect(radar.getByRole('link').first()).toBeVisible();
+    // Cada quarto do círculo (em volta do centro do desenho) tem ponto: o ângulo não separa mais as origens.
+    const quarters = await radar.evaluate((svg) => {
+      const frame = svg.getBoundingClientRect();
+      const cx = frame.left + frame.width / 2;
+      const cy = frame.top + frame.height / 2;
+      const seen = new Set<string>();
+      for (const blip of svg.querySelectorAll('[data-blip]')) {
+        const box = blip.getBoundingClientRect();
+        const side = box.left + box.width / 2 >= cx ? 'direita' : 'esquerda';
+        seen.add(`${box.top + box.height / 2 < cy ? 'em cima' : 'embaixo'} à ${side}`);
+      }
+      return [...seen].sort();
+    });
+    expect(quarters).toEqual([
+      'em cima à direita',
+      'em cima à esquerda',
+      'embaixo à direita',
+      'embaixo à esquerda',
+    ]);
+    // No desenho, só os rótulos dos anéis.
+    await expect(radar.locator('text')).toHaveText(['1 h', '3 h', '6 h', '12 h', '24 h']);
+    await expect(card.locator('[data-radar-sources]')).toHaveText(/^Detecções por origem: AWS \d+/);
+    const first = radar.getByRole('link', { name: /^Crítico: Tentativa de desligar a trilha do CloudTrail/ });
+    await first.hover();
+    await expect(card.locator('[data-radar-tip]')).toContainText('CloudTrail');
+  });
 
   test('a varredura gira pelo CSS, e o Enter num ponto abre o alerta', async ({ page }) => {
     const card = await openTower(page);
