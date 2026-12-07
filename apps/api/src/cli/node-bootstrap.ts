@@ -328,20 +328,27 @@ export function veraxBootstrapLines(result: BootstrapResult, planLabel: string):
 //
 // O host (`start.sh customer-bootstrap`) lê dos metadados da VM o nome do cliente, o e-mail do administrador do cliente
 // e o e-mail da conta de suporte, e roda este CLI com `BOOTSTRAP_MODE=customer`. Ele cria o cliente (com o rótulo do
-// plano), o `admin_cliente` e o `admin_verax` de suporte, cada conta com a sua senha temporária (no primeiro login, a
-// troca e o MFA, como em qualquer conta). Cada senha nova vira um arquivo JSON numa pasta do tmpfs só de root montada no
-// contêiner, e o host o grava como versão nova do segredo de mesmo nome no Secret Manager (`<prefixo>-admin-bootstrap`,
-// que o plano de controle revela uma vez ao cliente, e `<prefixo>-support-bootstrap`, que só o responsável lê). A senha
-// nunca vai para a saída padrão, para o log nem para a auditoria.
+// plano), o `admin_cliente`, com a senha temporária dele (no primeiro login, a troca e o MFA, como em qualquer conta), e
+// o `admin_verax` de suporte da Verax. A senha nova do administrador vira um arquivo JSON numa pasta do tmpfs só de root
+// montada no contêiner, e o host o grava como versão nova do segredo de mesmo nome no Secret Manager
+// (`<prefixo>-admin-bootstrap`, que o plano de controle revela uma vez ao cliente). A senha nunca vai para a saída padrão,
+// para o log nem para a auditoria.
+//
+// A conta de suporte da Verax é "só pelo console" (decisão de 04/12/2026: o Admin master entra em qualquer cliente, sem
+// cadastro local no nó do cliente): nasce ativa e SEM senha, e o responsável entra nela pelo "Entrar com o Admin
+// master", com a senha e o MFA do console (`auth/sso/sso-site.ts`, `consoleOnlyAccount`). Nenhuma senha dela sai daqui (o
+// antigo `<prefixo>-support-bootstrap` não recebe mais versão). A conta que já existe, de uma versão anterior, fica como
+// está: a senha temporária dela deixa de valer no login com senha (a regra é da API), e a entrada única passa a valer sem
+// ajuste nenhum.
 //
 // Idempotente, e mais estrito que o modo `verax`: conta que já tem senha fica como está, mesmo antes do primeiro login
 // (a senha dela está no cofre, à espera da revelação), e nenhuma senha nova sai sem o pedido explícito
-// (`BOOTSTRAP_RENEW_ADMIN_PASSWORD` ou `BOOTSTRAP_RENEW_SUPPORT_PASSWORD`). A exceção é a conta sem senha nenhuma, que
-// sobra quando uma execução anterior parou entre criar a conta e gravar a senha: ela recebe a primeira.
+// (`BOOTSTRAP_RENEW_ADMIN_PASSWORD`). A exceção é a conta sem senha nenhuma, que sobra quando uma execução anterior parou
+// entre criar a conta e gravar a senha: o administrador recebe a primeira, e a de suporte é ativada (sem senha).
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Cada senha nova vira o arquivo `<nome>.json` na pasta de saída; o nome é o sufixo do segredo no Secret Manager. */
-export const CUSTOMER_PAYLOADS = ['admin-bootstrap', 'support-bootstrap'] as const;
+export const CUSTOMER_PAYLOADS = ['admin-bootstrap'] as const;
 export type CustomerPayload = (typeof CUSTOMER_PAYLOADS)[number];
 
 /** A pasta de saída dentro do contêiner: o host monta nela uma pasta só de root do tmpfs (`/run/verax`). */
@@ -367,11 +374,16 @@ export const customerBootstrapEnvSchema = z
     BOOTSTRAP_ADMIN_EMAIL: z.email({ error: 'e-mail do administrador do cliente inválido' }).max(254),
     BOOTSTRAP_ADMIN_NAME: accountName('Administrador'),
     BOOTSTRAP_TENANT_NAME: z.string({ error: 'nome do cliente obrigatório' }).trim().min(1).max(120),
-    /** Login da conta de suporte da Verax neste nó (`admin_verax`). */
+    /** Login da conta de suporte da Verax neste nó (`admin_verax`, só pelo console: sem senha). */
     BOOTSTRAP_SUPPORT_EMAIL: z.email({ error: 'e-mail da conta de suporte inválido' }).max(254),
     BOOTSTRAP_SUPPORT_NAME: accountName('Suporte Verax'),
     BOOTSTRAP_RENEW_ADMIN_PASSWORD: renewFlagSchema,
-    BOOTSTRAP_RENEW_SUPPORT_PASSWORD: renewFlagSchema,
+    // A antiga saída de emergência da conta de suporte: ela não tem mais senha (entra só pelo console). Pedida, a recusa
+    // diz por onde entrar; `false` (ou sem a variável) segue valendo.
+    BOOTSTRAP_RENEW_SUPPORT_PASSWORD: renewFlagSchema.refine((renew) => !renew, {
+      error:
+        'a conta de suporte da Verax não tem senha: ela entra só pelo Admin master (a entrada única do console)',
+    }),
     BOOTSTRAP_OUTPUT_DIR: z
       .string()
       .refine((value) => isAbsolute(value), { error: 'use um caminho absoluto' })
@@ -390,12 +402,18 @@ export type CustomerBootstrapInput = z.infer<typeof customerBootstrapEnvSchema>;
  */
 export type CustomerAccountOutcome = 'created' | 'renewed' | 'reset' | 'exists';
 
+/**
+ * A conta de suporte da Verax (sem senha): `created`, nova e ativa; `activated`, existia sem acesso (convidada e sem
+ * senha: uma execução anterior parou no meio) e foi ativada; `exists`, nada mudou.
+ */
+export type SupportAccountOutcome = 'created' | 'activated' | 'exists';
+
 export interface CustomerBootstrapResult {
   tenant: 'created' | 'exists';
   /** Rótulo do plano em `Tenant.plan`: gravado agora (`set`) ou já igual (`unchanged`). */
   plan: 'set' | 'unchanged';
   admin: CustomerAccountOutcome;
-  support: CustomerAccountOutcome;
+  support: SupportAccountOutcome;
   /** Os arquivos gravados nesta execução, um por senha nova (vazio quando nada mudou). */
   written: CustomerPayload[];
 }
@@ -412,7 +430,8 @@ export class CustomerBootstrapRefusal extends Error {
 }
 
 /**
- * O conteúdo de cada versão dos segredos `admin-bootstrap` e `support-bootstrap`. É o contrato com o plano de controle
+ * O conteúdo de cada versão do segredo `admin-bootstrap` (e, até 04/12/2026, do `support-bootstrap`, que não recebe
+ * mais versão: a conta de suporte não tem senha). É o contrato com o plano de controle
  * (`parseBootstrapPayload`, em `apps/control-plane/src/access/bootstrap-secrets.ts`): um JSON UTF-8 com exatamente
  * `email`, `password` (16 a 256 caracteres) e `expiresAt` (ISO 8601 com fuso; aqui, sempre em UTC). O teste do
  * contrato confere com o leitor de lá.
@@ -468,6 +487,12 @@ interface CustomerAccountSpec {
   renew: boolean;
 }
 
+/** A conta de suporte da Verax: sem senha, sem arquivo e sem pedido de senha nova. */
+type SupportAccountSpec = Omit<CustomerAccountSpec, 'payload' | 'renew'> & {
+  role: 'admin_verax';
+  renew: false;
+};
+
 interface ExistingAccount {
   id: string;
   role: UserRole;
@@ -497,7 +522,7 @@ async function findAccount(prisma: PrismaService, email: string): Promise<Existi
 
 /** Recusa o que não pode seguir, antes de qualquer escrita. A mensagem nunca cita o e-mail nem o outro cliente. */
 function checkAccount(
-  spec: CustomerAccountSpec,
+  spec: Pick<CustomerAccountSpec, 'label' | 'role' | 'renew'>,
   existing: ExistingAccount | null,
   tenantId: string | null,
 ): void {
@@ -512,7 +537,12 @@ function checkAccount(
       `O e-mail da ${spec.label} já pertence a outro cliente neste nó: use outro e-mail.`,
     );
   }
-  if (existing.status === 'disabled' && (spec.renew || !existing.hasPassword)) {
+  // Só o administrador do cliente recebe senha daqui; a conta de suporte desativada fica como está.
+  if (
+    spec.role === 'admin_cliente' &&
+    existing.status === 'disabled' &&
+    (spec.renew || !existing.hasPassword)
+  ) {
     throw new CustomerBootstrapRefusal(
       `A ${spec.label} está desativada: reative-a pelo painel antes de gerar uma senha.`,
     );
@@ -586,7 +616,6 @@ async function ensureCustomerAccount(
   const credentials = await setTemporaryPassword(auth, prisma, { id, email: spec.email });
   registerLiveSecret(credentials.temporaryPassword);
   await sink.write(spec.payload, customerBootstrapPayload(spec.email, credentials));
-  // A conta de suporte é da Verax (sem cliente): o registro fica fora da trilha do cliente, como toda operação global.
   const actor = { type: 'system' as const, ...(spec.role === 'admin_cliente' && { tenantId }) };
   const after = { role: spec.role, status: 'active', mustChangePassword: true };
   await audit.write(
@@ -604,6 +633,54 @@ async function ensureCustomerAccount(
       : { actor, action: 'user.create', outcome: 'success', resourceType: 'user', resourceId: id, after },
   );
   return outcome;
+}
+
+/**
+ * A conta de suporte da Verax, "só pelo console" (decisão de 04/12/2026): criada ativa e sem senha, nenhuma senha gerada,
+ * nenhum arquivo. Quem entra nela é o responsável, pelo "Entrar com o Admin master" (a sessão do console vale com a
+ * senha e o MFA de lá). A conta que sobrou convidada e sem senha (uma execução anterior parou no meio) é ativada. A que
+ * já existe fica como está: a senha temporária de uma versão anterior deixa de valer no login com senha (a regra é da API,
+ * `consoleOnlyAccount`), e a desativada continua desativada. A conta é da Verax (sem cliente): o registro fica fora da
+ * trilha do cliente, como toda operação global.
+ */
+async function ensureSupportAccount(
+  prisma: PrismaService,
+  auth: Auth,
+  audit: AuditService,
+  spec: SupportAccountSpec,
+  existing: ExistingAccount | null,
+): Promise<SupportAccountOutcome> {
+  const actor = { type: 'system' as const };
+  if (!existing) {
+    const { id } = await provisionUser(auth, {
+      email: spec.email,
+      name: spec.name,
+      role: spec.role,
+      tenantId: null,
+      status: 'active',
+    });
+    await audit.write(prisma, {
+      actor,
+      action: 'user.create',
+      outcome: 'success',
+      resourceType: 'user',
+      resourceId: id,
+      after: { role: spec.role, status: 'active', access: 'console' },
+    });
+    return 'created';
+  }
+  if (existing.status !== 'invited' || existing.hasPassword) return 'exists';
+  await prisma.user.update({ where: { id: existing.id }, data: { status: 'active' } });
+  await audit.write(prisma, {
+    actor,
+    action: 'user.update',
+    outcome: 'success',
+    resourceType: 'user',
+    resourceId: existing.id,
+    before: { status: 'invited' },
+    after: { status: 'active', access: 'console' },
+  });
+  return 'activated';
 }
 
 /** O que o modo `customer` faz, separado da leitura do ambiente e da saída para os testes. */
@@ -629,13 +706,12 @@ export async function bootstrapCustomerNode(
     role: 'admin_cliente',
     renew: input.BOOTSTRAP_RENEW_ADMIN_PASSWORD,
   };
-  const support: CustomerAccountSpec = {
-    payload: 'support-bootstrap',
+  const support: SupportAccountSpec = {
     label: 'conta de suporte da Verax',
     email: normalizeEmail(input.BOOTSTRAP_SUPPORT_EMAIL),
     name: input.BOOTSTRAP_SUPPORT_NAME,
     role: 'admin_verax',
-    renew: input.BOOTSTRAP_RENEW_SUPPORT_PASSWORD,
+    renew: false,
   };
 
   // Tudo conferido antes da primeira escrita: uma recusa não deixa cliente, conta nem senha pela metade.
@@ -664,20 +740,8 @@ export async function bootstrapCustomerNode(
     existingAdmin,
     tenant.id,
   );
-  const supportOutcome = await ensureCustomerAccount(
-    prisma,
-    auth,
-    audit,
-    plan,
-    sink,
-    support,
-    existingSupport,
-    null,
-  );
-  const written = [
-    ...(adminOutcome === 'exists' ? [] : [admin.payload]),
-    ...(supportOutcome === 'exists' ? [] : [support.payload]),
-  ];
+  const supportOutcome = await ensureSupportAccount(prisma, auth, audit, support, existingSupport);
+  const written = adminOutcome === 'exists' ? [] : [admin.payload];
   return { tenant: outcome, plan: planOutcome, admin: adminOutcome, support: supportOutcome, written };
 }
 
@@ -690,16 +754,25 @@ export function customerBootstrapLines(result: CustomerBootstrapResult, planLabe
       'senha temporária nova, a pedido (a anterior e as sessões abertas deixaram de valer; o MFA continua)',
     exists: 'já existe: nada alterado',
   };
+  const support: Record<SupportAccountOutcome, string> = {
+    created: 'criada sem senha (entra só pelo Admin master)',
+    activated: 'existia sem acesso: ativada, sem senha (entra só pelo Admin master)',
+    exists: 'já existe: nada alterado',
+  };
   return [
     `Cliente do nó: ${result.tenant}.`,
     `Plano do nó: ${planLabel} (${result.plan}).`,
     `Conta do administrador do cliente: ${account[result.admin]}.`,
-    `Conta de suporte da Verax: ${account[result.support]}.`,
+    `Conta de suporte da Verax: ${support[result.support]}.`,
     result.written.length > 0
       ? `Senhas para o Secret Manager: ${result.written.join(', ')}.`
       : 'Nenhuma senha nova: nada para gravar no Secret Manager.',
   ];
 }
+
+/** O aviso do modo `customer` sem a entrada única (`runCustomerBootstrap`). */
+export const CUSTOMER_SSO_MISSING_WARNING =
+  'AVISO: a entrada única não está configurada (SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY no node.conf): a Verax não entra neste nó até as linhas SSO_* (a conta de suporte entra só pelo Admin master e não tem senha).';
 
 export interface CliOutput {
   out(line: string): void;
@@ -718,6 +791,8 @@ export async function runCustomerBootstrap(
   plan: ResolvedPlan,
   output: CliOutput,
   sink?: PayloadSink,
+  /** A entrada única configurada no nó (`config.sso`): sem ela, a conta de suporte não tem por onde entrar. */
+  ssoConfigured = true,
 ): Promise<number> {
   const input = customerBootstrapEnvSchema.safeParse(env);
   if (!input.success) {
@@ -734,6 +809,9 @@ export async function runCustomerBootstrap(
       sink ?? directorySink(input.data.BOOTSTRAP_OUTPUT_DIR),
     );
     for (const line of customerBootstrapLines(result, plan.label)) output.out(line);
+    // A conta de suporte não tem senha: sem a entrada única, a Verax fica sem porta de entrada neste nó. O aviso vai a
+    // cada partida (o journal do verax-customer-bootstrap), sem parar nada: o cliente entra do mesmo jeito.
+    if (!ssoConfigured) output.err(CUSTOMER_SSO_MISSING_WARNING);
     return 0;
   } catch (error) {
     output.err(
@@ -1047,7 +1125,15 @@ async function mainWithOutput(mode: Exclude<(typeof BOOTSTRAP_MODES)[number], 'v
     });
     process.exitCode =
       mode === 'customer'
-        ? await runCustomerBootstrap(process.env, prisma, auth, nodePlan(config), output)
+        ? await runCustomerBootstrap(
+            process.env,
+            prisma,
+            auth,
+            nodePlan(config),
+            output,
+            undefined,
+            config.sso !== null,
+          )
         : await runCellTenantBootstrap(process.env, prisma, auth, config.NODE_MODE, output);
   } finally {
     await prisma.$disconnect();
