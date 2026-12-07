@@ -89,6 +89,12 @@ export const WAF_INSIGHTS_SOURCES_PER_RUN = 20;
 
 const AUDIT_ACTION = 'cloud_account.aws_source_collection';
 const SCAN_BUDGET_CODE = 'waf_scan_budget';
+/**
+ * As transações que gravam o que a AWS já cobrou (a janela consultada, o volume de uma consulta que falhou), com a folga
+ * das outras tarefas do worker em vez da do Prisma (2 s para pegar a conexão, 5 s para terminar): a janela que não
+ * grava é consultada de novo, e o cliente paga a varredura duas vezes.
+ */
+const PAID_TRANSACTION = { maxWait: 10_000, timeout: 30_000 } as const;
 
 export type WafInsightsCredentials = Pick<AwsReaderCredentials, 'credentialsFor'>;
 
@@ -762,7 +768,7 @@ export class WafInsights {
       });
       await purgeAnalyzed(tx, account.tenantId, now);
       return true;
-    });
+    }, PAID_TRANSACTION);
   }
 
   /** A falha de uma consulta: o recuo no cursor, o volume que ela já varreu e o estado da fonte. */
@@ -794,17 +800,19 @@ export class WafInsights {
     });
     // O que a AWS já varreu foi cobrado: entra no volume analisado, sem a janela (que será consultada de novo).
     if (error.statistics.bytesScanned > 0) {
-      await this.prisma.$transaction((tx) =>
-        addAnalyzed(tx, {
-          tenantId: account.tenantId,
-          sourceId: source.id,
-          at: now,
-          bytesScanned: error.statistics.bytesScanned,
-          records: 0,
-          queries: 2,
-          windows: 0,
-          skipped: 0,
-        }),
+      await this.prisma.$transaction(
+        (tx) =>
+          addAnalyzed(tx, {
+            tenantId: account.tenantId,
+            sourceId: source.id,
+            at: now,
+            bytesScanned: error.statistics.bytesScanned,
+            records: 0,
+            queries: 2,
+            windows: 0,
+            skipped: 0,
+          }),
+        PAID_TRANSACTION,
       );
     }
     const outcome: SourceOutcome =

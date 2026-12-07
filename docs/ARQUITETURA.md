@@ -3954,7 +3954,9 @@ amostra do User-Agent saem em 30 dias pelo mesmo expurgo do ALB; as contagens fi
 **O volume analisado** (`AnalyzedUsageDay`, `analyzed-usage.ts`): por fonte e dia de Brasília, os bytes varridos, os eventos
 analisados, as consultas e as janelas (e as puladas). Somado na mesma transação que avança o cursor (a janela conta uma vez). **Não
 entra no `IngestUsage` nem no `IngestUsageDay`** (decisão do responsável): não conta no volume do plano nem na franquia. O que
-uma consulta que falhou já varreu também entra (foi cobrado). Fica 400 dias.
+uma consulta que falhou já varreu também entra (foi cobrado). Fica 400 dias. As duas transações que gravam o que a AWS já
+cobrou (a janela consultada e o volume da consulta que falhou) têm a folga das outras tarefas do worker (10 s para pegar a
+conexão, 30 s para terminar): a janela que não grava seria consultada de novo, e paga duas vezes.
 
 **O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
 WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
