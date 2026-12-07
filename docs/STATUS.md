@@ -8810,9 +8810,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     produção, é montado do repositório. O inventário e a fingerprint das regras saíram de `apps/api/test/` para
     `apps/api/src/detection-coverage/inventory/` (módulo de build, o mesmo que o teste do catálogo usa).
   - **API (UC-3):** `GET /v1/detection-coverage` (todos os papéis; sugestões e resumo das regras só para quem administra)
-    com o estado efetivo e a situação de cada cenário neste cliente (ativo, em teste, precisa de fonte; a fonte com o
-    estado e o que fazer), a cobertura por tática e as sugestões (fonte que falta destrava N casos, rota de login sem
-    limite próprio, lista de IOCs vazia, nenhuma regra de IOC e, para a Verax, os casos em teste).
+    com o estado efetivo (a homologação) e a situação de cada cenário neste cliente (ativo ou precisa de fonte; a fonte
+    com o estado e o que fazer), a cobertura por tática e as sugestões (fonte que falta destrava N casos, rota de login
+    sem limite próprio, lista de IOCs vazia, nenhuma regra de IOC e, para a Verax, os casos ativos ainda em teste).
     `POST /v1/detection-coverage/requests`: o "Pedir à Verax" do administrador do cliente, gravado na trilha dele
     (`detection_coverage.request`), sem tabela nova.
   - **Tela (UC-5):** "Regras de detecção" vira "Casos de uso" (mesmo endereço), com Padrão Verax, Exclusivos deste cliente
