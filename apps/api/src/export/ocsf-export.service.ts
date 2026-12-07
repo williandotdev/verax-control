@@ -239,6 +239,7 @@ export class OcsfExportService {
     if (info === null) return null;
     return {
       ...info,
+      triagedAt: row.triagedAt,
       accountId: row.accountId,
       severity: row.severity,
       status: row.status,
