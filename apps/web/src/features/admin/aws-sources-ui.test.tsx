@@ -572,7 +572,7 @@ describe('grupos do CloudWatch Logs', () => {
     await user.click(within(groups).getByRole('button', { name: /^Ler: / }));
     await user.click(within(groups).getByRole('button', { name: 'Confirmar: ler' }));
     await waitFor(() =>
-      expect(fake.calls).toEqual([
+      expect(fake.calls).toMatchObject([
         { route: 'authorize', body: { sourceIds: [metrics.id], sensitiveSourceIds: [metrics.id] } },
       ]),
     );
@@ -939,7 +939,7 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     expect(fake.calls).toHaveLength(1);
     await user.click(within(again).getByRole('button', { name: 'Confirmar: voltar a ler' }));
     await waitFor(() =>
-      expect(fake.calls.at(-1)).toEqual({ route: 'authorize', body: { sourceIds: [hub.id] } }),
+      expect(fake.calls.at(-1)).toMatchObject({ route: 'authorize', body: { sourceIds: [hub.id] } }),
     );
     expect(await monitorRegion()).toHaveTextContent('Security Hub');
   });

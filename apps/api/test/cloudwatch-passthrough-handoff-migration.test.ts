@@ -74,7 +74,7 @@ describe(`migration ${MIGRATION}`, () => {
     (
       await client.query<Record<string, unknown>>(
         `SELECT "state", "stateCode", "lastSyncAt", "lastEventAt", "lagSeconds", "authorizedAt", "authorizedBy",
-                "revokedAt", "collectFrom"
+                "revokedAt", "collectFrom"::text AS "collectFrom"
            FROM "AwsSource" WHERE "id" = $1`,
         [id],
       )
@@ -161,7 +161,7 @@ describe(`migration ${MIGRATION}`, () => {
         authorizedAt: AUTHORIZED,
         authorizedBy: 'usuario-de-teste',
         revokedAt: null,
-        collectFrom: AUTHORIZED,
+        collectFrom: '2026-11-20',
       });
     }
     expect(await Promise.all(kept.map(rowOf))).toEqual(before);
