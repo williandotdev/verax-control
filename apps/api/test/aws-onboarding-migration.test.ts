@@ -78,6 +78,11 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/**
+ * Só dado (`cloudwatch-passthrough-handoff-migration.test.ts`): o grupo de logs pesado que o Wazuh lia volta a esperar o
+ * coletor (um `UPDATE` só nos estados da coleta, com a trilha); nenhuma linha é apagada, e o schema não muda.
+ */
+const PASSTHROUGH_HANDOFF = '20261209160000_cloudwatch_passthrough_handoff';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +152,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      PASSTHROUGH_HANDOFF,
     ]);
     const additive = [
       MIGRATION,
@@ -173,6 +179,8 @@ describe(`migration ${MIGRATION}`, () => {
       // Os buckets cadastrados continuam nas colunas da conta.
       expect(sql, name).not.toMatch(/DROP COLUMN/i);
     }
+    // A da passagem ao leitor de passagem não apaga nem reescreve o schema: só o UPDATE dos estados e a trilha.
+    expect(sqlOf(PASSTHROUGH_HANDOFF)).not.toMatch(/\bDROP\b|DELETE FROM|\bTRUNCATE\b|\bALTER\b|\bCREATE\b/i);
     // A segunda é uma coluna só, sem valor obrigatório: as fontes que já existem ficam como estão.
     const statements = sqlOf(RETRY_LIMIT)
       .split('\n')
