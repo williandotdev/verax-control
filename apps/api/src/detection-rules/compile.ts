@@ -67,9 +67,12 @@ export interface CompiledIoc extends CompiledRule {
   shared?: true;
 }
 
-/** A lista gerenciada da inteligência compartilhada para um cliente (`shared-intel/managed-list.ts`). */
+/**
+ * A lista gerenciada da inteligência compartilhada para um cliente (`shared-intel/managed-list.ts`): `index`, os
+ * indicadores que geram alerta (confirmados em clientes bastantes); `signals`, todos os em vigor (elevam a severidade).
+ */
 export interface SharedIocSource {
-  forTenant(tenantId: string, now: Date): Promise<{ index: IpIndex } | null>;
+  forTenant(tenantId: string, now: Date): Promise<{ index: IpIndex; signals: IpIndex } | null>;
 }
 
 /** O nome da lista gerenciada, no evento dos achados dela. */
@@ -215,7 +218,8 @@ export async function loadTenantDetections(
 ): Promise<TenantDetections> {
   const own = await loadOwnDetections(prisma, tenantId, now);
   const managed = shared === undefined ? null : await shared.forTenant(tenantId, now);
-  if (managed === null) return own;
+  // Só os indicadores que geram alerta entram como regra (os outros só elevam a severidade, `IocWatch.sharedSignal`).
+  if (managed === null || managed.index.size === 0) return own;
   return { routeRates: own.routeRates, iocs: [...own.iocs, sharedIoc(managed.index)] };
 }
 

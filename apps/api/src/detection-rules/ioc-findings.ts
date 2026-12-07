@@ -29,9 +29,10 @@ import {
  * - Observando (a regra nova, nas primeiras 24 h), só conta: a regra soma a detecção, e nenhum achado é gravado.
  * - Nunca lança: a leitura que falha vira nenhuma regra e um aviso no log (só o tipo do erro), e o alerta segue como sempre.
  *
- * Com a lista gerenciada da inteligência compartilhada (`shared`), ela entra como mais uma regra de IOC: o achado
- * acompanhante sai como 990604 ("Indicador visto em outro cliente da Verax, em outro alerta", nível 10), e o alerta de
- * origem ganha o sinal `ip_seen_elsewhere` na severidade ajustada (`sharedSignal`, eleva um degrau, fraco: até alto).
+ * Com a lista gerenciada da inteligência compartilhada (`shared`): o alerta de origem com um indicador em vigor ganha o
+ * sinal `ip_seen_elsewhere` na severidade ajustada (`sharedSignal`, eleva um degrau, fraco: até alto); os indicadores
+ * confirmados em clientes bastantes (`SHARED_INTEL_ALERT_MIN_CUSTOMERS`) entram também como mais uma regra de IOC, com o
+ * achado acompanhante 990604 ("Indicador visto em outro cliente da Verax, em outro alerta", nível 10).
  */
 
 export interface IocCompanion {
@@ -109,8 +110,8 @@ export class IocWatch {
 
   /**
    * O sinal da severidade ajustada: o endereço de origem do alerta está na lista gerenciada da inteligência compartilhada
-   * (confirmado como atacante num incidente de outro cliente da Verax). Eleva, fraco (no máximo até alto). Null sem
-   * lista, sem endereço ou num achado das regras por cliente. Nunca lança.
+   * (confirmado como atacante num incidente de outro cliente da Verax), com qualquer número de clientes. Eleva, fraco (no
+   * máximo até alto). Null sem lista, sem endereço ou num achado das regras por cliente. Nunca lança.
    */
   async sharedSignal(
     draft: Pick<FindingDraft, 'tenantId' | 'sourceIp' | 'logSource' | 'ruleId'>,
@@ -121,7 +122,7 @@ export class IocWatch {
     if (shared === undefined || ip === null || !SIGNAL_SOURCES.has(draft.logSource)) return null;
     if (TENANT_RULE_IDS.has(draft.ruleId)) return null;
     const list = await shared.forTenant(draft.tenantId, now);
-    if (list === null || !list.index.hasText(ip)) return null;
+    if (list === null || !list.signals.hasText(ip)) return null;
     return {
       code: 'ip_seen_elsewhere',
       direction: 'up',

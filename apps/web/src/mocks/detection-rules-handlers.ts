@@ -402,14 +402,16 @@ export function createDetectionRulesHandlers(
     }),
 
     // --- A proteção compartilhada da Verax (só leitura: a lista é da Verax) ---
+    // Desligada, como está valendo: a Verax só a liga depois da linha nova dos Termos e do DPA (a tela não mostra o
+    // quadro). Os testes da tela trocam esta resposta para ver o quadro ligado.
     http.get(url('/v1/shared-intel'), ({ request }) => {
       const check = read(request);
       if ('error' in check) return check.error;
       return HttpResponse.json({
-        state: 'on',
-        indicators: 37,
-        updatedAt: new Date(Date.now() - 40 * MINUTE).toISOString(),
-        contributing: true,
+        state: 'off',
+        indicators: 0,
+        updatedAt: null,
+        contributing: false,
       } satisfies SharedIntelStatus);
     }),
 

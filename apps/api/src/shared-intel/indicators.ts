@@ -19,14 +19,16 @@ import {
 import { indicatorAddress, isExcludedOnNode } from './excluded-networks.js';
 
 /**
- * Os indicadores que o nó manda para a inteligência compartilhada: os dos alertas que uma pessoa **confirmou** num
- * incidente. O critério (fase 1):
+ * Os indicadores que o nó manda para a inteligência compartilhada: os dos alertas que uma pessoa encerrou como **ataque
+ * confirmado** num incidente. O critério (fase 1), alerta por alerta:
  *
  * - o alerta está num incidente (só nasce quando alguém com `incidents:write` promove alertas: a taxonomia do produto
  *   chama o incidente de "ameaça confirmada");
- * - o alerta não foi fechado como legítimo nem com um motivo que diz que não era ataque: aberto, em análise ou resolvido
- *   como verdadeiro positivo (`true_positive`) ou contido (`contained`). `false_positive`, `expected` e `duplicate` ficam
- *   de fora;
+ * - e foi resolvido (`resolved`) com o desfecho de ataque: verdadeiro positivo (`true_positive`) ou contido
+ *   (`contained`). Estar no incidente não basta: a promoção leva todos os alertas pendentes do caso, e os casos de
+ *   trilha (CloudTrail, auditoria da GCP e do Cloudflare) juntam por regra e ator, com qualquer IP, inclusive o do
+ *   escritório do próprio cliente. Aberto, em análise, legítimo e os motivos `false_positive`, `expected` e `duplicate`
+ *   ficam de fora;
  * - de uma fonte de detecção, em que o endereço é de quem agiu (as do IOC, `IOC_FINDING_SOURCES`, e o balanceador), nos
  *   últimos `SHARED_INTEL_VALIDITY_DAYS` dias;
  * - fora os alertas da própria inteligência compartilhada (990603 e 990604): o que veio de outro cliente não volta como
@@ -42,6 +44,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Os alertas lidos numa montagem (os mais recentes): sobra para os 300 indicadores. */
 const MAX_FINDINGS = 5_000;
 const DETECTION_SOURCES = [...IOC_FINDING_SOURCES, 'alb'] as const;
+/** O desfecho de ataque confirmado (`CLOSE_REASONS_BY_STATUS.resolved` sem os que dizem que não era ataque). */
 const CONFIRMED_REASONS = ['true_positive', 'contained'];
 const TOOLS: ReadonlySet<string> = new Set(SHARED_INTEL_TOOLS);
 
@@ -57,8 +60,17 @@ function toolsOf(evidence: unknown): SharedIntelTool[] {
   );
 }
 
-/** As faixas das listas de isenção (`allow`) do cliente: o que ele diz ser legítimo nunca sai como indicador. */
-export async function tenantAllowIndex(prisma: PrismaService, tenantId: string, now: Date): Promise<IpIndex> {
+/**
+ * As faixas das listas de isenção (`allow`) do cliente: o que ele diz ser legítimo nunca sai como indicador nem acusa
+ * ninguém nele. `index` tem as faixas; `within64` as redes /64 que têm uma faixa IPv6 isenta mais estreita dentro (o
+ * parceiro `2001:db8:1:2::50/128` isenta o indicador `2001:db8:1:2::/64`, que o contém).
+ */
+export interface TenantAllow {
+  index: IpIndex;
+  within64: ReadonlySet<string>;
+}
+
+export async function tenantAllow(prisma: PrismaService, tenantId: string, now: Date): Promise<TenantAllow> {
   const db = scopeToTenant(prisma, tenantId);
   const entries = await db.detectionListEntry.findMany({
     where: {
@@ -69,8 +81,21 @@ export async function tenantAllowIndex(prisma: PrismaService, tenantId: string, 
     take: 100_000,
   });
   const index = new IpIndex();
-  for (const entry of entries) index.add(entry.value);
-  return index;
+  const within64 = new Set<string>();
+  for (const entry of entries) {
+    index.add(entry.value);
+    const [address = '', prefix] = entry.value.split('/');
+    if (address.includes(':') && Number(prefix ?? '128') >= 64) {
+      const network = sharedIntelIpValue(address);
+      if (network !== null) within64.add(network);
+    }
+  }
+  return { index, within64 };
+}
+
+/** O indicador de endereço tem algum endereço em comum com uma faixa isenta do cliente. */
+export function allowCovers(allow: TenantAllow, value: string): boolean {
+  return allow.index.hasText(indicatorAddress(value)) || allow.within64.has(value);
 }
 
 /** Os indicadores confirmados do cliente, os mais recentes primeiro, até `SHARED_INTEL_MAX_REPORTED`. */
@@ -84,8 +109,8 @@ export async function confirmedIndicators(
     where: {
       incidentId: { not: null },
       sourceIp: { not: null },
-      status: { not: 'legitimate' },
-      OR: [{ closeReason: null }, { closeReason: { in: CONFIRMED_REASONS } }],
+      status: 'resolved',
+      closeReason: { in: CONFIRMED_REASONS },
       logSource: { in: [...DETECTION_SOURCES] },
       ruleId: { notIn: [SHARED_ALB_RULE, SHARED_FINDING_RULE] },
       occurredAt: { gte: new Date(now.getTime() - SHARED_INTEL_VALIDITY_DAYS * DAY_MS) },
@@ -107,7 +132,7 @@ export async function confirmedIndicators(
           })
         ).map((row) => [row.findingId, row.data] as const),
   );
-  const allow = await tenantAllowIndex(prisma, tenantId, now);
+  const allow = await tenantAllow(prisma, tenantId, now);
   const today = dayOf(now);
   const byValue = new Map<string, { first: string; last: string; tools: Set<SharedIntelTool> }>();
   const verdicts = new Map<string, boolean>();
@@ -117,7 +142,7 @@ export async function confirmedIndicators(
     if (value === null) continue;
     let usable = verdicts.get(value);
     if (usable === undefined) {
-      usable = !isExcludedOnNode(value) && !allow.hasText(indicatorAddress(value));
+      usable = !isExcludedOnNode(value) && !allowCovers(allow, value);
       verdicts.set(value, usable);
     }
     if (!usable) continue;

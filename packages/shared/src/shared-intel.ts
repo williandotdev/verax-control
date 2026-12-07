@@ -5,17 +5,21 @@ import { DETECTION_UA_GROUPS, normalizeDetectionCidr, normalizeDetectionValue } 
  * Inteligência compartilhada (fase 1; aprovada pelo responsável em 04/12/2026): o indicador de um atacante **confirmado**
  * num incidente de um cliente passa a proteger os outros, sem dizer de onde veio.
  *
- * 1. O nó junta os indicadores dos alertas que uma pessoa confirmou num incidente (o endereço de origem, na rede /32 do
- *    IPv4 ou /64 do IPv6, e as famílias de ferramenta de ataque vistas) e os manda pelo canal que já existe
- *    (`POST /v1/node-sync`, seção `sharedIntel` do pedido), sem o id do cliente, sem conta, usuário, rota, host ou
- *    horário: só o valor, as ferramentas e os dias (UTC) da primeira e da última vez. Só quando o plano de controle pede
- *    (`contribute`), o que ele faz depois da linha nova dos Termos e do DPA.
+ * 1. O nó junta os indicadores dos alertas que uma pessoa encerrou como ataque confirmado num incidente (resolvido como
+ *    verdadeiro positivo ou contido: o endereço de origem, na rede /32 do IPv4 ou /64 do IPv6, e as famílias de
+ *    ferramenta de ataque vistas) e os manda pelo canal que já existe (`POST /v1/node-sync`, seção `sharedIntel` do
+ *    pedido), sem o id do cliente, sem conta, usuário, rota, host ou horário: só o valor, as ferramentas e os dias (UTC)
+ *    da primeira e da última vez. Só o nó gerenciado de cliente contribui, e só quando o plano de controle pede
+ *    (`contribute`), o que ele faz depois da linha nova dos Termos e do DPA. O nó na VM do cliente e o da própria Verax
+ *    só recebem a lista.
  * 2. O plano de controle junta os de todos os clientes (quantos clientes, a primeira e a última vez), tira as faixas que
  *    nunca acusam ninguém (`isSharedIntelExcluded`: privadas, CGNAT, reservadas, túneis compartilhados), os endereços da
  *    própria Verax e a lista de permissão dele, e publica uma lista **assinada** (Ed25519), igual para todos os nós.
  * 3. O nó confere a assinatura com a chave fixada no código (`SHARED_INTEL_PUBLIC_KEYS`), guarda a lista e a usa como uma
  *    lista de IOCs gerenciada pela Verax (o cliente não edita): no tráfego do balanceador e como origem dos alertas das
- *    outras fontes, com o alerta "Indicador visto em outro cliente da Verax" e a severidade do alerta elevada um degrau.
+ *    outras fontes. Todo indicador eleva um degrau a severidade do alerta de origem; o alerta "Indicador visto em outro
+ *    cliente da Verax" só sai do indicador confirmado em `SHARED_INTEL_ALERT_MIN_CUSTOMERS` outros clientes.
+ * 4. Desligada no plano de controle (`enabled: false` na resposta), o nó apaga a lista guardada na hora.
  *
  * Nada aqui usa `node:crypto` (o pacote também vai para o navegador): a assinatura e a conferência ficam nos apps.
  */
@@ -28,6 +32,12 @@ export const SHARED_INTEL_MAX_REPORTED = 300;
 export const SHARED_INTEL_MAX_ENTRIES = 1000;
 /** Famílias de ferramenta por indicador. */
 export const SHARED_INTEL_MAX_TOOLS = 4;
+/**
+ * Quantos clientes (fora o próprio nó) precisam ter confirmado o indicador para ele gerar alerta (990603 e 990604). Com
+ * menos, o indicador só eleva a severidade do alerta de origem (o sinal fraco `ip_seen_elsewhere`): o que um cliente só
+ * mandou não cria detecção nos outros (um cliente mal-intencionado, ou um erro de triagem, não acusa ninguém sozinho).
+ */
+export const SHARED_INTEL_ALERT_MIN_CUSTOMERS = 2;
 /** A lista vale até `notAfter`: o nó que não recebe uma mais nova nesse prazo deixa de usá-la. */
 export const SHARED_INTEL_LIST_TTL_DAYS = 7;
 /** O formato do conteúdo assinado. Outro formato é outra versão do contrato. */
@@ -283,12 +293,24 @@ export const sharedIntelSignedListSchema = z.strictObject({
 export type SharedIntelSignedList = z.infer<typeof sharedIntelSignedListSchema>;
 
 /** A seção `sharedIntel` da resposta (só para quem anunciou a capacidade). */
-export const nodeSyncSharedIntelResponseSchema = z.strictObject({
-  /** O plano de controle quer os indicadores deste nó (a linha nova dos Termos e do DPA já publicada). */
-  contribute: z.boolean(),
-  /** A lista mais nova, só quando o nó não a tem; null: nada novo (o nó segue com a que tem, até `notAfter`). */
-  list: sharedIntelSignedListSchema.nullable(),
-});
+export const nodeSyncSharedIntelResponseSchema = z
+  .strictObject({
+    /**
+     * A inteligência compartilhada está ligada na Verax (a linha nova dos Termos e do DPA já publicada). `false`: o nó
+     * apaga a lista guardada e o que tinha mandado, sem esperar o `notAfter` (desligar retira a proteção na hora).
+     */
+    enabled: z.boolean(),
+    /**
+     * O plano de controle quer os indicadores deste nó: ligada, e só o nó gerenciado de cliente (a identidade da GCP).
+     * O nó na VM do cliente, que o próprio cliente controla, só recebe a lista.
+     */
+    contribute: z.boolean(),
+    /** A lista mais nova, só quando o nó não a tem; null: nada novo (o nó segue com a que tem, até `notAfter`). */
+    list: sharedIntelSignedListSchema.nullable(),
+  })
+  .refine((section) => section.enabled || (!section.contribute && section.list === null), {
+    error: 'desligada, nem pedido de contribuir nem lista',
+  });
 export type NodeSyncSharedIntelResponse = z.infer<typeof nodeSyncSharedIntelResponseSchema>;
 
 // --- O painel ----------------------------------------------------------------------------------------------------------
@@ -296,15 +318,19 @@ export type NodeSyncSharedIntelResponse = z.infer<typeof nodeSyncSharedIntelResp
 /**
  * `GET /v1/shared-intel`: a proteção compartilhada no nó, para o painel (sem nenhum indicador):
  * - `on`: há uma lista válida, em uso nas regras de IOC;
- * - `waiting`: o nó sincroniza com a Verax, mas ainda não tem lista válida;
- * - `off`: o nó não sincroniza com a Verax (a proteção não chega até ele).
+ * - `waiting`: a Verax ligou a proteção compartilhada (a última resposta do plano de controle disse `enabled`), mas o nó
+ *   ainda não tem lista válida;
+ * - `off`: o nó não sincroniza com a Verax, ou a Verax não ligou a proteção compartilhada (o painel não mostra o quadro).
  */
 export const SHARED_INTEL_STATES = ['on', 'waiting', 'off'] as const;
 export type SharedIntelState = (typeof SHARED_INTEL_STATES)[number];
 
 export const sharedIntelStatusSchema = z.strictObject({
   state: z.enum(SHARED_INTEL_STATES),
-  /** Indicadores em vigor na lista (os vencidos e os que o próprio nó mandou sozinho ficam de fora). */
+  /**
+   * Indicadores em vigor na lista para o cliente (os vencidos, os que o próprio nó mandou sozinho e os das isenções dele
+   * ficam de fora), os que só elevam a severidade e os que também geram alerta.
+   */
   indicators: z.int().min(0).max(SHARED_INTEL_MAX_ENTRIES),
   /** Quando a lista em uso foi publicada; null sem lista. */
   updatedAt: z.iso.datetime().nullable(),

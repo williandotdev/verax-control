@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { DetectionList, DetectionRule } from '@verax/shared';
+import type { DetectionList, DetectionRule, SharedIntelStatus } from '@verax/shared';
 import { http, type HttpHandler, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -130,13 +130,36 @@ describe('regras de detecção do cliente (painel)', () => {
     expect(screen.queryByRole('button', { name: 'Nova regra' })).not.toBeInTheDocument();
   });
 
+  const sharedIntelAs = (status: SharedIntelStatus) => [
+    http.get(`${API_URL}/v1/shared-intel`, () => HttpResponse.json(status)),
+  ];
+
   it('a proteção compartilhada da Verax aparece só para ler, com quantos indicadores valem', async () => {
-    renderAs('admin_cliente');
+    renderAs(
+      'admin_cliente',
+      [],
+      sharedIntelAs({
+        state: 'on',
+        indicators: 37,
+        updatedAt: new Date(Date.now() - 40 * 60_000).toISOString(),
+        contributing: true,
+      }),
+    );
     const card = await screen.findByRole('region', { name: 'Proteção compartilhada da Verax' });
     expect(within(card).getByText('Ligada')).toBeInTheDocument();
     expect(within(card).getByText('37 indicadores em vigor')).toBeInTheDocument();
     expect(within(card).getByText('Gerenciada pela Verax')).toBeInTheDocument();
     expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('desligada pela Verax (o padrão até a linha nova dos Termos), o quadro não aparece', async () => {
+    renderAs(
+      'admin_cliente',
+      [],
+      sharedIntelAs({ state: 'off', indicators: 0, updatedAt: null, contributing: false }),
+    );
+    expect(await screen.findByRole('table', { name: 'Regras de detecção do cliente' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Proteção compartilhada da Verax' })).not.toBeInTheDocument();
   });
 
   it('num servidor de antes (404), o quadro da proteção compartilhada não aparece', async () => {

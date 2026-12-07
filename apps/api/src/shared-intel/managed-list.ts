@@ -1,36 +1,55 @@
-import { SHARED_INTEL_PUBLIC_KEYS, type SharedIntelEntry, type SharedIntelStatus } from '@verax/shared';
+import {
+  SHARED_INTEL_ALERT_MIN_CUSTOMERS,
+  SHARED_INTEL_PUBLIC_KEYS,
+  type SharedIntelStatus,
+} from '@verax/shared';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
 import { IpIndex } from '../detection-rules/ip-index.js';
-import { indicatorAddress, isExcludedOnNode } from './excluded-networks.js';
-import { tenantAllowIndex } from './indicators.js';
+import { isExcludedOnNode } from './excluded-networks.js';
+import { allowCovers, tenantAllow } from './indicators.js';
 import { openSharedIntelList, type SharedIntelRefusal } from './signed-list.js';
 
 /**
  * A lista de IOCs gerenciada pela Verax (inteligência compartilhada) como o nó a usa: a última lista assinada que a
- * sincronização trouxe (`ControlPlaneSync.sharedIntel`), conferida de novo a cada leitura (chave fixada, assinatura,
- * contrato e validade), sem:
+ * sincronização trouxe (`ControlPlaneSync.sharedIntel`), com a proteção ligada na última resposta do plano de controle
+ * (`sharedIntelEnabled`), conferida de novo a cada leitura (chave fixada, assinatura, contrato e validade), sem:
  * - os indicadores vencidos (`expiresOn` antes de hoje);
  * - os que o próprio nó mandou e só ele confirmou (`customers` 1 e o valor em `sharedIntelReported`): não foram vistos
- *   em outro cliente;
+ *   em outro cliente. O próprio nó também não conta para o limite do alerta (abaixo);
  * - os das grandes nuvens e CDNs e das redes possivelmente compartilhadas (`excluded-networks.ts`; a tabela de ASN deste
  *   nó pode ser mais nova que a de quem mandou);
- * - os que caem numa lista de isenção (`allow`) do cliente.
+ * - os que têm algum endereço em comum com uma lista de isenção (`allow`) do cliente.
+ *
+ * Todo indicador em vigor eleva a severidade do alerta de origem (o sinal fraco `ip_seen_elsewhere`); só o confirmado em
+ * `SHARED_INTEL_ALERT_MIN_CUSTOMERS` outros clientes gera os alertas 990603 e 990604 (o que um cliente só mandou não cria
+ * detecção nos outros).
  *
  * Só endereços nesta fase (o JA4 entra quando alguma fonte o tiver). O cliente não edita a lista: ela não está nas
  * tabelas das regras dele, e a tela só mostra se está ligada e quantos indicadores tem.
  */
 
+/** Um indicador de endereço em vigor neste nó. */
+export interface ManagedEntry {
+  value: string;
+  expiresOn: string;
+  /** Confirmado em pelo menos `SHARED_INTEL_ALERT_MIN_CUSTOMERS` outros clientes: gera alerta; senão, só o sinal. */
+  alerts: boolean;
+}
+
 export interface ManagedList {
   version: string;
   issuedAt: string;
   /** Os indicadores de endereço em vigor neste nó (antes das isenções de cada cliente). */
-  entries: readonly SharedIntelEntry[];
+  entries: readonly ManagedEntry[];
 }
 
 export interface TenantManagedList {
   version: string;
   issuedAt: string;
+  /** Os indicadores que geram alerta (990603 e 990604). */
   index: IpIndex;
+  /** Todos os indicadores em vigor para o cliente: elevam a severidade do alerta de origem. */
+  signals: IpIndex;
   size: number;
 }
 
@@ -56,9 +75,10 @@ export async function loadManagedList(
 }> {
   const head = await prisma.controlPlaneSync.findUnique({
     where: { id: 'node' },
-    select: { sharedIntelVersion: true, sharedIntelReported: true },
+    select: { sharedIntelEnabled: true, sharedIntelVersion: true, sharedIntelReported: true },
   });
-  const version = head?.sharedIntelVersion ?? null;
+  // Desligada na Verax: nenhuma lista vale, mesmo uma que tenha ficado no banco.
+  const version = head?.sharedIntelEnabled === true ? (head.sharedIntelVersion ?? null) : null;
   const reported = (head?.sharedIntelReported ?? []).join(',');
   if (version === null) return { list: null, refusal: null, version: null, reported };
   // A mesma versão e o mesmo "mandado por este nó": a lista já conferida vale, só sem os que venceram desde então.
@@ -82,13 +102,18 @@ export async function loadManagedList(
   );
   if (!opened.ok) return { list: null, refusal: opened.reason, version, reported };
   const own = new Set(head?.sharedIntelReported ?? []);
-  const entries = opened.list.entries.filter(
-    (entry) =>
-      entry.kind === 'ip' &&
-      entry.expiresOn >= today(now) &&
-      !(entry.customers <= 1 && own.has(entry.value)) &&
-      !isExcludedOnNode(entry.value),
-  );
+  const entries: ManagedEntry[] = [];
+  for (const entry of opened.list.entries) {
+    if (entry.kind !== 'ip' || entry.expiresOn < today(now) || isExcludedOnNode(entry.value)) continue;
+    // Os outros clientes que confirmaram: o próprio nó não conta.
+    const others = entry.customers - (own.has(entry.value) ? 1 : 0);
+    if (others < 1) continue;
+    entries.push({
+      value: entry.value,
+      expiresOn: entry.expiresOn,
+      alerts: others >= SHARED_INTEL_ALERT_MIN_CUSTOMERS,
+    });
+  }
   return {
     list: { version: opened.list.version, issuedAt: opened.list.issuedAt, entries },
     refusal: null,
@@ -164,14 +189,18 @@ export class ManagedListSource {
     }
     let value: TenantManagedList | null = null;
     try {
-      const allow = await tenantAllowIndex(this.prisma, tenantId, now);
+      const allow = await tenantAllow(this.prisma, tenantId, now);
       const index = new IpIndex();
+      const signals = new IpIndex();
       for (const entry of list.entries) {
-        if (allow.hasText(indicatorAddress(entry.value))) continue;
-        index.add(entry.value);
+        if (allowCovers(allow, entry.value)) continue;
+        signals.add(entry.value);
+        if (entry.alerts) index.add(entry.value);
       }
       value =
-        index.size === 0 ? null : { version: list.version, issuedAt: list.issuedAt, index, size: index.size };
+        signals.size === 0
+          ? null
+          : { version: list.version, issuedAt: list.issuedAt, index, signals, size: signals.size };
     } catch (error) {
       this.options.logger?.warn(
         { err: error instanceof Error ? error.name : 'unknown' },
@@ -183,14 +212,20 @@ export class ManagedListSource {
     return value;
   }
 
-  /** A situação para o painel (`GET /v1/shared-intel`), sem nenhum indicador. */
+  /**
+   * A situação para o painel (`GET /v1/shared-intel`), sem nenhum indicador. `off` sem sincronizar ou com a proteção
+   * desligada na Verax (a última resposta do plano de controle, `sharedIntelEnabled`): o painel não fala de um
+   * compartilhamento que ainda não existe.
+   */
   async status(tenantId: string, syncing: boolean, now: Date): Promise<SharedIntelStatus> {
     const row = await this.prisma.controlPlaneSync.findUnique({
       where: { id: 'node' },
-      select: { sharedIntelContribute: true },
+      select: { sharedIntelEnabled: true, sharedIntelContribute: true },
     });
-    const contributing = syncing && row?.sharedIntelContribute === true;
-    if (!syncing) return { state: 'off', indicators: 0, updatedAt: null, contributing: false };
+    if (!syncing || row?.sharedIntelEnabled !== true) {
+      return { state: 'off', indicators: 0, updatedAt: null, contributing: false };
+    }
+    const contributing = row.sharedIntelContribute;
     const list = await this.nodeList(now);
     if (list === null) return { state: 'waiting', indicators: 0, updatedAt: null, contributing };
     const tenant = await this.forTenant(tenantId, now);

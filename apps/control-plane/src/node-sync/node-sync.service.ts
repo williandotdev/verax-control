@@ -193,8 +193,13 @@ interface SyncCounts {
   /** Outra instalação (outro cliente no banco do nó ou outra chave do cofre): a sequência recomeçou. */
   newInstallation: boolean;
   firstSeen: boolean;
-  /** Inteligência compartilhada: os indicadores que o nó mandou e se a lista foi na resposta. */
+  /**
+   * Inteligência compartilhada: os indicadores que o nó mandou, os que são novos em relação à contribuição anterior dele
+   * (para notar um nó inundando a lista), se foram aceitos e se a lista foi na resposta.
+   */
   sharedIntelIndicators: number;
+  sharedIntelNew: number;
+  sharedIntelAccepted: boolean;
   sharedIntelListSent: boolean;
 }
 
@@ -227,9 +232,11 @@ type Resolution = { ok: true; tenant: TenantRecord } | { ok: false; reason: 'una
  * 5. responde o estado desejado das capacidades que o nó anunciou (a de `cloudflare_oauth` é a configuração do app, só
  *    para o nó gerenciado de um cliente liberado, e `null` para os outros), conferido com os schemas estritos do protocolo e
  *    dentro do que o nó lê (`NODE_SYNC_RESPONSE_MAX_BYTES`): o que não cabe fica para a próxima chamada, nunca um 503;
- * 6. com `shared_intel` (a inteligência compartilhada, `shared-intel/`): ligada, guarda os indicadores que o nó mandou
- *    (`nodeSync/sharedIntel`, sob o cliente) e pede que ele continue mandando (`contribute`); desligada, apaga o que
- *    havia. A lista assinada vai na resposta só quando o nó tem outra versão.
+ * 6. com `shared_intel` (a inteligência compartilhada, `shared-intel/`): ligada, guarda os indicadores que o nó
+ *    gerenciado de cliente mandou (`nodeSync/sharedIntel`, sob o cliente) e pede que ele continue mandando
+ *    (`contribute`); o nó na VM do cliente (`node_key`: o cliente tem a chave e o banco) só recebe a lista, e o que ele
+ *    mandar é descartado. Desligada, apaga o que havia e responde `enabled: false` (o nó apaga a lista dele). A lista
+ *    assinada vai na resposta só quando o nó tem outra versão.
  */
 @Injectable()
 export class NodeSyncService {
@@ -468,6 +475,8 @@ export class NodeSyncService {
       newInstallation,
       firstSeen: state === undefined,
       sharedIntelIndicators: request.sharedIntel?.indicators.length ?? 0,
+      sharedIntelNew: 0,
+      sharedIntelAccepted: false,
       sharedIntelListSent: false,
     };
     const previousFingerprint = state?.vaultKey?.fingerprint ?? null;
@@ -568,11 +577,17 @@ export class NodeSyncService {
         nodeCloudflareOauthSchema.parse({ sequence: request.sequence, seenAt: now }),
       );
     }
-    // --- a inteligência compartilhada: o que o nó mandou fica sob o cliente, só com ela ligada --------------------
+    // --- a inteligência compartilhada: o que o nó gerenciado mandou fica sob o cliente, só com ela ligada ----------
+    const sharedIntelContribute = this.sharedIntelContributes(authKind);
     if (request.sharedIntel !== undefined) {
       const previous = nodeSharedIntelSchema.safeParse(sharedIntelData);
-      if (this.sharedIntel.enabled) {
+      if (sharedIntelContribute) {
         const indicators = request.sharedIntel.indicators;
+        const before = new Set(
+          previous.success ? previous.data.indicators.map((item) => `${item.kind}|${item.value}`) : [],
+        );
+        counts.sharedIntelNew = indicators.filter((item) => !before.has(`${item.kind}|${item.value}`)).length;
+        counts.sharedIntelAccepted = true;
         if (!previous.success || !equalValues(previous.data.indicators, indicators)) {
           tx.set(
             stateCollection,
@@ -581,7 +596,7 @@ export class NodeSyncService {
           );
         }
       } else if (sharedIntelData !== undefined) {
-        // Desligada: o que o nó mandou antes deixa de existir aqui.
+        // Desligada, ou um nó que não contribui: o que ele mandou antes deixa de existir aqui.
         tx.delete(stateCollection, NODE_SYNC_SHARED_INTEL_DOC);
       }
     }
@@ -638,7 +653,8 @@ export class NodeSyncService {
         ...(request.sharedIntel !== undefined
           ? {
               sharedIntel: {
-                contribute: this.sharedIntel.enabled,
+                enabled: this.sharedIntel.enabled,
+                contribute: sharedIntelContribute,
                 list: listSent && published !== null ? published.signed : null,
               },
             }
@@ -649,6 +665,16 @@ export class NodeSyncService {
     );
     // O que sai é o que o protocolo aceita: um erro aqui é do plano de controle (503), nunca uma resposta torta.
     return { ok: true, response: nodeSyncResponseSchema.parse(response), counts };
+  }
+
+  /**
+   * O plano de controle aceita os indicadores deste nó? Ligada, e só o nó gerenciado (`gcp_identity`: a identidade da
+   * GCP, a imagem e o banco são da Verax). O nó na VM do cliente (`node_key`) tem a chave e o banco nas mãos do cliente,
+   * que poderia mandar endereços à escolha dele, e o que ele mandasse viraria detecção nos outros clientes: ele só
+   * recebe a lista. O nó da própria Verax (`PLAN=interno`) fica de fora pelo lado dele (`contributesSharedIntel`).
+   */
+  private sharedIntelContributes(authKind: NodeSyncAuthKind): boolean {
+    return this.sharedIntel.enabled && authKind === 'gcp_identity';
   }
 
   /**

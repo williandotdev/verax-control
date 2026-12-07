@@ -162,7 +162,9 @@ export function DetectionRulesPage() {
         )
       }
     >
-      {sharedIntel.data !== undefined && <SharedIntelCard status={sharedIntel.data} />}
+      {sharedIntel.data !== undefined && sharedIntel.data.state !== 'off' && (
+        <SharedIntelCard status={sharedIntel.data} />
+      )}
       <h2 className="text-lg font-semibold">Regras</h2>
       <DataTable
         caption="Regras de detecção do cliente"
@@ -214,12 +216,15 @@ export function DetectionRulesPage() {
 const SHARED_INTEL_STATE = {
   on: { tone: 'ok', label: 'Ligada' },
   waiting: { tone: 'progress', label: 'Ligada, esperando a primeira lista' },
-  off: { tone: 'idle', label: 'Desligada neste servidor' },
+  // Não aparece: com `off`, a tela não mostra o quadro.
+  off: { tone: 'idle', label: 'Desligada' },
 } as const satisfies Record<SharedIntelStatus['state'], { tone: 'ok' | 'progress' | 'idle'; label: string }>;
 
 /**
  * A proteção compartilhada da Verax: a lista de IOCs gerenciada pela Verax (indicadores de atacantes confirmados em
- * incidentes de outros clientes, sem dizer de qual), usada nas regras de IOC. Ninguém edita aqui: só a situação.
+ * incidentes de outros clientes, sem dizer de qual), usada nas regras de IOC. Ninguém edita aqui: só a situação. Só
+ * aparece com a proteção ligada pela Verax (`off` não mostra o quadro: o painel não fala de um compartilhamento que
+ * ainda não existe).
  */
 function SharedIntelCard({ status }: { status: SharedIntelStatus }) {
   const state = SHARED_INTEL_STATE[status.state];
@@ -231,8 +236,8 @@ function SharedIntelCard({ status }: { status: SharedIntelStatus }) {
           <CardDescription>
             Endereços confirmados como atacantes em incidentes de outros clientes da Verax, sem identificar de
             onde vieram. O tráfego do balanceador e a origem dos alertas são comparados com eles: quando um
-            aparece, sai o alerta “Indicador visto em outro cliente da Verax” e a severidade do alerta sobe um
-            degrau.
+            aparece, a severidade do alerta sobe um degrau e, se o endereço foi confirmado em mais de um
+            cliente, sai também o alerta “Indicador visto em outro cliente da Verax”.
           </CardDescription>
         </div>
         <Tag>Gerenciada pela Verax</Tag>

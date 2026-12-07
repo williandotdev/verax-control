@@ -199,11 +199,16 @@ export interface ControlPlaneSyncOptions {
    */
   announceCloudflareOauth?: boolean;
   /**
-   * Anuncia a capacidade `shared_intel` (a inteligência compartilhada): os indicadores dos incidentes confirmados vão no
-   * pedido quando o plano de controle pede, e a lista assinada que vier é guardada (`controlPlaneSyncTask` liga). Sem
-   * informar, não.
+   * Anuncia a capacidade `shared_intel` (a inteligência compartilhada): a lista assinada que vier é guardada
+   * (`controlPlaneSyncTask` liga em todo nó que sincroniza). Sem informar, não.
    */
   announceSharedIntel?: boolean;
+  /**
+   * Manda os indicadores dos incidentes confirmados quando o plano de controle pede: só o nó gerenciado de cliente
+   * (`contributesSharedIntel`). O nó na VM do cliente (o cliente controla a chave e o banco) e o da própria Verax
+   * (`PLAN=interno`, onde a equipe testa ataques) só recebem a lista. Sem informar, não.
+   */
+  contributeSharedIntel?: boolean;
   /** As chaves em que o nó confia para a lista (`SHARED_INTEL_PUBLIC_KEYS`; os testes passam a deles). */
   sharedIntelKeys?: readonly string[];
   logger: SyncLogger;
@@ -536,7 +541,8 @@ export class ControlPlaneSync {
 
   /**
    * A seção `sharedIntel` do pedido: a versão da lista guardada e, só quando o plano de controle pediu na última resposta
-   * (`sharedIntelContribute`) e o nó tem um cliente só, os indicadores confirmados dele (`shared-intel/indicators.ts`).
+   * (`sharedIntelContribute`, que só fica ligado no nó que contribui) e o nó tem um cliente só, os indicadores
+   * confirmados dele (`shared-intel/indicators.ts`).
    */
   private async sharedIntelSection(tenant: NodeTenant): Promise<NodeSyncRequest['sharedIntel']> {
     const row = await this.prisma.controlPlaneSync.findUnique({
@@ -544,17 +550,23 @@ export class ControlPlaneSync {
       select: { sharedIntelVersion: true, sharedIntelContribute: true },
     });
     const indicators =
-      row?.sharedIntelContribute === true && tenant.kind === 'single'
+      this.options.contributeSharedIntel === true &&
+      row?.sharedIntelContribute === true &&
+      tenant.kind === 'single'
         ? await confirmedIndicators(this.prisma, tenant.id, this.now())
         : [];
     return { listVersion: row?.sharedIntelVersion ?? null, indicators };
   }
 
   /**
-   * O que a resposta trouxe da inteligência compartilhada: o pedido do plano de controle (`contribute`), os valores que
-   * ele aceitou (o que o próprio nó mandou sozinho não volta como "visto em outro cliente") e a lista, guardada só se
-   * abrir (chave fixada, assinatura, contrato, validade) e for mais nova que a guardada. Lista recusada: a anterior fica,
-   * com aviso no log (só o motivo). A seção que falta (plano de controle de antes) não muda nada.
+   * O que a resposta trouxe da inteligência compartilhada:
+   * - desligada (`enabled: false`): apaga a lista guardada e o que tinha mandado, na hora (desligar retira a proteção sem
+   *   esperar o `notAfter`);
+   * - ligada: o pedido do plano de controle (`contribute`, só valendo no nó que contribui), os valores que ele aceitou (o
+   *   que o próprio nó mandou sozinho não volta como "visto em outro cliente") e a lista, guardada só se abrir (chave
+   *   fixada, assinatura, contrato, validade) e for mais nova que a guardada. Lista recusada: a anterior fica, com aviso
+   *   no log (só o motivo).
+   * A seção que falta (plano de controle de antes) não muda nada.
    */
   private async keepSharedIntel(
     sent: readonly { value: string }[],
@@ -562,11 +574,32 @@ export class ControlPlaneSync {
   ): Promise<void> {
     const section = response.sharedIntel;
     if (section === undefined) return;
+    if (!section.enabled) {
+      const { count } = await this.prisma.controlPlaneSync.updateMany({
+        where: { id: SYNC_ROW_ID, OR: [{ sharedIntelEnabled: true }, { sharedIntelVersion: { not: null } }] },
+        data: {
+          sharedIntelEnabled: false,
+          sharedIntelContribute: false,
+          sharedIntelReported: [],
+          sharedIntel: Prisma.DbNull,
+          sharedIntelVersion: null,
+        },
+      });
+      if (count > 0) {
+        this.options.logger.info(
+          { code: 'shared_intel_disabled' },
+          'sincronização com o plano de controle: inteligência compartilhada desligada na Verax; lista apagada',
+        );
+      }
+      return;
+    }
     const now = this.now();
     const keys = this.options.sharedIntelKeys ?? SHARED_INTEL_PUBLIC_KEYS;
+    const contribute = section.contribute && this.options.contributeSharedIntel === true;
     const data: Prisma.ControlPlaneSyncUpdateManyMutationInput = {
-      sharedIntelContribute: section.contribute,
-      sharedIntelReported: section.contribute ? sent.map((item) => item.value) : [],
+      sharedIntelEnabled: true,
+      sharedIntelContribute: contribute,
+      sharedIntelReported: contribute ? sent.map((item) => item.value) : [],
     };
     if (section.list !== null) {
       const opened = openSharedIntelList(section.list, now, keys);

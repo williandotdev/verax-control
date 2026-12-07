@@ -1,4 +1,4 @@
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { SHARED_INTEL_PUBLIC_KEYS } from '@verax/shared';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
@@ -16,9 +16,11 @@ import { parseEd25519PrivateKey } from '../internal/internal-token.js';
 import { NODE_SYNC_ACTIVE_STATES } from '../node-sync/node-sync-states.js';
 import { NODE_SYNC_STATE_DOC, nodeSyncStateSchema } from '../node-sync/node-sync.schema.js';
 import { TenantStore } from '../tenants/tenant-store.js';
+import { hostingOf, TENANT_STATES } from '../tenants/tenant.schema.js';
 import {
   aggregateSharedIntel,
   type SharedIntelContribution,
+  sharedIntelKeyId,
   sharedIntelListOf,
   sharedIntelPublicX,
   signSharedIntelList,
@@ -42,17 +44,24 @@ const errorKind = (error: unknown): string => (error instanceof Error ? error.na
 /**
  * A lista assinada da inteligência compartilhada, no cp-worker (docs/ARQUITETURA.md, "Inteligência compartilhada"). Sem
  * agendador próprio: a sincronização de um nó que anuncia `shared_intel` pede a lista (`current`), e ela é refeita
- * quando a publicada passou de 1 h. Refazer é ler o que cada cliente ativo mandou (`nodeSync/sharedIntel`) e os IPs de
- * saída dos nós (`nodeSync/state`, que são da Verax), juntar (`aggregateSharedIntel`), assinar e gravar
- * `sharedIntel/current` numa transação que confere se outra chamada já publicou.
+ * quando a publicada passou de 1 h ou quando a configuração mudou (a chave ou `SHARED_INTEL_EXCLUDED_CIDRS`: a retirada
+ * de emergência de um indicador é pôr o endereço ali e fazer o deploy). Refazer é ler o que cada nó gerenciado de
+ * cliente ativo mandou (`nodeSync/sharedIntel`) e os IPs de saída dos nós (`nodeSync/state`, que são da Verax), juntar
+ * (`aggregateSharedIntel`), assinar e gravar `sharedIntel/current` numa transação que confere se outra chamada já
+ * publicou.
  *
- * Desligada (`SHARED_INTEL_ENABLED=false`, o padrão): não publica, e os nós não mandam nada. Nunca lança: a falha fica no
- * log (só o tipo do erro) e a sincronização segue com a lista que havia.
+ * Desligada (`SHARED_INTEL_ENABLED=false`, o padrão): não publica, os nós não mandam nada, e na primeira sincronização
+ * depois de desligar (uma vez por processo) apaga a lista publicada e o que cada cliente tinha mandado. Nunca lança: a
+ * falha fica no log (só o tipo do erro) e a sincronização segue com a lista que havia.
  */
 @Injectable()
 export class SharedIntelPublisher {
   private readonly key: KeyObject | null;
+  /** A impressão da configuração que muda a lista (a chave e as faixas excluídas), gravada com ela. */
+  private readonly configHash: string;
   private pinnedChecked = false;
+  /** Desligada: o que havia já foi apagado por este processo. */
+  private retired = false;
 
   constructor(
     @Inject(DOCUMENT_STORE) private readonly store: DocumentStore,
@@ -64,6 +73,14 @@ export class SharedIntelPublisher {
     const pem = config.SHARED_INTEL_ENABLED ? config.SHARED_INTEL_SIGNING_KEY : undefined;
     // A configuração já conferiu a chave na partida (`env.schema.ts`).
     this.key = pem === undefined ? null : parseEd25519PrivateKey(pem);
+    const excluded = [...(config.SHARED_INTEL_EXCLUDED_CIDRS ?? [])].sort();
+    this.configHash = createHash('sha256')
+      .update(
+        JSON.stringify([this.key === null ? null : sharedIntelKeyId(sharedIntelPublicX(this.key)), excluded]),
+        'utf8',
+      )
+      .digest('base64url')
+      .slice(0, 22);
   }
 
   /** Ligada: pede os indicadores aos nós e publica a lista. */
@@ -71,9 +88,15 @@ export class SharedIntelPublisher {
     return this.key !== null;
   }
 
-  /** A lista em vigor (refeita se passou de 1 h), ou null: desligada, ou nenhuma publicada ainda. Nunca lança. */
+  /**
+   * A lista em vigor (refeita se passou de 1 h ou se a configuração mudou), ou null: desligada (o que havia é apagado
+   * uma vez), ou nenhuma publicada ainda. Nunca lança.
+   */
   async current(): Promise<PublishedSharedIntel | null> {
-    if (this.key === null) return null;
+    if (this.key === null) {
+      await this.retire();
+      return null;
+    }
     const now = this.clock.now();
     let published: PublishedSharedIntel | undefined;
     try {
@@ -84,9 +107,7 @@ export class SharedIntelPublisher {
         'inteligência compartilhada: a lista publicada não foi lida',
       );
     }
-    if (published !== undefined && now.getTime() - published.issuedAt.getTime() < SHARED_INTEL_REFRESH_MS) {
-      return published;
-    }
+    if (published !== undefined && this.fresh(published, now)) return published;
     try {
       return await this.publish(this.key, now);
     } catch (error) {
@@ -95,6 +116,49 @@ export class SharedIntelPublisher {
         'inteligência compartilhada: a lista não foi refeita; segue a anterior',
       );
       return published ?? null;
+    }
+  }
+
+  /** A publicada vale: tem menos de 1 h e saiu com a configuração deste processo. */
+  private fresh(published: PublishedSharedIntel, now: Date): boolean {
+    return (
+      now.getTime() - published.issuedAt.getTime() < SHARED_INTEL_REFRESH_MS &&
+      published.configHash === this.configHash
+    );
+  }
+
+  /**
+   * Desligada: apaga a lista publicada e o que cada cliente tinha mandado (de todos os estados: o nó parado não vai
+   * sincronizar para o plano de controle apagar). Uma vez por processo; a falha fica no log e tenta de novo na próxima
+   * sincronização.
+   */
+  private async retire(): Promise<void> {
+    if (this.retired) return;
+    try {
+      const remove = (collection: string, id: string): Promise<number> =>
+        this.store.runTransaction(async (tx) => {
+          if ((await tx.get(collection, id)) === undefined) return 0;
+          tx.delete(collection, id);
+          return 1;
+        });
+      let removed = await remove(COLLECTIONS.sharedIntel, SHARED_INTEL_CURRENT_DOC);
+      for (const state of TENANT_STATES) {
+        for (const tenant of await this.tenants.listInState(state, { limit: TENANTS_PER_STATE })) {
+          removed += await remove(COLLECTIONS.nodeSync(tenant.id), NODE_SYNC_SHARED_INTEL_DOC);
+        }
+      }
+      this.retired = true;
+      if (removed > 0) {
+        this.logger.info(
+          { event: 'shared_intel_retired', documents: removed },
+          'inteligência compartilhada desligada: a lista publicada e as contribuições foram apagadas',
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        { event: 'shared_intel_retire_failed', err: errorKind(error) },
+        'inteligência compartilhada desligada: o que havia não foi apagado; tenta de novo na próxima sincronização',
+      );
     }
   }
 
@@ -117,14 +181,13 @@ export class SharedIntelPublisher {
       issuedAt: now,
       notAfter: new Date(list.notAfter),
       entries: entries.length,
+      configHash: this.configHash,
       signed: signSharedIntelList(key, list),
     });
     const written = await this.store.runTransaction(async (tx) => {
       const current = await this.read(tx);
-      // Outra chamada publicou no meio: vale a dela.
-      if (current !== undefined && now.getTime() - current.issuedAt.getTime() < SHARED_INTEL_REFRESH_MS) {
-        return current;
-      }
+      // Outra chamada publicou no meio, com a mesma configuração: vale a dela.
+      if (current !== undefined && this.fresh(current, now)) return current;
       tx.set(COLLECTIONS.sharedIntel, SHARED_INTEL_CURRENT_DOC, doc);
       return doc;
     });
@@ -144,7 +207,11 @@ export class SharedIntelPublisher {
     return written;
   }
 
-  /** O que cada cliente ativo mandou e os IPs de saída dos nós. Documento fora do formato fica de fora (contado). */
+  /**
+   * O que cada nó gerenciado de cliente ativo mandou e os IPs de saída dos nós. Documento fora do formato fica de fora
+   * (contado); o de um cliente com o nó na VM dele também (o plano de controle não aceita a contribuição dele, e o
+   * documento só existiria de antes dessa regra).
+   */
   private async collect(): Promise<{
     contributions: SharedIntelContribution[];
     egressIps: string[];
@@ -162,7 +229,7 @@ export class SharedIntelPublisher {
         ]);
         const nodeState = nodeSyncStateSchema.safeParse(stateData);
         if (nodeState.success) for (const ip of nodeState.data.egressIps) egressIps.add(ip);
-        if (intelData === undefined) continue;
+        if (intelData === undefined || hostingOf(tenant) !== 'verax') continue;
         const intel = nodeSharedIntelSchema.safeParse(intelData);
         if (intel.success) contributions.push({ indicators: intel.data.indicators });
         else invalid += 1;

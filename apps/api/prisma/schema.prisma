@@ -1628,7 +1628,11 @@ model ControlPlaneSync {
   /// veio: a assinatura é conferida de novo a cada leitura) e a versão dela; null, nenhuma.
   sharedIntel           Json?
   sharedIntelVersion    String?   @db.VarChar(26)
-  /// O plano de controle pediu os indicadores dos incidentes confirmados deste nó (a última resposta). Falso até ele pedir.
+  /// A Verax ligou a inteligência compartilhada (a última resposta do plano de controle). Desligada, a lista é apagada e o
+  /// painel não mostra o quadro. Falso até o plano de controle dizer que está ligada.
+  sharedIntelEnabled    Boolean   @default(false)
+  /// O plano de controle pediu os indicadores dos incidentes confirmados deste nó (a última resposta), e este nó
+  /// contribui (só o gerenciado de cliente). Falso até ele pedir.
   sharedIntelContribute Boolean   @default(false)
   /// Os indicadores (só os valores) que o plano de controle aceitou na última chamada: o que o próprio nó mandou sozinho
   /// não volta como "visto em outro cliente".

@@ -156,22 +156,21 @@ describe('inteligência compartilhada: contrato', () => {
     expect(nodeSyncRequestSchema.safeParse(request(['log_sources'])).success).toBe(true);
   });
 
-  it('a resposta: o pedido de contribuir e a lista assinada (ou null)', () => {
+  it('a resposta: ligada ou não, o pedido de contribuir e a lista assinada (ou null)', () => {
     const base = { protocol: 1, generation: 0, pollAfterSeconds: 300 };
     const signed = { keyId: 'k'.repeat(43), payload: 'eyJ9', signature: 's'.repeat(86) };
+    const parses = (sharedIntel: unknown) =>
+      nodeSyncResponseSchema.safeParse({ ...base, sharedIntel }).success;
     expect(sharedIntelSignedListSchema.safeParse(signed).success).toBe(true);
-    expect(
-      nodeSyncResponseSchema.safeParse({ ...base, sharedIntel: { contribute: true, list: signed } }).success,
-    ).toBe(true);
-    expect(
-      nodeSyncResponseSchema.safeParse({ ...base, sharedIntel: { contribute: false, list: null } }).success,
-    ).toBe(true);
-    expect(
-      nodeSyncResponseSchema.safeParse({
-        ...base,
-        sharedIntel: { contribute: false, list: { ...signed, signature: 'curta' } },
-      }).success,
-    ).toBe(false);
+    expect(parses({ enabled: true, contribute: true, list: signed })).toBe(true);
+    // O nó na VM do cliente: recebe a lista, não contribui.
+    expect(parses({ enabled: true, contribute: false, list: signed })).toBe(true);
+    expect(parses({ enabled: false, contribute: false, list: null })).toBe(true);
+    // Desligada não pede nem manda lista.
+    expect(parses({ enabled: false, contribute: true, list: null })).toBe(false);
+    expect(parses({ enabled: false, contribute: false, list: signed })).toBe(false);
+    expect(parses({ contribute: false, list: null })).toBe(false);
+    expect(parses({ enabled: true, contribute: false, list: { ...signed, signature: 'curta' } })).toBe(false);
   });
 
   it('a lista publicada não diz de qual cliente veio: só quantos', () => {

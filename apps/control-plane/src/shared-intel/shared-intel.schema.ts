@@ -28,6 +28,11 @@ export const publishedSharedIntelSchema = z.strictObject({
   notAfter: z.date(),
   /** Quantos indicadores a lista tem (para o log e o console; os valores só no conteúdo assinado). */
   entries: z.number().int().min(0),
+  /**
+   * A impressão da configuração com que saiu (a chave e `SHARED_INTEL_EXCLUDED_CIDRS`): outra configuração refaz a lista
+   * na próxima sincronização, sem esperar a hora. Ausente conta como outra.
+   */
+  configHash: z.string().max(64).optional(),
   signed: sharedIntelSignedListSchema,
 });
 export type PublishedSharedIntel = z.infer<typeof publishedSharedIntelSchema>;

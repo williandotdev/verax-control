@@ -58,11 +58,19 @@ describe('inteligência compartilhada no nó', () => {
     await prisma.$disconnect();
   });
 
-  /** A lista gerenciada de mentira: os endereços dados valem para qualquer cliente. */
-  const sharedOf = (values: string[]) => {
+  /**
+   * A lista gerenciada de mentira: os endereços dados valem para qualquer cliente; os de `signalsOnly` (confirmados em
+   * clientes de menos para o alerta) só elevam a severidade.
+   */
+  const sharedOf = (values: string[], signalsOnly: string[] = []) => {
     const index = new IpIndex();
-    for (const value of values) index.add(value);
-    return { forTenant: () => Promise.resolve({ index }) };
+    const signals = new IpIndex();
+    for (const value of values) {
+      index.add(value);
+      signals.add(value);
+    }
+    for (const value of signalsOnly) signals.add(value);
+    return { forTenant: () => Promise.resolve({ index, signals }) };
   };
 
   const draftOf = (tenantId: string, ip: string, extra: Partial<FindingDraft> = {}): FindingDraft => ({
@@ -125,10 +133,28 @@ describe('inteligência compartilhada no nó', () => {
       expect(await prisma.detectionRule.count({ where: { tenantId } })).toBe(0);
     });
 
+    it('o indicador confirmado em clientes de menos só eleva a severidade: nenhum 990604', async () => {
+      const tenantId = await h.newTenant('compartilhada só no sinal');
+      const store = new FindingStore(prisma, undefined, {
+        iocs: new IocWatch(prisma, { shared: sharedOf([], [`${ATTACKER}/32`]) }),
+        baseline: null,
+      });
+      expect(await store.persist(draftOf(tenantId, ATTACKER), null, new Date(NOON))).toBe('created');
+      const rows = await prisma.finding.findMany({ where: { tenantId } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ ruleId: '80254', severity: 'medium', baseSeverity: 'low' });
+      expect(rows[0]?.severityReasons).toEqual([
+        expect.objectContaining({ code: 'ip_seen_elsewhere', direction: 'up' }),
+      ]);
+    });
+
     it('no tráfego do balanceador, um pedido do indicador vira o 990603 (médio); a fonte confiável cala', async () => {
       // O 203.0.113.0/24 é de CDN nos testes do balanceador (`TEST_RANGES`): aqui, outras faixas de documentação.
       const site = await h.newSite('compartilhada no alb');
-      const iocs = new IocWatch(prisma, { shared: sharedOf(['198.51.100.7/32', '192.0.2.66/32']) });
+      // O 198.51.100.8 só eleva a severidade (confirmado em clientes de menos): nenhum 990603 dele.
+      const iocs = new IocWatch(prisma, {
+        shared: sharedOf(['198.51.100.7/32', '192.0.2.66/32'], ['198.51.100.8/32']),
+      });
       await prisma.webTrustedSource.create({
         data: {
           tenantId: site.tenantId,
@@ -152,6 +178,7 @@ describe('inteligência compartilhada no nó', () => {
       deliver(s3, site.balancer, NOON, [
         ...line('198.51.100.7'),
         ...line('192.0.2.66'),
+        ...line('198.51.100.8'),
         ...line('198.51.100.99'),
       ]);
       await task.runOnce();
@@ -167,7 +194,7 @@ describe('inteligência compartilhada no nó', () => {
   });
 
   describe('o que sai do nó', () => {
-    it('só os alertas confirmados num incidente, sem os fechados como não-ataque, as faixas reservadas e as isenções', async () => {
+    it('só os alertas encerrados como ataque num incidente, sem as faixas reservadas e as isenções', async () => {
       const tenantId = await h.newTenant('indicadores confirmados');
       const now = new Date();
       const incident = await prisma.incident.create({
@@ -185,8 +212,12 @@ describe('inteligência compartilhada no nó', () => {
         data: { tenantId, name: 'Parceiros', kind: 'ip_cidr', purpose: 'allow' },
         select: { id: true },
       });
-      await prisma.detectionListEntry.create({
-        data: { tenantId, listId: allow.id, value: '192.0.2.0/24' },
+      await prisma.detectionListEntry.createMany({
+        data: [
+          { tenantId, listId: allow.id, value: '192.0.2.0/24' },
+          // Um parceiro por IPv6: a rede /64 dele não sai como indicador.
+          { tenantId, listId: allow.id, value: '2001:db8:5:6::50/128' },
+        ],
       });
       let n = 0;
       const finding = (ip: string | null, data: Record<string, unknown> = {}) => {
@@ -206,12 +237,19 @@ describe('inteligência compartilhada no nó', () => {
             sourceIp: ip,
             incidentId: incident.id,
             actorUser: 'arn:aws:iam::111111111111:user/dev',
+            // O padrão: encerrado como ataque confirmado.
+            status: 'resolved',
+            closeReason: 'true_positive',
             ...data,
           },
         });
       };
       await finding(ATTACKER);
       await finding(ATTACKER, { occurredAt: new Date(now.getTime() - 5 * DAY) });
+      // No incidente, mas ninguém encerrou o alerta como ataque (o login do escritório no mesmo caso): não sai.
+      await finding('198.51.100.30', { status: 'new', closeReason: null });
+      await finding('198.51.100.31', { status: 'investigating', closeReason: null });
+      await finding('2001:db8:5:6::99');
       // Do balanceador: as famílias de ferramenta da evidência (só as de ataque) vão junto.
       const web = await finding('198.51.100.70', { logSource: 'alb', source: 'aws', ruleId: '990403' });
       await prisma.findingEvidence.create({
@@ -227,6 +265,7 @@ describe('inteligência compartilhada no nó', () => {
       await finding('2001:db8:1:2::99', { status: 'resolved', closeReason: 'contained' });
       await finding('198.51.100.1', { status: 'resolved', closeReason: 'false_positive' });
       await finding('198.51.100.2', { incidentId: null });
+      await finding('198.51.100.32', { status: 'resolved', closeReason: 'duplicate' });
       await finding('198.51.100.3', { status: 'legitimate', closeReason: 'expected' });
       await finding('198.51.100.4', { occurredAt: new Date(now.getTime() - 40 * DAY) });
       await finding('198.51.100.5', { ruleId: '990604', ruleLevel: 10 });
@@ -280,6 +319,7 @@ describe('inteligência compartilhada no nó', () => {
           sharedIntel: { ...signed },
           sharedIntelVersion: '01JF0000000000000000000001',
           sharedIntelReported: reported,
+          sharedIntelEnabled: true,
           sharedIntelContribute: true,
         },
       });
@@ -291,8 +331,12 @@ describe('inteligência compartilhada no nó', () => {
         data: { tenantId, name: 'Parceiros', kind: 'ip_cidr', purpose: 'allow' },
         select: { id: true },
       });
-      await prisma.detectionListEntry.create({
-        data: { tenantId, listId: allow.id, value: '198.51.100.0/24' },
+      await prisma.detectionListEntry.createMany({
+        data: [
+          { tenantId, listId: allow.id, value: '198.51.100.0/24' },
+          // Um endereço IPv6 isento dentro da rede /64 do indicador isenta o indicador.
+          { tenantId, listId: allow.id, value: '2001:db8:7:8::50/128' },
+        ],
       });
       await storeList(
         signedList(key, {
@@ -301,7 +345,9 @@ describe('inteligência compartilhada no nó', () => {
             sharedEntry('203.0.113.8/32', { customers: 1 }),
             sharedEntry('203.0.113.9/32', { customers: 2 }),
             sharedEntry('203.0.113.10/32', { expiresOn: '2020-01-01' }),
+            sharedEntry('203.0.113.11/32', { customers: 1 }),
             sharedEntry('198.51.100.50/32'),
+            sharedEntry('2001:db8:7:8::/64'),
           ],
         }),
         ['203.0.113.8/32', '203.0.113.9/32'],
@@ -309,29 +355,46 @@ describe('inteligência compartilhada no nó', () => {
       const source = new ManagedListSource(prisma, { trustedKeys: [key.x] });
       const now = new Date();
       const list = await source.nodeList(now);
-      expect(list?.entries.map((entry) => entry.value)).toEqual([
-        `${ATTACKER}/32`,
-        '203.0.113.9/32',
-        '198.51.100.50/32',
+      // O 203.0.113.9 (dois clientes, um deles este nó) e o 203.0.113.11 (um cliente, outro) só elevam a severidade.
+      expect(list?.entries.map(({ value, alerts }) => ({ value, alerts }))).toEqual([
+        { value: `${ATTACKER}/32`, alerts: true },
+        { value: '203.0.113.9/32', alerts: false },
+        { value: '203.0.113.11/32', alerts: false },
+        { value: '198.51.100.50/32', alerts: true },
+        { value: '2001:db8:7:8::/64', alerts: true },
       ]);
       const tenant = await source.forTenant(tenantId, now);
       expect(tenant?.index.hasText(ATTACKER)).toBe(true);
-      expect(tenant?.index.hasText('203.0.113.9')).toBe(true);
-      expect(tenant?.index.hasText('198.51.100.50')).toBe(false);
+      expect(tenant?.index.hasText('203.0.113.9')).toBe(false);
+      expect(tenant?.signals.hasText('203.0.113.9')).toBe(true);
+      expect(tenant?.signals.hasText('203.0.113.11')).toBe(true);
+      expect(tenant?.signals.hasText('198.51.100.50')).toBe(false);
+      expect(tenant?.signals.hasText('2001:db8:7:8::99')).toBe(false);
       expect(await source.status(tenantId, true, now)).toEqual({
         state: 'on',
-        indicators: 2,
+        indicators: 3,
         updatedAt: list?.issuedAt,
         contributing: true,
       });
-      // Outro cliente, sem a isenção, vê os três.
+      // Outro cliente, sem as isenções, vê os cinco.
       const other = await h.newTenant('lista gerenciada (outro cliente)');
-      expect((await source.status(other, true, now)).indicators).toBe(3);
+      expect((await source.status(other, true, now)).indicators).toBe(5);
+      expect((await source.forTenant(other, now))?.index.hasText('2001:db8:7:8::99')).toBe(true);
       // Sem a chave fixada, nenhuma lista.
       const untrusted = new ManagedListSource(prisma);
       expect(await untrusted.nodeList(now)).toBeNull();
       expect(await untrusted.status(tenantId, true, now)).toMatchObject({ state: 'waiting', indicators: 0 });
       expect(await untrusted.status(tenantId, false, now)).toEqual({
+        state: 'off',
+        indicators: 0,
+        updatedAt: null,
+        contributing: false,
+      });
+      // Desligada na Verax (a última resposta): nenhuma lista vale, e o painel diz desligada.
+      await prisma.controlPlaneSync.update({ where: { id: 'node' }, data: { sharedIntelEnabled: false } });
+      const off = new ManagedListSource(prisma, { trustedKeys: [key.x] });
+      expect(await off.nodeList(now)).toBeNull();
+      expect(await off.status(tenantId, true, now)).toEqual({
         state: 'off',
         indicators: 0,
         updatedAt: null,
@@ -352,7 +415,7 @@ describe('inteligência compartilhada no nó', () => {
     let tenantId: string;
     let clock: Date;
     const received: NodeSyncRequest[] = [];
-    let answer: { contribute: boolean; list: SharedIntelSignedList | null } | undefined;
+    let answer: { enabled: boolean; contribute: boolean; list: SharedIntelSignedList | null } | undefined;
 
     const fetchFake: typeof fetch = (_input, init) => {
       const body = nodeSyncRequestSchema.parse(JSON.parse(init?.body as string));
@@ -402,6 +465,8 @@ describe('inteligência compartilhada no nó', () => {
           title: 'Login no console com falha',
           sourceIp: ATTACKER,
           incidentId: incident.id,
+          status: 'resolved',
+          closeReason: 'true_positive',
         },
       });
     });
@@ -430,6 +495,7 @@ describe('inteligência compartilhada no nó', () => {
         plans: fixedTenantPlans(resolvePlan('interno')),
         checks: { check: () => Promise.resolve({ keyIdSuffix: 'c0de', issuedAt: null, expiresAt: null }) },
         announceSharedIntel: true,
+        contributeSharedIntel: true,
         sharedIntelKeys: [key.x],
         logger,
         fetch: fetchFake,
@@ -455,7 +521,7 @@ describe('inteligência compartilhada no nó', () => {
 
       // O plano de controle pede e manda a lista.
       const first = signedList(key, { version: '01JF0000000000000000000002' }, clock);
-      answer = { contribute: true, list: first };
+      answer = { enabled: true, contribute: true, list: first };
       later(6 * MINUTE);
       await run(sync);
       expect(received.at(-1)?.sharedIntel?.indicators).toEqual([]);
@@ -466,7 +532,7 @@ describe('inteligência compartilhada no nó', () => {
       });
 
       // Na chamada seguinte, os indicadores vão, e o plano de controle os aceitou.
-      answer = { contribute: true, list: null };
+      answer = { enabled: true, contribute: true, list: null };
       later(6 * MINUTE);
       await run(sync);
       const sent = received.at(-1)?.sharedIntel;
@@ -476,6 +542,7 @@ describe('inteligência compartilhada no nó', () => {
 
       // Uma lista mais velha (o plano de controle restaurado) não substitui; uma de outra chave é recusada.
       answer = {
+        enabled: true,
         contribute: true,
         list: signedList(
           key,
@@ -487,6 +554,7 @@ describe('inteligência compartilhada no nó', () => {
       await run(sync);
       expect((await row()).sharedIntelVersion).toBe('01JF0000000000000000000002');
       answer = {
+        enabled: true,
         contribute: true,
         list: signedList(testSigningKey(), { version: '01JF0000000000000000000009' }, clock),
       };
@@ -497,14 +565,59 @@ describe('inteligência compartilhada no nó', () => {
         lines.some((line) => (line.fields as { code?: string }).code === 'shared_intel_untrusted_key'),
       ).toBe(true);
 
-      // O plano de controle para de pedir: o nó para de mandar.
-      answer = { contribute: false, list: null };
+      // O plano de controle para de pedir: o nó para de mandar, e a lista continua.
+      answer = { enabled: true, contribute: false, list: null };
       later(6 * MINUTE);
       await run(sync);
       later(6 * MINUTE);
       await run(sync);
       expect(received.at(-1)?.sharedIntel?.indicators).toEqual([]);
-      expect(await row()).toMatchObject({ sharedIntelContribute: false, sharedIntelReported: [] });
+      expect(await row()).toMatchObject({
+        sharedIntelEnabled: true,
+        sharedIntelContribute: false,
+        sharedIntelReported: [],
+        sharedIntelVersion: '01JF0000000000000000000002',
+      });
+
+      // Desligada na Verax: a lista guardada sai na hora, sem esperar o notAfter.
+      answer = { enabled: false, contribute: false, list: null };
+      later(6 * MINUTE);
+      await run(sync);
+      expect(await row()).toMatchObject({
+        sharedIntelEnabled: false,
+        sharedIntelContribute: false,
+        sharedIntel: null,
+        sharedIntelVersion: null,
+        sharedIntelReported: [],
+      });
+      expect(received.at(-1)?.sharedIntel).toEqual({
+        listVersion: '01JF0000000000000000000002',
+        indicators: [],
+      });
+      later(6 * MINUTE);
+      await run(sync);
+      expect(received.at(-1)?.sharedIntel).toEqual({ listVersion: null, indicators: [] });
+      expect(
+        lines.filter((line) => (line.fields as { code?: string }).code === 'shared_intel_disabled'),
+      ).toHaveLength(1);
+    });
+
+    it('o nó que não contribui (a VM do cliente, o nó da Verax) recebe a lista e nunca manda indicador', async () => {
+      const sync = syncFor({ contributeSharedIntel: false });
+      answer = {
+        enabled: true,
+        contribute: true,
+        list: signedList(key, { version: '01JF0000000000000000000003' }, clock),
+      };
+      await run(sync);
+      later(6 * MINUTE);
+      await run(sync);
+      expect(received.map((body) => body.sharedIntel?.indicators)).toEqual([[], []]);
+      expect(await row()).toMatchObject({
+        sharedIntelEnabled: true,
+        sharedIntelContribute: false,
+        sharedIntelVersion: '01JF0000000000000000000003',
+      });
     });
 
     it('sem a opção, não anuncia a capacidade nem manda a seção', async () => {
@@ -550,13 +663,21 @@ describe('inteligência compartilhada no nó', () => {
         updatedAt: null,
         contributing: false,
       });
-      // Sincronizando, com uma lista que este nó não confia (a chave do código ainda vazia): esperando.
+      // Sincronizando, com a proteção desligada na Verax (o padrão até a linha nova dos Termos): desligada, nada a mostrar.
       await prisma.controlPlaneSync.create({
+        data: { id: 'node', lastSuccessAt: new Date() },
+      });
+      expect(sharedIntelStatusSchema.parse((await get(admin).expect(200)).body)).toMatchObject({
+        state: 'off',
+        contributing: false,
+      });
+      // Ligada, com uma lista que este nó não confia (a chave do código ainda vazia): esperando.
+      await prisma.controlPlaneSync.update({
+        where: { id: 'node' },
         data: {
-          id: 'node',
-          lastSuccessAt: new Date(),
           sharedIntel: { ...signedList(testSigningKey()) },
           sharedIntelVersion: '01JF0000000000000000000001',
+          sharedIntelEnabled: true,
           sharedIntelContribute: true,
         },
       });
