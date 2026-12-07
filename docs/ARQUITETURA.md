@@ -657,7 +657,8 @@ na 4.14.x e vira peça trocável. O produto passa a ter o próprio contrato de d
 - a **coleta da AWS** (S3 e CloudWatch Logs) passa a um coletor próprio no worker, antes de qualquer 5.0;
 - o **agente** nas instâncias continua o pacote oficial do Wazuh 4.14.x, sem fork; ele não é o foco desta mudança, e os
   alertas dele passam pelo mesmo adaptador. As correlações de fábrica que viram achado nos agentes (a força bruta nos
-  hosts) são do motor e somem na 5.0: o destino delas está a decidir em "Correlação no produto".
+  hosts) são do motor e somem na 5.0: o destino delas está em "Correlação no produto" (decidido em 07/12/2026: a
+  família de falha de login passa ao produto).
 
 ### O evento de detecção interno
 
@@ -810,9 +811,10 @@ caminho genérico. As falhas isoladas são, na maioria, de nível 5 ou 6: chegam
 Postgres (corte 7 do sync dos agentes). Na 4.x nada muda: o agente é o pacote oficial, as regras são da Wazuh, e o
 adaptador só traduz o ID. Na 5.0, sem `frequency`, a força bruta nos hosts e o caso pela rede de origem somem sem aviso
 (o guia de migração da própria Wazuh diz que o ataque vira muitos achados `low` que a triagem por severidade não vê).
-**A decidir pelo responsável, antes da 5.0:**
+**Decisão do responsável (07/12/2026), antes da 5.0:** a primeira opção abaixo, a correlação no produto para a família
+de falha de login. As outras duas ficaram de fora.
 
-- **(proposta) correlação no produto para a família de falha de login:** o adaptador lê as bases com um corte próprio só
+- **(escolhida) correlação no produto para a família de falha de login:** o adaptador lê as bases com um corte próprio só
   para os grupos de falha de login (`authentication_failed` e `authentication_failures`; os níveis 5 e 6 na 4.x, os
   achados `low` na 5.0), conta por chave e janela sem gravar a falha (no Postgres, só o contador e o horário; a
   evidência mínima sai com o alerta da correlação) e emite com o ID de hoje, o que mantém o caso pela rede de origem. A
@@ -820,8 +822,8 @@ adaptador só traduz o ID. Na 5.0, sem `frequency`, a força bruta nos hosts e o
   não chega ao indexer (o corte do nó não baixa): no produto, ela depende de o sucesso chegar (na 5.0, como achado),
   senão fica de fora. As três de base abaixo do corte do nó (19153, 81710 e 85760) não chegam ao indexer na 4.x e ficam
   de fora, declaradas na Cobertura de detecção;
-- os agentes presos a um manager 4.x, só para eles, enquanto a 4.x tiver correção;
-- declarar por escrito, na Cobertura de detecção, que essas detecções se perdem na 5.0.
+- (descartada) os agentes presos a um manager 4.x, só para eles, enquanto a 4.x tiver correção;
+- (descartada) declarar por escrito, na Cobertura de detecção, que essas detecções se perdem na 5.0.
 
 As outras 137 correlações de fábrica, sem lista no código, seguem a decisão família por família (passo 10 da ordem de
 migração).
@@ -1014,8 +1016,8 @@ Cada PR deixa o produto como estava para o cliente até o interruptor dele, e ne
    do módulo deixam de ser geradas (seção 5 do inventário); com agente, a leitura segue medindo o volume dos agentes até
    a 5.0 (seção "Coleta própria da AWS").
 9. **Exportador OCSF,** quando um cliente pedir (não depende dos outros, só do passo 3).
-10. **Correlações de fábrica dos agentes** (antes da 5.0, depois da decisão do responsável em "Correlação no produto"):
-    na proposta, a família de falha de login, em sombra contra o alerta do motor pela chave (origem e agente) e pela
+10. **Correlações de fábrica dos agentes** (antes da 5.0; decidido em 07/12/2026, "Correlação no produto"): a família
+    de falha de login, em sombra contra o alerta do motor pela chave (origem e agente) e pela
     janela, como no passo 4, e só então ligada.
 
 **Quando olhar a 5.0:** com a versão final publicada, ao menos uma correção (a 5.0.1), a correlação resolvida no produto
@@ -2746,8 +2748,8 @@ do wazuh/wazuh):
     disparavam, e o evento ficava na 62102, de nível 5, abaixo do corte de 7 dos agentes (`AGENT_MIN_LEVEL`). Agora
     disparam, e pelo `severityOfLevel` o nível 12 vira **achado crítico**, inclusive nos erros de manutenção
     (`REBOOT REQUIRED` 62166, `THREAT NOT FOUND` 62167, `FULL SCAN REQUIRED` 62168). Aceitar o nível de fábrica ou
-    rebaixar essas regras com uma regra local `overwrite="yes"` (com um caso no `test-rules.sh` e o cenário no
-    catálogo) é decisão do responsável, antes de ligar agentes Windows num cliente.
+    rebaixar essas regras com uma regra local `overwrite="yes"` era decisão do responsável: em 07/12/2026 ele aceitou
+    o nível de fábrica. Os erros do Defender, inclusive os de manutenção, viram achado crítico, sem regra local.
   - **CVEs de kernel no Ubuntu** (wazuh/wazuh#39267): a varredura de vulnerabilidades comparava os kernels variantes
     (HWE, cloud e outros) com o produto genérico `linux`, e os kernels cloud, OEM e low-latency nem eram avaliados.
     Agora cada um é comparado com o produto do próprio pacote de origem. Numa instância Ubuntu de EC2 ou GCE (kernel
