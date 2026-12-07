@@ -163,12 +163,16 @@ export const MANAGED_RULE_GROUPS = [
   'acfp',
 ] as const;
 
-/** Um texto de regex com os caracteres especiais escapados (`.` e `/`), para a lista fixa acima. */
+/**
+ * Um texto de regex com todo caractere especial escapado (a barra invertida primeiro, e a `/`, que fecha a regex do
+ * Insights), para as listas fixas acima. Nas palavras de hoje, só o `.` e a `/` aparecem.
+ */
 function escape(word: string): string {
-  return word.replace(/[.]/g, '\\.').replace(/\//g, '\\/');
+  return word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 }
 
-const USER_AGENT = `parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,${UA_MAX}})/`;
+/** O `parse` do cabeçalho do agente (o nome, em qualquer caixa), com o valor cortado em `UA_MAX`. */
+const AGENT_PARSE = `parse @message /"name":"[Uu][Ss][Ee][Rr]-[Aa][Gg][Ee][Nn][Tt]","value":"(?<ua>[^"]{0,${UA_MAX}})/`;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 export interface QueryWindow {
@@ -197,7 +201,7 @@ export function ja4Query(window: QueryWindow): string {
     'fields ja4Fingerprint as ja4, httpRequest.clientIp as ip, httpRequest.country as country, strcontains(action, "ALLOW") as allowed',
     windowFilter(window),
     'filter ispresent(ja4)',
-    USER_AGENT,
+    AGENT_PARSE,
     'stats count(*) as requests, sum(allowed) as allowed_requests, count_distinct(ip) as clients, count_distinct(ua) as agents, count_distinct(country) as countries, min(@timestamp) as first_at, max(@timestamp) as last_at, latest(ip) as ip_sample, latest(ua) as ua_sample by ja4',
     'sort requests desc',
     `limit ${JA4_QUERY_ROWS}`,
@@ -212,7 +216,7 @@ export function routesQuery(window: QueryWindow): string {
   return [
     'fields coalesce(ja4Fingerprint, "-") as ja4, httpRequest.clientIp as ip, action, tolower(httpRequest.uri) as path',
     windowFilter(window),
-    USER_AGENT,
+    AGENT_PARSE,
     `parse @message /"name":"awswaf:managed:aws:(?<managed>(?:${groups}):[A-Za-z0-9_:-]{1,80})"/`,
     `parse path /\\/(?<rid>[0-9]{2,20}|${UUID})(?:\\/|$)/`,
     [
