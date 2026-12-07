@@ -6014,7 +6014,10 @@ request}` (a VM do cliente). O cp-public escolhe a rota pelo formato do `Authori
   - `logSourceSecrets/{id}` e `nodeUserSecrets/{id}` (console cria, cp-worker apaga): só o envelope cifrado para a chave
     do cofre do nó, com a impressão digital e o `nodeTenantId` dela, e o TTL de `expiresAt` (7 dias; o do usuário, 1
     dia depois de `notAfter`) como rede de segurança (`firestore.tf`);
-  - `logSourceReports/{id}` e `nodeUserReports/{id}` (cp-worker): o último relato, regravado só quando muda.
+  - `logSourceReports/{id}` e `nodeUserReports/{id}` (cp-worker): o último relato, regravado só quando muda;
+  - `nodeSync/sharedIntel` (cp-worker, só com a inteligência compartilhada ligada): os indicadores confirmados que o nó
+    mandou, regravados quando mudam; a lista publicada fica fora do cliente, em `sharedIntel/current` (seção
+    "Inteligência compartilhada").
 - **O que o cp-worker faz:** grava relatos só dos ids que existem sob o cliente da credencial (os outros são ignorados e
   contados no log); apaga o envelope da fonte quando o relato mostra aquela revisão da credencial aplicada ou recusada
   de vez (`credential_unreadable`, `credential_rejected_*`, `credential_kind_not_allowed`, `vault_disabled`), quando a
