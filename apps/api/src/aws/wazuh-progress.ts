@@ -12,10 +12,12 @@ import type { WazuhMarkerRef } from './wazuh-sources.js';
  *   também o ID do flow log), o último objeto lido (a maior chave), quando o módulo o leu e o dia do objeto;
  * - CloudWatch Logs (`aws_services.db`): por região e grupo, o horário do evento mais recente lido e quantos streams o
  *   módulo já olhou;
- * - as execuções (`runs`, do fim do registro do manager): por bucket, tipo e conta, quantas execuções seguidas do módulo
- *   terminaram com erro, desde quando, o código da última e quando foi a última que deu certo. O módulo só grava os
- *   marcadores no fim de uma execução: a que termina com erro não grava nenhum, e a seguinte relê o mesmo trecho. Um
- *   exportador de versão anterior não manda esta parte (`runs: null`).
+ * - as execuções (`runs`, do fim do registro do manager): por bucket, caminho, tipo e conta, em quantas passagens
+ *   seguidas do módulo alguma execução terminou com erro, desde quando, o código da última e quando foi a última
+ *   passagem em que todas deram certo. O módulo só grava os marcadores no fim de uma execução: a que termina com erro
+ *   não grava nenhum, e a seguinte relê o mesmo trecho. A contagem é por passagem porque o mesmo bucket pode ter dois
+ *   blocos na lista (fontes autorizadas em dias diferentes), que a linha do módulo não distingue. Um exportador de
+ *   versão anterior não manda esta parte (`runs: null`).
  *
  * O arquivo é entrada não confiável (vem do contêiner do manager, que processa log de fora): tamanho limitado, o
  * envelope conferido por schema, e cada linha conferida sozinha (a que não serve fica de fora, sem derrubar as
@@ -79,13 +81,16 @@ const runEntrySchema = z.strictObject({
     .nullable(),
   type: z.enum(['cloudtrail', 'vpcflow', 'guardduty', 'waf']),
   accountId: accountId.nullable(),
-  /** Execuções seguidas que terminaram com erro, sem nenhuma que deu certo depois. */
+  /**
+   * Passagens seguidas do módulo com alguma execução do bucket terminada com erro, sem nenhuma passagem depois (vista
+   * inteira) em que todas deram certo.
+   */
   failedRuns: z.number().int().nonnegative().max(1_000_000),
   /** Quando começou a primeira delas; null sem nenhuma. */
   firstFailedAt: z.iso.datetime().nullable(),
   lastFailedAt: z.iso.datetime().nullable(),
   lastExitCode: z.number().int().min(0).max(255).nullable(),
-  /** Quando terminou a última que deu certo (dentro do trecho do registro lido). */
+  /** Quando terminou a última passagem em que todas as execuções do bucket deram certo (no trecho lido). */
   lastSucceededAt: z.iso.datetime().nullable(),
   lastStartedAt: z.iso.datetime(),
   running: z.boolean(),

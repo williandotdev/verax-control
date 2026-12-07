@@ -691,6 +691,40 @@ describe('saúde das fontes lidas pelo Wazuh (onboarding self-service da AWS)', 
       });
     });
 
+    it('dois blocos do mesmo bucket na lista: a fonte do bloco que lê sai, a do que falha para', () => {
+      // Fontes do mesmo bucket autorizadas em dias diferentes viram dois blocos com o mesmo bucket, caminho, tipo e
+      // conta, e a linha do módulo não os distingue: conta a passagem com erro em qualquer um deles
+      // (export-aws-progress.py). O marcador de cada fonte (a região e o flow log) separa a que lê da que não lê.
+      const otherFlow = 'fl-0fedcba9876543210';
+      const flow = (region: string, flowLogId: string) =>
+        planned(
+          { ...waiting, region, resourceId: flowLogId, details: { bucket: 'fluxo-da-conta', flowLogId } },
+          'vpc_flow_logs',
+        );
+      const marker = (region: string, flowLogId: string, processedAt: string): S3Entry => ({
+        table: 'vpcflow',
+        bucketPath: 'fluxo-da-conta/',
+        region,
+        flowLogId,
+        lastKey:
+          `AWSLogs/${ACCOUNT}/vpcflowlogs/${region}/2026/11/23/` +
+          `${ACCOUNT}_vpcflowlogs_${region}_${flowLogId}_20261123T0650Z_0a1b2c3d.log.gz`,
+        processedAt,
+      });
+      const signal = progress({
+        s3: [marker('us-east-1', FLOW_LOG, old(5)), marker('sa-east-1', otherFlow, old(0.5))],
+        runs: [failing({ bucket: 'fluxo-da-conta', type: 'vpcflow', failedRuns: 5 })],
+      });
+      expect(deriveSourceHealth(flow('us-east-1', FLOW_LOG), context('ok', signal))).toMatchObject({
+        state: 'stalled',
+        stateCode: 'run_failing',
+      });
+      expect(deriveSourceHealth(flow('sa-east-1', otherFlow), context('ok', signal))).toMatchObject({
+        state: 'collecting',
+        stateCode: null,
+      });
+    });
+
     it('só as execuções do bucket, do tipo e da conta da fonte', () => {
       const source = planned(waiting);
       for (const other of [

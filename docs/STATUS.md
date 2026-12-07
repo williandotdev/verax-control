@@ -8823,18 +8823,26 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   caminho fixo, não chama a AWS e não entra em papel nenhum. Nos nós da GCP, nenhum profile o tem. Dado do cliente
   continua sem virar execução.
 - **A execução que termina com erro sem marcador novo (`stalled`/`run_failing`):** o exportador do sinal `progress` lê
-  também o fim do `ossec.log` do manager (8 MB, só leitura) e monta a parte `runs`: por bucket, tipo e conta, as
-  execuções seguidas que terminaram com erro, desde quando, o código da última e a última que deu certo (só linhas no
-  formato exato do `wm_aws.c` 4.14.9, só campos conferidos, no máximo 2000 buckets). Com 3 seguidas e o marcador parado
-  desde a primeira, a fonte fica parada com o motivo novo `run_failing` (vale mais que o `no_progress`; no GuardDuty e
+  também o fim do `ossec.log` do manager (8 MB, só leitura) e monta a parte `runs`: por bucket, caminho, tipo e conta,
+  as passagens seguidas do módulo com alguma execução terminada com erro, desde quando, o código da última e a última
+  passagem em que todas deram certo (só linhas no formato exato do `wm_aws.c` 4.14.9, só campos conferidos, no máximo
+  2000 buckets). A conta é por passagem porque o gerador escreve dois blocos do mesmo bucket, caminho, tipo e conta
+  quando duas fontes dele foram autorizadas em dias diferentes, e a linha do módulo não os distingue: o bloco que dá
+  certo não zera a conta do que falha. Com 3 seguidas e o marcador da fonte parado desde a primeira (o marcador por
+  região separa a fonte do bloco que lê da do que falha), a fonte fica parada com o motivo novo `run_failing` (vale
+  mais que o `no_progress`; no GuardDuty e
   no WAF, a execução do bucket dividido vale para as fontes de todas as contas), o worker avisa no log (ID interno,
   tipo, contagem e código, sem nome de conta nem bucket), conta no relatório da tarefa (`failingRuns`) e a mudança entra
   na trilha do cliente. O painel mostra "Parada" com o texto do motivo.
-- **Testes:** `infra/wazuh/tests` (104, Python 3.12 em contêiner), `wazuh-apply-test.sh`, `wazuh-progress-test.sh` e
+- **Testes:** `infra/wazuh/tests` (106, Python 3.12 em contêiner), `wazuh-apply-test.sh`, `wazuh-progress-test.sh` e
   `aws-node-test.sh` (contêiner Linux, usuário comum), `test-aws-profile.sh` com a imagem do Wazuh 4.14.9 (botocore
   1.34.135: assina com a sessão do arquivo, pede de novo perto do vencimento e assina com a nova depois da troca do
   arquivo), shellcheck; na API, `aws-sessions`, `wazuh-progress`, `wazuh-source-health` (unidade e integração com
   Postgres descartável) e `wazuh-config`; no front, `aws-onboarding-labels`; ESLint nos arquivos tocados e o typecheck
   da API e do front. O resto fica para o CI.
-- **Fica para depois:** os grupos do CloudWatch Logs ainda não têm a contagem das execuções; o nó afetado precisa da
-  versão nova (o `node.conf` não muda: o recurso liga pelo padrão da versão).
+- **Fica para depois:** os grupos do CloudWatch Logs ainda não têm a contagem das execuções; o marcador do GuardDuty
+  não tem região, e com dois blocos do mesmo bucket o que lê esconde o que falha depois do primeiro objeto novo; uma
+  conta que fica de fora de uma renovação do `aws-token.sh` (erro transitório só dela) perde a sessão no arquivo, e a
+  execução longa dela pode cair no pedido obrigatório do botocore (decisão pendente: guardar o bloco anterior ainda
+  válido ou fazer o CLI sair com erro); o nó afetado precisa da versão nova (o `node.conf` não muda: o recurso liga
+  pelo padrão da versão).

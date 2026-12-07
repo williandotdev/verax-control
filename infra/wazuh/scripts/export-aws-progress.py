@@ -20,11 +20,13 @@ E o fim do registro do próprio manager (/var/ossec/logs/ossec.log, só as últi
 como terminou cada execução recente do módulo em cada bucket. O módulo só grava os marcadores no fim de uma execução,
 e a que termina com erro (`Returned exit code`) não grava nenhum: a seguinte relê o mesmo trecho. Pelos marcadores, isso
 parece só uma fonte parada; pelo registro, é a execução que começa (`Executing Bucket Analysis`) e termina com erro, uma
-atrás da outra. Por bucket, tipo e conta: quantas execuções seguidas terminaram com erro (sem nenhuma que deu certo
-depois), quando começou a primeira delas, quando terminou a última, o código de saída dela, quando terminou a última
-que deu certo e se há uma em andamento. Só
-as linhas do módulo no formato exato do wm_aws.c (4.14.9) contam; de cada uma, só o nome do bucket, o caminho, o tipo,
-a conta, o código e a hora, cada um conferido: nenhuma mensagem, nenhum texto da saída do módulo.
+atrás da outra. Por bucket, caminho, tipo e conta: em quantas passagens seguidas do módulo alguma execução terminou com
+erro (sem nenhuma passagem, vista inteira, em que todas deram certo depois), quando começou a primeira delas, quando
+terminou a última, o código de saída dela, quando terminou a última passagem em que todas deram certo e se há uma em
+andamento. A contagem é por passagem porque o mesmo bucket pode ter dois blocos na lista (fontes autorizadas em dias
+diferentes) e a linha do módulo não os distingue (read_runs). Só as linhas do módulo no formato exato do wm_aws.c
+(4.14.9) contam; de cada uma, só o nome do bucket, o caminho, o tipo, a conta, o código e a hora, cada um conferido:
+nenhuma mensagem, nenhum texto da saída do módulo.
 
 Garantias:
 
@@ -293,15 +295,26 @@ def iso(moment):
 
 
 def read_runs(lines):
-    """Como terminaram as execuções do módulo em cada bucket, na ordem do registro: (linhas, cortada).
+    """Como terminaram as execuções do módulo em cada bucket, passagem a passagem, na ordem do registro: (linhas, cortada).
 
     Uma execução começa na linha `Executing Bucket Analysis` e termina com erro na `Returned exit code` que vem logo
     depois dela; a que chega à fronteira seguinte (outra execução, o fim da passagem, o módulo partindo de novo) sem
     essa linha deu certo, e a que o registro ainda não fechou está em andamento. O manager reiniciado no meio de uma
     execução não diz como ela terminou: ela não conta para nenhum lado.
+
+    A contagem é por passagem (de `Starting fetching of logs.` a `Fetching logs finished.`), e não por execução: o
+    gerador escreve dois blocos <bucket> com o mesmo bucket, caminho, tipo e conta quando duas fontes dele foram
+    autorizadas em dias diferentes (só as regiões e o only_logs_after mudam, e nenhum dos dois sai na linha do módulo).
+    Numa passagem, a chave falhou se qualquer execução dela terminou com erro: a do bloco que dá certo não esconde a do
+    que falha sempre. A contagem só zera na passagem vista inteira em que todas as execuções da chave deram certo; a
+    passagem em andamento (ou cortada: o começo do trecho lido, o manager reiniciado) já conta o erro, mas não zera.
+    O worker separa as fontes pelo marcador de cada uma (filtrado pela região): as do bloco saudável andam.
     """
     runs = {}
     current = None  # (chave, hora do começo)
+    # O resultado de cada chave na passagem em andamento, e se ela começou dentro do trecho lido (vista inteira).
+    passing = {}
+    whole = False
 
     def close(at, failed=False, code=None, interrupted=False):
         """Fecha a execução em andamento: com erro (o código), interrompida, ou, sem nada disso, a que deu certo."""
@@ -310,20 +323,33 @@ def read_runs(lines):
             return
         key, started = current
         current = None
-        entry = runs[key]
-        entry["running"] = False
+        runs[key]["running"] = False
         if interrupted:
             return
+        result = passing.setdefault(key, {"started": None, "failedAt": None, "code": None, "succeededAt": None})
         if not failed:
-            # A que deu certo zera a contagem: só contam as que terminaram com erro depois dela.
-            entry.update(failedRuns=0, firstFailedAt=None, lastFailedAt=None, lastExitCode=None)
-            entry["lastSucceededAt"] = iso(at)
+            result["succeededAt"] = at
             return
-        if entry["failedRuns"] == 0:
-            entry["firstFailedAt"] = iso(started)
-        entry["failedRuns"] += 1
-        entry["lastFailedAt"] = iso(at)
-        entry["lastExitCode"] = code
+        # A primeira execução com erro da chave nesta passagem: o começo dela é o da sequência, se for a primeira.
+        if result["started"] is None:
+            result["started"] = started
+        result.update(failedAt=at, code=code)
+
+    def commit(complete):
+        """Fecha a passagem: a chave com alguma execução com erro conta uma; a que só deu certo zera, se `complete`."""
+        for key, result in passing.items():
+            entry = runs[key]
+            if result["started"] is not None:
+                if entry["failedRuns"] == 0:
+                    entry["firstFailedAt"] = iso(result["started"])
+                entry["failedRuns"] += 1
+                entry["lastFailedAt"] = iso(result["failedAt"])
+                entry["lastExitCode"] = result["code"]
+            elif complete:
+                # Todas as execuções da chave deram certo: só contam as passagens com erro depois desta.
+                entry.update(failedRuns=0, firstFailedAt=None, lastFailedAt=None, lastExitCode=None)
+                entry["lastSucceededAt"] = iso(result["succeededAt"])
+        passing.clear()
 
     for line in lines:
         parsed = LOG_LINE.fullmatch(line)
@@ -340,7 +366,14 @@ def read_runs(lines):
             continue
         if RUN_BOUNDARY.fullmatch(message) is None:
             continue
-        close(at, interrupted=message == "Module AWS started")
+        restarted = message == "Module AWS started"
+        close(at, interrupted=restarted)
+        if restarted or message in ("Starting fetching of logs.", "Fetching logs finished."):
+            # O fim da passagem (inteira só se o começo dela estava no trecho lido) ou o começo de outra sem o fim da
+            # anterior: a anterior fica pela metade.
+            commit(whole and message == "Fetching logs finished.")
+            whole = message == "Starting fetching of logs."
+            continue
         run = BUCKET_RUN.fullmatch(message)
         if run is None or run["type"] not in RUN_TYPES:
             continue
@@ -366,6 +399,8 @@ def read_runs(lines):
         entry["lastStartedAt"] = iso(at)
         entry["running"] = True
         current = (key, at)
+    # A passagem em andamento: o erro dela já conta; o que deu certo espera o fim dela.
+    commit(False)
     # As que começaram por último primeiro, como as outras partes.
     entries = sorted(runs.values(), key=lambda entry: entry["lastStartedAt"], reverse=True)
     return entries[:MAX_RUN_ENTRIES], len(entries) > MAX_RUN_ENTRIES

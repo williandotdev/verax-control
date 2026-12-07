@@ -252,10 +252,13 @@ lido de cada bucket, conta e região e o último evento de cada grupo de logs. O
 painel o estado de cada fonte. Nenhum conteúdo de log sai dali.
 
 O mesmo exportador lê o fim do registro do manager (`/var/ossec/logs/ossec.log`, só leitura, os últimos 8 MB) e
-monta a parte `runs`: por bucket, tipo e conta, quantas execuções seguidas do módulo terminaram com erro (a linha
+monta a parte `runs`: por bucket, caminho, tipo e conta, em quantas passagens seguidas do módulo (de
+`Starting fetching of logs.` a `Fetching logs finished.`) alguma execução terminou com erro (a linha
 `Executing Bucket Analysis` seguida de `Returned exit code`), desde quando, o código da última e quando foi a última
-que deu certo. O módulo só grava os marcadores no fim de uma execução: a que termina com erro relê o mesmo trecho na
-seguinte. Com 3 seguidas e o marcador parado desde a primeira, o worker marca a fonte como parada com o motivo
+passagem em que todas deram certo. A conta é por passagem porque o mesmo bucket pode ter dois blocos na lista (fontes
+autorizadas em dias diferentes), que a linha do módulo não distingue: o bloco que dá certo não zera a conta do que
+falha. O módulo só grava os marcadores no fim de uma execução: a que termina com erro relê o mesmo trecho na seguinte.
+Com 3 seguidas e o marcador da fonte parado desde a primeira, o worker marca a fonte como parada com o motivo
 `run_failing` e avisa no log dele. Só as linhas do módulo no formato exato do `wm_aws.c` 4.14.9 contam, e de cada uma
 saem só o nome do bucket, o caminho, o tipo, a conta, o código e a hora, conferidos: nenhuma mensagem.
 

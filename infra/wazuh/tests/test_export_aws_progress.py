@@ -531,6 +531,70 @@ class RunsTest(unittest.TestCase):
             },
         )
 
+    def test_two_blocks_of_the_same_bucket_in_a_pass_one_failing_count_as_a_failing_pass(self):
+        """O gerador escreve dois blocos do mesmo bucket, caminho, tipo e conta (duas fontes autorizadas em dias
+        diferentes): a linha do módulo não os distingue. O bloco que dá certo não zera a contagem do que falha sempre,
+        venha antes ou depois dele na passagem."""
+        flow = {"bucket": "fluxo-de-exemplo", "kind": "vpcflow", "path": "rede"}
+        for label, order in (("o que falha primeiro", (True, False)), ("o que falha depois", (False, True))):
+            with self.subTest(label):
+                lines = []
+                for hour in range(8, 13):
+                    lines.append(cycle(f"2026/11/23 {hour:02d}:00:01"))
+                    for index, fails in enumerate(order):
+                        lines.append(started(f"2026/11/23 {hour:02d}:0{index + 1}:00", **flow))
+                        if fails:
+                            lines += failed(f"2026/11/23 {hour:02d}:0{index + 1}:30")
+                    lines.append(finished(f"2026/11/23 {hour:02d}:05:00"))
+                (entry,) = self.runs(lines)
+                first = "08:01:00" if order[0] else "08:02:00"
+                last = "12:01:30" if order[0] else "12:02:30"
+                self.assertEqual(
+                    {key: entry[key] for key in ("failedRuns", "firstFailedAt", "lastFailedAt", "lastExitCode",
+                                                 "lastSucceededAt", "running")},
+                    {"failedRuns": 5, "firstFailedAt": f"2026-11-23T{first}Z", "lastFailedAt": f"2026-11-23T{last}Z",
+                     "lastExitCode": 1, "lastSucceededAt": None, "running": False},
+                )
+                # Os dois blocos com erro na mesma passagem contam uma passagem só.
+                both = [cycle("2026/11/23 13:00:01"), started("2026/11/23 13:01:00", **flow),
+                        *failed("2026/11/23 13:01:30"), started("2026/11/23 13:02:00", **flow),
+                        *failed("2026/11/23 13:02:30", code=2), finished("2026/11/23 13:05:00")]
+                (entry,) = self.runs(lines + both)
+                self.assertEqual((entry["failedRuns"], entry["lastExitCode"]), (6, 2))
+                # A passagem em que os dois dão certo zera a contagem.
+                healthy = [cycle("2026/11/23 14:00:01"), started("2026/11/23 14:01:00", **flow),
+                           started("2026/11/23 14:02:00", **flow), finished("2026/11/23 14:05:00")]
+                (entry,) = self.runs(lines + both + healthy)
+                self.assertEqual((entry["failedRuns"], entry["firstFailedAt"], entry["lastSucceededAt"]),
+                                 (0, None, "2026-11-23T14:05:00Z"))
+
+    def test_a_pass_not_seen_whole_counts_the_error_but_does_not_reset(self):
+        """A passagem em andamento, a que o trecho lido pega pela metade e a que o manager reiniciado cortou: o erro já
+        conta; o bloco que deu certo nela não zera (outro bloco da mesma chave pode ainda não ter corrido)."""
+        failing = []
+        for hour in (8, 9, 10):
+            failing += [cycle(f"2026/11/23 {hour:02d}:00:01"), started(f"2026/11/23 {hour:02d}:00:02"),
+                        *failed(f"2026/11/23 {hour:02d}:30:00"), finished(f"2026/11/23 {hour:02d}:30:01")]
+        for label, tail in (
+            ("em andamento", [cycle("2026/11/23 11:00:01"), started("2026/11/23 11:00:02"),
+                              started("2026/11/23 11:20:00", bucket="outro-de-exemplo")]),
+            ("cortada pelo reinício", [cycle("2026/11/23 11:00:01"), started("2026/11/23 11:00:02"),
+                                       started("2026/11/23 11:20:00", bucket="outro-de-exemplo"),
+                                       "2026/11/23 11:25:00 wazuh-modulesd:aws-s3: INFO: Module AWS started"]),
+            ("sem o fim, outra começa", [cycle("2026/11/23 11:00:01"), started("2026/11/23 11:00:02"),
+                                         cycle("2026/11/23 11:20:00")]),
+        ):
+            with self.subTest(label):
+                entry = next(item for item in self.runs(failing + tail) if item["bucket"] == TRAIL)
+                self.assertEqual((entry["failedRuns"], entry["lastSucceededAt"]), (3, None))
+        # O começo do trecho lido no meio de uma passagem: o bloco que deu certo não zera; o erro conta.
+        partial = [started("2026/11/23 07:50:00"), finished("2026/11/23 07:55:00")]
+        (entry,) = self.runs(partial)
+        self.assertEqual((entry["failedRuns"], entry["lastSucceededAt"]), (0, None))
+        (entry,) = self.runs([started("2026/11/23 07:50:00"), *failed("2026/11/23 07:54:00"),
+                              finished("2026/11/23 07:55:00")])
+        self.assertEqual((entry["failedRuns"], entry["firstFailedAt"]), (1, "2026-11-23T07:50:00Z"))
+
     def test_a_restart_in_the_middle_of_a_run_counts_for_neither_side(self):
         lines = [cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"), *failed("2026/11/23 08:40:00")]
         lines += [cycle("2026/11/23 09:00:01"), started("2026/11/23 09:00:02")]
@@ -568,7 +632,7 @@ class RunsTest(unittest.TestCase):
         ):
             with self.subTest(label):
                 lines = [cycle("2026/11/23 08:00:01"), started("2026/11/23 08:00:02"), line,
-                         *failed("2026/11/23 08:10:00")]
+                         *failed("2026/11/23 08:10:00"), finished("2026/11/23 08:10:01")]
                 (entry,) = self.runs(lines)
                 self.assertEqual((entry["bucket"], entry["failedRuns"], entry["lastSucceededAt"]),
                                  (TRAIL, 0, "2026-11-23T08:00:07Z"))

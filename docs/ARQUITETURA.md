@@ -1199,9 +1199,9 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
        abaixo.
    - **A execução que termina com erro sem marcador novo** (`stalled`/`run_failing`; seção "Onboarding AWS
      self-service", "Saúde da coleta"): o exportador do sinal `progress` lê também o fim do registro do manager
-     (`ossec.log`, só leitura) e conta, por bucket, as execuções seguidas do módulo que terminaram com erro. Com 3 e o
-     marcador parado desde a primeira, a fonte fica parada com esse motivo, o worker avisa no log (o ID interno da
-     fonte, o tipo e a contagem) e a mudança entra na trilha do cliente.
+     (`ossec.log`, só leitura) e conta, por bucket, as passagens seguidas do módulo em que a execução dele terminou
+     com erro. Com 3 e o marcador parado desde a primeira, a fonte fica parada com esse motivo, o worker avisa no log
+     (o ID interno da fonte, o tipo e a contagem) e a mudança entra na trilha do cliente.
    - **Os sinais, sem segredo**, em `/run/verax/wazuh-signal` (root e o grupo do worker, 1770; montada com escrita só
      no worker, em `WAZUH_SIGNAL_DIR`): a tarefa `wazuh-config` do worker (a cada 30 s) grava a `generation` (o SHA-256
      da lista que o CLI imprime) só quando ela muda; o host grava `applied` (`{generation, status ok|error, at}`),
@@ -1876,17 +1876,24 @@ Gravada pela tarefa `wazuh-config`, em `apps/api/src/aws/wazuh-source-health.ts`
   cada execução, sem marcador novo. O módulo só grava os marcadores no fim de uma execução, e a que termina com erro não
   grava nenhum: a seguinte relê o mesmo trecho (e manda os mesmos eventos ao analysisd, que o medidor conta de novo).
   Pelos marcadores, isso parecia só uma fonte parada; a parte `runs` do sinal `progress` diz por quê. O exportador
-  (`export-aws-progress.py`) lê, só para leitura, o fim do `ossec.log` do manager (8 MB) e, por bucket, tipo e conta,
-  conta as execuções seguidas que terminaram com erro (a linha `Executing Bucket Analysis` seguida de
-  `Returned exit code`), desde quando, o código da última e quando foi a última que deu certo; só as linhas no formato
-  exato do `wm_aws.c` 4.14.9, e de cada uma só campos conferidos, nunca a mensagem. Com 3 seguidas e o marcador parado
-  desde o começo da primeira, a fonte fica parada com esse motivo (no GuardDuty e no WAF, o bucket que mais de uma conta
-  lista é lido uma vez só, e a execução dele vale para as fontes de todas); o worker avisa no log
-  (`fonte da AWS: a leitura do Wazuh termina com erro a cada execução`, com o ID interno, o tipo, a contagem e o código,
-  sem nome de conta nem de bucket), conta as fontes assim no relatório da tarefa (`failingRuns`) e grava a mudança na
-  trilha do cliente. A fonte sai daí quando o marcador anda ou uma execução dá certo; sem a contagem (a troca diária do
-  `ossec.log`, ou o exportador de uma versão anterior), fica como está. Os grupos do CloudWatch Logs ainda não têm essa
-  conta.
+  (`export-aws-progress.py`) lê, só para leitura, o fim do `ossec.log` do manager (8 MB) e, por bucket, caminho, tipo e
+  conta, conta as passagens seguidas do módulo (de `Starting fetching of logs.` a `Fetching logs finished.`) em que
+  alguma execução do bucket terminou com erro (a linha `Executing Bucket Analysis` seguida de `Returned exit code`),
+  desde quando, o código da última e quando foi a última passagem em que todas deram certo; só as linhas no formato
+  exato do `wm_aws.c` 4.14.9, e de cada uma só campos conferidos, nunca a mensagem. A conta é por passagem, e não por
+  execução, porque o gerador escreve dois blocos `<bucket>` com o mesmo bucket, caminho, tipo e conta quando duas fontes
+  dele foram autorizadas em dias diferentes, e a linha do módulo não traz as regiões nem a data: o bloco que dá certo
+  não zera a conta do que falha sempre. A passagem em andamento (ou cortada pelo começo do trecho lido ou pelo manager
+  reiniciado) já conta o erro, mas só a passagem vista inteira zera. Com 3 seguidas e o marcador da fonte parado desde
+  o começo da primeira, a fonte fica parada com esse motivo; com dois blocos, o marcador de cada fonte (filtrado pela
+  região e, nos flow logs, pelo flow log) separa a do bloco que lê da do que falha. No GuardDuty e no WAF, o bucket que
+  mais de uma conta lista é lido uma vez só, e a execução dele vale para as fontes de todas; o marcador do GuardDuty não
+  tem região, e com dois blocos do mesmo bucket o que lê esconde o que falha depois que lê o primeiro objeto novo. O
+  worker avisa no log (`fonte da AWS: a leitura do Wazuh termina com erro a cada execução`, com o ID interno, o tipo, a
+  contagem e o código, sem nome de conta nem de bucket), conta as fontes assim no relatório da tarefa (`failingRuns`) e
+  grava a mudança na trilha do cliente. A fonte sai daí quando o marcador anda ou uma passagem inteira dá certo; sem a
+  contagem (a troca diária do `ossec.log`, ou o exportador de uma versão anterior), fica como está. Os grupos do
+  CloudWatch Logs ainda não têm essa conta.
 - `ingestion_error`: a fonte ficou de fora da lista (o motivo é o código); o token do nó parou (`aws_token_stale`,
   todas as fontes); ou a lista de agora não foi aplicada (`wazuh_apply_failed`) e a fonte ainda não tinha entrado no
   manager. A que o manager já lia segue pelo marcador dela.

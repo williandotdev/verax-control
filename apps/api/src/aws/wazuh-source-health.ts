@@ -37,10 +37,12 @@ import type { PlannedWazuhSource, WazuhObjectPrefix, WazuhSourceRow } from './wa
  *    dela há mais de 2 horas **e** a origem tem objeto novo, de mais de 30 min, que ele não leu (uma listagem barata do
  *    bucket). Sem objeto novo, a conta só está quieta, e a fonte segue como estava;
  * 6. `stalled` (`run_failing`), em qualquer fonte de bucket, e vale mais que o `no_progress`: pelo registro do manager
- *    (a parte `runs` do sinal), as últimas `WAZUH_FAILING_RUNS` execuções do módulo no bucket dela terminaram com erro,
- *    uma atrás da outra, e o marcador não andou desde a primeira delas. O módulo só grava os marcadores no fim: cada
- *    execução relê o mesmo trecho (e manda os mesmos eventos ao analysisd de novo). A fonte sai daí quando o marcador
- *    anda ou uma execução dá certo; sem a informação (a troca diária do registro do manager), fica como está.
+ *    (a parte `runs` do sinal), nas últimas `WAZUH_FAILING_RUNS` passagens do módulo, uma atrás da outra, a execução
+ *    do bucket dela terminou com erro, e o marcador dela não andou desde a primeira. O módulo só grava os marcadores no
+ *    fim: cada execução relê o mesmo trecho (e manda os mesmos eventos ao analysisd de novo). Com dois blocos do mesmo
+ *    bucket na lista, a contagem é da chave, e o marcador de cada fonte (filtrado pela região) separa a que lê da que
+ *    não lê. A fonte sai daí quando o marcador anda ou uma passagem inteira dá certo; sem a informação (a troca diária
+ *    do registro do manager), fica como está.
  *
  * `ingestion_error`: a fonte ficou de fora da lista (o motivo é o código, `AWS_WAZUH_SOURCE_EXCLUSION_CODES`); o token do
  * Google do host parou (`aws_token_stale`, nada é lido sem ele); ou a lista de agora não foi aplicada
@@ -68,7 +70,7 @@ export const WAZUH_STALL_CHECK_EVERY_MS = 30 * 60 * 1000;
 /** ...e no máximo 10 fontes por execução da tarefa. */
 export const WAZUH_STALL_CHECKS_PER_RUN = 10;
 
-/** Quantas execuções seguidas terminadas com erro, sem marcador novo, deixam a fonte parada com `run_failing`. */
+/** Em quantas passagens seguidas com erro no bucket, sem marcador novo, a fonte fica parada com `run_failing`. */
 export const WAZUH_FAILING_RUNS = 3;
 
 /** As fontes contínuas: numa conta em uso, sempre há objeto novo. As outras ficam quietas sem ser problema. */
@@ -142,9 +144,9 @@ export function sourceRuns(
 }
 
 /**
- * A leitura da fonte termina com erro a cada execução, sem marcador novo: `WAZUH_FAILING_RUNS` execuções seguidas com
+ * A leitura da fonte termina com erro a cada execução, sem marcador novo: `WAZUH_FAILING_RUNS` passagens seguidas com
  * erro e nada lido desde o começo da primeira. A fonte que já estava assim segue assim enquanto o marcador não andar e
- * nenhuma execução der certo, mesmo sem a contagem (a troca diária do registro do manager a recomeça).
+ * nenhuma passagem der certo, mesmo sem a contagem (a troca diária do registro do manager a recomeça).
  */
 function failingRuns(
   source: PlannedWazuhSource,
