@@ -8798,3 +8798,36 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
+
+## Independência do motor de detecção: ajustes da revisão (07/12/2026)
+
+- **Por quê:** a revisão do #268 (já mesclado) achou duas omissões de gravidade média no desenho e no inventário, mais
+  algumas menores. Só documentação; nenhuma mudança de comportamento.
+- **Correlações de fábrica dos agentes** (inventário, seção 4.5 nova; ARQUITETURA, "Correlação no produto", passo 10 e
+  "Quando olhar a 5.0"): das 57 regras de falha de login que viram achado e decidem o caso pela rede de origem
+  (`HOST_LOGIN_RULES`), 50 são correlações de fábrica no 4.14.9 (48 com `frequency`, a 9551 e a sequência 40112).
+  Fora do arquivo da AWS, o ruleset tem 187 regras de nível 7 ou mais com `frequency` ou `if_matched_*`. As bases são
+  de nível 5 ou 6 na maioria: chegam ao indexer, mas não ao Postgres. Na 5.0, sem `frequency`, a força bruta nos hosts
+  sumiria sem aviso. O destino fica para o responsável decidir antes da 5.0; a proposta é a correlação no produto para
+  a família de falha de login, com as bases lidas por um corte próprio por grupo e sem gravar a falha. A condição da 5.0
+  passa a citá-las.
+- **Saúde da ingestão da AWS:** a leitura do `GET /manager/daemons/stats` também alimenta o
+  `IngestHealth.lastProgressAt`, de onde saem o aviso `aws_ingestion_stalled`, o "Sem logs novos da AWS" da Torre, o
+  último dado da fonte AWS e o sinal de vida das contas conectadas. O coletor passa a gravar o andamento de cada fonte
+  no `IngestHealth` na virada dela, junto com a cobrança e já medido em sombra, e cada virada traz o teste de que não
+  dispara o aviso (passos 6 a 8).
+- **Base da cobrança:** não muda na virada (o coletor mede depois do mesmo descarte que o analysisd). A medição na
+  origem (`usage/aws-volume.ts`) mede outra base e entra na comparação em sombra; trocar de base é decisão do
+  responsável.
+- **Menores:** as credenciais do módulo da AWS, o `collectionError` e o `S3StallProbe` na seção 5 do inventário; os
+  leitores da API que importam `alerts/wazuh-alert.ts` e o GuardDuty pela API, que monta um alerta no formato do Wazuh
+  (o passo 1 leva o módulo neutro); a trava pelo tipo do documento do motor, com a varredura de texto só atrás de
+  `wazuh-alerts` e do `rawEvent` (as regras do produto também usam `rule.level` e `rule.id`); a linha 990201 da tabela
+  de faixas e a faixa das regras novas, "a reservar".
+- **Fora daqui:** a regra "não fazer" no `CLAUDE.md` está no #281.
+- **Arquivos:** `docs/ARQUITETURA.md`, `docs/inventario-do-motor.md` e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `prettier --check` nos três arquivos; o script de conferência do inventário (fora do repositório) leu de
+  novo as 246 referências na `main` em `f9cc8810`, e um segundo leu as 63 novas, sem divergência; as contagens das
+  regras de fábrica saíram do ruleset da imagem `wazuh/wazuh-manager:4.14.9` fixada, por dois leitores diferentes.
+  Nenhum código mudou.
