@@ -36,15 +36,20 @@
 # 7. sem o IP do nó, só as regras de alteração (nenhuma leitura do nó vira nível 12);
 # 8. guarda de versão: as mães das regras do papel são a cadeia do CloudTrail do Wazuh, nem mais nem menos.
 #
-# Regras críticas da AWS (verax_aws_critical_rules.xml, 100300 a 100324; fase 2, PR-V7), com os eventos no formato do
-# json.dumps do módulo:
+# Regras críticas da AWS (verax_aws_critical_rules.xml, 100300 a 100324 da fase 2, PR-V7, e 100325 a 100350 do consenso
+# de mercado, 07/12/2026), com os eventos no formato do json.dumps do módulo:
 # 9. cada regra, com o caso que casa e os que não casam (outro valor, a tentativa negada, outro serviço com o mesmo
 #    nome de evento), o nível e o MITRE; a regra de nível mais alto vale sobre a genérica (root) e sobre a do papel;
 # 10. grupo de segurança: as portas de administração e de banco, cada uma com os vizinhos e uma faixa que a inclui;
 # 11. o papel de leitura do nó não gera ruído: as leituras dele seguem no nível 0 (100200), e a escrita dele que de
 #     fato aconteça não é silenciada;
 # 12. guarda de versão: as regras críticas são filhas da mesma cadeia das do papel ou de outra regra crítica, e nenhum
-#     padrão passa do tamanho que o XML do Wazuh aceita.
+#     padrão passa do tamanho que o XML do Wazuh aceita;
+# 12a. contagens do consenso (100342, 100344 e 100350): abaixo do limite só a base, no nível 3 (abaixo do corte do
+#     nó); no limite, o alerta, com a contagem recomeçando depois dele; conta ou identidade diferentes não somam; o
+#     mesmo segredo lido em laço não conta; carga de trabalho (papel de instância), sessão de console do usuário no
+#     Bedrock, chamada negada e chamada de um serviço da AWS em nome de alguém ficam de fora; e a guarda dos números
+#     (nível, quantidade, janela, mães, campos de agrupamento e o nível das bases).
 #
 # Logs das aplicações lidos do CloudWatch Logs (verax_app_rules.xml, 100500 a 100509), com a linha crua e o `location`
 # `Wazuh-AWS`, como o serviço `cloudwatchlogs` do módulo a entrega:
@@ -403,7 +408,8 @@ run_cases
 
 # Os eventos como o módulo os entrega ao analysisd: o json.dumps do wodle (", " e ": "), as listas de um item já como o
 # próprio item e o requestParameters ou o responseElements nulo como {"string": "None"}. Quem age (WHO), a origem
-# (FROM), o erro (ERROR), outros campos (EXTRA) e o readOnly (READ_ONLY) vêm por variável, só na chamada.
+# (FROM), o erro (ERROR), outros campos (EXTRA), o readOnly (READ_ONLY) e a conta da trilha lida (ACCOUNT, por padrão a
+# A) vêm por variável, só na chamada.
 NONE='{"string": "None"}'
 critical_identity() { # <root|root-servico|usuario|sso|sessao>
   local root="\"type\": \"Root\", \"principalId\": \"$ACCOUNT_A\", \"arn\": \"arn:aws:iam::$ACCOUNT_A:root\", \"accountId\": \"$ACCOUNT_A\""
@@ -414,6 +420,21 @@ critical_identity() { # <root|root-servico|usuario|sso|sessao>
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     sso) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:dev", "arn": "arn:aws:sts::%s:assumed-role/AWSReservedSSO_Admin_0000000000000000/dev", "accountId": "%s"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    # O usuário IAM com chave de longa duração (AKIA), a mesma chave numa chamada que um serviço da AWS faz em nome
+    # dele, outro usuário com chave, o usuário pela sessão do console (ASIA), a chave de API do Bedrock (sem
+    # accessKeyId) e o papel de uma instância (credencial entregue pelo serviço de metadados).
+    usuario-chave) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000000", "userName": "dev"}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    usuario-chave-servico) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000000", "userName": "dev", "invokedBy": "cloudformation.amazonaws.com"}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    ops) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL2", "arn": "arn:aws:iam::%s:user/ops", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000009", "userName": "ops"}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    usuario-console) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "ASIAEXEMPLO000000000", "userName": "dev", "sessionContext": {"attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "true"}}}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    chave-api) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL3", "arn": "arn:aws:iam::%s:user/BedrockAPIKey-exemplo", "accountId": "%s", "userName": "BedrockAPIKey-exemplo"}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" ;;
+    papel-instancia) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:i-0exemplo", "arn": "arn:aws:sts::%s:assumed-role/app/i-0exemplo", "accountId": "%s", "accessKeyId": "ASIAEXEMPLO000000001", "sessionContext": {"sessionIssuer": {"type": "Role", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:role/app", "accountId": "%s", "userName": "app"}, "attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "false"}, "ec2RoleDelivery": "2.0"}}' \
+      "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" ;;
     *) identity "$1" ;;
   esac
 }
@@ -421,8 +442,8 @@ ct() { # <eventSource> <eventName> <requestParameters> [responseElements]
   local error=''
   if [[ -n ${ERROR:-} ]]; then error=", \"errorCode\": \"$ERROR\", \"errorMessage\": \"negado\""; fi
   printf '{"integration": "aws", "aws": {"log_info": {"aws_account_alias": "", "log_file": "AWSLogs/%s/CloudTrail/sa-east-1/2026/11/01/t.json.gz", "s3bucket": "trilha-%s"}, "eventVersion": "1.09", "userIdentity": %s, "eventTime": "2026-11-01T10:00:00Z", "eventSource": "%s", "eventName": "%s", "awsRegion": "sa-east-1", "sourceIPAddress": "%s", "userAgent": "aws-cli/2.17.0"%s%s, "requestParameters": %s, "responseElements": %s, "readOnly": %s, "eventType": "AwsApiCall", "managementEvent": true, "recipientAccountId": "%s", "source": "cloudtrail", "aws_account_id": "%s"}}\n' \
-    "$ACCOUNT_A" "$ACCOUNT_A" "$(critical_identity "${WHO:-usuario}")" "$1" "$2" "${FROM:-$CUSTOMER_IP}" "$error" "${EXTRA:-}" \
-    "$3" "${4:-$NONE}" "${READ_ONLY:-false}" "$ACCOUNT_A" "$ACCOUNT_A"
+    "${ACCOUNT:-$ACCOUNT_A}" "${ACCOUNT:-$ACCOUNT_A}" "$(critical_identity "${WHO:-usuario}")" "$1" "$2" "${FROM:-$CUSTOMER_IP}" \
+    "$error" "${EXTRA:-}" "$3" "${4:-$NONE}" "${READ_ONLY:-false}" "${ACCOUNT:-$ACCOUNT_A}" "${ACCOUNT:-$ACCOUNT_A}"
 }
 # Texto como valor JSON: a política vem como texto no CloudTrail (policyDocument), com aspas e quebras escapadas.
 json_text() {
@@ -477,7 +498,8 @@ check "usuário IAM cria a própria chave: fora" '80202 3 -' "$(ct iam.amazonaws
 check "a root altera a conta (cria um usuário): nível 10" '100324 10 T1078.004' \
   "$(WHO=root ct iam.amazonaws.com CreateUser '{"userName": "novo"}')"
 check "a root só lê (readOnly true): fora" '80202 3 -' "$(WHO=root READ_ONLY=true ct iam.amazonaws.com ListUsers '{}')"
-check "um serviço da AWS em nome da root altera a conta: fora" '80202 3 -' \
+check "um serviço da AWS em nome da root cria um usuário: fora da 100324, fica a do usuário criado (100330)" \
+  '100330 7 T1136.003' \
   "$(WHO=root-servico ct iam.amazonaws.com CreateUser '{"userName": "novo"}')"
 check "a root para o CloudTrail: a regra específica (12) vale sobre a da root (10)" '100310 12 T1562.008' \
   "$(WHO=root ct cloudtrail.amazonaws.com StopLogging '{"name": "trilha"}')"
@@ -500,9 +522,9 @@ check "política do usuário com Action e Resource \"*\": nível 12" '100306 12 
 check "política do papel com [\"*\"], com Condition e com \${aws:username} em outra declaração: nível 12" '100306 12 T1098.003' \
   "$(iam_policy PutRolePolicy "$(statement '{"Sid": "Proprio", "Effect": "Allow", "Action": "s3:*", "Resource": "arn:aws:s3:::dados/${aws:username}/*"},
     {"Sid": "Tudo", "Effect": "Allow", "Action": ["*"], "Resource": ["*"], "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "true"}}}')")"
-check "política do grupo com s3:* em \"*\": fora" '80202 3 -' \
+check "política do grupo com s3:* em \"*\": não é de administrador, só a da política inline (100333)" '100333 7 T1098.003' \
   "$(iam_policy PutGroupPolicy "$(statement '{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}')")"
-check "Deny em tudo e Allow só de leitura, em declarações diferentes: fora" '80202 3 -' \
+check "Deny em tudo e Allow só de leitura, em declarações diferentes: só a da política inline (100333)" '100333 7 T1098.003' \
   "$(iam_policy PutUserPolicy "$(statement '{"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"Bool": {"aws:SecureTransport": "false"}}}, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::dados/*"}')")"
 check "versão nova padrão com Action e Resource \"*\": nível 12" '100307 12 T1098.003' \
   "$(iam_policy CreatePolicyVersion "$admin" ', "policyArn": "arn:aws:iam::'"$ACCOUNT_A"':policy/app", "setAsDefault": true')"
@@ -533,7 +555,7 @@ check "StopEventDataStoreIngestion: nível 12" '100310 12 T1562.008' \
 check "StopLogging negado: fica com o Wazuh" '80250 5 -' "$(ERROR=AccessDenied ct cloudtrail.amazonaws.com StopLogging '{"name": "trilha"}')"
 check "DeleteTrail negado (fora da lista do Wazuh): nível 0, como antes" '80200 0 -' \
   "$(ERROR=AccessDenied ct cloudtrail.amazonaws.com DeleteTrail '{"name": "trilha"}')"
-check "UpdateTrail: fora" '80200 0 -' "$(ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha"}')"
+check "UpdateTrail: a regra da trilha alterada (100325)" '100325 10 T1562.008' "$(ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha"}')"
 check "DeleteDetector: nível 12" '100311 12 T1562.001' "$(ct guardduty.amazonaws.com DeleteDetector '{"detectorId": "d0"}')"
 check "lista de IPs confiáveis no GuardDuty: nível 12" '100311 12 T1562.001' \
   "$(ct guardduty.amazonaws.com CreateIPSet '{"detectorId": "d0", "name": "confiaveis", "format": "TXT", "activate": true}')"
@@ -648,6 +670,221 @@ check "UpdateWebACL negado: fica com o Wazuh" '80250 5 -' \
 check "Web ACL só lida: fora" '80200 0 -' "$(READ_ONLY=true ct wafv2.amazonaws.com GetWebACL '{"name": "painel", "scope": "REGIONAL"}')"
 run_cases
 
+echo "== Regras do consenso: trilha, Config, flow logs e GuardDuty (100325 a 100329)"
+check "UpdateTrail (fora da lista do Wazuh): nível 10" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha", "s3BucketName": "outro-bucket", "isMultiRegionTrail": false}')"
+check "a root altera a trilha: a específica vale sobre a da root no empate (vem antes no arquivo)" '100325 10 T1562.008' \
+  "$(WHO=root ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha"}')"
+check "seletor que continua gravando tudo: nível 10" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": true, "dataResources": {}, "excludeManagementEventSources": {}}}')"
+check "seletor que só grava escrita (WriteOnly): nível 10" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "WriteOnly", "includeManagementEvents": true}}')"
+check "seletor sem eventos de gerenciamento: nível 12" '100326 12 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": false, "dataResources": {}}}')"
+check "seletor só de leitura (as escritas deixam de ser gravadas): nível 12" '100326 12 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "ReadOnly", "includeManagementEvents": true}}')"
+check "seletores avançados só com eventos de dados: nível 12" '100326 12 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}}')"
+check "seletores avançados com a categoria Management: nível 10" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "advancedEventSelectors": [{"name": "gerenciamento", "fieldSelectors": {"field": "eventCategory", "equals": "Management"}}, {"name": "dados", "fieldSelectors": [{"field": "eventCategory", "equals": "Data"}, {"field": "resources.type", "equals": "AWS::S3::Object"}]}]}')"
+check "UpdateTrail negado (fora da lista do Wazuh): nível 0, como antes" '80200 0 -' \
+  "$(ERROR=AccessDenied ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha"}')"
+check "trilha só lida (GetEventSelectors): fora" '80200 0 -' \
+  "$(READ_ONLY=true ct cloudtrail.amazonaws.com GetEventSelectors '{"trailName": "trilha"}')"
+check "gravador do Config parado: nível 10" '100327 10 T1562.008' \
+  "$(ct config.amazonaws.com StopConfigurationRecorder '{"configurationRecorderName": "default"}')"
+check "gravador do Config apagado: nível 10" '100327 10 T1562.008' \
+  "$(ct config.amazonaws.com DeleteConfigurationRecorder '{"configurationRecorderName": "default"}')"
+check "canal de entrega do Config apagado: nível 10" '100327 10 T1562.008' \
+  "$(ct config.amazonaws.com DeleteDeliveryChannel '{"deliveryChannelName": "default"}')"
+check "gravador do Config ligado: fora" '80202 3 -' \
+  "$(ct config.amazonaws.com StartConfigurationRecorder '{"configurationRecorderName": "default"}')"
+check "parar o Config, negado: fica com o Wazuh" '80250 5 -' \
+  "$(ERROR=AccessDenied ct config.amazonaws.com StopConfigurationRecorder '{"configurationRecorderName": "default"}')"
+check "flow logs apagados (fora da lista do Wazuh): nível 10" '100328 10 T1562.008' \
+  "$(ct ec2.amazonaws.com DeleteFlowLogs '{"DeleteFlowLogsRequest": {"FlowLogId": {"content": "fl-0exemplo", "tag": 1}}}')"
+check "flow logs criados: fora" '80200 0 -' \
+  "$(ct ec2.amazonaws.com CreateFlowLogs '{"CreateFlowLogsRequest": {"ResourceId": {"content": "vpc-0exemplo", "tag": 1}}}')"
+check "apagar flow logs, negado: fora" '80200 0 -' \
+  "$(ERROR=Client.UnauthorizedOperation ct ec2.amazonaws.com DeleteFlowLogs '{"DeleteFlowLogsRequest": {"FlowLogId": {"content": "fl-0exemplo", "tag": 1}}}')"
+check "plano do GuardDuty desligado no detector (feature DISABLED): nível 7" '100329 7 T1562.001' \
+  "$(ct guardduty.amazonaws.com UpdateDetector '{"detectorId": "d0", "features": [{"name": "S3_DATA_EVENTS", "status": "DISABLED"}, {"name": "EBS_MALWARE_PROTECTION", "status": "ENABLED"}]}')"
+check "fonte de dados do GuardDuty desligada (dataSources): nível 7" '100329 7 T1562.001' \
+  "$(ct guardduty.amazonaws.com UpdateDetector '{"detectorId": "d0", "dataSources": {"s3Logs": {"enable": false}}}')"
+check "planos do GuardDuty ligados: fora" '80200 0 -' \
+  "$(ct guardduty.amazonaws.com UpdateDetector '{"detectorId": "d0", "features": {"name": "RUNTIME_MONITORING", "status": "ENABLED"}}')"
+check "o detector inteiro desligado, com planos junto: a 100312 vale (nível 12)" '100312 12 T1562.001' \
+  "$(ct guardduty.amazonaws.com UpdateDetector '{"detectorId": "d0", "enable": false, "features": {"name": "S3_DATA_EVENTS", "status": "DISABLED"}}')"
+run_cases
+
+echo "== Regras do consenso: IAM e MFA (100330 a 100336)"
+check "usuário IAM criado: nível 7" '100330 7 T1136.003' "$(ct iam.amazonaws.com CreateUser '{"userName": "novo"}')"
+check "criar usuário, negado: fica com o Wazuh" '80250 5 -' "$(ERROR=AccessDenied ct iam.amazonaws.com CreateUser '{"userName": "novo"}')"
+check "senha de console criada para um usuário: nível 8" '100331 8 T1098.001' \
+  "$(ct iam.amazonaws.com CreateLoginProfile '{"userName": "ops", "passwordResetRequired": false}')"
+check "senha de console trocada pelo administrador: nível 8" '100331 8 T1098.001' \
+  "$(ct iam.amazonaws.com UpdateLoginProfile '{"userName": "ops", "passwordResetRequired": false}')"
+check "o usuário troca a própria senha (ChangePassword): fora" '80202 3 -' "$(ct iam.amazonaws.com ChangePassword "$NONE")"
+check "senha de console apagada: fora" '80202 3 -' "$(ct iam.amazonaws.com DeleteLoginProfile '{"userName": "ops"}')"
+check "usuário IAM cria chave para outro usuário: nível 8" '100332 8 T1098.001' \
+  "$(WHO=usuario-chave ct iam.amazonaws.com CreateAccessKey '{"userName": "ops"}')"
+check "usuário IAM cria a própria chave, nomeando a si mesmo: fora" '80202 3 -' \
+  "$(WHO=usuario-chave ct iam.amazonaws.com CreateAccessKey '{"userName": "dev"}')"
+check "usuário IAM com nome que começa igual (dev e dev2): é outro usuário, nível 8" '100332 8 T1098.001' \
+  "$(WHO=usuario-chave ct iam.amazonaws.com CreateAccessKey '{"userName": "dev2"}')"
+check "sessão do IAM Identity Center cria chave para um usuário: nível 8" '100332 8 T1098.001' \
+  "$(WHO=sso ct iam.amazonaws.com CreateAccessKey '{"userName": "dev"}')"
+check "criar chave para outro usuário, negado: fica com o Wazuh" '80250 5 -' \
+  "$(WHO=sso ERROR=AccessDenied ct iam.amazonaws.com CreateAccessKey '{"userName": "dev"}')"
+check "política inline posta num usuário: nível 7" '100333 7 T1098.003' \
+  "$(iam_policy PutUserPolicy "$(statement '{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::dados/*"}')")"
+check "política inline posta num papel (comum na infraestrutura como código): fora" '80202 3 -' \
+  "$(iam_policy PutRolePolicy "$(statement '{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::dados/*"}')")"
+check "política inline de administrador num grupo: a 100306 vale (nível 12)" '100306 12 T1098.003' \
+  "$(iam_policy PutGroupPolicy "$admin")"
+check "MFA de um usuário desativado: nível 10" '100334 10 T1556.006' \
+  "$(ct iam.amazonaws.com DeactivateMFADevice '{"userName": "ops", "serialNumber": "arn:aws:iam::'"$ACCOUNT_A"':mfa/ops"}')"
+check "MFA desativado pela root: nível 12 (vale sobre a da root, 100324)" '100335 12 T1556.006' \
+  "$(WHO=root ct iam.amazonaws.com DeactivateMFADevice '{"serialNumber": "arn:aws:iam::'"$ACCOUNT_A"':mfa/root-account-mfa-device"}')"
+check "MFA ativado: fora" '80202 3 -' \
+  "$(ct iam.amazonaws.com EnableMFADevice '{"userName": "ops", "serialNumber": "arn:aws:iam::'"$ACCOUNT_A"':mfa/ops"}')"
+check "desativar MFA, negado: fica com o Wazuh" '80250 5 -' \
+  "$(ERROR=AccessDenied ct iam.amazonaws.com DeactivateMFADevice '{"userName": "ops", "serialNumber": "arn:aws:iam::'"$ACCOUNT_A"':mfa/ops"}')"
+check "provedor SAML criado: nível 10" '100336 10 T1484.002' \
+  "$(ct iam.amazonaws.com CreateSAMLProvider '{"name": "idp-exemplo", "sAMLMetadataDocument": "<metadados>"}')"
+check "metadados do provedor SAML trocados: nível 10" '100336 10 T1484.002' \
+  "$(ct iam.amazonaws.com UpdateSAMLProvider '{"sAMLProviderArn": "arn:aws:iam::'"$ACCOUNT_A"':saml-provider/idp-exemplo"}')"
+check "provedor SAML apagado: fora" '80202 3 -' \
+  "$(ct iam.amazonaws.com DeleteSAMLProvider '{"sAMLProviderArn": "arn:aws:iam::'"$ACCOUNT_A"':saml-provider/idp-exemplo"}')"
+run_cases
+
+echo "== Regras do consenso: KMS, bloqueio de acesso público do S3 e user data (100337 a 100340)"
+check "chave do KMS agendada para exclusão (fora da lista do Wazuh): nível 10" '100337 10 T1485' \
+  "$(ct kms.amazonaws.com ScheduleKeyDeletion '{"keyId": "0exemplo-0000", "pendingWindowInDays": 7}')"
+check "chave do KMS desligada: nível 10" '100337 10 T1485' "$(ct kms.amazonaws.com DisableKey '{"keyId": "0exemplo-0000"}')"
+check "exclusão da chave cancelada: fora" '80200 0 -' "$(ct kms.amazonaws.com CancelKeyDeletion '{"keyId": "0exemplo-0000"}')"
+check "agendar a exclusão, negado: fora" '80200 0 -' \
+  "$(ERROR=AccessDeniedException ct kms.amazonaws.com ScheduleKeyDeletion '{"keyId": "0exemplo-0000", "pendingWindowInDays": 7}')"
+check "bloqueio de acesso público da conta apagado: nível 10" '100338 10 T1562' \
+  "$(ct s3.amazonaws.com DeleteAccountPublicAccessBlock '{"Host": "'"$ACCOUNT_A"'.s3-control.sa-east-1.amazonaws.com"}')"
+check "bloqueio da conta com uma opção em false: nível 10" '100338 10 T1562' \
+  "$(ct s3.amazonaws.com PutAccountPublicAccessBlock '{"PublicAccessBlockConfiguration": {"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": false, "RestrictPublicBuckets": true}}')"
+check "bloqueio da conta todo ligado: fora" '80200 0 -' \
+  "$(ct s3.amazonaws.com PutAccountPublicAccessBlock '{"PublicAccessBlockConfiguration": {"BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}')"
+check "bloqueio de um bucket apagado: nível 7" '100339 7 T1562' \
+  "$(ct s3.amazonaws.com DeleteBucketPublicAccessBlock '{"bucketName": "dados", "Host": "dados.s3.amazonaws.com", "publicAccessBlock": ""}')"
+check "bloqueio de um bucket afrouxado: nível 7" '100339 7 T1562' \
+  "$(ct s3.amazonaws.com PutBucketPublicAccessBlock '{"PublicAccessBlockConfiguration": {"xmlns": "http://s3.amazonaws.com/doc/2006-03-01/", "RestrictPublicBuckets": false, "BlockPublicPolicy": true, "BlockPublicAcls": true, "IgnorePublicAcls": true}, "bucketName": "dados", "Host": "dados.s3.amazonaws.com", "publicAccessBlock": ""}')"
+check "bloqueio de um bucket todo ligado (o que a infraestrutura como código faz): fora" '80200 0 -' \
+  "$(ct s3.amazonaws.com PutBucketPublicAccessBlock '{"PublicAccessBlockConfiguration": {"xmlns": "http://s3.amazonaws.com/doc/2006-03-01/", "RestrictPublicBuckets": true, "BlockPublicPolicy": true, "BlockPublicAcls": true, "IgnorePublicAcls": true}, "bucketName": "dados", "Host": "dados.s3.amazonaws.com", "publicAccessBlock": ""}')"
+check "user data de instância trocado: nível 10" '100340 10 T1059' \
+  "$(ct ec2.amazonaws.com ModifyInstanceAttribute '{"instanceId": "i-0exemplo", "userData": "<sensitiveDataRemoved>"}')"
+check "tipo de instância trocado: fora" '80202 3 -' \
+  "$(ct ec2.amazonaws.com ModifyInstanceAttribute '{"instanceId": "i-0exemplo", "instanceType": {"value": "t3.large"}}')"
+run_cases
+
+echo "== Regras do consenso: Bedrock, um evento (100345 a 100348)"
+check "chave AKIA pede a liberação de um modelo: nível 12" '100345 12 T1496' \
+  "$(WHO=usuario-chave READ_ONLY=true ct bedrock.amazonaws.com GetFoundationModelAvailability '{"modelId": "exemplo.modelo-v1:0"}')"
+check "chave AKIA preenche o caso de uso do modelo: nível 12" '100345 12 T1496' \
+  "$(WHO=usuario-chave ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
+check "chave de API do Bedrock (sem accessKeyId) aceita o acordo do modelo: nível 12" '100345 12 T1496' \
+  "$(WHO=chave-api EXTRA=', "additionalEventData": {"callWithBearerToken": true}' ct bedrock.amazonaws.com CreateFoundationModelAgreement '{"modelId": "exemplo.modelo-v1:0", "offerToken": "x"}')"
+check "o mesmo usuário pela sessão do console (ASIA): fora" '80200 0 -' \
+  "$(WHO=usuario-console READ_ONLY=true ct bedrock.amazonaws.com GetFoundationModelAvailability '{"modelId": "exemplo.modelo-v1:0"}')"
+check "a sessão do IAM Identity Center no console: fora" '80200 0 -' \
+  "$(WHO=sso ct bedrock.amazonaws.com PutUseCaseForModelAccess '{"formData": "exemplo"}')"
+check "registro das invocações do Bedrock apagado: nível 10" '100346 10 T1562.008' \
+  "$(ct bedrock.amazonaws.com DeleteModelInvocationLoggingConfiguration "$NONE")"
+check "registro das invocações do Bedrock posto: fora" '80200 0 -' \
+  "$(ct bedrock.amazonaws.com PutModelInvocationLoggingConfiguration '{"loggingConfig": {"textDataDeliveryEnabled": true}}')"
+check "guardrail do Bedrock apagado: nível 7" '100347 7 T1562.001' \
+  "$(ct bedrock.amazonaws.com DeleteGuardrail '{"guardrailIdentifier": "gr-exemplo"}')"
+check "chave de API do Bedrock criada: nível 8" '100348 8 T1098.001' \
+  "$(ct iam.amazonaws.com CreateServiceSpecificCredential '{"userName": "BedrockAPIKey-exemplo", "serviceName": "bedrock.amazonaws.com", "credentialAgeDays": 36500}')"
+check "credencial específica de outro serviço (CodeCommit): fora" '80200 0 -' \
+  "$(ct iam.amazonaws.com CreateServiceSpecificCredential '{"userName": "dev", "serviceName": "codecommit.amazonaws.com"}')"
+run_cases
+
+# Uma sessão do logtest por chamada: as contagens valem só dentro dela. As identidades variam pelo WHO e a conta pelo
+# ACCOUNT; cada leitura é de um segredo (ou parâmetro) diferente, salvo quando o caso diz o contrário.
+secret_reads() { # <n> [segredos distintos, em ciclo]
+  local i
+  for ((i = 0; i < $1; i++)); do
+    READ_ONLY=true ct secretsmanager.amazonaws.com GetSecretValue "{\"secretId\": \"app/segredo-$((i % ${2:-$1}))\"}"
+  done
+}
+parameter_reads() { # <n> [true|false]: o withDecryption
+  local i
+  for ((i = 0; i < $1; i++)); do
+    READ_ONLY=true ct ssm.amazonaws.com GetParameter "{\"name\": \"/app/parametro-$i\", \"withDecryption\": ${2:-true}}"
+  done
+}
+invocations() { # <n>
+  local i
+  for ((i = 0; i < $1; i++)); do READ_ONLY=true ct bedrock.amazonaws.com InvokeModel '{"modelId": "exemplo.modelo-v1:0"}'; done
+}
+mass_secrets="100342 10 T1555"
+mass_parameters="100344 10 T1555"
+bedrock_volume="100350 10 T1496"
+
+echo "== Regras do consenso: segredos lidos em massa (100341 a 100344, contagem de 10 e de 20 em 300 s)"
+out=$(WHO=usuario-chave secret_reads 9 | logtest_levels)
+expect "9 segredos diferentes pela mesma chave: só a base, abaixo do corte (nível 3)" "9 100341" \
+  "$(count "100341 3 -" "$out") $(rules_in "$out")"
+out=$(WHO=usuario-chave secret_reads 10 | logtest_levels)
+expect "o 10º segredo diferente em 5 min alerta: nível 10, T1555" "$mass_secrets" "$(tail -n 1 <<<"$out")"
+out=$(WHO=usuario-chave secret_reads 30 | logtest_levels)
+expect "30 segredos diferentes: um alerta a cada 10 (a contagem recomeça)" 3 "$(count "$mass_secrets" "$out")"
+out=$(WHO=usuario-chave secret_reads 40 1 | logtest_levels)
+expect "o mesmo segredo lido 40 vezes: nunca conta" "100341" "$(rules_in "$out")"
+out=$(WHO=sso secret_reads 10 | logtest_levels)
+expect "sessão do IAM Identity Center: conta" 1 "$(count "$mass_secrets" "$out")"
+out=$(WHO=usuario-console secret_reads 10 | logtest_levels)
+expect "usuário IAM pelo console: conta" 1 "$(count "$mass_secrets" "$out")"
+out=$(WHO=papel-instancia secret_reads 20 | logtest_levels)
+expect "papel de instância (carga de trabalho): fora, nem a base" "80200" "$(rules_in "$out")"
+out=$(WHO=sessao FROM=$NODE_IP secret_reads 3 | logtest_levels)
+expect "o papel de leitura do nó: segue silenciado (100200)" "100200" "$(rules_in "$out")"
+out=$({ WHO=usuario-chave secret_reads 5; WHO=ops secret_reads 5; } | logtest_levels)
+expect "5 + 5 de identidades diferentes: sem contagem" "100341" "$(rules_in "$out")"
+out=$({ WHO=usuario-chave secret_reads 5; ACCOUNT=$ACCOUNT_B WHO=usuario-chave secret_reads 5; } | logtest_levels)
+expect "5 + 5 da mesma identidade em contas diferentes: sem contagem" "100341" "$(rules_in "$out")"
+out=$(WHO=usuario-chave ERROR=AccessDeniedException secret_reads 12 | logtest_levels)
+expect "leituras negadas: fora" "80200" "$(rules_in "$out")"
+out=$(WHO=usuario-chave-servico secret_reads 1 | logtest_levels)
+expect "leitura feita por um serviço da AWS em nome de alguém: fora" "80200" "$(rules_in "$out")"
+out=$(WHO=usuario-chave parameter_reads 19 | logtest_levels)
+expect "19 parâmetros cifrados: só a base" "19 100343" "$(count "100343 3 -" "$out") $(rules_in "$out")"
+out=$(WHO=usuario-chave parameter_reads 20 | logtest_levels)
+expect "o 20º parâmetro cifrado em 5 min alerta: nível 10, T1555" "$mass_parameters" "$(tail -n 1 <<<"$out")"
+out=$(WHO=usuario-chave parameter_reads 25 false | logtest_levels)
+expect "parâmetros lidos sem decifrar: fora" "80200" "$(rules_in "$out")"
+out=$(WHO=papel-instancia parameter_reads 25 | logtest_levels)
+expect "papel de instância lendo parâmetros cifrados: fora" "80200" "$(rules_in "$out")"
+out=$({ WHO=usuario-chave parameter_reads 10; ACCOUNT=$ACCOUNT_B WHO=usuario-chave parameter_reads 10; } | logtest_levels)
+expect "10 + 10 em contas diferentes: sem contagem" "100343" "$(rules_in "$out")"
+
+echo "== Regras do consenso: invocações do Bedrock com chave de longa duração (100349 e 100350, 200 em 600 s)"
+out=$(WHO=usuario-chave invocations 199 | logtest_levels)
+expect "199 invocações pela mesma chave AKIA: só a base, abaixo do corte" "199 100349" \
+  "$(count "100349 3 -" "$out") $(rules_in "$out")"
+out=$(WHO=usuario-chave invocations 200 | logtest_levels)
+expect "a 200ª alerta: nível 10, T1496" "$bedrock_volume" "$(tail -n 1 <<<"$out")"
+out=$(WHO=chave-api EXTRA=', "additionalEventData": {"callWithBearerToken": true}' invocations 200 | logtest_levels)
+expect "chave de API do Bedrock (sem accessKeyId): conta" 1 "$(count "$bedrock_volume" "$out")"
+out=$(WHO=usuario-console invocations 200 | logtest_levels)
+expect "o usuário pela sessão do console (ASIA): fora" "80200" "$(rules_in "$out")"
+out=$(WHO=papel-instancia invocations 200 | logtest_levels)
+expect "papel de instância: fora" "80200" "$(rules_in "$out")"
+out=$({ WHO=usuario-chave invocations 100; ACCOUNT=$ACCOUNT_B WHO=usuario-chave invocations 100; } | logtest_levels)
+expect "100 + 100 em contas diferentes: sem contagem" "100349" "$(rules_in "$out")"
+out=$({ WHO=usuario-chave invocations 100; WHO=ops invocations 100; } | logtest_levels)
+expect "100 + 100 de usuários diferentes: sem contagem" "100349" "$(rules_in "$out")"
+out=$(WHO=usuario-chave ERROR=ValidationException invocations 3 | logtest_levels)
+expect "invocação com erro (a sondagem com parâmetro inválido): fora" "80200" "$(rules_in "$out")"
+
+
 echo "== Regras críticas: o papel de leitura do nó não gera ruído"
 for call in 's3.amazonaws.com GetBucketPolicy {"bucketName": "dados"}' 'guardduty.amazonaws.com GetDetector {"detectorId": "d0"}' \
   'ec2.amazonaws.com DescribeSecurityGroups {}' 'wafv2.amazonaws.com GetWebACL {"name": "painel"}' \
@@ -701,6 +938,19 @@ unexpected=$(awk -v chain="${parents//<if_sid>/}" '
     if (value != chain && !(value in seen)) print value
   }' "$critical")
 expect "toda mãe é a cadeia ou uma regra crítica já declarada" "" "$unexpected"
+
+echo "== Guarda das contagens do consenso (os números documentados no arquivo e na arquitetura)"
+expect "as três contagens, com o nível, a quantidade e a janela documentados, sem ignore" \
+  '<rule id="100342" level="10" frequency="10" timeframe="300"> <rule id="100344" level="10" frequency="20" timeframe="300"> <rule id="100350" level="10" frequency="200" timeframe="600">' \
+  "$(grep -oE '<rule id="[0-9]+"[^>]*frequency=[^>]*>' "$critical" | sort | paste -sd' ' -)"
+expect "as mães das contagens são as três bases" \
+  "<if_matched_sid>100341</if_matched_sid> <if_matched_sid>100343</if_matched_sid> <if_matched_sid>100349</if_matched_sid>" \
+  "$(grep -oE '<if_matched_sid>[^<]+</if_matched_sid>' "$critical" | sort | paste -sd' ' -)"
+expect "cada contagem só soma eventos da mesma conta e da mesma identidade" "3 3" \
+  "$(grep -c '<same_field>aws.aws_account_id</same_field>' "$critical") $(grep -c '<same_field>aws.userIdentity.arn</same_field>' "$critical")"
+expect "as bases ficam abaixo do corte dos alertas do nó (log_alert_level 5)" \
+  '<rule id="100341" level="3"> <rule id="100343" level="3"> <rule id="100349" level="3">' \
+  "$(grep -oE '<rule id="1003(41|43|49)"[^>]*>' "$critical" | sort | paste -sd' ' -)"
 
 # --- logs das aplicações pelo CloudWatch Logs (verax_app_rules.xml) e injeção barrada pelo WAF (verax_aws_waf_rules.xml) ---
 

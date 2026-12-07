@@ -8798,3 +8798,51 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
+
+## Regras de CloudTrail do consenso de mercado ⚠️ altera `infra/` (regras do Wazuh do nó) (07/12/2026)
+
+- **Por quê:** a pesquisa de 04/12/2026 cruzou as regras de CloudTrail de 12 fontes públicas e mostrou eventos de
+  consenso que o produto não tinha; oito deles nem chegam à regra-base de fábrica do Wazuh (80202), porque não estão na
+  lista `aws-eventnames` (`UpdateTrail`, `PutEventSelectors`, `DeleteFlowLogs`, `GetSecretValue`, `ScheduleKeyDeletion`,
+  as do Bedrock...). As regras novas são filhas da 80200 e os veem.
+- **Regras** (`infra/wazuh/config/manager/rules/verax_aws_critical_rules.xml`, 100325 a 100350): trilha alterada e
+  seletores que deixam de gravar gerenciamento ou escrita; AWS Config parado ou apagado; flow logs apagados; plano do
+  GuardDuty desligado; usuário IAM criado; senha de console criada ou trocada; chave de acesso criada para outro usuário;
+  política inline em usuário ou grupo; MFA desativado (e pela root); provedor SAML criado ou alterado; chave do KMS
+  agendada para exclusão ou desligada; bloqueio de acesso público do S3 desligado (conta e bucket); user data de
+  instância trocado; segredos e parâmetros cifrados lidos em massa por pessoa ou chave de longa duração; e o abuso do
+  Bedrock (liberação de modelos e muitas invocações com chave de longa duração, registro das invocações desligado,
+  guardrail apagado e chave de API criada). Tabela, escopo das identidades e o que ficou de fora em `docs/ARQUITETURA.md`,
+  "Regras de CloudTrail do consenso de mercado".
+- **Contagens no motor (exceção declarada):** 100342 (10 segredos diferentes em 5 min), 100344 (20 parâmetros cifrados
+  em 5 min) e 100350 (200 invocações em 10 min), da mesma conta e da mesma identidade, sem `ignore`. A base de cada uma
+  fica no nível 3, abaixo do corte do nó: leitura de segredo e invocação de modelo são eventos comuns e não são guardados.
+  A decisão de 04/12/2026 manda a correlação nova para o produto; estas três ficam no XML até o coletor próprio do
+  CloudTrail, registradas no inventário com o destino, e a lista "não fazer" da arquitetura diz a exceção.
+- **Catálogo:** as regras que viram achado em cenários existentes (SC-0003, SC-0005, SC-0006, SC-0007, SC-0010 e
+  SC-0011) e em quatro novos: SC-0029 (leitura de segredos em massa), SC-0030 (abuso de modelos no Bedrock), SC-0031
+  (user data alterado) e SC-0032 (política inline em usuário ou grupo). Todos em `em_teste`. MITRE só com técnicas que o
+  banco MITRE do Wazuh 4.14.9 conhece (T1555 e T1496 no lugar das subtécnicas de nuvem de 2023 e 2024).
+- **Títulos** fixos em português em `apps/api/src/alerts/aws-rule-titles.ts` (inclusive das três bases de nível 3, que
+  nunca viram achado).
+- **Explicação do alerta** (`packages/shared/src/finding-explanation.ts`): sem a alteração gravada, qualquer
+  `Modify...Attribute` caía na família de snapshot, e o user data trocado (100340) seria explicado como compartilhamento
+  de snapshot; agora só os quatro eventos de compartilhamento. `UpdateTrail` e `PutEventSelectors` ganham a família do
+  CloudTrail e a 100329 a do GuardDuty.
+- **Licenças:** a lógica foi escrita da semântica dos eventos da AWS; nenhum texto de regra do Sigma (DRL 1.1) ou da
+  Elastic (ELv2) foi copiado, e nada foi portado de fonte Apache ou MIT, então não há arquivo de avisos.
+- **Arquivos:** `infra/wazuh/config/manager/rules/verax_aws_critical_rules.xml`, `infra/wazuh/scripts/test-rules.sh`,
+  `apps/api/src/alerts/aws-rule-titles.ts`, `packages/shared/src/finding-explanation.ts` e o teste dela,
+  `detections/catalog/SC-0003.json`, `SC-0005.json`, `SC-0006.json`,
+  `SC-0007.json`, `SC-0010.json`, `SC-0011.json` e `SC-0029.json` a `SC-0032.json` (novos), `docs/ARQUITETURA.md`,
+  `docs/inventario-do-motor.md` e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **IAM e CloudFormation:** nada (as chamadas lidas já estão na
+  trilha do cliente; a leitura não muda).
+- **Testes:** ver o corpo do PR (o `scripts/test-rules.sh` no wazuh-logtest da imagem fixada, com caso positivo e negativo
+  de cada regra, e os testes do catálogo e dos títulos).
+- **Riscos:** com mais de um seletor básico, um só sem gerenciamento já dá a 100326; o `different_field` do Wazuh conta
+  as leituras anteriores com segredo diferente do da última, e não segredos distintos (dois segredos alternados contam a
+  partir de 18 leituras); as contagens são pela chegada ao analysisd; a exceção ampla segue proibida só nas 100300 a 100324.
+- **A decidir:** se a exceção ampla também fica proibida nas 100325 a 100350 (pede migration no CHECK do banco); "IP
+  novo" no Bedrock e as regras que pedem memória por identidade (`GetCallerIdentity`, primeira chamada de uma chave), no
+  coletor próprio do CloudTrail.

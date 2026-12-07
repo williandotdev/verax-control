@@ -513,19 +513,19 @@ nó novo nunca o manda a um plano de controle que não o conheça.
 Cada regra tem um ID numa faixa própria, e o ID vai para o achado (`ruleId`), para as exceções e para os relatórios.
 A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 média e abaixo disso baixa.
 
-| Faixa           | Onde roda                                                               | O quê                                                                                                                          |
-| --------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 80200 a 80499   | Wazuh do nó (`0350-amazon_rules.xml`, do próprio Wazuh)                 | CloudTrail, GuardDuty e WAF; as correlações 80252, 80255 e 80443 sobrescritas para contar por conta (`verax_aws_rules.xml`)    |
-| 100200 a 100299 | Wazuh do nó (`verax_reader_rules.xml`, gerado do modelo com o IP do nó) | O papel de leitura da Verax no CloudTrail do cliente (PR-V4', passo "Coletar")                                                 |
-| 100300 a 100399 | Wazuh do nó (`verax_aws_critical_rules.xml`)                            | Regras críticas da AWS no CloudTrail do cliente (PR-V7): root, administrador, CloudTrail, GuardDuty, S3, grupo de segurança... |
-| 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)               |
-| 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória          |
-| 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                     |
-| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)             |
-| 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                               |
-| 990201 a 990299 | Não usada                                                               | Era a do coletor próprio do CloudTrail, que saiu do plano; o subconjunto crítico do catálogo dela virou a faixa 100300         |
-| 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                        |
-| 990501 a 990599 | Worker, sem Wazuh (`apps/api/src/aws/findings/finding-rules.ts`)        | Achados da AWS lidos pela API: Security Hub, Inspector e Access Analyzer (o GuardDuty pela API leva a regra 8030x do Wazuh)    |
+| Faixa           | Onde roda                                                               | O quê                                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 80200 a 80499   | Wazuh do nó (`0350-amazon_rules.xml`, do próprio Wazuh)                 | CloudTrail, GuardDuty e WAF; as correlações 80252, 80255 e 80443 sobrescritas para contar por conta (`verax_aws_rules.xml`)                                                                   |
+| 100200 a 100299 | Wazuh do nó (`verax_reader_rules.xml`, gerado do modelo com o IP do nó) | O papel de leitura da Verax no CloudTrail do cliente (PR-V4', passo "Coletar")                                                                                                                |
+| 100300 a 100399 | Wazuh do nó (`verax_aws_critical_rules.xml`)                            | Regras críticas da AWS no CloudTrail do cliente (PR-V7): root, administrador, CloudTrail, GuardDuty, S3, grupo de segurança...; e as do consenso de mercado (100325 a 100350, seção seguinte) |
+| 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)                                                                              |
+| 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória                                                                         |
+| 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                                                                                    |
+| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)                                                                            |
+| 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                                                                                              |
+| 990201 a 990299 | Não usada                                                               | Era a do coletor próprio do CloudTrail, que saiu do plano; o subconjunto crítico do catálogo dela virou a faixa 100300                                                                        |
+| 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                                                                                       |
+| 990501 a 990599 | Worker, sem Wazuh (`apps/api/src/aws/findings/finding-rules.ts`)        | Achados da AWS lidos pela API: Security Hub, Inspector e Access Analyzer (o GuardDuty pela API leva a regra 8030x do Wazuh)                                                                   |
 
 **O título do achado é fixo e em português.** Nas regras do worker, é o da tabela de regras. Nas do Wazuh, a
 descrição cita campos do evento (o nome da chamada, o IP, o bucket) e, nas regras do próprio Wazuh, é em inglês: o
@@ -539,6 +539,75 @@ usar.
 **Os números desta tabela são IDs Verax** (decisão de 04/12/2026, "Independência do motor de detecção"): o ID que vai
 para o achado é do produto, congelado como está, mesmo nas faixas que hoje coincidem com o ID da regra no Wazuh. O ID no
 motor vira referência guardada no catálogo, e uma regra nova pode ter, no motor, um ID diferente do ID Verax.
+
+### Regras de CloudTrail do consenso de mercado (07/12/2026)
+
+**De onde veio a lista.** A pesquisa interna de 04/12/2026 cruzou as regras de CloudTrail de 12 fontes públicas (Sigma,
+Elastic, Splunk, Sentinel, Chronicle, Panther, Falco, Wazuh, Tailpipe, Sumo Logic, StreamAlert e FalconFriday) e contou em
+quantas cada evento aparece. Entraram os eventos citados em 4 fontes ou mais que o produto ainda não tinha, e ficaram de
+fora os que só dão bom sinal com memória por identidade (abaixo). O que já existia foi conferido e não mudou: CloudTrail
+parado ou apagado (100310), GuardDuty desligado ou silenciado (100311 a 100313), snapshot e AMI públicos (100319), conta
+saindo da organização (100321), permissão de administrador (100305 a 100307), bucket público (100314), grupo de segurança
+aberto (100315 a 100318), root e login sem MFA.
+
+**Licenças.** A lógica de cada regra é escrita a partir da semântica dos eventos da AWS (nome, serviço e campos
+documentados pela própria AWS); nenhum texto de regra de terceiros foi copiado ou portado (o Sigma exige a autoria pela
+DRL 1.1, e a Elastic License 2.0 não permite o uso como serviço gerenciado). Por isso não há arquivo de avisos de
+terceiros para estas regras; se uma regra futura portar lógica de fonte Apache 2.0 ou MIT, a atribuição vai para um.
+
+| Regras         | Eventos (`eventSource`: `eventName`)                                                                                              | Nível   | ATT&CK               | Cenário |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------- | -------------------- | ------- |
+| 100325, 100326 | `cloudtrail`: `UpdateTrail`, `PutEventSelectors`; 12 quando os seletores deixam de gravar gerenciamento ou escrita                | 10 e 12 | T1562.008            | SC-0006 |
+| 100327         | `config`: `StopConfigurationRecorder`, `DeleteConfigurationRecorder`, `DeleteDeliveryChannel`                                     | 10      | T1562.008            | SC-0006 |
+| 100328         | `ec2`: `DeleteFlowLogs`                                                                                                           | 10      | T1562.008            | SC-0006 |
+| 100329         | `guardduty`: `UpdateDetector` com plano (`features`) ou fonte de dados desligada                                                  | 7       | T1562.001            | SC-0007 |
+| 100330         | `iam`: `CreateUser`                                                                                                               | 7       | T1136.003            | SC-0005 |
+| 100331         | `iam`: `CreateLoginProfile`, `UpdateLoginProfile`                                                                                 | 8       | T1098.001            | SC-0005 |
+| 100332         | `iam`: `CreateAccessKey` para um usuário que não é quem chama (fora a root, que é a 100303)                                       | 8       | T1098.001            | SC-0005 |
+| 100333         | `iam`: `PutUserPolicy`, `PutGroupPolicy` (a de administrador continua na 100306)                                                  | 7       | T1098.003            | SC-0032 |
+| 100334, 100335 | `iam`: `DeactivateMFADevice`; 12 quando é a root                                                                                  | 10 e 12 | T1556.006            | SC-0003 |
+| 100336         | `iam`: `CreateSAMLProvider`, `UpdateSAMLProvider`                                                                                 | 10      | T1484.002            | SC-0005 |
+| 100337         | `kms`: `ScheduleKeyDeletion`, `DisableKey`                                                                                        | 10      | T1485                | SC-0011 |
+| 100338, 100339 | `s3`: bloqueio de acesso público apagado ou com alguma opção em `false`, na conta (10) e num bucket (7)                           | 10 e 7  | T1562                | SC-0010 |
+| 100340         | `ec2`: `ModifyInstanceAttribute` com `userData`                                                                                   | 10      | T1059                | SC-0031 |
+| 100341, 100342 | `secretsmanager`: `GetSecretValue`, contagem de 10 segredos diferentes em 5 min (base no nível 3)                                 | 3 e 10  | T1555                | SC-0029 |
+| 100343, 100344 | `ssm`: `GetParameter`, `GetParameters`, `GetParametersByPath`, `GetParameterHistory` com `withDecryption`, 20 em 5 min            | 3 e 10  | T1555                | SC-0029 |
+| 100345         | `bedrock`: as chamadas de liberação de acesso aos modelos (as da tela do console) com chave de longa duração                      | 12      | T1496                | SC-0030 |
+| 100346, 100347 | `bedrock`: `DeleteModelInvocationLoggingConfiguration` (10), `DeleteGuardrail` (7)                                                | 10 e 7  | T1562.008, T1562.001 | SC-0030 |
+| 100348         | `iam`: `CreateServiceSpecificCredential` para o Bedrock (chave de API)                                                            | 8       | T1098.001            | SC-0030 |
+| 100349, 100350 | `bedrock`: `InvokeModel`, `InvokeModelWithResponseStream`, `Converse`, `ConverseStream` com chave de longa duração, 200 em 10 min | 3 e 10  | T1496                | SC-0030 |
+
+- **Só o que aconteceu**, como as outras regras do arquivo: o evento com `errorCode` não casa. As de leitura (segredos e
+  Bedrock) também deixam de fora a chamada que um serviço da AWS faz em nome de alguém (`invokedBy`).
+- **Quem conta nas leituras de segredo:** pessoa ou chave de longa duração (usuário IAM, com chave ou pelo console, root,
+  usuário federado, sessão do IAM Identity Center ou sessão aberta no console). As cargas de trabalho (papel de instância,
+  de tarefa, de função, de pod) leem segredos o tempo todo e ficam de fora; a credencial delas usada fora do lugar é achado
+  do próprio GuardDuty (`InstanceCredentialExfiltration`).
+- **Chave de longa duração no Bedrock:** a identidade `IAMUser` sem credencial temporária, isto é, com `accessKeyId` AKIA
+  ou com a chave de API do Bedrock (que chega sem `accessKeyId` e com `additionalEventData.callWithBearerToken`). A sessão
+  de console do usuário (ASIA) fica de fora.
+- **As contagens** (100342, 100344 e 100350) contam pela chegada ao analysisd, da mesma conta e da mesma identidade
+  (`aws.userIdentity.arn`), sem `ignore` (que calaria a regra para todos os clientes do nó): a contagem recomeça depois de
+  cada alerta, e uma rajada longa dá um alerta a cada N eventos. A base delas fica no nível 3, abaixo do corte do nó: cada
+  leitura e cada invocação é evento comum e não é guardado (só o alerta da contagem chega ao indexer). É a exceção
+  declarada à regra "correlação nova nasce no produto" (seção "O que não fazer"), até o coletor próprio do CloudTrail.
+- **ATT&CK:** só técnicas que o banco MITRE do Wazuh 4.14.9 conhece (o ATT&CK de 2023): T1555 no lugar da T1555.006 (Cloud
+  Secrets Management Stores) e T1496 no lugar da T1496.004 (Cloud Service Hijacking), que ele não tem; e as T1562.x da
+  numeração anterior à de 2026 (T1685.x), como o resto do arquivo.
+- **Ficaram de fora, com o motivo:** `GetCallerIdentity` (toda ferramenta chama; só serve com memória por chave),
+  `DeleteLogGroup` (implantação de função e infraestrutura como código apagam grupos o tempo todo), política inline ou
+  anexada em papel sem ser de administrador (`PutRolePolicy`, `AttachRolePolicy`: infraestrutura como código),
+  `CreateNetworkAclEntry`, `ModifyDBInstance`, `DeleteRule` e `DisableRule` do EventBridge, `CreateVirtualMFADevice`,
+  `GetPasswordData`, snapshot, AMI ou chave do KMS compartilhados com outra conta (pedem a lista de contas da organização do
+  cliente) e "IP novo" nas invocações do Bedrock (pede memória por chave). Esses vão para o coletor próprio do CloudTrail,
+  com a linha de base por identidade.
+- **Explicação do alerta:** os serviços novos (Config, Secrets Manager, Parameter Store, Bedrock, flow logs) ficam com a
+  explicação genérica, que cita o título da regra; o `ModifyInstanceAttribute` não cai mais na família de snapshot (a
+  heurística pelo nome do evento passou a ser a lista exata dos quatro eventos de compartilhamento).
+- **Riscos conhecidos:** com mais de um seletor básico, um só sem eventos de gerenciamento já dá a 100326; a 100332 compara
+  o `userName` da identidade com o do pedido no texto do evento, na ordem em que o CloudTrail grava (a identidade antes do
+  pedido); a exceção ampla continua proibida só nas 100300 a 100324 (o CHECK do banco), e as regras novas aceitam a ampla
+  como qualquer outra.
 
 ### Cobertura de detecção: o catálogo de cenários (UC-1)
 
@@ -726,15 +795,18 @@ lê em execução.
 O inventário (seção 1) separa os usos de `if_*` e das contagens nas regras XML da Verax em quatro tipos, e cada um tem um
 destino:
 
-| Tipo no XML                                                                                                   | Regras                                                  | Destino no produto                                                                       |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Cadeia de mães sem estado (`if_sid` 80200, 80202, 80203, 80250, 80251, 80253 e 80254)                         | 26 (1002xx e 1003xx)                                    | Some: a regra fica autocontida ("evento do CloudTrail"); no avaliador próprio, é a fonte |
-| Refinamento do mesmo evento (`if_sid` de uma regra da Verax ou do bloqueio do WAF)                            | 7: 100301, 100304, 100316 a 100318, 100510 e 100511     | Regra autocontida, mais `supersedes`                                                     |
-| Silêncio (`level="0"`, dentro da cadeia)                                                                      | 2: 100200 e 100201 (as leituras do próprio nó)          | `kind: suppression`, aplicada pelo coletor antes de avaliar                              |
-| Contagem e sequência (`frequency`, `timeframe`, `if_matched_sid`, `if_matched_group`, `same_field`, `ignore`) | 7: 80252, 80255, 80443, 100400, 100401, 100503 e 100512 | Correlacionador do produto                                                               |
+| Tipo no XML                                                                                                                      | Regras                                                                           | Destino no produto                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Cadeia de mães sem estado (`if_sid` 80200, 80202, 80203, 80250, 80251, 80253 e 80254)                                            | 47 (1002xx e 1003xx)                                                             | Some: a regra fica autocontida ("evento do CloudTrail"); no avaliador próprio, é a fonte |
+| Refinamento do mesmo evento (`if_sid` de uma regra da Verax ou do bloqueio do WAF)                                               | 9: 100301, 100304, 100316 a 100318, 100326, 100335, 100510 e 100511              | Regra autocontida, mais `supersedes`                                                     |
+| Silêncio (`level="0"`, dentro da cadeia)                                                                                         | 2: 100200 e 100201 (as leituras do próprio nó)                                   | `kind: suppression`, aplicada pelo coletor antes de avaliar                              |
+| Contagem e sequência (`frequency`, `timeframe`, `if_matched_sid`, `if_matched_group`, `same_field`, `different_field`, `ignore`) | 10: 80252, 80255, 80443, 100342, 100344, 100350, 100400, 100401, 100503 e 100512 | Correlacionador do produto                                                               |
 
 As outras quatro regras XML da Verax (100500, 100501, 100502 e 100504) não usam `if_*`: casam pelo `<location>` do módulo
-da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Nenhuma regra da Verax usa `different_*`.
+da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Só a 100342 (segredos lidos em massa) usa
+`different_*`: no Wazuh, `different_field` quer dizer "as leituras anteriores com um valor diferente do da leitura que
+completa a contagem", e não "valores distintos"; o correlacionador do produto, com `value_count`, conta os distintos de
+fato, e a diferença é medida na sombra.
 
 **O correlacionador:**
 
@@ -754,7 +826,8 @@ da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Nenhuma re
     sync, sobre os documentos do indexer antes da deduplicação, pediria estado entre as rodadas (a janela de 10 min
     atravessa rodadas) e seria jogado fora com o coletor;
   - **bases abaixo do corte do nó** (80251, nível 3, para a 80252, que na 4.14.9 nem dispara; 80402, nível 4, para a
-    100400 e a 100401; 80442, nível 3, para a 80443; 100502, nível 3, para a 100503): elas nunca chegam ao indexer,
+    100400 e a 100401; 80442, nível 3, para a 80443; 100502, nível 3, para a 100503; e as do consenso de CloudTrail,
+    100341, 100343 e 100349, nível 3, para a 100342, a 100344 e a 100350): elas nunca chegam ao indexer,
     então a contagem só sai do motor junto com o coletor próprio daquela fonte, em memória e por janela, como a contagem
     do ALB (`weblogs/tally.ts`). Até lá, a correlação continua no XML, e o adaptador só traduz o alerta para o ID Verax.
     Baixar o corte do nó para trazer as bases ao indexer não é opção: seria guardar o volume que o corte existe para
@@ -860,7 +933,10 @@ Regra para todo PR, enquanto o Wazuh for o motor:
 - leitura de `wazuh-alerts-*` ou de campo do motor (`rule.*`, `agent.*`, `data.*`, `decoder.*`, `location`, `full_log`)
   fora do adaptador, ou tabela nova de IDs do motor no código (vai para o catálogo);
 - regra nova que dependa de `if_matched_sid`, `if_matched_group`, `frequency`, `timeframe`, `same_*` ou `different_*`: a
-  correlação nova nasce no produto;
+  correlação nova nasce no produto. A única exceção aberta até aqui são as três contagens do consenso de CloudTrail
+  (100342, 100344 e 100350, de 07/12/2026): a base delas é evento comum (leitura de segredo, invocação de modelo) que
+  não pode ser guardado, fica abaixo do corte e só o motor vê até o coletor próprio do CloudTrail (passo 6), para onde
+  elas vão. Exceção nova pede a mesma justificativa, no inventário;
 - plano que conte com migração dos dados do indexer 4.x para a 5.0, que não existe: o histórico de referência é o
   Postgres;
 - versão de teste (RC) da 5.0 em nó de cliente;
@@ -1182,7 +1258,9 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      alterado, com MITRE e o título em português do dicionário (seção "Regras de detecção"). Só o que aconteceu (sem
      `errorCode`); filhas da mesma cadeia do CloudTrail das regras do papel. O papel de leitura só lê, e nenhuma delas
      casa leitura: as leituras do nó seguem no nível 0. Uma alteração crítica vale sobre a regra do papel (o Wazuh tenta
-     primeiro a irmã de nível mais alto).
+     primeiro a irmã de nível mais alto). Desde 07/12/2026, o mesmo arquivo tem as regras do consenso de mercado
+     (100325 a 100350, seção "Regras de CloudTrail do consenso de mercado"); as leituras de segredo e as invocações do
+     Bedrock que elas contam são só de pessoa ou de chave de longa duração, e o papel de leitura do nó não entra nelas.
 3. **Conferir (PR-V5', feito):** o worker, o único contêiner com metadata, pede o próprio token, assume o papel e
    confere a conta e a leitura de cada bucket: é a `WebIdentityAwsConnectionChecker`
    (`apps/api/src/aws/web-identity-checker.ts`), no lugar da `UnavailableAwsConnectionChecker` do PR-V3'. Toda chamada

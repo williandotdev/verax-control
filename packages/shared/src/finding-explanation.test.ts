@@ -793,4 +793,24 @@ describe('explainFinding: demais famílias', () => {
     expect(explanation?.family).toBe('generic');
     expect(explanation?.summary).toContain('fez a chamada PutAlternateContact');
   });
+
+  it('regras do consenso sem a alteração gravada: user data não é snapshot, trilha e GuardDuty pela família deles', () => {
+    const byFields = (ruleId: string, eventName: string) =>
+      explainFinding({
+        finding: { ...finding(null), ruleId, eventName },
+        change: null,
+        previous: null,
+        repeats: null,
+        basis: 'fields',
+      });
+    const userData = byFields('100340', 'ModifyInstanceAttribute');
+    expect(userData?.family).toBe('generic');
+    expect(userData?.summary).toContain('fez a chamada ModifyInstanceAttribute');
+    expect(byFields('100319', 'ModifyImageAttribute')?.family).toBe('snapshot');
+    expect(byFields('100325', 'UpdateTrail')?.summary).toContain('alterou a trilha do CloudTrail');
+    expect(byFields('100326', 'PutEventSelectors')?.summary).toContain(
+      'mudou quais eventos a trilha do CloudTrail registra',
+    );
+    expect(byFields('100329', 'UpdateDetector')?.summary).toContain('alterou o detector do GuardDuty');
+  });
 });
