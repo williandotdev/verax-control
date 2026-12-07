@@ -125,6 +125,8 @@ export function isPasswordResetPath(segments: readonly string[]): boolean {
 
 /** Os métodos de uma tentativa de login sem configuração. */
 export const LOGIN_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT']);
+/** Os métodos de uma passagem pela recuperação de senha sem configuração: o envio do formulário, e não a tela. */
+export const RESET_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH']);
 /** Respostas de credencial recusada, sem configuração. */
 export const DEFAULT_FAILURE_CODES: readonly number[] = [400, 401, 403, 422, 429];
 

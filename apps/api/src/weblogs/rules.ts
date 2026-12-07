@@ -712,14 +712,16 @@ function timelineOf(pair: LoginPair): Timeline {
   };
 }
 
-/** Os passos de 10 s em que o cliente passou pela recuperação de senha, nos slots da janela (`Slot.resets`). */
+/**
+ * Os passos de 10 s da primeira passagem do cliente pela recuperação de senha em cada slot da janela (`Slot.resets`). Só a
+ * primeira interessa (`failuresBefore`).
+ */
 function resetStepsOf(client: ClientRef, slots: readonly Slot[]): number[] {
   const steps: number[] = [];
   for (const slot of slots) {
     const mark = slot.resets.get(client.key);
     if (mark === undefined) continue;
-    const base = Math.floor(slot.startMs / SERIES_STEP_MS);
-    steps.push(base + Math.floor(mark.first / SERIES_STEP_MS), base + Math.floor(mark.last / SERIES_STEP_MS));
+    steps.push(Math.floor(slot.startMs / SERIES_STEP_MS) + Math.floor(mark.first / SERIES_STEP_MS));
   }
   return steps;
 }
@@ -729,8 +731,9 @@ interface FailuresBefore {
   failures: number;
   /**
    * Entre os sucessos com `limit` falhas antes ou mais, o maior número de falhas que a recuperação de senha não explica: as
-   * que vieram depois da última passagem por ela antes do sucesso (todas, sem passagem). As do mesmo passo de 10 s da
-   * passagem contam como anteriores a ela; as que estão no passo por aproximação (sem série), nunca.
+   * que vieram depois da **primeira** passagem por ela na janela antes do sucesso (todas, sem passagem). Da primeira, e não
+   * da última: senão, uma passagem intercalada com cada palpite deixaria todas as falhas "antes" de alguma. As do mesmo
+   * passo de 10 s da passagem contam como anteriores a ela; as que estão no passo por aproximação (sem série), nunca.
    */
   unexplained: number;
 }
@@ -742,7 +745,9 @@ interface FailuresBefore {
 function failuresBefore(timeline: Timeline, resets: readonly number[], limit: number): FailuresBefore {
   const best: FailuresBefore = { failures: 0, unexplained: 0 };
   for (const success of timeline.successes) {
-    const reset = resets.reduce((last, step) => (step <= success && step > last ? step : last), -Infinity);
+    const first = resets.reduce((min, step) => (step <= success && step < min ? step : min), Infinity);
+    // Sem passagem antes do sucesso, nenhuma falha é explicada.
+    const reset = first === Infinity ? -Infinity : first;
     let count = 0;
     let after = 0;
     let last = -Infinity;
@@ -775,9 +780,10 @@ function probedOrTooled(client: ClientRef, slots: readonly Slot[]): boolean {
  * **Senha redefinida:** quem errou, passou pela recuperação de senha (`Slot.resets`) e entrou esqueceu a senha, e não a
  * adivinhou: o achado desce dois degraus (crítica para média, alta para baixa) e leva a nota `password_reset`, em vez de
  * sumir. Calar seria dar ao atacante um jeito de apagar o achado: pedir a recuperação de senha custa uma requisição. O
- * rebaixamento só vale se a recuperação veio depois das falhas (as que vieram depois dela não chegam ao limite), se a
- * própria rota não é de recuperação (a força bruta no código de redefinição continua alta) e se o cliente não usou
- * ferramenta de ataque nem sondou caminho sensível na janela. A 990405 (força bruta) não muda: quem passa de 20 falhas em
+ * rebaixamento só vale se a recuperação veio depois das falhas (as que vieram depois da primeira passagem por ela não
+ * chegam ao limite: intercalar a recuperação com os palpites não adianta), se a própria rota não é de recuperação (a força
+ * bruta no código de redefinição continua alta, também abaixo de `/login`, que tem rota própria em `tally.ts`) e se o
+ * cliente não usou ferramenta de ataque nem sondou caminho sensível na janela. A 990405 (força bruta) não muda: quem passa de 20 falhas em
  * 15 min aparece nela de qualquer jeito.
  */
 function failuresThenSuccessHits(

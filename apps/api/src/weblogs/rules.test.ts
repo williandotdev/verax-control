@@ -651,6 +651,26 @@ describe('990406 falhas e depois sucesso', () => {
       expect(after(10)).toEqual([10]);
     });
 
+    it.each([
+      [15, 10],
+      [60, 12],
+    ])(
+      'a recuperação intercalada com %i palpites (um a cada 4 s) não rebaixa: as falhas contam desde a primeira passagem',
+      (count, expected) => {
+        // As 3 falhas do passo de 10 s da primeira passagem contam como anteriores a ela; as outras, não.
+        const cycles = times(count, (i) => [
+          reset(at(0, 4 * i)),
+          login(ATTACKER, 401, { time: at(0, 4 * i + 1) }),
+        ]).flat();
+        expect(levels(run([...cycles, success(at(4, 30))]), '990406')).toEqual([expected]);
+      },
+    );
+
+    it('com uma passagem antes das falhas e outra depois, vale a primeira: erra para mais', () => {
+      const lines = [reset(at(0)), ...fails(10, at(1)), reset(at(2)), success(at(3))];
+      expect(levels(run(lines), '990406')).toEqual([10]);
+    });
+
     it('a recuperação no mesmo passo de 10 s das falhas vale como depois delas', () => {
       expect(levels(run([...fails(10, at(1)), reset(at(1)), success(at(2))]), '990406')).toEqual([4]);
     });
@@ -678,9 +698,17 @@ describe('990406 falhas e depois sucesso', () => {
       ['com erro', { status: 500 }],
       ['barrada pelo WAF', { status: 403, target: '-' as const, actions: 'waf' }],
       ['só a consulta do CORS', { method: 'OPTIONS', status: 204 }],
+      ['só aberta, sem envio (GET 200, o SPA responde 200 a qualquer caminho)', { method: 'GET' }],
+      ['por um redirecionamento genérico (GET 302)', { method: 'GET', status: 302 }],
       ['de outro endereço', { client: '192.0.2.44' }],
     ])('a recuperação %s não conta', (_label, extra) => {
       expect(levels(run([...fails(10, at(0)), reset(at(1), extra), success(at(2))]), '990406')).toEqual([10]);
+    });
+
+    it.each(['POST', 'PUT', 'PATCH'])('o envio da recuperação por %s conta', (method) => {
+      expect(levels(run([...fails(10, at(0)), reset(at(1), { method }), success(at(2))]), '990406')).toEqual([
+        4,
+      ]);
     });
 
     it('quem sondou caminho sensível ou usou ferramenta de ataque na janela não ganha o rebaixamento', () => {
@@ -707,6 +735,41 @@ describe('990406 falhas e depois sucesso', () => {
         { ...code(200, at(1)), path: '/minha/troca' },
       ];
       expect(levels(run(typed, { engine: { routes: [declared] } }), '990406')).toEqual([10]);
+    });
+
+    it('abaixo de um segmento de login, a recuperação tem rota própria: a força bruta no código continua alta', () => {
+      const code = (path: string, status: number, time: number): LineSpec => ({
+        client: ATTACKER,
+        method: 'POST',
+        path,
+        status,
+        time,
+      });
+      const brute = (path: string, count: number) => [
+        ...times(count, () => code(path, 401, at(0))),
+        code(path, 200, at(1)),
+      ];
+      const [draft] = of(run(brute('/login/reset-password/code', 12)), '990406');
+      expect(draft).toMatchObject({ ruleLevel: 10, evidence: { route: '/login/{reset}' } });
+      expect(draft?.evidence.notes).toEqual(['valid_account_possible']);
+      expect(levels(run(brute('/login/reset-password/code', 60)), '990406')).toEqual([12]);
+      // O Keycloak: a redefinição fica em `login-actions/reset-credentials`, abaixo do segmento de login.
+      const keycloak = of(run(brute('/realms/x/login-actions/reset-credentials', 12)), '990406');
+      expect(keycloak).toMatchObject([
+        { ruleLevel: 10, evidence: { route: '/realms/x/login-actions/{reset}' } },
+      ]);
+    });
+
+    it('a recuperação abaixo de /login ainda explica o login: errou, recuperou e entrou', () => {
+      const forgot: LineSpec = {
+        client: ATTACKER,
+        method: 'POST',
+        path: '/login/forgot-password',
+        status: 200,
+        time: at(1),
+      };
+      const [draft] = of(run([...fails(10, at(0)), forgot, success(at(2))]), '990406');
+      expect(draft).toMatchObject({ ruleLevel: 4, evidence: { route: '/login' } });
     });
 
     it('a rota declarada `reset` vale com o código de sucesso dela, em qualquer caminho', () => {

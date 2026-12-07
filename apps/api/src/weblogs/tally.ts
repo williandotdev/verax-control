@@ -12,8 +12,9 @@ import {
   isPasswordResetPath,
   LOGIN_METHODS,
   loginRouteLength,
+  RESET_METHODS,
 } from './login-paths.js';
-import { maskPath, type NormalPath, normalizePath } from './path.js';
+import { MAX_MASKED_CHARS, maskPath, type NormalPath, normalizePath } from './path.js';
 import { matchProbe, type ProbeMatch } from './probes.js';
 import type { CompiledRoute, RouteTable, WebRouteKind } from './routes.js';
 import { countryIndex, type CountryLookup, type ObjectTraffic } from './traffic.js';
@@ -74,6 +75,8 @@ export const OVERFLOW_HOST = '*';
 /** A rota comum das tentativas além do teto de rotas. */
 const OVERFLOW_ROUTE = 'h:*';
 const OVERFLOW_LABEL = '/{etc}';
+/** A rota própria da recuperação de senha abaixo de um segmento de login (`heuristicLoginRoute`). */
+const RESET_SUFFIX = '/{reset}';
 const NO_OFFSET = -1;
 /** As falhas de um par de cliente e rota, em passos de 10 s dentro do slot (`LoginCell.series`). */
 export const SERIES_STEP_MS = 10_000;
@@ -251,14 +254,13 @@ interface SizeEntry {
 }
 
 /**
- * A passagem de um cliente pela recuperação de senha num slot (`isResetLine`): a primeira e a última, em milissegundos dentro
- * do slot. Fica até o slot sair da memória, fora dos registros de cliente: um visitante que só redefiniu a senha não tem
- * suspeita nenhuma e sairia deles no fechamento do slot.
+ * A passagem de um cliente pela recuperação de senha num slot (`isResetLine`): a primeira, em milissegundos dentro do slot
+ * (a 990406 mede as falhas a partir da primeira passagem). Fica até o slot sair da memória, fora dos registros de cliente:
+ * um visitante que só redefiniu a senha não tem suspeita nenhuma e sairia deles no fechamento do slot.
  */
 export interface ResetMark {
   client: ClientRef;
   first: number;
-  last: number;
 }
 
 /** Os dois primeiros clientes a pedir. */
@@ -336,7 +338,8 @@ interface PathInfo {
   /** Um caminho de recuperação de senha (`login-paths.ts`). */
   reset: boolean;
   masked: string | null;
-  loginLabel: string | null;
+  /** A rota de login sem configuração do caminho, calculada na primeira tentativa (`countLogin`). */
+  loginRoute: { label: string; reset: boolean } | null;
 }
 
 interface AgentInfo {
@@ -593,11 +596,15 @@ export class WebTally {
       // A página inicial é o `/` cru: um caminho que a normalização reduz a ela pode ser outro no servidor.
       if (line.path === '/') this.recordRoot(slot, entry, line, host);
     }
-    const login =
+    const counted =
       info === null || attempt === null
         ? null
         : this.countLogin(slot, entry, line, info, attempt, host, offset);
-    const reset = info !== null && isResetLine(line, info, declared);
+    const login = counted?.outcome ?? null;
+    // A tentativa contada numa rota que não é de recuperação não é passagem por ela: senão o 200 do código de redefinição
+    // que caiu na rota comum (`h:*`) seria, ao mesmo tempo, o sucesso do par e a recuperação que o explica.
+    const reset =
+      info !== null && (counted === null || counted.route.reset) && isResetLine(line, info, declared);
     if (reset) this.recordReset(slot, entry, offset);
     const error = isRouteError(line.elbStatus);
     if (agent.info.tool !== null || isProbe || error || login === 'failure') {
@@ -677,7 +684,7 @@ export class WebTally {
       loginLength: loginRouteLength(path.segments),
       reset: isPasswordResetPath(path.segments),
       masked: null,
-      loginLabel: null,
+      loginRoute: null,
     };
     if (raw.length <= CACHED_PATH_CHARS) {
       if (this.paths.size >= CACHE_ENTRIES) this.paths.clear();
@@ -944,7 +951,7 @@ export class WebTally {
     { declared, failure, success }: LoginAttempt,
     host: string | null,
     offset: number,
-  ): 'failure' | 'success' | null {
+  ): { outcome: 'failure' | 'success' | null; route: LoginRoute } {
     let route: LoginRoute;
     if (declared !== null) {
       route = this.loginRoute(slot, `d:${declared.route.id}`, host, true, {
@@ -955,16 +962,11 @@ export class WebTally {
         multiplier: declared.route.multiplier,
       });
     } else {
-      const segments = info.path.segments.slice(0, info.loginLength);
-      info.loginLabel ??= maskPath({
-        segments,
-        cased: info.path.cased.slice(0, info.loginLength),
-        hidden: info.path.hidden.slice(0, info.loginLength),
-      });
-      route = this.loginRoute(slot, `h:${info.loginLabel}`, host, false, {
-        label: info.loginLabel,
+      const { label, reset } = (info.loginRoute ??= heuristicLoginRoute(info));
+      route = this.loginRoute(slot, `h:${label}`, host, false, {
+        label,
         kind: 'login',
-        reset: isPasswordResetPath(segments),
+        reset,
         declaredCodes: false,
         multiplier: 1,
       });
@@ -982,13 +984,13 @@ export class WebTally {
         cell.open += 1;
         this.recordFailure(slot, cell, offset);
       }
-      return 'failure';
+      return { outcome: 'failure', route };
     }
-    if (!success) return null;
+    if (!success) return { outcome: null, route };
     cell.successes += 1;
     if (cell.firstSuccess === NO_OFFSET || offset < cell.firstSuccess) cell.firstSuccess = offset;
     if (offset > cell.lastSuccess) cell.lastSuccess = offset;
-    return 'success';
+    return { outcome: 'success', route };
   }
 
   private loginRoute(
@@ -1261,11 +1263,10 @@ export class WebTally {
     const known = slot.resets.get(entry.ref.key);
     if (known !== undefined) {
       known.first = Math.min(known.first, offset);
-      known.last = Math.max(known.last, offset);
       return;
     }
     if (this.resetMarks >= this.limits.maxResetMarks) return;
-    slot.resets.set(entry.ref.key, { client: entry.ref, first: offset, last: offset });
+    slot.resets.set(entry.ref.key, { client: entry.ref, first: offset });
     this.resetMarks += 1;
   }
 
@@ -1444,16 +1445,41 @@ const cellScore = (cell: LoginCell): number =>
   Math.min(255, cell.failures * 2 + (cell.successes > 0 && cell.failures > 0 ? 1 : 0));
 
 /**
+ * A rota de login sem configuração: o caminho até o segmento de login (`loginRouteLength`). A recuperação de senha abaixo
+ * dele (`/login/reset-password/code`, `/realms/x/login-actions/reset-credentials`) tem rota própria, `<rota>/{reset}`, de
+ * recuperação: na rota do login, o 200 do código de redefinição seria o sucesso do par e, ao mesmo tempo, a passagem que o
+ * explica, e a força bruta no código sairia rebaixada. Uma rota só para todos esses caminhos, e não uma por caminho: trocar
+ * o fim do caminho a cada tentativa não espalha a força bruta.
+ */
+function heuristicLoginRoute(info: PathInfo): { label: string; reset: boolean } {
+  const length = info.loginLength;
+  const segments = info.path.segments.slice(0, length);
+  const label = maskPath({
+    segments,
+    cased: info.path.cased.slice(0, length),
+    hidden: info.path.hidden.slice(0, length),
+  });
+  if (isPasswordResetPath(segments)) return { label, reset: true };
+  if (!info.reset) return { label, reset: false };
+  // O rótulo tem teto (`MAX_MASKED_CHARS`, o da evidência): o que não cabe com o sufixo vira `/{etc}`.
+  const prefix = label.length + RESET_SUFFIX.length <= MAX_MASKED_CHARS ? label : OVERFLOW_LABEL;
+  return { label: `${prefix}${RESET_SUFFIX}`, reset: true };
+}
+
+/**
  * A linha é uma passagem pela recuperação de senha: a rota declarada `reset` com o código de sucesso dela (ou 2xx e 3xx,
- * sem códigos), ou, sem rota declarada que diga outro tipo, o caminho reconhecido (`isPasswordResetPath`) respondido com
- * 2xx ou 3xx. O 404 de quem sonda `/reset` e o que o WAF barrou não contam; o `HEAD` e o `OPTIONS` (a consulta do CORS)
- * também não.
+ * sem códigos), ou, sem rota declarada que diga outro tipo, o caminho reconhecido (`isPasswordResetPath`) num `POST`,
+ * `PUT` ou `PATCH` respondido com 2xx ou 3xx. Pelo caminho reconhecido, só o envio de um formulário conta: o `GET` que só
+ * abre a tela (ou que o SPA responde 200 para qualquer caminho) não diz que alguém recuperou a senha. O 404 de quem sonda
+ * `/reset` e o que o WAF barrou não contam; na rota declarada, o `HEAD` e o `OPTIONS` (a consulta do CORS) também não.
  */
 function isResetLine(line: AlbLine, info: PathInfo, declared: CompiledRoute | null): boolean {
-  if (line.blocked || BODILESS_METHODS.has(line.method ?? '')) return false;
+  const method = line.method ?? '';
+  if (line.blocked || BODILESS_METHODS.has(method)) return false;
   const accepted = line.elbStatus >= 200 && line.elbStatus <= 399;
   // `ignore` só diz que a rota não é de login: o caminho ainda pode ser de recuperação.
-  if (declared === null || declared.route.kind === 'ignore') return info.reset && accepted;
+  if (declared === null || declared.route.kind === 'ignore')
+    return info.reset && accepted && RESET_METHODS.has(method);
   if (declared.route.kind !== 'reset') return false;
   return declared.successes.size > 0 ? declared.successes.has(line.elbStatus) : accepted;
 }
