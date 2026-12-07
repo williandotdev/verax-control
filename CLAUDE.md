@@ -53,6 +53,23 @@ Nenhuma task autoriza quebrá-las.
 - [ ] Nenhuma das regras de segurança quebrada
 - [ ] Resposta final no formato acima e registro em `docs/STATUS.md`
 
+## Motor de detecção (Wazuh)
+
+O Wazuh fica na 4.14.x e é peça trocável (`docs/ARQUITETURA.md`, "Independência do motor de detecção"). Não faça:
+
+- fork, troca de nome ou pacote embutido do agente (sempre o pacote oficial, conferido);
+- integração com `/rules`, `/decoders`, `/lists`, `/logtest`, `/manager/*`, `/active-response`, `/syscollector` ou
+  `/sca` da API do Wazuh;
+- leitura de `wazuh-alerts-*` ou de campo do motor fora do adaptador, ou tabela nova de IDs do motor no código;
+- correlação nova no XML (`if_matched_*`, `frequency`, `timeframe`, `same_*`, `different_*`): ela nasce no produto;
+- plano que conte com migração do indexer 4.x para a 5.0, ou RC da 5.0 em nó de cliente;
+- a marca Wazuh em material de venda sem autorização escrita.
+
+## Log do cliente
+
+A Verax nunca guarda nem faz backup do log bruto do cliente: só alerta, incidente, risco e a evidência mínima que
+explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada.
+
 ## Estrutura do repositório
 
 ```

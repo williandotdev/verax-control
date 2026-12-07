@@ -8799,6 +8799,121 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
 
+## Admin master em qualquer cliente: a conta de suporte "só pelo console" ⚠️ altera `auth`, o banco (migration) e o primeiro acesso do nó (04/12/2026)
+
+- **Pedido:** decisão do responsável (04/12/2026): "o master (a conta do console, com senha e 2FA no console) tem de
+  conseguir entrar em qualquer tenant", sem cadastro local no nó do cliente. **Defeito:** no nó dedicado de um cliente, o
+  "Entrar com o Admin master" caía na conta de suporte da Verax do nó e recusava (`user_refused`) porque ela tinha a
+  senha temporária do primeiro acesso e nenhum MFA do painel (o primeiro acesso nunca acontece): o login master não
+  funcionava em cliente novo.
+- **O que mudou** (desenho em `docs/ARQUITETURA.md`, "Entrada única", "No nó dedicado de um cliente"):
+  - **O token prova o 2FA do console:** o console já emite `amr: ["pwd", "otp"]` (a única sessão dele nasce do login com
+    senha e código na mesma requisição) e o nó já exigia os dois (`weak_authentication`); nada mudou no emissor. Teste
+    novo: no nó de cliente, o token sem `otp` (ou sem `pwd`) é recusado.
+  - **Sessão marcada:** `Session.consoleMfa` (coluna nova, `false` por padrão), gravada só pelo plugin da entrada única no
+    nó de um cliente (`input: false`; o hook de criação recusa a marca fora do `/sso/callback` e fora da conta da
+    Verax). O `resolveSession` dá o MFA por cumprido e não pede troca de senha nessa sessão (a senha temporária, vencida
+    ou não, não conta) e só a aceita para o `admin_verax` sem cliente; a sessão não alcança troca de senha nem MFA do
+    painel (403). A marca não sai no `/v1/me`.
+  - **Conta "só pelo console"** (`consoleOnlyAccount`): no nó de um cliente com a entrada única, o `admin_verax` sem
+    cliente não abre sessão por senha: o login responde `CONSOLE_LOGIN_REQUIRED` (403; só a quem acertou a senha, como a
+    senha vencida), e o painel diz "Esta conta da Verax não entra com senha. Use "Entrar com o Admin master"."; o
+    "esqueci minha senha" não manda nada a ela.
+  - **Primeiro acesso:** o `node-bootstrap` (modo `customer`) cria a conta de suporte ativa e sem senha, não escreve mais
+    o `support-bootstrap` e recusa `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true`; a conta que sobrou convidada e sem senha é
+    ativada. As contas que já existem (inclusive a do piloto, desbloqueada à mão) entram pela entrada única sem ajuste:
+    regra no código, sem migração de dados.
+  - **Auditoria:** o `auth.sso_login` continua com o e-mail do console e `via: console_verax`, `account: suporte_verax`.
+  - **Nó da Verax (`PLAN=interno`) e célula:** nada muda (a conta pronta de sempre, com o MFA do painel; a sessão nunca
+    leva a marca). Testes novos conferem os dois.
+- **Ajustes da revisão independente (07/12/2026):**
+  - **Sem porta de entrada:** o bootstrap `customer` avisa a cada partida, no journal, quando o nó não tem a entrada
+    única ("a Verax não entra neste nó até as linhas SSO_*"); os runbooks (`no-na-aws.md` e `onboarding-cliente.md`)
+    trazem o caminho de emergência com o console fora do ar (tirar as `SSO_*`, "esqueci minha senha" no e-mail de
+    suporte, MFA do painel) e a volta.
+  - **A marca só no nó "só pelo console":** o `resolveSession` recebe `consoleOnlyStaff` (`consoleOnlyNode`) e apaga a
+    sessão marcada num nó que deixou de ser "só pelo console" e a sessão de senha da conta da Verax num nó que é.
+  - **Login recente no console:** no nó de um cliente, o `auth_time` tem no máximo 15 minutos
+    (`SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`); passado disso, `?sso=reentrar`, e o painel pede para sair do console e
+    entrar de novo.
+  - **A marca não sai da API:** `returned: false` no campo (nem `get-session` nem `list-sessions`); o `resolveSession` a
+    lê do banco, só para a conta da Verax.
+  - **`STAFF_PASSWORD_LOGIN_DISABLED`:** a configuração da API passa a recusá-lo num nó de cliente, como o `start.sh` já
+    fazia (lá ele trocaria a mensagem "use o Admin master" pela da senha errada); `node.conf.example` corrigido.
+- **Infra do nó** (`infra/node`, revisar): só comentários no `start.sh` e no `node.conf.example`. O `start.sh` continua
+  entregando uma sobra do `support-bootstrap` de uma versão anterior e passando o `BOOTSTRAP_RENEW_SUPPORT_PASSWORD` ao
+  contêiner (que o recusa com o motivo); os testes de `infra/node/tests` não mudam. Num nó de cliente sem as três
+  linhas `SSO_*`, a conta nova (sem senha) não entra até a entrada única ser configurada.
+- **Arquivos:** `apps/api/prisma/schema.prisma` e a migration `20261209100000_session_console_mfa`;
+  `apps/api/src/auth/` (`auth.factory.ts`, `auth.controller.ts`, `me.controller.ts`, `session-validation.ts` e o
+  teste, `sso/sso-plugin.ts`, `sso/sso-site.ts`); `apps/api/src/common/auth/request-auth.ts`;
+  `apps/api/src/cli/node-bootstrap.ts`; testes `sso-dedicated-customer-node.test.ts` (reescrito),
+  `sso-dedicated-interno.test.ts` e `node-bootstrap-customer.test.ts`; `apps/web/src/features/auth/auth-api.ts` e
+  `auth-pages.test.tsx`; `infra/node/bin/start.sh`, `infra/node/node.conf.example`; `docs/ARQUITETURA.md`,
+  `docs/runbooks/no-na-aws.md` e `docs/runbooks/onboarding-cliente.md`.
+- **Migration:** `20261209100000_session_console_mfa`, só acrescenta uma coluna com padrão (a imagem anterior segue
+  funcionando); **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
+- **Testes:** unitários do `resolveSession` (marca do console, senha vencida, piloto, outra conta, sem marca) e
+  integração no banco (entrada pelo console sem cadastro local, conta antiga e do piloto sem ajuste, `amr` sem o segundo
+  fator, login com senha recusado com o código, rotas de credencial bloqueadas, "esqueci minha senha", nunca conta do
+  cliente, duas contas da Verax; nó da Verax inalterado; bootstrap sem senha de suporte, ativação, recusa do pedido de
+  senha, conta antiga ou desativada como está) e o painel (mensagem nova).
+- **O que testar à mão:** num nó de cliente com `SSO_*`, "Entrar com o Admin master" abre o painel como o suporte, sem
+  pedir troca de senha nem MFA; o login com e-mail e senha da conta de suporte mostra a mensagem nova; a trilha do
+  cliente mostra a entrada com o e-mail do console. Depois do deploy, destruir as versões que sobraram no
+  `vx-<slug>-support-bootstrap` (GCP) ou apagar o `support-bootstrap.json` (AWS).
+
+## Nós e agentes no Wazuh 4.14.11, só versão final da 4.14.x ⚠️ altera `infra/` (04/12/2026)
+
+- **Pedido (decisão do responsável, 04/12/2026):** ficar no Wazuh 4.14.x e preparar o caminho para a 5.0 (o caminho
+  oficial 4.14 → 5.0 exige os agentes já na 4.14.x); nada de RC. Desenho e impacto em `docs/ARQUITETURA.md`, seção
+  "Versão do Wazuh".
+- **O que mudou:**
+  - manager e indexer 4.14.9 → **4.14.11** nas duas compose, com o digest do índice multiarquitetura conferido no
+    registro (manager `5294323d…`, indexer `d7ebaad7…`; amd64 e arm64);
+  - agente das instâncias do cliente 4.14.9 → 4.14.11, dos pacotes de produção (`packages.wazuh.com/4.x`), com o SHA-512
+    publicado pela Wazuh, conferido no download de cada um dos cinco pacotes (deb amd64 e arm64, rpm x86_64 e aarch64,
+    msi);
+  - trava contra RC e 5.x: `infra/wazuh/tests/test_wazuh_version.py` (todo CI) e, no `ci-test.sh`, a versão que as
+    imagens rodam e o manager construído com os pacotes de produção (`WAZUH_PACKAGES_SOURCE=production`);
+  - `UPGRADE_FROM` do `ci-test.sh`: 4.14.8 → 4.14.9, com o digest que estava em produção;
+  - a trava também vê a imagem do Wazuh só por digest (sem a tag) e toda linha `image:` das compose que cite o Wazuh,
+    com ou sem aspas, sem filtro;
+  - o guia do agente no RHEL e derivados instala com `rpm -Uvh` (antes `rpm -ivh`): rodado de novo numa instância com o
+    agente 4.14.9, atualiza para a 4.14.11 em vez de recusar.
+- **Notas de versão (4.14.10 e 4.14.11) conferidas contra o código:** nenhuma mudança exige ajuste nas regras XML da
+  Verax, no gerador da configuração, no `export-aws-progress.py`, nos testes do `wazuh-logtest` nem na API do manager
+  que usamos. Mudam o comportamento da coleta da AWS: o CloudTrail e o ALB entregues fora de ordem passam a ser lidos,
+  o GuardDuty de várias regiões no mesmo bucket deixa de ler só a última região, e um objeto acima de 512 MiB (ou que
+  passa disso descomprimido) é pulado **sem aviso**, com o marcador avançando, em vez de lido inteiro na memória (limite
+  novo, em "Limites conhecidos da coleta pelo Wazuh"). **Na primeira leitura depois da atualização:** um bucket
+  movimentado reenvia uma vez parte dos dois últimos dias (os achados não duplicam, mas o medidor de GB/dia conta o
+  reenvio naquele dia), e as regiões do GuardDuty que ficaram para trás são lidas do último objeto de cada uma ou do
+  `only_logs_after`.
+- **Achados dos agentes mudam com o manager novo** (só no nó com `WAZUH_AGENTS=true`, desligado por padrão; vale mesmo
+  com os agentes na 4.14.9):
+  - Windows Defender (wazuh/wazuh#36459): o decoder do eventchannel deixou de pôr espaço nos campos de `win.eventdata`
+    (`error Code` → `errorCode`). As regras de fábrica 62162 a 62212 (nível 12), que nunca disparavam, passam a
+    disparar no lugar da 62102 (nível 5, abaixo do corte de 7), e um erro do Defender, inclusive de manutenção
+    (`REBOOT REQUIRED`, `THREAT NOT FOUND`, `FULL SCAN REQUIRED`), vira achado **crítico**;
+  - CVEs de kernel no Ubuntu (wazuh/wazuh#39267): os kernels cloud, OEM e low-latency (`linux-aws`, `linux-gcp`)
+    passam a ser avaliados, e os HWE são comparados com o produto certo. A primeira varredura pode trazer uma leva de
+    CVEs de kernel (regras 23504 a 23506), que entram como vulnerabilidade (risco, fora dos alertas e incidentes).
+- **Arquivos:** `infra/wazuh/docker-compose.yml`, `infra/node/compose.wazuh.yaml`, `infra/wazuh/scripts/ci-test.sh`,
+  `infra/wazuh/tests/test_wazuh_version.py` (novo), `infra/wazuh/README.md`, `packages/shared/src/agents.ts` e
+  `agents.test.ts`, `apps/web/src/features/agents/install-commands.ts` e o teste, `docs/ARQUITETURA.md` (seção nova
+  "Versão do Wazuh", agentes e limites conhecidos da coleta).
+- **Dependências:** as imagens do Wazuh e os pacotes do agente (4.14.9 → 4.14.11). Os PRs do Dependabot #130
+  (indexer) e #131 (manager), para a 4.14.10, ficam superados por este.
+- **A decidir (responsável):** aceitar o nível 12 de fábrica dos erros do Windows Defender ou rebaixá-los com uma
+  regra local `overwrite="yes"` (todos ou só os de manutenção), antes de ligar agentes Windows num cliente.
+- **Fica para depois:** atualizar os agentes já instalados (4.14.9 segue aceito; rodar o guia de novo atualiza); o
+  `ignore` da 5.x no `dependabot.yml` (fora deste PR, que não mexe em `.github/`); testar num bucket real se a trilha de
+  conta e a de organização no mesmo bucket deixaram de dividir o marcador; avisar o operador do objeto da AWS pulado
+  por tamanho (regra local filha da 80200 com `error_msg`, ou a contagem no `wazuh-progress`); apagar no nó as imagens
+  do Wazuh e da aplicação que a versão em uso não usa mais (o `update.sh` só baixa, e cada troca do Wazuh deixa alguns
+  GB de imagens antigas no disco do nó, de 60 GB no padrão).
+
 ## Leitura da conta AWS inteira (modelo 6 da pilha), com "Remover da leitura" no painel ⚠️ altera IAM e `infra/` (04/12/2026)
 
 - **Por quê:** decisão do responsável de 04/12/2026 ("liberei a conta, tem que ler a conta toda, e tem um botão para

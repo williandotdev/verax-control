@@ -13,11 +13,13 @@ export class MeController {
   @AllowWithTemporaryPassword()
   me(
     @Req() request: Request,
-  ): Omit<RequestAuth, 'sessionId' | 'staffAsCustomer'> & { permissions: Permission[] } {
-    // A visão de cliente da equipe (`staffAsCustomer`) é só do servidor: o painel recebe o mesmo que o cliente.
+  ): Omit<RequestAuth, 'sessionId' | 'staffAsCustomer' | 'consoleMfa'> & { permissions: Permission[] } {
+    // A visão de cliente da equipe (`staffAsCustomer`) é só do servidor: o painel recebe o mesmo que o cliente. A marca
+    // da sessão do console (`consoleMfa`) também: o painel vê o MFA cumprido e nenhuma troca de senha pendente.
     const {
       sessionId: _sessionId,
       staffAsCustomer: _staffAsCustomer,
+      consoleMfa: _consoleMfa,
       ...identity
     } = request.auth as RequestAuth;
     // As permissões vão junto para o painel esconder o que não cabe; quem decide é sempre a API.

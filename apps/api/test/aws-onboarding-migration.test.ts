@@ -80,6 +80,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+// A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
+const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
 /** A nota da cópia da trilha no CloudWatch Logs: o CHECK da descoberta sai e volta igual, com a nota a mais. */
 const TRAIL_COPY_NOTE = '20261209170000_aws_source_note_covered_by_trail';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
@@ -151,6 +153,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
       TRAIL_COPY_NOTE,
     ]);
     const additive = [
@@ -171,6 +174,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);

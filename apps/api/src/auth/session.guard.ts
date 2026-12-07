@@ -24,6 +24,7 @@ import type { Auth } from './auth.factory.js';
 import { ALLOW_WITH_TEMPORARY_CREDENTIAL_KEY, ALLOW_WITHOUT_MFA_KEY, IS_PUBLIC_KEY } from './decorators.js';
 import { sessionHostOf } from './host-tenant.js';
 import { resolveSession } from './session-validation.js';
+import { consoleOnlyNode } from './sso/sso-site.js';
 
 /**
  * Guard global: toda rota exige sessão válida, exceto as marcadas com `@Public()`.
@@ -69,6 +70,7 @@ export class SessionGuard implements CanActivate {
     const auth = await resolveSession(this.prisma, data, {
       cell: sessionHostOf(this.config, request),
       staffCustomerView: this.config.STAFF_CUSTOMER_VIEW,
+      consoleOnlyStaff: consoleOnlyNode(this.config),
     });
     if (!auth) throw new UnauthorizedException();
     request.auth = auth;
