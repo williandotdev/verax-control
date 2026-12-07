@@ -8798,3 +8798,44 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
+
+## Abuso de API pelos logs do ALB: 990408 a 990412 e a rota sensível ⚠️ altera o banco (migration) (07/12/2026)
+
+- **O que mudou:** cinco regras novas no motor do ALB (`apps/api/src/weblogs/`) para o que passou num ataque real a um
+  cliente piloto (um IP por requisição, ritmo lento, cliente de script com credencial válida, leitura em série de
+  identificadores, rotas de dinheiro). Todas somam todos os endereços (a chave é a rota ou o host, nunca o IP) e comparam
+  com o normal da própria rota. Desenho em `docs/ARQUITETURA.md` ("Abuso de API pelos logs do ALB").
+  - **990408** força bruta lenta numa rota de login: 1 h, 6 h e 24 h contra a mesma hora dos 7 dias anteriores; evidência
+    agrupada por /24 e /48 (a "fase 2" prevista no código). Cenário SC-0002, T1110.
+  - **990409** cliente de script (curl, Python e httpx, Go, Node e undici, OkHttp...) sem histórico na rota com 2xx numa
+    rota que recusa anônimo. SC-0029 (novo), T1078 e T1119.
+  - **990410** rotas administrativas e de dinheiro novas (admin, sidekiq, payouts, withdraw, estorno...) que respondem 2xx,
+    401 ou 403 em vez de 404. SC-0015, T1595.003.
+  - **990411** enumeração distribuída: muitos identificadores distintos com 2xx na mesma rota, de muitos endereços com
+    poucas leituras cada, acima do pico normal da rota. SC-0029, T1119.
+  - **990412** rota declarada `sensitive` (tipo novo: saldo, saque, conciliação, estorno, relatórios) com família de
+    automação ou país sem histórico, ou volume acima do normal. SC-0029, T1213.
+  - **Linha de base por rota** (`api-history.ts`) no estado do motor (`WebEngineState`), sem endereço, User-Agent em texto
+    ou caminho fora do mascarado; recusada inteira quando foge do formato. A 990407 passa a usar o normal por rota dela.
+  - **Falso positivo:** nenhuma alerta antes de 7 dias de história (só a observação, em qualquer modo); a fonte confiável
+    fica fora da contagem por rota; a 990411 ignora o público que pede os mesmos identificadores.
+  - **Painel:** o tipo `sensitive` na lista de rotas, os textos das regras e das notas novas da evidência
+    (`above_baseline`, `new_agent`, `new_country`, `write_success`, `protected_route`) e, nas fontes confiáveis, as regras
+    que nem contam o tráfego delas.
+- **Arquivos:** `apps/api/src/weblogs/` (novos: `api-watch.ts`, `api-history.ts`, `api-rules.ts`, `api-rules.test.ts`;
+  alterados: `engine.ts`, `rules.ts`, `tally.ts`, `limits.ts`, `evidence.ts`, `draft.ts`, `routes.ts`, `user-agent.ts`,
+  `trusted-sources.ts`, `collect/engine-state.ts`, `collect/web-logs-job.ts`, `collect/source-reader.ts` e os testes
+  `hostile.test.ts`, `engine.test.ts`, `collect/collect.test.ts`), `apps/api/test/detection-coverage/repository-rules.ts`,
+  a migration; `packages/shared/src/web-logs.ts`; `apps/web/src/features/web-attacks/` (`routes-panel.tsx`,
+  `trusted-panel.tsx`, `evidence-labels.ts`, `web-logs-labels.ts` e testes); `detections/catalog/SC-0002.json`,
+  `SC-0015.json`, `SC-0029.json` (novo); `docs/ARQUITETURA.md`, `docs/retencao-de-dados.md`,
+  `docs/runbooks/ataques-web.md`.
+- **Migration:** `20261209100000_web_route_sensitive`, só alarga o CHECK de `WebRoute.kind`; **revisar linha a linha antes
+  do merge**. **Dependências novas:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `src/weblogs` inteiro (15 arquivos, 830 testes, com os novos de cada regra: positivos, negativos, aprendizado,
+  fonte confiável, multiplicador e os hostis: rotas e identificadores inventados aos milhares, texto do atacante, troca de
+  User-Agent, estado guardado fora do formato); `test/detection-coverage` (catálogo e MITRE); `features/web-attacks` do
+  painel (56); typecheck da API. A suíte inteira da API e o e2e ficam para o CI.
+- **Limites que ficam:** sem JA4, cabeçalho e usuário no log do ALB (a conta usada e o JA4 que une os IPs ficam para o log
+  do WAF e da aplicação); identificador na query não é lido; um endereço que enche o conjunto de identificadores de um slot
+  antes da leitura espalhada deixa a 990411 cega naquele slot; rota administrativa fora do dicionário só declarada.

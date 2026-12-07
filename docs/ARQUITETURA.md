@@ -2883,8 +2883,8 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   `volume_above_baseline` (sozinho, informa) sai com 5 vezes o normal e acima do piso de 60 por hora vezes o multiplicador
   do cliente (`WebSourceSettings.thresholdMultiplier`, como nos limites das regras). Sem 7 dias de tráfego guardado do
   balanceador, nada. **Recorte:** os limites das regras continuam fixos (o histórico só entra na severidade); a mediana por
-  rota que a 990407 prevê (`RuleContext.baselines`) continua vazia (pedia contagem por rota a cada 15 minutos, que o nó não
-  guarda); o Cloudflare fica de fora (não há agregado por hora dele).
+  rota da 990407 (`RuleContext.baselines`) vem da linha de base do próprio motor desde as regras de abuso de API ("Abuso de
+  API pelos logs do ALB"), só nas rotas com 7 dias de história; o Cloudflare fica de fora (não há agregado por hora dele).
 - **Onde e quanto custa:** no `FindingStore.persistOne`, antes da transação do alerta (`TenantBaseline.assess`: os tipos e os
   valores pela chave primária, a contagem do teto só para o valor desconhecido; no volume, a fonte, a primeira hora guardada, a
   soma das 7 horas e o multiplicador) e depois dela (`learn`: a última vez visto gravada no máximo uma vez por hora, e o valor
@@ -3471,7 +3471,7 @@ original fica no S3 do cliente, pela retenção dele; a evidência aponta o obje
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `FindingEvidence`                                   | A evidência de um achado: contagens, caminhos mascarados, endereços dos atacantes, até 10 amostras mascaradas e 5 ponteiros para o bucket do cliente. JSON estrito (zod na gravação e na leitura), até 16 KB | Os agregados, com o achado (o histórico do plano); as amostras e os ponteiros, 30 dias da última atividade | Só o sistema (`alerts/finding-evidence.ts`, na transação do achado) |
 | `WebLogObject`                                      | Os objetos já tratados: o hash do bucket e da chave (nunca a chave), o intervalo, as contagens e o estado (`read`, `late`, `quarantined`, `gap`)                                                             | 10 dias                                                                                                    | Só o sistema (`weblogs/store/web-object-ledger.ts`)                 |
-| `WebEngineState`                                    | O resumo do dia de cada balanceador, entre reinícios do worker: contagens por endereço (IP ou /64), de até dois dias. Até 4 MiB                                                                              | Até a fonte deixar de ser coletada, ou 3 dias parado                                                       | Só o sistema (`weblogs/collect/web-logs-job.ts`)                    |
+| `WebEngineState`                                    | O resumo do dia de cada balanceador, entre reinícios do worker: contagens por endereço (IP ou /64), de até dois dias; e a linha de base do abuso de API, por rota e sem endereço. Até 4 MiB                  | Até a fonte deixar de ser coletada, ou 3 dias parado                                                       | Só o sistema (`weblogs/collect/web-logs-job.ts`)                    |
 | `WebTrafficSlot`                                    | Requisições por país e classe de cliente em intervalos de 5 minutos (o mapa): total, barradas, 4xx, 5xx e as que contaram como sonda, ferramenta ou falha de login. Nunca IP, caminho nem host               | 48 h (em horas cheias); depois, passam para as horas                                                       | Só o sistema (`weblogs/store/web-traffic-store.ts`)                 |
 | `WebTrafficHour`                                    | O mesmo, por hora                                                                                                                                                                                            | 35 dias                                                                                                    | Só o sistema                                                        |
 | `WebSourceSettings`, `WebTrustedSource`, `WebRoute` | A configuração do cliente, por balanceador: o modo (`observe` no começo, depois `alert`) e o multiplicador; as fontes confiáveis; as rotas declaradas                                                        | Enquanto a fonte existir                                                                                   | O cliente, pela API (`/v1/web-logs`), com trilha                    |
@@ -3718,7 +3718,8 @@ fonte parada por mais de 3 dias), a troca não é percebida.
 
 **Observar e alertar.** Em `observe`, nenhum achado, evidência ou aviso é gravado. O que abriria fica contado por regra e
 nível, uma vez por achado, em `WebEngineState.state -> 'observation'` (`since`, `rules`, `truncated`), junto do que as fontes
-confiáveis calaram nas últimas 24 h (`'suppressed'`) e das notas do motor (`'notes'`). Nada vira `alert` sozinho.
+confiáveis calaram nas últimas 24 h (`'suppressed'`) e das notas do motor (`'notes'`). Nada vira `alert` sozinho. As regras
+de abuso de API (990408 a 990412) de rota que ainda aprende o normal só contam na observação, em qualquer modo.
 
 **Tráfego por país.** Toda linha do balanceador conta, antes de qualquer teto de memória, num vetor por objeto: requisições,
 barradas, 4xx, 5xx e `flagged` (a linha que contou como sonda a caminho sensível, como ferramenta de ataque ou como falha de
@@ -3742,6 +3743,85 @@ ainda não autorizado, e só porque o cliente a pediu: os nomes e os tamanhos do
 
 **O que não faz:** chamar o Wazuh, gravar em `AwsSource` de outro tipo, avisar por conta própria (só o achado alto ou crítico,
 como sempre), ou guardar linha, chave, caminho ou endereço no log do worker (só contagens e códigos).
+
+## Abuso de API pelos logs do ALB (990408 a 990412, `apps/api/src/weblogs/api-*.ts`)
+
+_(Migration `20261209100000_web_route_sensitive`, que só alarga o CHECK de `WebRoute.kind` com `sensitive`. Feito depois de
+um ataque real a um cliente piloto: um IP por requisição, ritmo lento, clientes de script com credencial válida e leitura em
+série de identificadores. Nada disso passava dos limites por endereço das regras 990400 a 990407.)_
+
+As cinco regras somam **todos os endereços**: a chave é a rota (o caminho mascarado, `path.ts`, ou a rota declarada) ou o
+host, nunca o IP. O achado sai sem `sourceIp`, com os maiores endereços na evidência (na 990408, agrupados por /24 e /48). O
+log do ALB tem IP, método, caminho sem query, status, User-Agent, bytes e horário; não tem JA4, cabeçalhos, corpo nem
+usuário. O que precisa deles (a conta usada, a credencial no cabeçalho, o JA4 que une os IPs) fica para o log do WAF e o da
+aplicação.
+
+| Regra    | O que soma                                                                                                                                                                                   | Dispara                                                                                                                                                                 | Nível                                           | MITRE        | Cenário |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------ | ------- |
+| `990408` | Falhas de login por rota de login (a do motor: declarada ou pelo dicionário), somados os hosts                                                                                               | 30 em 1 h e 5× o normal; 60 em 6 h ou 120 em 24 h e 3× o normal. Só com falha nos slots ainda na memória: o ataque que parou fica no achado que já existe               | 7; 10 com 4× o piso e 10× o normal              | T1110        | SC-0002 |
+| `990409` | Respostas 2xx a família de script (curl, wget, Python e httpx, Go, Node e undici, OkHttp, Java, PHP, Postman, sem User-Agent) sem histórico de 30 dias na rota, numa rota que recusa anônimo | 3 em 15 min. A rota recusa anônimo: 401 ou 403 nos últimos 60 min ou 7 dias, ou rota administrativa                                                                     | 7; 10 com escrita aceita ou rota administrativa | T1078, T1119 | SC-0029 |
+| `990410` | Caminhos administrativos e de dinheiro sem histórico de 30 dias no host, respondidos com 2xx, 401 ou 403 (o 404 não conta)                                                                   | 5 em 60 min; ou 1 com 2xx a cliente de script                                                                                                                           | 7; 10 com 2xx a script                          | T1595.003    | SC-0015 |
+| `990411` | Identificadores distintos (`{num}`, `{uuid}`, `{hex}`, `{token}`, `{email}` no caminho mascarado) lidos por GET com 2xx na mesma rota                                                        | 30 em 60 min, de 10 endereços ou mais, com a maioria das leituras de identificador diferente, até 3 leituras por endereço na média, e 5× o pico normal da rota por hora | 7; 10 em rota que exige credencial              | T1119        | SC-0029 |
+| `990412` | Rota declarada `sensitive`: as famílias de User-Agent e os países com 2xx, e o volume                                                                                                        | Família de automação (script, ferramenta, `other`) ou país sem histórico de 30 dias com 2xx; ou 30 respostas 2xx em 2 h e 5× o normal da mesma hora                     | 7; 10 com escrita aceita ou dois motivos        | T1213        | SC-0029 |
+
+Os pisos são multiplicados pelo multiplicador do balanceador e, na rota declarada, pelo dela. O dicionário administrativo
+(`ADMIN_WORDS`) casa o segmento inteiro ou uma palavra dele separada por `-`, `_` ou `.`: administração, painéis de filas
+(sidekiq, hangfire, horizon...), console, interno, e as palavras de saque, repasse, conciliação e estorno. Nenhuma rota de
+cliente está no código: as do cliente são dados (`WebRoute`). Nada que o atacante escolhe vai para título ou evento: só
+contagens, nomes de família e códigos de país.
+
+**A rota sensível.** Tipo novo de rota declarada (`sensitive`): a de dinheiro ou de gestão do cliente (saldo, saque,
+conciliação, estorno, relatórios). Não é rota de login (os códigos de falha e de sucesso não valem nela e ela não conta como
+tentativa de entrar). Toda linha dela é contada (2xx por família e por país, escritas, recusas), e o acesso fora do padrão vira
+a 990412. A rota sensível nunca sai da memória no teto de rotas do slot.
+
+**A linha de base** (`api-history.ts`), guardada em `WebEngineState.state -> 'api'`, entre reinícios:
+
+| Parte       | Chave                    | O que guarda                                                                                   | Teto                 |
+| ----------- | ------------------------ | ---------------------------------------------------------------------------------------------- | -------------------- |
+| `login`     | Host e rota de login     | Falhas e tentativas por hora, 8 dias                                                           | 64 rotas             |
+| `sensitive` | Rota declarada           | Respostas 2xx por hora (8 dias); as famílias e os países (código ISO) com 2xx, por 30 dias     | 64 rotas             |
+| `templates` | Host e caminho mascarado | O último dia com 401 ou 403; as famílias de script com 2xx; o pico de identificadores por hora | 300 rotas            |
+| `admin`     | Host                     | O resumo (SHA-256 cortado em 16) das rotas administrativas respondidas, por 30 dias            | 32 hosts e 200 rotas |
+
+Nunca endereço, User-Agent em texto ou caminho fora do mascarado. Cada slot entra uma vez, quando sai da memória, como no resumo
+do dia (`settledThrough`); o que o motor de atraso lê não entra. Lida de volta com zod: fora do formato, a linha de base inteira
+recomeça (e o aprendizado também). No teto do banco, sai depois da barra de 24 h e antes do resumo do dia. A mediana por rota
+da 990407 sai daqui (`loginBaselines`), só das rotas com 7 dias.
+
+**Aprender antes de alertar.** Nenhuma das cinco alerta sem 7 dias: de linha de base do balanceador (990409 e 990410) ou de
+história da própria rota (990408, 990411 e 990412). Até lá, o que passaria dos limites só conta na observação do balanceador,
+em qualquer modo, e nunca vira achado. O que estava lá durante o aprendizado vira o normal, inclusive um atacante que já
+estivesse agindo: é o limite de toda linha de base. O falso positivo que o desenho evita:
+
+- **Abertura de vendas:** o público pede os mesmos identificadores (a 990411 exige que a maioria das leituras seja de
+  identificador diferente) e o volume é comparado com a mesma hora dos 7 dias anteriores. Uma abertura que multiplica por 5 o
+  uso de uma rota sensível alerta (nível 7): o multiplicador da rota declarada sobe o piso dela.
+- **Aplicativos móveis e integrações:** a família de User-Agent vista com 2xx na rota fica conhecida por 30 dias; a integração
+  por script declarada como fonte confiável nem entra na conta.
+- **PDV e escritórios atrás de NAT:** nenhuma das cinco conta por endereço, e o país de sempre é conhecido da rota.
+
+**Fonte confiável.** O tráfego dela fica fora da contagem por rota (990409 a 990412). A 990408 conta tudo, como a 990407: a
+falha de login de um endereço de confiança continua sendo falha.
+
+**Memória** (`limits.ts`). Por slot: até 128 rotas mascaradas além das sensíveis, 16 hosts com até 64 caminhos
+administrativos, e conjuntos de até 2.048 identificadores e 2.048 endereços por rota; no total, 262.144 posições de hash (1
+MiB), divididas entre as fontes do nó. No teto, sai a metade das rotas mascaradas com menos movimento e o slot vira piso
+(`counts_are_floor`). As proporções da 990411 saem só das leituras feitas enquanto o conjunto de identificadores tinha lugar:
+quem inunda a rota não as tira do lugar.
+
+**Limites que ficam** (dizer ao cliente):
+
+1. Sem JA4, cabeçalho e usuário: a 990409 diz que tipo de cliente usou a credencial, não qual conta. Um script com
+   User-Agent de navegador passa por navegador (a 990408 conta as falhas mesmo assim).
+2. O identificador na query (`?id=`) não é lido: a enumeração por query não aparece na 990411.
+3. Na 990411, quem enche o conjunto de identificadores de um slot com um endereço só (2.048 em 5 minutos) antes da leitura
+   espalhada deixa aquele slot como piso e a proporção pelo pedaço medido, que não é espalhado.
+4. Rota administrativa com nome fora do dicionário só entra declarada como sensível.
+
+**Diferença de versão.** A imagem anterior ignora a linha de base no estado (lê só as partes que conhece) e deixa de fora a
+rota `sensitive` (cada rota é lida com `safeParse`); a lista de rotas da API de antes recusaria uma rota `sensitive` já
+cadastrada: remova-a antes de voltar de versão. O painel de antes mostra o achado 990408 a 990412 pelo código da regra.
 
 ## Ataques web no painel (`apps/web/src/features/web-attacks/`)
 

@@ -57,6 +57,12 @@ Os pedidos e os resultados ficam na trilha do cliente (`web_logs.alb_logging_ena
 
 Um balanceador recriado com o mesmo nome é outro: a observação de 72 horas recomeça.
 
+**Abuso de API (990408 a 990412).** Somam todos os endereços de uma rota e comparam com o normal dela: nenhuma alerta nos 7
+primeiros dias da linha de base (só contam na observação, mesmo em `alert`). Logo depois de autorizar, combinar com o cliente:
+declarar como `sensitive` as rotas de dinheiro e de gestão dele (saldo, saque, conciliação, estorno, relatórios) e como fonte
+confiável as integrações dele por script (o tráfego delas fica fora da conta). Abertura de vendas que dispare a 990412 numa
+rota sensível: subir o multiplicador daquela rota, não o do balanceador.
+
 ## Desligar
 
 - **O log que a Verax ligou:** tire a autorização do balanceador e clique em "Desligar log". O nó manda só

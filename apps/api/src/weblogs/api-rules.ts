@@ -329,11 +329,15 @@ function addRoute(sum: RouteSum, slot: Slot, route: ApiRoute, truncated: boolean
   }
 }
 
+/**
+ * A rota do achado. A mascarada não tem tipo nem semântica: pode ser de login, de cadastro ou de leitura, e o motor não sabe
+ * (dizer "não é login" seria inventar).
+ */
 const routeOf = (sum: RouteSum): NonNullable<WebHit['route']> => ({
   id: sum.key,
   label: sum.label,
-  kind: sum.sensitive ? 'sensitive' : 'ignore',
-  semantics: (sum.sensitive ? 'declared' : 'observed') satisfies Semantics,
+  kind: sum.sensitive ? 'sensitive' : null,
+  semantics: sum.sensitive ? ('declared' satisfies Semantics) : null,
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
