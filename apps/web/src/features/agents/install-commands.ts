@@ -40,7 +40,11 @@ const LINUX_PACKAGE: Readonly<Record<LinuxFamily, Record<LinuxArch, AgentPackage
   rpm: { x86_64: 'rpm-x86_64', arm64: 'rpm-aarch64' },
 };
 
-const LINUX_INSTALLER: Readonly<Record<LinuxFamily, string>> = { deb: 'dpkg -i', rpm: 'rpm -ivh' };
+/**
+ * Instala ou atualiza: rodar o script de novo leva um agente mais velho à versão do manager, mantendo o `ossec.conf` e
+ * o `client.keys` (o `rpm -i` recusaria outra versão do pacote já instalada; o `dpkg -i` já atualiza).
+ */
+const LINUX_INSTALLER: Readonly<Record<LinuxFamily, string>> = { deb: 'dpkg -i', rpm: 'rpm -Uvh' };
 
 /** Onde a CA fica na instância Linux (a pasta de configuração do agente, que o pacote cria). */
 export const LINUX_CA_PATH = '/var/ossec/etc/verax-ca.pem';
