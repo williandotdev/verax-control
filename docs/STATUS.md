@@ -8755,6 +8755,50 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   origem no desenho, o resumo por origem, só AWS no círculo inteiro); e2e mock (`radar`: os quatro quartos com ponto, só
   os rótulos dos anéis no desenho, o resumo e a dica; `casos-torre`: o resumo dos alertas por origem).
 
+## Independência do motor de detecção: desenho e inventário (04/12/2026)
+
+- **Por quê:** decisão do responsável de 04/12/2026, depois da conferência sobre o Wazuh 5.0 (só a `v5.0.0-rc3`, que
+  quebra as regras XML, a correlação, o `wazuh-alerts-*` e a coleta da AWS): o Wazuh fica na 4.14.x e vira peça
+  trocável. Este PR é só documentação e não muda comportamento nenhum; ele orienta os PRs da fase 2.
+- **Desenho** (`docs/ARQUITETURA.md`, seção nova "Independência do motor de detecção"): o evento de detecção interno
+  (campos, ID Verax congelado com o número de hoje, severidade do catálogo, a referência do motor sem decidir nada e a
+  regra de mapeamento), o adaptador por motor em `apps/api/src/detection/engines/`, o catálogo com um arquivo por regra e
+  os IDs dela no motor, a correlação no produto (onde cada tipo de `if_*` e de contagem vai parar), o Sigma como fonte das
+  detecções novas da AWS com conversão própria para o XML da 4.x enquanto a fonte estiver no motor, o OCSF só como
+  vocabulário e exportação, o coletor próprio da AWS no worker (no molde do ALB, com a saída no avaliador do produto e o
+  medidor do volume da AWS) e a ordem de migração em 9 PRs. Na tabela de faixas de ID, a nota de que os números são IDs
+  Verax.
+- **Um evento, um alerta:** no Wazuh, o evento que completa uma contagem chega com o ID da correlação (o 6º login com
+  falha é 80255, e não 80254). Quando a correlação passa ao produto, o adaptador reemite esse evento como a regra de
+  base, em vez de descartá-lo. Só a 80255 sai do motor antes do coletor: a base dela (80254) é um achado por evento no
+  Postgres. A 100512 vai com o coletor do WAF, porque o achado da base dela junta Web ACL, IP e hora, e o Postgres não
+  guarda a contagem.
+- **Medidor:** o volume da AWS passa ao coletor, fonte por fonte (em sombra, sem cobrar). O dos agentes do Wazuh passa
+  pelo mesmo analysisd e continua medido por `GET /manager/daemons/stats` enquanto houver agente; na 5.0, sai das
+  estatísticas que ela grava no indexer.
+- **Inventário** (`docs/inventario-do-motor.md`, novo), conferido no código da `main` em `e3bfbf47`:
+  - as 44 regras XML da Verax: 7 com contagem (80252, 80255, 80443, 100400, 100401, 100503 e 100512; cinco delas,
+    80252, 80443, 100400, 100401 e 100503, com a base abaixo do corte do nó), 26 na cadeia de mães do CloudTrail (2
+    delas de silêncio), 7 refinamentos e 4 presas ao `<location>` do módulo; nenhuma com `different_*`. A 80252 nem
+    dispara na 4.14.9: a 80251 só vê os eventos da lista `aws-eventnames`, e o `DeleteObjects` não está nela;
+  - os pontos da API, do nó, dos testes, do contrato da API e do painel que leem `wazuh-alerts-*` ou campos do motor (o
+    `FindingDetail.rawEvent`, o "Evento bruto" e a alteração tirada do `data.aws` no detalhe do achado);
+  - a API do Wazuh: o único uso de produção de um caminho que some na 5.0 é o medidor de volume
+    (`GET /manager/daemons/stats`, tarefa `wazuh-usage`), anterior à regra;
+  - o que depende de `rule.id` e `rule.level`: o corte por nível, a severidade pelo nível, o ID com 6 dígitos no banco e
+    nos contratos (o UUID da 5.0 não cabe; daí o ID Verax congelado) e 16 tabelas de IDs do motor no código de
+    produção, mais o inventário do teste da cobertura e os cenários;
+  - a 80250 (`AccessDenied` num evento da lista `aws-eventnames`, nível 5) vira achado baixo e não está no catálogo.
+- **Lista "não fazer"** na ARQUITETURA. O `CLAUDE.md` não foi alterado: o texto curto da regra está no corpo do PR, para o
+  responsável aplicar ou autorizar.
+- **Arquivos:** `docs/ARQUITETURA.md`, `docs/inventario-do-motor.md` (novo) e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `prettier --check` nos três arquivos; um script de conferência (fora do repositório) leu as 246 referências
+  e contagens do inventário no código e não achou divergência. Nenhum código mudou.
+- **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
+  texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
+  passagem, em andamento); a regra no `CLAUDE.md`.
+
 ## Admin master em qualquer cliente: a conta de suporte "só pelo console" ⚠️ altera `auth`, o banco (migration) e o primeiro acesso do nó (04/12/2026)
 
 - **Pedido:** decisão do responsável (04/12/2026): "o master (a conta do console, com senha e 2FA no console) tem de
