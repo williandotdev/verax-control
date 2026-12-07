@@ -1,0 +1,18 @@
+{
+  "id": "SC-0030",
+  "title": "Abuso de modelos de IA no Bedrock (LLMjacking)",
+  "goal": "Detectar o uso de modelos do Bedrock por quem roubou uma credencial: liberação de acesso aos modelos pedida com chave de longa duração (as chamadas da tela do console), muitas invocações em pouco tempo com chave de longa duração (200 em 10 minutos), chave de API do Bedrock criada, registro das invocações desligado e guardrail apagado. O custo do abuso cai na conta do cliente.",
+  "logSources": ["cloudtrail"],
+  "rules": ["100345", "100346", "100347", "100348", "100350"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": ["T1098.001", "T1496", "T1562.001", "T1562.008"]
+  },
+  "severity": "critical",
+  "expectedResponse": "Confirmar com o dono da conta se o uso do Bedrock com aquela identidade era esperado. Se não era: desativar a chave de acesso ou a chave de API do Bedrock, conferir a fatura do Bedrock e as cotas pedidas, religar o registro das invocações e revisar no CloudTrail as outras ações da mesma identidade.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

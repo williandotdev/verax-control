@@ -5,7 +5,7 @@
  * evento (o que veio do evento fica nos campos do achado).
  *
  * Cobre toda regra local com nível acima de 0 (`infra/wazuh/config/manager/rules`): as críticas da AWS (100300 a
- * 100324), as do papel de leitura do nó (100202 a 100205, PR-V4'), as correlações separadas por conta (80252, 80255
+ * 100350, com as bases de contagem de nível 3), as do papel de leitura do nó (100202 a 100205, PR-V4'), as correlações separadas por conta (80252, 80255
  * e 80443), as dos flow logs da VPC (100400 e 100401), as dos logs das aplicações lidos do CloudWatch Logs (100500 a
  * 100504) e as da injeção barrada pelo WAF (100510 a 100512), mais o login com falha do Wazuh (80254), que o catálogo
  * da AWS também lista. As demais regras do Wazuh (o GuardDuty, cujo título vem da própria AWS, o CloudTrail genérico e
@@ -48,6 +48,34 @@ export const AWS_RULE_TITLES: ReadonlyMap<string, string> = new Map([
   ['100322', 'WAF desligado, desassociado ou sem log'],
   ['100323', 'Regras do WAF alteradas'],
   ['100324', 'Conta root usada para alterar a conta'],
+  // Consenso de mercado (verax_aws_critical_rules.xml, 100325 a 100350). As bases de contagem (100341, 100343 e 100349)
+  // ficam no nível 3, abaixo do corte do nó: têm título por terem nível acima de 0, mas nunca viram achado.
+  ['100325', 'CloudTrail alterado'],
+  ['100326', 'CloudTrail deixou de gravar eventos de gerenciamento ou de escrita'],
+  ['100327', 'AWS Config parado ou apagado'],
+  ['100328', 'Flow logs da VPC apagados'],
+  ['100329', 'Proteção do GuardDuty reduzida'],
+  ['100330', 'Usuário IAM criado'],
+  ['100331', 'Senha de console criada ou trocada para um usuário IAM'],
+  ['100332', 'Chave de acesso criada para outro usuário IAM'],
+  ['100333', 'Política inline posta em usuário ou grupo IAM'],
+  ['100334', 'MFA desativado'],
+  ['100335', 'MFA desativado pela conta root'],
+  ['100336', 'Provedor SAML do IAM criado ou alterado'],
+  ['100337', 'Chave do KMS agendada para exclusão ou desligada'],
+  ['100338', 'Bloqueio de acesso público do S3 desligado na conta'],
+  ['100339', 'Bloqueio de acesso público de bucket S3 desligado ou afrouxado'],
+  ['100340', 'User data de instância EC2 alterado'],
+  ['100341', 'Segredo lido do Secrets Manager'],
+  ['100342', 'Muitos segredos lidos em pouco tempo'],
+  ['100343', 'Parâmetro cifrado lido do Parameter Store'],
+  ['100344', 'Muitos parâmetros cifrados lidos em pouco tempo'],
+  ['100345', 'Liberação de modelos do Bedrock com chave de longa duração'],
+  ['100346', 'Registro das invocações do Bedrock desligado'],
+  ['100347', 'Guardrail do Bedrock apagado'],
+  ['100348', 'Chave de API do Bedrock criada'],
+  ['100349', 'Modelo do Bedrock invocado com chave de longa duração'],
+  ['100350', 'Muitas invocações do Bedrock em pouco tempo com chave de longa duração'],
   // Correlações dos flow logs da VPC (verax_aws_flow_rules.xml; onboarding self-service da AWS).
   ['100400', 'Possível varredura de rede vinda do mesmo endereço'],
   ['100401', 'Insistência em porta de administração remota vinda do mesmo endereço'],
