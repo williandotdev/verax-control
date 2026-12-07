@@ -78,6 +78,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/** O ponto de retomada da leitura pelo Wazuh do nó: uma coluna `DATE` que aceita nulo, nada mais. */
+const AWS_SOURCE_RESUME_FROM = '20261209120000_aws_source_resume_from';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -147,6 +149,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      AWS_SOURCE_RESUME_FROM,
     ]);
     const additive = [
       MIGRATION,
@@ -166,6 +169,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      AWS_SOURCE_RESUME_FROM,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);
