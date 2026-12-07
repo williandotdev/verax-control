@@ -376,23 +376,31 @@ quem entra é o `admin_verax` sem cliente do nó: o de mesmo e-mail, se houver, 
 primeiro acesso cria (a única `admin_verax` sem cliente e ativa; com duas, a recusa), nunca uma conta do cliente. Essa
 conta é **só pelo console** (`consoleOnlyAccount`, em `apps/api/src/auth/sso/sso-site.ts`):
 
-- **O segundo fator é o do console.** O token só passa com `amr` contendo `pwd` e `otp` (`verifyIdToken`); o console
-  emite esse `amr` porque a única sessão dele nasce do login com e-mail, senha e o código do aplicativo (ou um código
-  de recuperação) na mesma requisição (`AdminAuthService.login`). Por isso o callback não exige da conta a senha
-  definitiva nem o MFA do painel, e abre a sessão com a marca `Session.consoleMfa` (coluna nova, `false` por padrão),
-  que só o plugin grava: o campo não aceita entrada do cliente HTTP (`input: false`), e o hook de criação da sessão
-  recusa a marca fora do `/sso/callback` e fora dessa conta.
+- **O segundo fator é o do console, e recente.** O token só passa com `amr` contendo `pwd` e `otp` (`verifyIdToken`); o
+  console emite esse `amr` porque a única sessão dele nasce do login com e-mail, senha e o código do aplicativo (ou um
+  código de recuperação) na mesma requisição (`AdminAuthService.login`). No nó de um cliente, o login no console
+  (`auth_time`) também precisa ter no máximo 15 minutos (`SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`, com a folga de
+  relógio de 30 s): uma sessão do console aberta há horas (ela vive até 12 h) não abre o nó de um cliente. Passado
+  disso, a volta é `?sso=reentrar`, a única recusa com motivo, e o painel pede para sair do console e entrar de novo. Por
+  isso o callback não exige da conta a senha definitiva nem o MFA do painel, e abre a sessão com a marca
+  `Session.consoleMfa` (coluna nova, `false` por padrão), que só o plugin grava: o campo não aceita entrada do cliente
+  HTTP (`input: false`), e o hook de criação da sessão recusa a marca fora do `/sso/callback` e fora dessa conta.
 - **A sessão do console.** O `resolveSession` dá o MFA por cumprido e não pede a troca de senha nela (`mfaEnabled`
-  verdadeiro, `mustChangePassword` falso, a senha temporária, vencida ou não, ignorada), e só para o `admin_verax` sem
-  cliente: com outra conta, a sessão é apagada. O resto vale igual (30 minutos sem uso, 12 horas, usuário ativo). A
-  marca fica no servidor (o `/v1/me` não a devolve), e a sessão não alcança as rotas de credencial local (troca de
-  senha e MFA do painel: 403).
+  verdadeiro, `mustChangePassword` falso, a senha temporária, vencida ou não, ignorada). A marca só vale para o
+  `admin_verax` sem cliente num nó "só pelo console" (`consoleOnlyNode`, que o `SessionGuard` e o `AuthController`
+  passam), e a conta, nesse nó, só vale com a marca: a sessão marcada num nó que deixou de ser "só pelo console" (as
+  linhas `SSO_*` tiradas numa emergência) e a sessão de senha da conta depois que a entrada única volta são apagadas. O
+  resto vale igual (30 minutos sem uso, 12 horas, usuário ativo). A marca fica no servidor: o Better Auth não a devolve
+  (`returned: false`, nem no `get-session` nem no `list-sessions`), o `resolveSession` a lê do banco (só para a conta
+  da Verax), e o `/v1/me` não a mostra. A sessão não alcança as rotas de credencial local (troca de senha e MFA do
+  painel: 403).
 - **Sem login com senha.** O hook de criação da sessão recusa qualquer outra sessão dessa conta: o login com e-mail e
   senha responde `CONSOLE_LOGIN_REQUIRED` (403), que o painel mostra como "use Entrar com o Admin master". Como a senha
   vencida, só chega a essa resposta quem acertou a senha (a conta nova nem tem senha): a senha errada tem a recusa de
   sempre, e nada diz que a conta existe. O "esqueci minha senha" não manda nada a ela, com a mesma resposta.
 - **O primeiro acesso.** O `node-bootstrap` no modo `customer` cria a conta de suporte ativa e **sem senha** e não
-  escreve mais o `support-bootstrap` (o `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` é recusado com o motivo). A conta que
+  escreve mais o `support-bootstrap` (o `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` é recusado com o motivo). Sem a entrada
+  única no nó, ele avisa a cada partida, no journal: "a Verax não entra neste nó até as linhas SSO_*". A conta que
   já existe, de uma versão anterior, fica como está e passa a valer pela entrada única sem ajuste: a senha temporária
   dela deixa de abrir o painel (a regra é da API, sem migração de dados), e a do piloto desbloqueada à mão (MFA marcado
   sem segredo) também entra.
@@ -400,8 +408,13 @@ conta é **só pelo console** (`consoleOnlyAccount`, em `apps/api/src/auth/sso/s
   `actorId` da conta de suporte, o e-mail do console em `resourceId` e, no `after`, `via: "console_verax"`,
   `account: "suporte_verax"` e o `email`: diz que foi a Verax, como o suporte, e quem.
 - **Sem as linhas `SSO_*`** num nó de cliente, nada disso vale (não há outra porta): a conta antiga com senha continua
-  como antes, e a nova (sem senha) não entra até a entrada única ser configurada. No nó da Verax (`PLAN=interno`) e na
-  célula, nada muda: cada pessoa tem a própria conta, com a senha e o MFA do painel, e a sessão nunca leva a marca.
+  como antes, e a nova (sem senha) não entra até a entrada única ser configurada. É também o caminho de emergência com
+  o console fora do ar: tirar as linhas devolve à conta o login com senha do painel (pelo "esqueci minha senha", com o
+  e-mail do nó, e o MFA do painel), e recolocá-las a devolve ao console (`docs/runbooks/onboarding-cliente.md`, item 7).
+- **O interruptor `STAFF_PASSWORD_LOGIN_DISABLED`** só existe na célula e no nó da Verax (o `start.sh` e a configuração
+  da API recusam a linha num nó de cliente): lá ele trocaria a recusa que diz por onde entrar pela da senha errada.
+- No nó da Verax (`PLAN=interno`) e na célula, nada muda: cada pessoa tem a própria conta, com a senha e o MFA do painel,
+  e a sessão nunca leva a marca.
 
 O nó de cliente é parte que confia, como o nó da Verax: o console só manda código para os retornos da lista exata
 (`SSO_REDIRECT_URIS`), que precisa ter o do nó.

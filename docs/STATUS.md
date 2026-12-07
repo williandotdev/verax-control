@@ -8826,6 +8826,20 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   - **Auditoria:** o `auth.sso_login` continua com o e-mail do console e `via: console_verax`, `account: suporte_verax`.
   - **Nó da Verax (`PLAN=interno`) e célula:** nada muda (a conta pronta de sempre, com o MFA do painel; a sessão nunca
     leva a marca). Testes novos conferem os dois.
+- **Ajustes da revisão independente (07/12/2026):**
+  - **Sem porta de entrada:** o bootstrap `customer` avisa a cada partida, no journal, quando o nó não tem a entrada
+    única ("a Verax não entra neste nó até as linhas SSO_*"); os runbooks (`no-na-aws.md` e `onboarding-cliente.md`)
+    trazem o caminho de emergência com o console fora do ar (tirar as `SSO_*`, "esqueci minha senha" no e-mail de
+    suporte, MFA do painel) e a volta.
+  - **A marca só no nó "só pelo console":** o `resolveSession` recebe `consoleOnlyStaff` (`consoleOnlyNode`) e apaga a
+    sessão marcada num nó que deixou de ser "só pelo console" e a sessão de senha da conta da Verax num nó que é.
+  - **Login recente no console:** no nó de um cliente, o `auth_time` tem no máximo 15 minutos
+    (`SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`); passado disso, `?sso=reentrar`, e o painel pede para sair do console e
+    entrar de novo.
+  - **A marca não sai da API:** `returned: false` no campo (nem `get-session` nem `list-sessions`); o `resolveSession` a
+    lê do banco, só para a conta da Verax.
+  - **`STAFF_PASSWORD_LOGIN_DISABLED`:** a configuração da API passa a recusá-lo num nó de cliente, como o `start.sh` já
+    fazia (lá ele trocaria a mensagem "use o Admin master" pela da senha errada); `node.conf.example` corrigido.
 - **Infra do nó** (`infra/node`, revisar): só comentários no `start.sh` e no `node.conf.example`. O `start.sh` continua
   entregando uma sobra do `support-bootstrap` de uma versão anterior e passando o `BOOTSTRAP_RENEW_SUPPORT_PASSWORD` ao
   contêiner (que o recusa com o motivo); os testes de `infra/node/tests` não mudam. Num nó de cliente sem as três

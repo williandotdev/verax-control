@@ -201,6 +201,19 @@ abrir o painel: apague o arquivo que sobrou, se ainda existir
 (`sudo shred -u /var/lib/verax/enrollment/support-bootstrap.json`). O `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` não
 existe mais (o bootstrap o recusa dizendo por onde a conta entra).
 
+O console só aceita um login recente para entrar no nó: com o login no console de mais de 15 minutos, o painel pede para
+sair do console e entrar de novo. Sem `config/sso-issuer` e `config/sso-public-key`, o `verax-customer-bootstrap` avisa
+a cada partida, no journal: "a Verax não entra neste nó até as linhas SSO_*".
+
+**Emergência: o console fora do ar.** Apague `config/sso-issuer` e `config/sso-public-key` do SSM e rode de novo
+`sudo bash verax-install.sh --aws <prefixo>` (com o instalador da versão do SSM): o node.conf sai sem as linhas `SSO_*`,
+o nó reinicia, as sessões abertas pelo console caem, e a conta de suporte volta a ter o login com senha do painel. No
+login do painel, **Esqueci minha senha** com o `config/support-email`: o link vai para esse e-mail (só com o SMTP do nó,
+`config/smtp-*`; sem ele, não há caminho de emergência). Defina a senha, entre e cadastre o MFA do painel. Uma conta com o
+MFA marcado sem segredo (desbloqueada à mão) não completa o login com senha: o MFA dela precisa ser desmarcado no banco,
+só com o OK do responsável. **Para voltar**, grave de novo os dois parâmetros e rode o instalador: a conta volta a ser só
+pelo console, a senha da emergência deixa de abrir o painel e as sessões de senha dela caem.
+
 ## 5. Atualizar e reconfigurar
 
 **Atualizar a versão:** grave a versão nova em `<prefixo>/config/release`, baixe o instalador dessa versão (o mesmo

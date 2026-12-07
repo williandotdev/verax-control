@@ -34,7 +34,9 @@ import { exchangeCode, type SsoFetch } from './token-exchange.js';
  *   sessão leva a marca `consoleMfa` (decisão de 04/12/2026; `sso-site.ts`, `consoleOnlyAccount`).
  *
  * A recusa é sempre a mesma: volta ao login do painel com `?sso=recusado`, sem dizer o motivo (ele vai ao log e à
- * auditoria, `auth.sso_login`). Nenhum segredo vai a log: nem o código, nem o token, nem o `state`.
+ * auditoria, `auth.sso_login`). A única exceção é o login antigo no console, no nó de um cliente (mais de
+ * `SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`): `?sso=reentrar`, para a pessoa sair do console e entrar de novo. Nenhum
+ * segredo vai a log: nem o código, nem o token, nem o `state`.
  */
 
 /** O cookie de pré-login: prende o pedido ao navegador que o começou. */
@@ -48,6 +50,13 @@ export const SSO_CALLBACK_PATH = `${AUTH_BASE_PATH}${SSO_CALLBACK_ENDPOINT}`;
 export const SSO_START_PATH = `${AUTH_BASE_PATH}/sso/start`;
 /** A ação da trilha de auditoria. */
 export const SSO_AUDIT_ACTION = 'auth.sso_login';
+/**
+ * No nó de um cliente, a idade máxima do login no console (`auth_time`): lá o segundo fator que vale é o do console, e
+ * uma sessão do console aberta há horas (ela vive até 12 h) não abre o nó do cliente sem um login recente. 15 minutos
+ * cabem no caminho normal (o "Entrar com o Admin master" leva ao login do console e volta em segundos); passado disso, o
+ * painel pede para sair do console e entrar de novo (`?sso=reentrar`).
+ */
+export const SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS = 15 * 60;
 
 export interface SsoPluginDependencies {
   config: Pick<AppConfig, 'sso' | 'cell' | 'PLAN' | 'API_ORIGIN' | 'WEB_ORIGIN'>;
@@ -69,6 +78,7 @@ type Refusal =
   | 'exchange_unavailable'
   | 'exchange_bad_response'
   | 'token_rejected'
+  | 'stale_authentication'
   | 'replayed_token'
   | 'user_refused'
   | 'session_refused';
@@ -218,13 +228,17 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             audience: sso.clientId,
             nonce: attempt.nonce,
             now: now(),
+            // No nó de um cliente, o login no console precisa ser recente (o segundo fator que vale é o de lá).
+            ...(staff.supportAccount && { maxAuthAgeSeconds: SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS }),
           });
           if (!verified.ok) {
             logger.warn(
               { event: 'sso_token_rejected', reason: verified.reason },
               'token da entrada única recusado',
             );
-            throw new SsoRefused('token_rejected');
+            throw new SsoRefused(
+              verified.reason === 'stale_authentication' ? 'stale_authentication' : 'token_rejected',
+            );
           }
           const claims = verified.claims;
           const email = normalizeEmail(claims.email);
@@ -323,7 +337,11 @@ export function ssoPlugin(deps: SsoPluginDependencies): BetterAuthPlugin {
             after: { reason: refusal.reason },
             ...metadata,
           });
-          throw ctx.redirect(`${panelOrigin}/login?sso=recusado`);
+          // O login antigo no console tem a sua própria volta: o painel pede para sair do console e entrar de novo (o
+          // token era válido e deste pedido; o motivo não ajuda quem não tem a sessão do console). O resto, a recusa de
+          // sempre, sem motivo.
+          const outcome = refusal.reason === 'stale_authentication' ? 'reentrar' : 'recusado';
+          throw ctx.redirect(`${panelOrigin}/login?sso=${outcome}`);
         }
       }),
     },

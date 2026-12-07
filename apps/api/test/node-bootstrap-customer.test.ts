@@ -16,6 +16,7 @@ import {
   bootstrapModeSchema,
   type BootstrapResult,
   CUSTOMER_PAYLOADS,
+  CUSTOMER_SSO_MISSING_WARNING,
   customerBootstrapLines,
   customerBootstrapPayload,
   type PayloadSink,
@@ -74,7 +75,8 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       dir = newDir(),
       plan = resolvePlan('essencial'),
       sink,
-    }: { dir?: string; plan?: ResolvedPlan; sink?: PayloadSink } = {},
+      ssoConfigured,
+    }: { dir?: string; plan?: ResolvedPlan; sink?: PayloadSink; ssoConfigured?: boolean } = {},
   ): Promise<Run> {
     const out: string[] = [];
     const err: string[] = [];
@@ -104,6 +106,7 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
         plan,
         { out: (line) => out.push(line), err: (line) => err.push(line) },
         sink,
+        ssoConfigured,
       );
       return { code, out, err, printed: printed.join('\n'), dir };
     } finally {
@@ -316,6 +319,20 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       }),
     ).toMatchObject({ actorType: 'system', tenantId: admin.tenantId, outcome: 'success' });
     expectNoPasswordAnywhere(renewed, [firstAdmin.password, secondAdmin.password]);
+  });
+
+  it('sem a entrada única no nó: avisa que a Verax não entra até as linhas SSO_*, sem parar o primeiro acesso', async () => {
+    const env = customerEnv();
+    const dir = newDir();
+    const result = await run(env, { dir, ssoConfigured: false });
+    expect(result.code).toBe(0);
+    expect(result.err).toEqual([CUSTOMER_SSO_MISSING_WARNING]);
+    expect(CUSTOMER_SSO_MISSING_WARNING).toContain('a Verax não entra neste nó até as linhas SSO_*');
+    expect(result.out).toContain('Conta de suporte da Verax: criada sem senha (entra só pelo Admin master).');
+    take(dir, 'admin-bootstrap');
+    // A cada partida, enquanto faltar; com a entrada única, nenhum aviso.
+    expect((await run(env, { dir, ssoConfigured: false })).err).toEqual([CUSTOMER_SSO_MISSING_WARNING]);
+    expect((await run(env, { dir, ssoConfigured: true })).err).toEqual([]);
   });
 
   it('senha nova para a conta de suporte: recusada antes de qualquer escrita, dizendo por onde ela entra', async () => {

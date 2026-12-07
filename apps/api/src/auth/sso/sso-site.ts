@@ -66,16 +66,17 @@ export function belongsToSsoSite(user: { role: string; tenantId?: string | null 
  * pelo console não pede troca de senha nem o MFA do painel (`resolveSession`).
  *
  * No nó da Verax (`PLAN=interno`) e na célula, sempre `false`: cada pessoa da equipe tem a própria conta, com a senha e o
- * MFA do painel, e nada muda. Sem a entrada única configurada no nó do cliente, também `false` (não há outra porta).
+ * MFA do painel, e nada muda. Sem a entrada única configurada no nó do cliente, também `false` (não há outra porta): é
+ * o caminho de emergência com o console fora do ar (tirar as linhas `SSO_*`; `docs/runbooks/onboarding-cliente.md`).
  */
 export function consoleOnlyAccount(
   config: Pick<AppConfig, 'sso' | 'cell' | 'PLAN' | 'WEB_ORIGIN'>,
   user: { role: string; tenantId?: string | null },
 ): boolean {
-  if (config.cell !== null) return false;
-  return (
-    ssoSiteOf(config, undefined)?.supportAccount === true &&
-    user.role === 'admin_verax' &&
-    (user.tenantId ?? null) === null
-  );
+  return consoleOnlyNode(config) && user.role === 'admin_verax' && (user.tenantId ?? null) === null;
+}
+
+/** O nó em que a conta da Verax é "só pelo console" (`consoleOnlyAccount`): o dedicado de um cliente, com a entrada única. */
+export function consoleOnlyNode(config: Pick<AppConfig, 'sso' | 'cell' | 'PLAN' | 'WEB_ORIGIN'>): boolean {
+  return config.cell === null && ssoSiteOf(config, undefined)?.supportAccount === true;
 }

@@ -605,7 +605,29 @@ gcloud secrets versions destroy <versão> --secret vx-<slug>-support-bootstrap -
 ```
 
 A destruição é permanente (sem recuperação). O `BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true` não existe mais: o bootstrap o
-recusa dizendo por onde a conta entra.
+recusa dizendo por onde a conta entra. Sem as linhas `SSO_*`, o `verax-customer-bootstrap` avisa a cada partida, no
+journal (`journalctl -u verax-customer-bootstrap`): "a Verax não entra neste nó até as linhas SSO_*".
+
+O console só aceita um login recente para entrar num nó de cliente: se o seu login no console tem mais de 15 minutos, o
+painel volta com "Seu login no Admin master tem mais de 15 minutos". Saia do console, entre de novo e clique outra vez em
+**Entrar com o Admin master**.
+
+**Emergência: o console fora do ar.** Sem o console, a Verax não entra em nenhum nó de cliente. O caminho de emergência
+é tirar a entrada única do nó, o que devolve à conta de suporte o login com senha do painel (com o MFA do painel):
+
+1. Na VM, como root, comente ou apague as três linhas `SSO_ISSUER`, `SSO_CLIENT_ID` e `SSO_PUBLIC_KEY` de
+   `/etc/verax/node.conf` e rode `sudo systemctl restart verax-node`. As sessões abertas pelo console caem na
+   requisição seguinte.
+2. No login do painel do cliente, **Esqueci minha senha** com o `verax-support-email` do nó: o link vai para esse
+   e-mail (o nó precisa do e-mail configurado, `smtp-password` e `MAIL_FROM`; sem ele, não há link e não há caminho de
+   emergência). Defina a senha pelo link, entre e cadastre o MFA do painel.
+3. A conta do piloto (MFA marcado à mão, sem segredo) não completa o login com senha: o painel pede um código que não
+   existe. Nela, o MFA precisa ser desmarcado no banco, só com o OK do responsável.
+
+**Voltar ao normal** (o console de volta): recoloque as três linhas e rode `sudo systemctl restart verax-node`. A conta
+volta a ser só pelo console: a senha criada na emergência deixa de abrir o painel (o login responde "use Entrar com o
+Admin master"), e as sessões de senha dela caem na requisição seguinte. A senha e o MFA do painel ficam na conta sem
+uso.
 
 **Senha nova do administrador do cliente** (vencida antes do primeiro login, ou perdida): entre na VM pelo IAP e rode,
 como root,

@@ -325,8 +325,10 @@ export function createAuth({ config, prisma, logger, audit, mail, ssoFetch, ...d
         ...(cell !== null && { hostTenantId: { type: 'string', required: false, input: false } }),
         // A sessão do console no nó de um cliente (decisão de 04/12/2026): só o plugin da entrada única grava `true`
         // (`sso/sso-plugin.ts`), e o hook de criação recusa a marca em qualquer outro caminho. Sem `defaultValue` aqui: o
-        // padrão `false` é do banco (um padrão daqui passaria por cima da marca na criação da sessão).
-        consoleMfa: { type: 'boolean', required: false, input: false },
+        // padrão `false` é do banco (um padrão daqui passaria por cima da marca na criação da sessão). Fica só no
+        // servidor (`returned: false`: nem o `get-session` nem o `list-sessions` a devolvem); o `resolveSession` a lê do
+        // banco.
+        consoleMfa: { type: 'boolean', required: false, input: false, returned: false },
       },
     },
 

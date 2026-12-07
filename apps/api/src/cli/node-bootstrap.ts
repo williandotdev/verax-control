@@ -770,6 +770,10 @@ export function customerBootstrapLines(result: CustomerBootstrapResult, planLabe
   ];
 }
 
+/** O aviso do modo `customer` sem a entrada única (`runCustomerBootstrap`). */
+export const CUSTOMER_SSO_MISSING_WARNING =
+  'AVISO: a entrada única não está configurada (SSO_ISSUER, SSO_CLIENT_ID e SSO_PUBLIC_KEY no node.conf): a Verax não entra neste nó até as linhas SSO_* (a conta de suporte entra só pelo Admin master e não tem senha).';
+
 export interface CliOutput {
   out(line: string): void;
   err(line: string): void;
@@ -787,6 +791,8 @@ export async function runCustomerBootstrap(
   plan: ResolvedPlan,
   output: CliOutput,
   sink?: PayloadSink,
+  /** A entrada única configurada no nó (`config.sso`): sem ela, a conta de suporte não tem por onde entrar. */
+  ssoConfigured = true,
 ): Promise<number> {
   const input = customerBootstrapEnvSchema.safeParse(env);
   if (!input.success) {
@@ -803,6 +809,9 @@ export async function runCustomerBootstrap(
       sink ?? directorySink(input.data.BOOTSTRAP_OUTPUT_DIR),
     );
     for (const line of customerBootstrapLines(result, plan.label)) output.out(line);
+    // A conta de suporte não tem senha: sem a entrada única, a Verax fica sem porta de entrada neste nó. O aviso vai a
+    // cada partida (o journal do verax-customer-bootstrap), sem parar nada: o cliente entra do mesmo jeito.
+    if (!ssoConfigured) output.err(CUSTOMER_SSO_MISSING_WARNING);
     return 0;
   } catch (error) {
     output.err(
@@ -1116,7 +1125,15 @@ async function mainWithOutput(mode: Exclude<(typeof BOOTSTRAP_MODES)[number], 'v
     });
     process.exitCode =
       mode === 'customer'
-        ? await runCustomerBootstrap(process.env, prisma, auth, nodePlan(config), output)
+        ? await runCustomerBootstrap(
+            process.env,
+            prisma,
+            auth,
+            nodePlan(config),
+            output,
+            undefined,
+            config.sso !== null,
+          )
         : await runCellTenantBootstrap(process.env, prisma, auth, config.NODE_MODE, output);
   } finally {
     await prisma.$disconnect();

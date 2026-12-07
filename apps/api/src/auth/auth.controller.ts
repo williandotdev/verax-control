@@ -30,7 +30,7 @@ import type { Auth } from './auth.factory.js';
 import { Public, SelfManaged } from './decorators.js';
 import { panelOriginOf, sessionHostOf } from './host-tenant.js';
 import { resolveSession } from './session-validation.js';
-import { ssoSiteOf } from './sso/sso-site.js';
+import { consoleOnlyNode, ssoSiteOf } from './sso/sso-site.js';
 
 /**
  * Rotas do Better Auth expostas pela API. Lista fechada: qualquer outra rota da biblioteca (cadastro,
@@ -175,6 +175,7 @@ export class AuthController {
     const auth = await resolveSession(this.prisma, data, {
       cell: sessionHostOf(this.config, request),
       staffCustomerView: this.config.STAFF_CUSTOMER_VIEW,
+      consoleOnlyStaff: consoleOnlyNode(this.config),
     });
     if (!auth) throw new UnauthorizedException();
     if (auth.consoleMfa && LOCAL_CREDENTIAL_ROUTES.has(route)) throw new ForbiddenException();

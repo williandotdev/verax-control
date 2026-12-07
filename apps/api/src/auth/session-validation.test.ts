@@ -5,17 +5,24 @@ import { resolveSession, type SessionData } from './session-validation.js';
 const TENANT_A = '00000000-0000-4000-8000-00000000000a';
 const TENANT_B = '00000000-0000-4000-8000-00000000000b';
 
-/** Só o que `resolveSession` usa do Prisma: os clientes (ativos ou não) e a remoção da sessão. */
-function fakePrisma(active: readonly string[]) {
+/**
+ * Só o que `resolveSession` usa do Prisma: os clientes (ativos ou não), a marca do console da sessão (`consoleMfa`, que
+ * o Better Auth não devolve) e a remoção da sessão.
+ */
+function fakePrisma(active: readonly string[], consoleMfa = false) {
   const findMany = vi.fn(({ take }: { take: number }) =>
     Promise.resolve(active.slice(0, take).map((id) => ({ id }))),
   );
   const findUnique = vi.fn(({ where }: { where: { id: string } }) =>
     Promise.resolve({ status: active.includes(where.id) ? 'active' : 'inactive' }),
   );
+  const sessionFind = vi.fn(() => Promise.resolve({ consoleMfa }));
   const deleteMany = vi.fn(() => Promise.resolve({ count: 1 }));
-  const prisma = { tenant: { findMany, findUnique }, session: { deleteMany } } as unknown as PrismaService;
-  return { prisma, findMany, deleteMany };
+  const prisma = {
+    tenant: { findMany, findUnique },
+    session: { deleteMany, findUnique: sessionFind },
+  } as unknown as PrismaService;
+  return { prisma, findMany, deleteMany, sessionFind };
 }
 
 function sessionOf(
@@ -116,16 +123,12 @@ describe('resolveSession: a sessão do console no nó de um cliente (consoleMfa)
     mustChangePassword: true,
     temporaryPasswordExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
   };
-
-  function consoleSession(user: Partial<SessionData['user']> = {}): SessionData {
-    const data = sessionOf(user);
-    data.session.consoleMfa = true;
-    return data;
-  }
+  /** O nó de um cliente com a entrada única: a conta da Verax entra só pelo console. */
+  const consoleNode = { consoleOnlyStaff: true };
 
   it('o MFA e a senha são os do console: MFA cumprido e nenhuma troca de senha pendente', async () => {
-    const { prisma, deleteMany } = fakePrisma([TENANT_A]);
-    const auth = await resolveSession(prisma, consoleSession(freshSupport));
+    const { prisma, deleteMany, sessionFind } = fakePrisma([TENANT_A], true);
+    const auth = await resolveSession(prisma, sessionOf(freshSupport), consoleNode);
     expect(auth).toEqual({
       sessionId: 'sessao-1',
       userId: 'pessoa-1',
@@ -138,58 +141,74 @@ describe('resolveSession: a sessão do console no nó de um cliente (consoleMfa)
       mustChangePassword: false,
       consoleMfa: true,
     });
+    // A marca vem do banco (o Better Auth não a devolve).
+    expect(sessionFind).toHaveBeenCalledWith({ where: { id: 'sessao-1' }, select: { consoleMfa: true } });
     expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it('a senha temporária vencida (ou a marca sem prazo) não derruba a sessão do console', async () => {
-    const { prisma } = fakePrisma([]);
+    const { prisma } = fakePrisma([], true);
     for (const temporaryPasswordExpiresAt of [new Date(Date.now() - 60_000), null]) {
       const auth = await resolveSession(
         prisma,
-        consoleSession({ ...freshSupport, temporaryPasswordExpiresAt }),
+        sessionOf({ ...freshSupport, temporaryPasswordExpiresAt }),
+        consoleNode,
       );
       expect(auth).toMatchObject({ mfaEnabled: true, mustChangePassword: false, consoleMfa: true });
     }
   });
 
   it('a conta do piloto (MFA marcado sem segredo, sem troca pendente) entra igual, sem ajuste', async () => {
-    const { prisma } = fakePrisma([]);
+    const { prisma } = fakePrisma([], true);
     const auth = await resolveSession(
       prisma,
-      consoleSession({ twoFactorEnabled: true, mustChangePassword: false }),
+      sessionOf({ twoFactorEnabled: true, mustChangePassword: false }),
+      consoleNode,
     );
     expect(auth).toMatchObject({ mfaEnabled: true, mustChangePassword: false, consoleMfa: true });
   });
 
-  it('a marca só vale para a conta da Verax sem cliente: em qualquer outra, a sessão é apagada', async () => {
-    const { prisma, deleteMany } = fakePrisma([TENANT_A]);
-    for (const user of [
-      { role: 'admin_cliente', tenantId: TENANT_A },
-      { role: 'analista_cliente', tenantId: TENANT_A },
-      { role: 'admin_verax', tenantId: TENANT_A },
-    ]) {
-      expect(await resolveSession(prisma, consoleSession(user))).toBeUndefined();
+  it('o nó deixou de ser "só pelo console" (as linhas SSO_* tiradas): a sessão marcada é apagada', async () => {
+    const { prisma, deleteMany } = fakePrisma([], true);
+    for (const options of [undefined, {}, { consoleOnlyStaff: false }]) {
+      expect(await resolveSession(prisma, sessionOf(freshSupport), options)).toBeUndefined();
     }
     expect(deleteMany).toHaveBeenCalledTimes(3);
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 'sessao-1' } });
+  });
+
+  it('no nó "só pelo console", a sessão de senha da conta da Verax é apagada (a de antes da entrada única voltar)', async () => {
+    const { prisma, deleteMany } = fakePrisma([], false);
+    for (const user of [freshSupport, { twoFactorEnabled: true, mustChangePassword: false }]) {
+      expect(await resolveSession(prisma, sessionOf(user), consoleNode)).toBeUndefined();
+    }
+    expect(deleteMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('as pessoas do cliente não são afetadas pelo nó nem consultam a marca', async () => {
+    const { prisma, deleteMany, sessionFind } = fakePrisma([TENANT_A], true);
+    for (const role of ['admin_cliente', 'analista_cliente', 'leitura']) {
+      const auth = await resolveSession(prisma, sessionOf({ role, tenantId: TENANT_A }), consoleNode);
+      expect(auth).toMatchObject({ role, tenantId: TENANT_A, mfaEnabled: true, mustChangePassword: false });
+      expect(auth).not.toHaveProperty('consoleMfa');
+    }
+    expect(sessionFind).not.toHaveBeenCalled();
+    expect(deleteMany).not.toHaveBeenCalled();
   });
 
   it('as outras regras continuam: 12 h, usuário ativo', async () => {
-    const { prisma } = fakePrisma([]);
-    const old = consoleSession(freshSupport);
+    const { prisma } = fakePrisma([], true);
+    const old = sessionOf(freshSupport);
     old.session.createdAt = new Date(Date.now() - 13 * 60 * 60 * 1000);
-    expect(await resolveSession(prisma, old)).toBeUndefined();
-    expect(await resolveSession(prisma, consoleSession({ status: 'disabled' }))).toBeUndefined();
+    expect(await resolveSession(prisma, old, consoleNode)).toBeUndefined();
+    expect(await resolveSession(prisma, sessionOf({ status: 'disabled' }), consoleNode)).toBeUndefined();
   });
 
-  it('sem a marca, nada muda: a senha temporária pede a troca, e sem MFA o MFA continua pendente', async () => {
-    const { prisma } = fakePrisma([]);
-    for (const consoleMfa of [false, null, undefined]) {
-      const data = sessionOf(freshSupport);
-      data.session.consoleMfa = consoleMfa;
-      const auth = await resolveSession(prisma, data);
-      expect(auth).toMatchObject({ mfaEnabled: false, mustChangePassword: true });
-      expect(auth).not.toHaveProperty('consoleMfa');
-    }
+  it('fora do nó do cliente e sem a marca, nada muda: a senha temporária pede a troca, e o MFA continua pendente', async () => {
+    const { prisma } = fakePrisma([], false);
+    const auth = await resolveSession(prisma, sessionOf(freshSupport));
+    expect(auth).toMatchObject({ mfaEnabled: false, mustChangePassword: true });
+    expect(auth).not.toHaveProperty('consoleMfa');
     const expired = sessionOf({ ...freshSupport, temporaryPasswordExpiresAt: new Date(Date.now() - 60_000) });
     expect(await resolveSession(prisma, expired)).toBeUndefined();
   });
