@@ -136,11 +136,18 @@ describe('tráfego por país de um objeto', () => {
       ['sucesso de login', { ...login, status: 302 }, false, false],
       ['GET na página de login', { path: '/login', status: 200 }, false, false],
       ['404 numa rota de login', { ...login, status: 404 }, false, false],
+      // Um motivo só por linha: a falha de login com ferramenta é ataque, e `flagged + loginFailures` é o `flagged` de antes.
       [
-        'as três de uma vez',
+        'as três de uma vez: conta como ataque',
         { method: 'POST', path: '/.env/login', status: 401, userAgent: 'nikto' },
         true,
+        false,
+      ],
+      [
+        'força bruta com ferramenta: ataque, e não falha de login',
+        { ...login, status: 401, userAgent: 'hydra' },
         true,
+        false,
       ],
     ];
     it.each(cases)('%s', (_, spec, flagged, failure) => {
@@ -340,7 +347,8 @@ describe('tráfego por país de um objeto', () => {
         if (status >= 400 && status < 500) held[2] = (held[2] ?? 0) + 1;
         if (status >= 500) held[3] = (held[3] ?? 0) + 1;
         if (probe || tool) held[4] = (held[4] ?? 0) + 1;
-        if (login && [401, 403].includes(status)) held[5] = (held[5] ?? 0) + 1;
+        // A falha de login com ferramenta conta como ataque, uma vez só.
+        if (login && !tool && [401, 403].includes(status)) held[5] = (held[5] ?? 0) + 1;
         expected.set(key, held);
       }
       for (const item of traffic.deltas(SOURCE, START)) {

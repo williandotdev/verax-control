@@ -2252,15 +2252,18 @@ model WebSuspectOrigin {
   country       String    @db.Char(2)
   /// O IPv4 (`203.0.113.7`) ou o /64 do IPv6 (`2001:db8:0:1::/64`), a chave do motor (CHECK).
   origin        String    @db.VarChar(49)
-  /// Linhas contadas (cada uma uma vez, tenha um motivo ou os três).
+  /// Linhas contadas, cada uma uma vez e num motivo só: `attacks + loginFailures` (CHECK).
   lines         Int
   /// Sonda a caminho sensível ou ferramenta de ataque: a "suspeita" do mapa.
   attacks       Int
   probes        Int
   tools         Int
+  /// Falha de login que não é ataque (a com ferramenta conta em `attacks`).
   loginFailures Int
   /// Das linhas contadas, as barradas pelo WAF.
   blocked       Int
+  /// Das linhas contadas, as que não dá para saber se o WAF barrou (a linha ambígua, `alb-line.ts`). Nunca em `blocked`.
+  ambiguous     Int
   firstSeenAt   DateTime  @db.Timestamptz(3)
   lastSeenAt    DateTime  @db.Timestamptz(3)
   /// `[{"p": "/caminho/{num}", "n": 3}]`: as rotas mais tocadas, mascaradas, até 5 (CHECK).

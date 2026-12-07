@@ -18,8 +18,9 @@ import {
  *
  * - **Soma** (`add`): na transação que grava o objeto no registro (`settleWebLogObject`), como o tráfego por país; o objeto
  *   relido não soma de novo.
- * - **Corte** (`prune`): de hora em hora, a tarefa `web-logs` deixa só as `SUSPECT_ORIGINS_PER_HOUR` maiores de cada país em
- *   cada hora já fechada das últimas 49 h (o objeto atrasado que chega depois é cortado na vez seguinte).
+ * - **Corte** (`prune`): de hora em hora, a tarefa `web-logs` deixa, de cada país em cada hora já fechada das últimas 49 h,
+ *   só as `SUSPECT_ORIGINS_PER_HOUR` maiores por ataques e as maiores por falhas de login (a união: quem só sondou não sai
+ *   por causa de quem só errou a senha). O objeto atrasado que chega depois é cortado na vez seguinte.
  * - **Expurgo** (`purge`): com 35 dias, como as horas do tráfego (o expurgo diário, `retention/`).
  *
  * Quem chama escolhe o cliente: o worker, o da fonte; a API, o da sessão. Nenhum método aceita um id vindo do request.
@@ -32,7 +33,7 @@ const CHUNK = 500;
 export const ORIGIN_PRUNE_LOOKBACK_MS = 49 * HOUR_MS;
 /** Até o teto do inteiro de 32 bits: a soma nunca estoura a coluna (o objeto ficaria sem gravar para sempre). */
 const INT_MAX = 2_147_483_647;
-const COUNTS = ['lines', 'attacks', 'probes', 'tools', 'loginFailures', 'blocked'] as const;
+const COUNTS = ['lines', 'attacks', 'probes', 'tools', 'loginFailures', 'blocked', 'ambiguous'] as const;
 
 const COUNTRY = /^[A-Z]{2}$/;
 const TOOL = /^[a-z0-9-]{1,24}$/;
@@ -63,7 +64,11 @@ function assertRow(row: SuspectOriginRow): void {
     const value = row[counter];
     if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('contagem da origem inválida');
   }
-  if (row.lines < 1 || row.attacks > row.lines || row.blocked > row.lines || row.loginFailures > row.lines) {
+  if (
+    row.lines < 1 ||
+    row.attacks + row.loginFailures > row.lines ||
+    row.blocked + row.ambiguous > row.lines
+  ) {
     throw new RangeError('contagem da origem incoerente');
   }
   if (row.probes > row.attacks || row.tools > row.attacks)
@@ -115,6 +120,7 @@ export interface StoredOrigin {
   tools: bigint;
   loginFailures: bigint;
   blocked: bigint;
+  ambiguous: bigint;
   firstSeenAt: Date;
   lastSeenAt: Date;
 }
@@ -138,7 +144,7 @@ export class SuspectOriginStore {
       await tx.$executeRaw`
         INSERT INTO "WebSuspectOrigin" AS held (
           "tenantId", "sourceId", "hourStart", "country", "origin",
-          "lines", "attacks", "probes", "tools", "loginFailures", "blocked",
+          "lines", "attacks", "probes", "tools", "loginFailures", "blocked", "ambiguous",
           "firstSeenAt", "lastSeenAt", "routes", "toolNames"
         )
         SELECT * FROM unnest(
@@ -153,6 +159,7 @@ export class SuspectOriginStore {
           ${ints('tools')}::int[],
           ${ints('loginFailures')}::int[],
           ${ints('blocked')}::int[],
+          ${ints('ambiguous')}::int[],
           ${chunk.map((row) => row.firstSeenAt.toISOString())}::timestamptz[],
           ${chunk.map((row) => row.lastSeenAt.toISOString())}::timestamptz[],
           ${chunk.map((row) => JSON.stringify(row.routes))}::jsonb[],
@@ -165,6 +172,7 @@ export class SuspectOriginStore {
           "tools" = LEAST(held."tools"::bigint + EXCLUDED."tools", ${INT_MAX})::int,
           "loginFailures" = LEAST(held."loginFailures"::bigint + EXCLUDED."loginFailures", ${INT_MAX})::int,
           "blocked" = LEAST(held."blocked"::bigint + EXCLUDED."blocked", ${INT_MAX})::int,
+          "ambiguous" = LEAST(held."ambiguous"::bigint + EXCLUDED."ambiguous", ${INT_MAX})::int,
           "firstSeenAt" = LEAST(held."firstSeenAt", EXCLUDED."firstSeenAt"),
           "lastSeenAt" = GREATEST(held."lastSeenAt", EXCLUDED."lastSeenAt"),
           "routes" = (
@@ -190,8 +198,8 @@ export class SuspectOriginStore {
   }
 
   /**
-   * Deixa só as maiores de cada país em cada hora fechada (por linhas contadas; no empate, a vista por último), de
-   * `lookback` atrás até a última hora que fechou. Devolve quantas saíram.
+   * Deixa, de cada país em cada hora fechada, só as maiores por ataques e as maiores por falhas de login (no empate, mais
+   * linhas, depois a vista por último), de `lookback` atrás até a última hora que fechou. Devolve quantas saíram.
    */
   async prune(tenantId: string, now: Date, lookback = ORIGIN_PRUNE_LOOKBACK_MS): Promise<number> {
     const to = new Date(Math.floor((now.getTime() - CLOSE_DELAY_MS) / HOUR_MS) * HOUR_MS);
@@ -200,18 +208,24 @@ export class SuspectOriginStore {
     return this.prisma.$executeRaw`
       DELETE FROM "WebSuspectOrigin" AS held
       USING (
-        SELECT "sourceId", "hourStart", "country", "origin",
+        SELECT "sourceId", "hourStart", "country", "origin", "attacks", "loginFailures",
           row_number() OVER (
             PARTITION BY "sourceId", "hourStart", "country"
-            ORDER BY "lines" DESC, "lastSeenAt" DESC, "origin"
-          ) AS rank
+            ORDER BY "attacks" DESC, "lines" DESC, "lastSeenAt" DESC, "origin"
+          ) AS "attackRank",
+          row_number() OVER (
+            PARTITION BY "sourceId", "hourStart", "country"
+            ORDER BY "loginFailures" DESC, "lines" DESC, "lastSeenAt" DESC, "origin"
+          ) AS "loginRank"
         FROM "WebSuspectOrigin"
         WHERE "tenantId" = ${tenantId}::uuid
           AND "hourStart" >= ${from}::timestamptz AND "hourStart" < ${to}::timestamptz
       ) AS ranked
       WHERE held."tenantId" = ${tenantId}::uuid AND held."sourceId" = ranked."sourceId"
         AND held."hourStart" = ranked."hourStart" AND held."country" = ranked."country"
-        AND held."origin" = ranked."origin" AND ranked.rank > ${SUSPECT_ORIGINS_PER_HOUR}`;
+        AND held."origin" = ranked."origin"
+        AND NOT (ranked."attacks" > 0 AND ranked."attackRank" <= ${SUSPECT_ORIGINS_PER_HOUR})
+        AND NOT (ranked."loginFailures" > 0 AND ranked."loginRank" <= ${SUSPECT_ORIGINS_PER_HOUR})`;
   }
 
   /** Apaga as horas antes do corte (o das horas do tráfego, 35 dias). */
@@ -246,7 +260,8 @@ export class SuspectOriginStore {
         count(DISTINCT "origin")::bigint AS "members",
         sum("lines")::bigint AS "lines", sum("attacks")::bigint AS "attacks", sum("probes")::bigint AS "probes",
         sum("tools")::bigint AS "tools", sum("loginFailures")::bigint AS "loginFailures",
-        sum("blocked")::bigint AS "blocked", min("firstSeenAt") AS "firstSeenAt", max("lastSeenAt") AS "lastSeenAt"
+        sum("blocked")::bigint AS "blocked", sum("ambiguous")::bigint AS "ambiguous",
+        min("firstSeenAt") AS "firstSeenAt", max("lastSeenAt") AS "lastSeenAt"
       FROM "WebSuspectOrigin"
       WHERE "tenantId" = ${tenantId}::uuid AND "country" = ${country}
         AND "hourStart" >= ${fromHour}::timestamptz AND "hourStart" < ${to}::timestamptz

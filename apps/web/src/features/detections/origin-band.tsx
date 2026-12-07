@@ -1,4 +1,9 @@
-import { WEB_TRAFFIC_WINDOWS, type WebTraffic, type WebTrafficWindow } from '@verax/shared';
+import {
+  WEB_TRAFFIC_WINDOWS,
+  type WebSuspectFocus,
+  type WebTraffic,
+  type WebTrafficWindow,
+} from '@verax/shared';
 import { ChevronDown, ChevronRight, Hourglass } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -22,6 +27,12 @@ const WINDOW_LABELS: Readonly<Record<WebTrafficWindow, { short: string; long: st
   '30d': { short: '30 dias', long: 'Últimos 30 dias' },
 };
 
+/** A lista abre no ataque quando o país tem suspeitas (é delas que o clique veio); sem nenhuma, em todas. */
+function focusOf(traffic: WebTraffic, code: string): WebSuspectFocus {
+  const counts = code === 'ZZ' ? traffic.unknown : traffic.countries.find((item) => item.code === code);
+  return (counts?.flagged ?? 0) > 0 ? 'attack' : 'all';
+}
+
 interface OriginBandProps {
   scope: string;
   userId: string;
@@ -41,8 +52,9 @@ interface OriginBandProps {
 export function OriginBand({ scope, userId, startCollapsed }: OriginBandProps) {
   const [expanded, setExpanded] = useOriginBandPreference(userId, startCollapsed);
   const [period, setPeriod] = useState<WebTrafficWindow>('24h');
-  // O país cuja lista de origens suspeitas está aberta embaixo do mapa (o clique no ponto, na lista ou na tabela).
-  const [picked, setPicked] = useState<string | null>(null);
+  // O país cuja lista de origens suspeitas está aberta embaixo do mapa (o clique no ponto, na lista ou na tabela), e o motivo
+  // com que ela abre: o ataque, quando o país tem suspeitas.
+  const [picked, setPicked] = useState<{ code: string; focus: WebSuspectFocus } | null>(null);
   const [place] = useState(() => readOriginPlace(userId, scope));
   // As 24 horas dizem se a faixa existe, e são o resumo dela recolhida; a outra janela, só com ela aberta.
   const other = expanded && period !== '24h';
@@ -91,12 +103,19 @@ export function OriginBand({ scope, userId, startCollapsed }: OriginBandProps) {
             <LazyWorldMap
               traffic={toWorldTraffic(latest, query.isError)}
               userId={userId}
-              onPickCountry={setPicked}
+              onPickCountry={(code) => setPicked({ code, focus: focusOf(latest, code) })}
               fallback={skeleton}
             />
           </Measured>
           {picked !== null && (
-            <SuspectOrigins scope={scope} window={period} country={picked} onClose={() => setPicked(null)} />
+            <SuspectOrigins
+              key={picked.code}
+              scope={scope}
+              window={period}
+              country={picked.code}
+              initialFocus={picked.focus}
+              onClose={() => setPicked(null)}
+            />
           )}
         </div>
       )}

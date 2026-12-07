@@ -128,7 +128,8 @@ export function demoWebTraffic(mode: WebTrafficState, window: WebTrafficWindow, 
 
 /**
  * Quem mandou as suspeitas de um país, na demonstração: sempre as mesmas origens (endereços de documentação, RFC 5737 e
- * 3849), com os números do país. Três delas têm alertas na Alfa, e o "Bloquear IP" sai do mais recente.
+ * 3849), com os números do país. Algumas têm alertas na Alfa; o "Bloquear IP" sai do mais recente dos logs do balanceador
+ * (a força bruta de 192.0.2.61), como na API. Uma tem registros sem como saber se o WAF barrou (`ambiguous`).
  */
 const DEMO_ORIGINS: readonly {
   origin: string;
@@ -136,6 +137,7 @@ const DEMO_ORIGINS: readonly {
   tools: number;
   loginFailures: number;
   blocked: number;
+  ambiguous: number;
   routes: readonly [string, number][];
   toolNames: readonly string[];
 }[] = [
@@ -145,6 +147,7 @@ const DEMO_ORIGINS: readonly {
     tools: 380,
     loginFailures: 0,
     blocked: 640,
+    ambiguous: 0,
     routes: [
       ['/.env', 160],
       ['/.git/config', 120],
@@ -154,11 +157,12 @@ const DEMO_ORIGINS: readonly {
     toolNames: ['nuclei'],
   },
   {
-    origin: '192.0.2.200',
+    origin: '192.0.2.61',
     probes: 0,
     tools: 0,
     loginFailures: 268,
     blocked: 0,
+    ambiguous: 0,
     routes: [['/api/login', 268]],
     toolNames: [],
   },
@@ -168,6 +172,7 @@ const DEMO_ORIGINS: readonly {
     tools: 96,
     loginFailures: 0,
     blocked: 96,
+    ambiguous: 0,
     routes: [
       ['/phpmyadmin/index.php', 48],
       ['/.aws/credentials', 48],
@@ -180,6 +185,7 @@ const DEMO_ORIGINS: readonly {
     tools: 0,
     loginFailures: 0,
     blocked: 0,
+    ambiguous: 0,
     routes: [['/server-status', 64]],
     toolNames: [],
   },
@@ -189,6 +195,7 @@ const DEMO_ORIGINS: readonly {
     tools: 0,
     loginFailures: 12,
     blocked: 10,
+    ambiguous: 8,
     routes: [
       ['/backup.zip', 30],
       ['/api/login', 12],
@@ -202,6 +209,7 @@ const DEMO_ORIGINS: readonly {
     tools: 0,
     loginFailures: 0,
     blocked: 22,
+    ambiguous: 0,
     routes: [['/.env.production', 22]],
     toolNames: [],
   },
@@ -225,6 +233,7 @@ export function demoSuspectOrigins(
     const own = findings.filter(
       (finding) => finding.actor.ip === item.origin && Date.parse(finding.occurredAt) >= from,
     );
+    const fromBalancer = own.filter((finding) => finding.source === 'alb');
     return {
       origin: item.origin,
       kind: item.origin.endsWith('/64') ? 'ipv6_64' : 'ipv4',
@@ -235,12 +244,13 @@ export function demoSuspectOrigins(
       tools,
       loginFailures,
       blocked: Math.min(requests, item.blocked * factor),
+      ambiguous: Math.min(requests - Math.min(requests, item.blocked * factor), item.ambiguous * factor),
       firstSeenAt: new Date(now.getTime() - (hours - index) * 50 * MINUTE_MS).toISOString(),
       lastSeenAt: new Date(now.getTime() - (index + 1) * 17 * MINUTE_MS).toISOString(),
       routes: item.routes.map(([path, count]) => ({ path, count: count * factor })),
       toolNames: [...item.toolNames],
       alerts: own.length,
-      latestAlertId: own[0]?.id ?? null,
+      latestAlertId: fromBalancer[0]?.id ?? null,
       expected: item.origin === '198.51.100.24',
     };
   });
@@ -282,7 +292,15 @@ function byNetwork(rows: readonly WebSuspectOrigin[]): WebSuspectOrigin[] {
       continue;
     }
     held.members += 1;
-    for (const counter of ['requests', 'attacks', 'probes', 'tools', 'loginFailures', 'blocked'] as const)
+    for (const counter of [
+      'requests',
+      'attacks',
+      'probes',
+      'tools',
+      'loginFailures',
+      'blocked',
+      'ambiguous',
+    ] as const)
       held[counter] += row[counter];
     held.routes = [...held.routes, ...row.routes].sort((a, b) => b.count - a.count).slice(0, 5);
     held.toolNames = [...new Set([...held.toolNames, ...row.toolNames])].slice(0, 3);

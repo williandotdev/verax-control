@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { WebSuspectOrigin, WebSuspectOrigins } from '@verax/shared';
+import type { WebSuspectFocus, WebSuspectOrigin, WebSuspectOrigins } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { MemoryRouter } from 'react-router';
@@ -11,6 +11,7 @@ import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
 import { demoMe } from '@/mocks/fixtures';
 import { SuspectOrigins } from './suspect-origins';
+import { wafText } from './suspect-origins-text';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -30,6 +31,7 @@ const origin = (over: Partial<WebSuspectOrigin> = {}): WebSuspectOrigin => ({
   tools: 380,
   loginFailures: 0,
   blocked: 800,
+  ambiguous: 0,
   firstSeenAt: '2026-11-24T10:02:00.000Z',
   lastSeenAt: '2026-11-24T13:40:00.000Z',
   routes: [
@@ -71,13 +73,23 @@ function answer(reply: (params: URLSearchParams) => Response | WebSuspectOrigins
   return asked;
 }
 
-function renderList(role: 'admin_cliente' | 'leitura' = 'admin_cliente', onClose = () => undefined) {
+function renderList(
+  role: 'admin_cliente' | 'leitura' = 'admin_cliente',
+  onClose = () => undefined,
+  initialFocus?: WebSuspectFocus,
+) {
   const client = createQueryClient();
   client.setQueryData(ME_QUERY_KEY, demoMe(role));
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <SuspectOrigins scope={SCOPE} window="24h" country="BR" onClose={onClose} />
+        <SuspectOrigins
+          scope={SCOPE}
+          window="24h"
+          country="BR"
+          initialFocus={initialFocus}
+          onClose={onClose}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -237,6 +249,66 @@ describe('quem mandou as suspeitas de um país', () => {
     expect(await screen.findByText('A lista por origem ainda não existe neste servidor')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Fechar a lista de Brasil' }));
     expect(closed).toBe(1);
+  });
+
+  it('o que o WAF fez, sem afirmar o que não se sabe (o registro ambíguo)', async () => {
+    expect(wafText({ requests: 10, blocked: 0, ambiguous: 0 })).toBe('nenhuma barrada pelo WAF');
+    expect(wafText({ requests: 10, blocked: 10, ambiguous: 0 })).toBe('todas barradas pelo WAF');
+    expect(wafText({ requests: 10, blocked: 3, ambiguous: 5 })).toBe(
+      '3 barradas pelo WAF (30%), 5 sem como saber',
+    );
+    expect(wafText({ requests: 10, blocked: 0, ambiguous: 4 })).toBe(
+      'nenhuma barrada pelo WAF, 4 sem como saber',
+    );
+    expect(wafText({ requests: 4, blocked: 0, ambiguous: 4 })).toBe('sem como saber se o WAF barrou');
+
+    answer(() => list([origin({ requests: 10, attacks: 10, blocked: 3, ambiguous: 5 })]));
+    renderList();
+    const row = within((await screen.findByText('203.0.113.12')).closest('[data-origin-row]') as HTMLElement);
+    expect(row.getByText('10 registros, 3 barradas pelo WAF (30%), 5 sem como saber')).toBeVisible();
+    await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
+    expect(row.getByText(/^Em 5 registros não dá para saber se o WAF barrou/)).toBeVisible();
+  });
+
+  it('aberta pelo número de suspeitas, começa no ataque; marcar a rede diz que vale para ela inteira e o que cala', async () => {
+    const asked = answer((params) =>
+      list(
+        [
+          origin({
+            origin: '203.0.113.0/24',
+            kind: 'ipv4_24',
+            members: 3,
+            alerts: 0,
+            latestAlertId: null,
+          }),
+        ],
+        { focus: params.get('focus') as WebSuspectFocus },
+      ),
+    );
+    renderList('admin_cliente', () => undefined, 'attack');
+    const row = within(
+      (await screen.findByText('203.0.113.0/24')).closest('[data-origin-row]') as HTMLElement,
+    );
+    expect(screen.getByRole('button', { name: 'Ataque' })).toHaveAttribute('aria-pressed', 'true');
+    expect(asked).toEqual(['window=24h&country=BR&focus=attack&group=address']);
+    await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
+    await userEvent.click(row.getByRole('button', { name: 'Marcar como esperado' }));
+    expect(row.getByText(/para a rede \/24 inteira \(256 endereços/)).toBeVisible();
+    expect(
+      row.getByText(/ferramenta de ataque, sondagem de caminhos, enumeração de rotas e força bruta/),
+    ).toBeVisible();
+    expect(row.getByText(/Continuam aparecendo o caminho sensível respondido com conteúdo/)).toBeVisible();
+  });
+
+  it('o alerta só de outra fonte (CloudTrail) conta, mas não dá o Bloquear IP', async () => {
+    answer(() => list([origin({ alerts: 1, latestAlertId: null })]));
+    renderList();
+    const row = within((await screen.findByText('203.0.113.12')).closest('[data-origin-row]') as HTMLElement);
+    await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
+    expect(row.getByRole('link', { name: 'Ver 1 alerta deste endereço' })).toBeVisible();
+    expect(
+      row.getByText(/Nenhum dos alertas deste endereço no período é dos logs do balanceador/),
+    ).toBeVisible();
   });
 
   it('nenhuma origem guardada na janela', async () => {

@@ -56,6 +56,7 @@ describe('origens suspeitas de um objeto', () => {
         tools: 1,
         loginFailures: 1,
         blocked: 1,
+        ambiguous: 0,
         firstSeenAt: new Date(T0 - 90_000),
         lastSeenAt: new Date(T0 - 30_000),
         routes: [
@@ -72,6 +73,46 @@ describe('origens suspeitas de um objeto', () => {
   it('a sonda que é também ferramenta conta uma linha e um ataque', () => {
     const [row] = originsOf([{ client: '198.51.100.7', path: '/.env', status: 404, userAgent: 'nikto' }]);
     expect(row).toMatchObject({ lines: 1, attacks: 1, probes: 1, tools: 1, toolNames: ['nikto'] });
+  });
+
+  it('a falha de login com ferramenta é ataque, e não falha de login: linhas = ataques + falhas', () => {
+    const [row] = originsOf([
+      { client: '198.51.100.7', ...login, userAgent: 'hydra' },
+      { client: '198.51.100.7', ...login },
+    ]);
+    expect(row).toMatchObject({ lines: 2, attacks: 1, tools: 1, loginFailures: 1, toolNames: ['hydra'] });
+  });
+
+  it('a linha ambígua (aspas no User-Agent) nunca é barrada: conta como sem como saber', () => {
+    const rows = originsOf([
+      // O WAF barrou, mas o User-Agent com aspas deixa a cauda com mais de uma leitura.
+      { client: '198.51.100.7', path: '/.env', status: 403, actions: 'waf', userAgent: `x' OR "1"="1` },
+      { client: '198.51.100.7', path: '/.env', status: 403, actions: 'waf' },
+      { client: '198.51.100.7', path: '/.env', status: 404 },
+    ]);
+    expect(rows).toEqual([expect.objectContaining({ lines: 3, attacks: 3, blocked: 1, ambiguous: 1 })]);
+  });
+
+  it('por país, a origem de poucas sondas não some atrás de muitas falhas de login (nem o contrário)', () => {
+    const rows = originsOf([
+      // 60 pessoas que erraram a senha 3 vezes cada.
+      ...times(60, (i) => times(3, () => ({ client: `198.51.100.${i + 1}`, ...login }))).flat(),
+      // Um scanner com 2 sondas.
+      ...times(2, () => ({ client: '198.51.100.200', path: '/.env', status: 404 })),
+    ]);
+    const scanner = rows.find((row) => row.origin === '198.51.100.200');
+    expect(scanner).toMatchObject({ attacks: 2, loginFailures: 0 });
+    expect(rows.filter((row) => row.loginFailures > 0)).toHaveLength(OBJECT_ORIGINS_PER_COUNTRY);
+    expect(rows).toHaveLength(OBJECT_ORIGINS_PER_COUNTRY + 1);
+
+    // O contrário: quem testa senha devagar não some atrás de muitos scanners.
+    const other = originsOf([
+      ...times(60, (i) =>
+        times(3, () => ({ client: `198.51.100.${i + 1}`, path: '/.env', status: 404 })),
+      ).flat(),
+      ...times(2, () => ({ client: '198.51.100.200', ...login })),
+    ]);
+    expect(other.find((row) => row.origin === '198.51.100.200')).toMatchObject({ loginFailures: 2 });
   });
 
   it('só o cliente direto: a CDN, a rede interna e a linha sem motivo ficam de fora; o IPv6 é o /64', () => {
@@ -116,22 +157,26 @@ describe('origens suspeitas de um objeto', () => {
 
   it('o teto de memória tira a metade com menos linhas, e quem tem muitas fica', () => {
     const origins = new SuspectOrigins();
-    const line = (key: string, timeMs: number) => ({
+    const line = (key: string, timeMs: number, loginFailure = false) => ({
       key,
       country: 1,
-      probe: true,
+      probe: !loginFailure,
       tool: null,
-      loginFailure: false,
+      loginFailure,
       blocked: false,
+      ambiguous: false,
       timeMs,
       route: '/.env',
     });
     for (let i = 0; i < 50; i += 1) origins.see(line('203.0.113.250', i));
+    // Quem só errou a senha, poucas vezes: fica, mesmo com milhares de sondas de uma linha.
+    for (let i = 0; i < 2; i += 1) origins.see(line('192.0.2.77', i, true));
     for (let i = 0; i < MAX_OBJECT_ORIGINS * 2; i += 1) origins.see(line(`k${i}`, 1_000 + i));
     expect(origins.truncated).toBe(true);
     expect(origins.size).toBeLessThanOrEqual(MAX_OBJECT_ORIGINS);
     const rows = origins.rows(SOURCE, START, () => 'BR');
     expect(rows[0]).toMatchObject({ origin: '203.0.113.250', lines: 50 });
+    expect(rows.find((row) => row.origin === '192.0.2.77')).toMatchObject({ loginFailures: 2 });
   });
 
   it('sem a tabela de países, tudo é ZZ', () => {

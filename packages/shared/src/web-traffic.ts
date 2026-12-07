@@ -116,8 +116,8 @@ export type WebTraffic = z.infer<typeof webTrafficSchema>;
 
 /**
  * `GET /v1/web-logs/traffic/origins`: quem mandou as suspeitas e as falhas de login de um país, na janela. Só o agregado por
- * hora que o nó guarda (as `WEB_SUSPECT_ORIGINS_PER_HOUR` maiores de cada país em cada hora, por 35 dias): nenhuma linha de
- * log. Num nó de antes, 404 sem código: o painel não abre a lista.
+ * hora que o nó guarda (de cada país em cada hora, as `WEB_SUSPECT_ORIGINS_PER_HOUR` maiores por ataques e as maiores por
+ * falhas de login, por 35 dias): nenhuma linha de log. Num nó de antes, 404 sem código: o painel não abre a lista.
  */
 export const WEB_SUSPECT_ORIGINS_PER_HOUR = 20;
 export const WEB_SUSPECT_ORIGINS_LIMIT = 50;
@@ -146,15 +146,21 @@ export const webSuspectOriginSchema = z.strictObject({
   kind: z.enum(['ipv4', 'ipv4_24', 'ipv6_64']),
   /** No agrupado por rede, quantos endereços guardados entraram nela. */
   members: count,
-  /** Linhas contadas (cada uma uma vez, tenha um motivo ou os três). */
+  /** Linhas contadas, cada uma uma vez e num motivo só: `attacks + loginFailures`. */
   requests: count,
   /** Sondagem ou ferramenta: a suspeita do mapa. */
   attacks: count,
   probes: count,
   tools: count,
+  /** Falhas de login que não são ataque (a falha com ferramenta de ataque conta em `attacks`). */
   loginFailures: count,
   /** Das contadas, as barradas pelo WAF. */
   blocked: count,
+  /**
+   * Das contadas, as que não dá para saber se o WAF barrou: o registro tinha aspas ou barra invertida no texto que o
+   * visitante manda (como o User-Agent), e o servidor não confia no resto dele. Nunca entram em `blocked`.
+   */
+  ambiguous: count,
   firstSeenAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime(),
   /** As rotas mais tocadas, mascaradas (`/api/clientes/{num}`), da maior para a menor. */
@@ -162,7 +168,10 @@ export const webSuspectOriginSchema = z.strictObject({
   toolNames: z.array(toolName).max(3),
   /** Os alertas da janela com o endereço (no agrupado, nenhum: a busca é por endereço). */
   alerts: count,
-  /** O alerta mais recente com o endereço: é dele que sai o "Bloquear IP", com as travas e a aprovação. */
+  /**
+   * O alerta mais recente dos logs do balanceador com o endereço: é dele que sai o "Bloquear IP", com as travas e a
+   * aprovação (e a Web ACL da conta dele). Null sem nenhum, mesmo com alertas de outras fontes em `alerts`.
+   */
   latestAlertId: z.uuid().nullable(),
   /** Já está numa fonte confiável em vigor (marcada como esperada). */
   expected: z.boolean(),

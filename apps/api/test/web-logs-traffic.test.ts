@@ -577,6 +577,7 @@ describe('mapa de origens das requisições', () => {
       tools: 0,
       loginFailures: 0,
       blocked: 10,
+      ambiguous: 0,
       firstSeenAt: lastHour(),
       lastSeenAt: new Date(lastHour().getTime() + 30 * MINUTE),
       routes: [{ p: '/.env', n: 10 }],
@@ -619,9 +620,22 @@ describe('mapa de origens das requisições', () => {
         origin(own, { country: 'US', origin: '198.51.100.99' }),
         origin(other, { origin: '203.0.113.9' }),
       );
+      // O "Bloquear IP" sai do alerta mais recente dos logs do balanceador; o do CloudTrail, mais novo, só conta.
       const finding = await insertFinding(prisma, tenant, {
         sourceIp: '198.51.100.7',
         occurredAt: new Date(Date.now() - HOUR),
+        logSource: 'alb',
+      });
+      await insertFinding(prisma, tenant, {
+        sourceIp: '198.51.100.7',
+        occurredAt: new Date(Date.now() - 10 * MINUTE),
+        logSource: 'cloudtrail',
+      });
+      // Só o do CloudTrail: conta, mas não dá o "Bloquear IP".
+      await insertFinding(prisma, tenant, {
+        sourceIp: '198.51.100.8',
+        occurredAt: new Date(Date.now() - 10 * MINUTE),
+        logSource: 'cloudtrail',
       });
       await insertFinding(prisma, tenantB, { sourceIp: '198.51.100.7', occurredAt: new Date() });
       await prisma.webTrustedSource.create({
@@ -647,14 +661,15 @@ describe('mapa de origens das requisições', () => {
         expect(list.origins[0]).toMatchObject({
           attacks: 13,
           blocked: 10,
+          ambiguous: 0,
           routes: [{ path: '/.env', count: 13 }],
-          alerts: 1,
+          alerts: 2,
           latestAlertId: finding,
           expected: false,
         });
         expect(list.origins[1]).toMatchObject({
           loginFailures: 5,
-          alerts: 0,
+          alerts: 1,
           latestAlertId: null,
           expected: true,
         });

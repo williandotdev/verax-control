@@ -763,6 +763,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
       tools: 1,
       loginFailures: 1,
       blocked: 1,
+      ambiguous: 0,
       firstSeenAt: new Date('2026-11-24T11:10:00.000Z'),
       lastSeenAt: new Date('2026-11-24T11:20:00.000Z'),
       routes: [
@@ -855,8 +856,12 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
         { country: 'br' },
         { lines: 0, attacks: 0, probes: 0, tools: 0, loginFailures: 0, blocked: 0 },
         { attacks: 5 },
+        // Um motivo só por linha: ataques + falhas de login não passam das linhas.
+        { loginFailures: 2 },
         { probes: 4 },
         { blocked: 5 },
+        // A linha ambígua nunca é barrada: barradas + sem como saber não passam das linhas.
+        { ambiguous: 4 },
         { firstSeenAt: new Date('2026-11-24T11:30:00.000Z') },
         { toolNames: ['Não é ferramenta'] },
       ] satisfies Partial<SuspectOriginRow>[]) {
@@ -911,6 +916,65 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
       );
       // De novo, nada sai.
       expect(await store.pruneOrigins(at(20 * MINUTE), [source.tenantId])).toBe(0);
+    });
+
+    it('o corte guarda as maiores de cada motivo: quem só sondou não sai por causa de quem só errou a senha', async () => {
+      const source = await newSource('corte por motivo');
+      const closed = new Date(NOW.getTime() - 2 * HOUR);
+      const row = (i: number, reason: 'attack' | 'login', lines: number) =>
+        origin(source, {
+          hourStart: closed,
+          origin: `${reason === 'attack' ? '198.51.100' : '203.0.113'}.${i + 1}`,
+          lines,
+          attacks: reason === 'attack' ? lines : 0,
+          probes: reason === 'attack' ? lines : 0,
+          tools: 0,
+          loginFailures: reason === 'login' ? lines : 0,
+          blocked: 0,
+          toolNames: [],
+        });
+      await prisma.$transaction((tx) =>
+        store.origins.add(tx, [
+          // Muitas falhas de login, cada uma com mais linhas que qualquer scanner.
+          ...Array.from({ length: SUSPECT_ORIGINS_PER_HOUR + 10 }, (_, i) => row(i, 'login', 30 + i)),
+          // Poucos scanners, de 1 ou 2 sondas.
+          ...Array.from({ length: 3 }, (_, i) => row(i, 'attack', 1 + (i % 2))),
+        ]),
+      );
+      expect(await store.pruneOrigins(at(20 * MINUTE), [source.tenantId])).toBe(10);
+      const kept = await originsOf(source.tenantId);
+      expect(kept.filter((item) => item.attacks > 0)).toHaveLength(3);
+      expect(kept.filter((item) => item.loginFailures > 0)).toHaveLength(SUSPECT_ORIGINS_PER_HOUR);
+      expect(Math.min(...kept.filter((item) => item.loginFailures > 0).map((item) => item.lines))).toBe(40);
+    });
+
+    it('o banco recusa a origem incoerente mesmo sem passar pelo código (CHECK)', async () => {
+      const source = await newSource('origens no banco');
+      const base = {
+        tenantId: source.tenantId,
+        sourceId: source.sourceId,
+        hourStart: HOUR_START,
+        country: 'BR',
+        origin: '198.51.100.7',
+        lines: 4,
+        attacks: 3,
+        probes: 3,
+        tools: 0,
+        loginFailures: 1,
+        blocked: 1,
+        ambiguous: 0,
+        firstSeenAt: HOUR_START,
+        lastSeenAt: HOUR_START,
+        routes: [],
+        toolNames: [],
+      };
+      await prisma.webSuspectOrigin.create({ data: base });
+      for (const over of [{ loginFailures: 2 }, { blocked: 2, ambiguous: 3 }, { ambiguous: -1 }]) {
+        await expect(
+          prisma.webSuspectOrigin.create({ data: { ...base, origin: '198.51.100.8', ...over } }),
+          JSON.stringify(over),
+        ).rejects.toThrow(/WebSuspectOrigin_values_check/);
+      }
     });
 
     it('a leitura soma as horas, junta a rede /24 e escolhe pelo motivo; o expurgo leva o que passou de 35 dias', async () => {

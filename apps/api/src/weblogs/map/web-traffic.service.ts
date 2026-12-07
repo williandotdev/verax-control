@@ -55,8 +55,8 @@ export class WebTrafficService {
 
   /**
    * As origens suspeitas de um país (a lista que o mapa abre): o agregado por hora do banco, com os alertas de cada
-   * endereço na janela (o "Bloquear IP" sai do mais recente) e se ele já é uma fonte confiável. Sem memória: é pedida num
-   * clique, e não a cada minuto.
+   * endereço na janela (o "Bloquear IP" sai do mais recente dos logs do balanceador) e se ele já é uma fonte confiável. Sem
+   * memória: é pedida num clique, e não a cada minuto.
    */
   async origins(query: WebSuspectOriginsQuery, now = new Date()): Promise<WebSuspectOrigins> {
     const tenantId = this.prisma.scopeTenantId();
@@ -96,7 +96,11 @@ export class WebTrafficService {
     });
   }
 
-  /** Os alertas de cada endereço IPv4 desde `from`, e o mais recente. Do cliente da sessão. */
+  /**
+   * Os alertas de cada endereço IPv4 desde `from` (de qualquer fonte: é o "Ver alertas"), e o mais recente **dos logs do
+   * balanceador** (`logSource` `alb`): é dele que sai o "Bloquear IP", e o bloqueio vai para a Web ACL da conta do alerta. O
+   * alerta do CloudTrail com o mesmo IP, de outra conta, não serve. Do cliente da sessão.
+   */
   private async alertsOf(
     tenantId: string,
     ips: readonly string[],
@@ -104,13 +108,16 @@ export class WebTrafficService {
   ): Promise<Map<string, OriginAlerts>> {
     const out = new Map<string, OriginAlerts>();
     if (ips.length === 0) return out;
-    const rows = await this.prisma.db().$queryRaw<{ sourceIp: string; count: bigint; latestId: string }[]>`
-      SELECT DISTINCT ON ("sourceIp") "sourceIp",
-        count(*) OVER (PARTITION BY "sourceIp")::bigint AS "count", "id"::text AS "latestId"
+    const rows = await this.prisma.db().$queryRaw<
+      { sourceIp: string; count: bigint; latestId: string | null }[]
+    >`
+      SELECT "sourceIp", count(*)::bigint AS "count",
+        (array_agg("id"::text ORDER BY "occurredAt" DESC, "id" DESC) FILTER (WHERE "logSource" = 'alb'))[1]
+          AS "latestId"
       FROM "Finding"
       WHERE "tenantId" = ${tenantId}::uuid AND "sourceIp" = ANY(${[...ips]}::text[])
         AND "occurredAt" >= ${from}::timestamptz
-      ORDER BY "sourceIp", "occurredAt" DESC, "id" DESC`;
+      GROUP BY "sourceIp"`;
     for (const row of rows) out.set(row.sourceIp, { count: Number(row.count), latestId: row.latestId });
     return out;
   }

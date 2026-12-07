@@ -18,8 +18,9 @@ import type { PrismaService } from '../common/prisma/prisma.service.js';
  * |          |                                             | mais `loginFailures`)                           |
  * | `990407` | falhas de login distribuídas                | o mesmo                                         |
  *
- * A falha de login conta à parte desde 04/12/2026 (`loginFailures`); antes, entrava em `flagged`. A soma das duas é a
- * mesma conta dos dois lados da mudança.
+ * A falha de login conta à parte desde 04/12/2026 (`loginFailures`); antes, entrava em `flagged`. Cada linha conta num motivo
+ * só (a falha de login com ferramenta é ataque, `weblogs/tally.ts`), então a soma das duas é a mesma conta dos dois lados da
+ * mudança: a linha que é as duas coisas conta 1, e não 2.
  *
  * O normal é o maior entre a mediana dos 7 dias na mesma hora e o mesmo dia da semana (há 7 dias): a segunda-feira cheia não
  * faz a terça parecer quieta. Sobe quando a janela passa de `VOLUME_FACTOR` vezes o normal e do piso por hora (multiplicado

@@ -11,15 +11,25 @@ import type { ToolFamily } from './user-agent.js';
  * motor: o IPv4 ou o /64 do IPv6. A rota é a forma mascarada (`path.ts`), a mesma da evidência do alerta; a ferramenta,
  * um nome da lista do produto.
  *
- * **Teto de memória.** O atacante pode espalhar a sondagem por milhares de endereços: com `MAX_OBJECT_ORIGINS` origens, a
- * metade com menos linhas sai (e o objeto fica com `truncated`). Quem tem dezenas fica, e quem volta depois de sair recomeça
- * do zero: as contagens de cada origem são piso. Por objeto e país, só as `OBJECT_ORIGINS_PER_COUNTRY` maiores vão para o
- * banco; por hora e país, a tarefa `web-logs` deixa as `SUSPECT_ORIGINS_PER_HOUR` maiores.
+ * **Cada linha tem um motivo só.** A linha que é ataque e falha de login ao mesmo tempo (a força bruta com User-Agent de
+ * ferramenta) conta como ataque: `lines` é sempre `attacks + loginFailures`, como no mapa (`tally.ts`).
+ *
+ * **Os tetos olham os dois motivos.** O atacante pode espalhar a sondagem por milhares de endereços, e a lista não pode
+ * perder quem só sondou para quem só errou a senha (nem o contrário). Cada teto guarda as maiores por ataques **e** as
+ * maiores por falhas de login (a união): com `MAX_OBJECT_ORIGINS` origens na memória, sai a metade que está mais para o
+ * fim nas duas ordens (e o objeto fica com `truncated`); por objeto e país, vão para o banco as `OBJECT_ORIGINS_PER_COUNTRY`
+ * maiores de cada motivo; por hora e país, a tarefa `web-logs` deixa as `SUSPECT_ORIGINS_PER_HOUR` maiores de cada motivo.
+ * Quem volta depois de sair recomeça do zero: as contagens de cada origem são piso.
+ *
+ * **Bloqueio sem como saber.** Na linha ambígua (`alb-line.ts`: uma aspa ou barra invertida no texto que o visitante manda),
+ * o motor não usa o `actions_executed`, e ela nunca conta como barrada. Ela conta em `ambiguous`, para a lista dizer
+ * "sem como saber" em vez de "nenhuma barrada pelo WAF".
  */
 
 export const MAX_OBJECT_ORIGINS = 2_048;
+/** Por objeto e país, as maiores de cada motivo (ataque e falha de login). */
 export const OBJECT_ORIGINS_PER_COUNTRY = 50;
-/** As maiores de cada país em cada hora: o resto sai na passagem de hora em hora. */
+/** As maiores de cada motivo, de cada país em cada hora: o resto sai na passagem de hora em hora. */
 export const SUSPECT_ORIGINS_PER_HOUR = WEB_SUSPECT_ORIGINS_PER_HOUR;
 /** Rotas guardadas por origem; na memória, um pouco mais, para a soma escolher as maiores. */
 export const ORIGIN_ROUTES = 5;
@@ -36,14 +46,20 @@ export interface SuspectLine {
   country: number;
   probe: boolean;
   tool: ToolFamily | null;
+  /** Falha de login que não é ataque (a que é ataque conta como ataque). */
   loginFailure: boolean;
   blocked: boolean;
+  /** A cauda da linha tinha mais de uma leitura: não dá para saber se o WAF barrou. */
+  ambiguous: boolean;
   timeMs: number;
   /** O caminho mascarado; null sem caminho. */
   route: string | null;
 }
 
-/** As contagens de uma origem. `attacks` é a linha com sonda ou ferramenta: uma vez, mesmo com as duas. */
+/**
+ * As contagens de uma origem. `attacks` é a linha com sonda ou ferramenta: uma vez, mesmo com as duas. `loginFailures`, a
+ * falha de login que não é ataque. `blocked`, a barrada pelo WAF; `ambiguous`, a que não dá para saber (nunca é `blocked`).
+ */
 export interface OriginCounts {
   lines: number;
   attacks: number;
@@ -51,6 +67,7 @@ export interface OriginCounts {
   tools: number;
   loginFailures: number;
   blocked: number;
+  ambiguous: number;
 }
 
 export interface OriginRoute {
@@ -85,6 +102,28 @@ interface Cell extends OriginCounts {
 
 const byCount = (a: [string, number], b: [string, number]): number => b[1] - a[1] || (a[0] < b[0] ? -1 : 1);
 
+/** Os dois motivos que os tetos protegem, cada um com a sua ordem. */
+const REASONS = [(cell: OriginCounts) => cell.attacks, (cell: OriginCounts) => cell.loginFailures] as const;
+
+/**
+ * A posição de cada origem na melhor das duas ordens (por ataques e por falhas de login; no empate, mais linhas, depois a
+ * vista por último, depois a chave). A origem sem nenhum dos dois não tem posição (`Infinity`).
+ */
+function bestRanks<T extends OriginCounts & { key: string; lastMs: number }>(
+  cells: readonly T[],
+): Map<T, number> {
+  const ranks = new Map<T, number>();
+  for (const pick of REASONS) {
+    const order = cells
+      .filter((cell) => pick(cell) > 0)
+      .sort(
+        (a, b) => pick(b) - pick(a) || b.lines - a.lines || b.lastMs - a.lastMs || (a.key < b.key ? -1 : 1),
+      );
+    order.forEach((cell, index) => ranks.set(cell, Math.min(ranks.get(cell) ?? Infinity, index)));
+  }
+  return ranks;
+}
+
 export class SuspectOrigins {
   /** Alguma origem saiu pelo teto: as contagens são piso. */
   truncated = false;
@@ -108,6 +147,7 @@ export class SuspectOrigins {
         tools: 0,
         loginFailures: 0,
         blocked: 0,
+        ambiguous: 0,
         firstMs: line.timeMs,
         lastMs: line.timeMs,
         routes: new Map(),
@@ -124,6 +164,7 @@ export class SuspectOrigins {
     }
     if (line.loginFailure) cell.loginFailures += 1;
     if (line.blocked) cell.blocked += 1;
+    if (line.ambiguous) cell.ambiguous += 1;
     if (line.timeMs < cell.firstMs) cell.firstMs = line.timeMs;
     if (line.timeMs > cell.lastMs) cell.lastMs = line.timeMs;
     if (line.route !== null) {
@@ -134,14 +175,25 @@ export class SuspectOrigins {
     }
   }
 
-  /** Sai a metade com menos linhas (no empate, a vista há mais tempo). */
+  /**
+   * Sai a metade que está mais para o fim nas duas ordens (por ataques e por falhas de login): quem só sondou não sai para
+   * dar lugar a quem só errou a senha, nem o contrário.
+   */
   private shed(): void {
-    const order = [...this.cells].sort(([, a], [, b]) => a.lines - b.lines || a.lastMs - b.lastMs);
-    for (const [id] of order.slice(0, Math.ceil(order.length / 2))) this.cells.delete(id);
+    const ids = new Map<Cell, string>();
+    for (const [id, cell] of this.cells) ids.set(cell, id);
+    const ranks = bestRanks([...ids.keys()]);
+    const order = [...ids.keys()].sort(
+      (a, b) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity) || b.lastMs - a.lastMs,
+    );
+    for (const cell of order.slice(Math.floor(order.length / 2))) this.cells.delete(ids.get(cell) ?? '');
     this.truncated = true;
   }
 
-  /** As linhas a somar no banco: por país, as maiores do objeto, na hora do intervalo. */
+  /**
+   * As linhas a somar no banco, na hora do intervalo: por país, as `OBJECT_ORIGINS_PER_COUNTRY` maiores por ataques e as
+   * maiores por falhas de login (até o dobro, se não se repetem).
+   */
   rows(
     source: { tenantId: string; sourceId: string },
     slotStart: Date,
@@ -156,8 +208,11 @@ export class SuspectOrigins {
     }
     const out: SuspectOriginRow[] = [];
     for (const [country, cells] of byCountry) {
-      cells.sort((a, b) => b.lines - a.lines || (a.key < b.key ? -1 : 1));
-      for (const cell of cells.slice(0, OBJECT_ORIGINS_PER_COUNTRY)) {
+      const ranks = bestRanks(cells);
+      const kept = cells
+        .filter((cell) => (ranks.get(cell) ?? Infinity) < OBJECT_ORIGINS_PER_COUNTRY)
+        .sort((a, b) => b.lines - a.lines || (a.key < b.key ? -1 : 1));
+      for (const cell of kept) {
         out.push({
           tenantId: source.tenantId,
           sourceId: source.sourceId,
@@ -170,6 +225,7 @@ export class SuspectOrigins {
           tools: cell.tools,
           loginFailures: cell.loginFailures,
           blocked: cell.blocked,
+          ambiguous: cell.ambiguous,
           firstSeenAt: new Date(cell.firstMs),
           lastSeenAt: new Date(cell.lastMs),
           routes: [...cell.routes]

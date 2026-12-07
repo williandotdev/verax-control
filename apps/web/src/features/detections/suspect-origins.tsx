@@ -26,6 +26,7 @@ import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/errors';
 import { formatCount, formatDate, formatMinute, plural } from '@/lib/format';
 import { useSuspectOrigins } from './origin-traffic';
+import { wafText } from './suspect-origins-text';
 import { DETECTION_PARAMS } from './url-state';
 
 const WINDOW_TEXTS: Readonly<Record<WebTrafficWindow, string>> = {
@@ -48,6 +49,19 @@ const EXPECTED_KINDS = [
   'partner',
 ] as const satisfies readonly WebTrustedKind[];
 const VALIDITY_DAYS = [7, 30, 90] as const;
+
+/**
+ * O que a fonte confiável cala (`weblogs/rules.ts`, `SUPPRESSIBLE_RULES`, e as regras por cliente por endereço) e o que
+ * continua. Vale para a faixa inteira.
+ */
+const SILENCED_TEXT =
+  'Deixam de abrir os alertas de ferramenta de ataque, sondagem de caminhos, enumeração de rotas e força bruta de um endereço, e as regras próprias por endereço. Continuam aparecendo o caminho sensível respondido com conteúdo, o login que deu certo depois de falhas e a força bruta distribuída.';
+/** A faixa que a marcação cobre: o endereço, ou a rede inteira. */
+const RANGE_TEXTS: Readonly<Record<WebSuspectOrigin['kind'], string>> = {
+  ipv4: ', só para este endereço',
+  ipv4_24: ', para a rede /24 inteira (256 endereços, não só os que aparecem aqui)',
+  ipv6_64: ', para a rede /64 inteira do IPv6',
+};
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Um país, ou a origem desconhecida (`ZZ`). */
@@ -65,17 +79,16 @@ function searchOf(origin: WebSuspectOrigin): string {
 const cidrOf = (origin: WebSuspectOrigin): string =>
   origin.kind === 'ipv4' ? `${origin.origin}/32` : origin.origin;
 
-function share(part: number, total: number): string {
-  if (total <= 0 || part <= 0) return '0%';
-  const value = Math.round((100 * part) / total);
-  return part < total && value === 100 ? '99%' : `${value}%`;
-}
-
 interface SuspectOriginsProps {
   scope: string;
   window: WebTrafficWindow;
   /** O país do mapa, ou `ZZ`. */
   country: string;
+  /**
+   * O motivo com que a lista abre: `attack` quando o país tem suspeitas (é delas que o clique veio), para quem só errou a
+   * senha não vir primeiro. Padrão: todas.
+   */
+  initialFocus?: WebSuspectFocus;
   onClose: () => void;
 }
 
@@ -86,8 +99,14 @@ interface SuspectOriginsProps {
  * tocadas; e as ações: ver os alertas dela, bloquear o IP (pelo alerta, com as travas e a aprovação de sempre) e marcar
  * como esperado (uma fonte confiável). Só o agregado que o servidor guarda: nenhuma linha de log.
  */
-export function SuspectOrigins({ scope, window, country, onClose }: SuspectOriginsProps) {
-  const [focus, setFocus] = useState<WebSuspectFocus>('all');
+export function SuspectOrigins({
+  scope,
+  window,
+  country,
+  initialFocus = 'all',
+  onClose,
+}: SuspectOriginsProps) {
+  const [focus, setFocus] = useState<WebSuspectFocus>(initialFocus);
   const [group, setGroup] = useState<WebSuspectGrouping>('address');
   const query = useSuspectOrigins(scope, { window, country, focus, group });
   const titleId = useId();
@@ -205,9 +224,9 @@ function OriginList({ data }: { data: WebSuspectOrigins }) {
       <p className="text-xs text-muted-foreground">
         {data.total > data.origins.length &&
           `Mostrando as ${formatCount(data.origins.length)} maiores de ${formatCount(data.total)}. `}
-        O servidor guarda só as {formatCount(data.perHour)} origens com mais registros de cada país em cada
-        hora: as contagens, a primeira e a última vez e as rotas mais tocadas, com números e códigos
-        mascarados. Nenhuma linha de log é guardada.
+        De cada país em cada hora, o servidor guarda só as {formatCount(data.perHour)} origens com mais
+        ataques e as {formatCount(data.perHour)} com mais falhas de login: as contagens, a primeira e a última
+        vez e as rotas mais tocadas, com números e códigos mascarados. Nenhuma linha de log é guardada.
       </p>
     </div>
   );
@@ -233,12 +252,7 @@ function Reasons({ origin }: { origin: WebSuspectOrigin }) {
 function OriginItem({ origin, canExpect }: { origin: WebSuspectOrigin; canExpect: boolean }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
-  const waf =
-    origin.blocked === 0
-      ? 'nenhuma barrada pelo WAF'
-      : origin.blocked === origin.requests
-        ? 'todas barradas pelo WAF'
-        : `${formatCount(origin.blocked)} barradas pelo WAF (${share(origin.blocked, origin.requests)})`;
+  const waf = wafText(origin);
   const network =
     origin.kind === 'ipv4_24'
       ? ` · rede /24, ${plural(origin.members, 'endereço', 'endereços')}`
@@ -286,6 +300,13 @@ function OriginItem({ origin, canExpect }: { origin: WebSuspectOrigin; canExpect
               <dd className="tabular-nums">{formatMinute(origin.lastSeenAt)}</dd>
             </div>
           </dl>
+          {origin.ambiguous > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Em {plural(origin.ambiguous, 'registro', 'registros')} não dá para saber se o WAF barrou: o
+              texto que o visitante manda (como a identificação do navegador) veio com aspas ou barra
+              invertida, e o servidor não confia no resto desse registro. Confira no próprio WAF.
+            </p>
+          )}
           {origin.routes.length > 0 && (
             <div>
               <p className="text-xs font-medium">Rotas mais tocadas</p>
@@ -330,8 +351,10 @@ function Actions({ origin, canExpect }: { origin: WebSuspectOrigin; canExpect: b
         </p>
       ) : origin.latestAlertId === null ? (
         <p className="text-xs text-muted-foreground">
-          Nenhum alerta deste endereço no período. O bloqueio no WAF sai de um alerta, com as travas e a
-          aprovação.
+          {origin.alerts === 0
+            ? 'Nenhum alerta deste endereço no período.'
+            : 'Nenhum dos alertas deste endereço no período é dos logs do balanceador.'}{' '}
+          O bloqueio no WAF sai de um alerta do balanceador, com as travas e a aprovação.
         </p>
       ) : (
         <WafBlockAction findingId={origin.latestAlertId} ip={origin.origin} />
@@ -359,9 +382,7 @@ function ExpectForm({ origin }: { origin: WebSuspectOrigin }) {
   if (create.isSuccess) {
     return (
       <p role="status" className="text-sm">
-        Marcado como esperado até {formatDate(create.data.expiresAt)}. Os alertas de sondagem e de falha de
-        login desta origem deixam de abrir; o acesso que deu certo e o ataque distribuído continuam
-        aparecendo.
+        Marcado como esperado até {formatDate(create.data.expiresAt)}. {SILENCED_TEXT}
       </p>
     );
   }
@@ -395,8 +416,7 @@ function ExpectForm({ origin }: { origin: WebSuspectOrigin }) {
     <form onSubmit={submit} className="space-y-2 rounded-md border p-3" noValidate>
       <p className="text-sm font-medium">Marcar {origin.origin} como esperado</p>
       <p className="text-xs text-muted-foreground">
-        Vira uma fonte confiável de todos os balanceadores: os alertas de sondagem e de falha de login dela
-        deixam de abrir. O acesso que deu certo e o ataque distribuído continuam aparecendo.
+        Vira uma fonte confiável de todos os balanceadores{RANGE_TEXTS[origin.kind]}. {SILENCED_TEXT}
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         <SelectInput

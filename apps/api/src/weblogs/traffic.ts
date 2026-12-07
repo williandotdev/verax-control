@@ -75,8 +75,9 @@ const CLASS_INDEX: Readonly<Record<ClientClass, number>> = Object.fromEntries(
 /**
  * As contas de um objeto, por país e classe. `flagged` é a suspeita: a linha que contou como sonda a caminho sensível ou
  * como ferramenta de ataque (User-Agent), uma vez mesmo que seja as duas. A falha de login conta à parte
- * (`loginFailures`): errar a senha não é ataque por si (até 04/12/2026, ela entrava em `flagged`). As duas contas também
- * dizem de onde vieram (`origins`): o IPv4 ou o /64, só do cliente direto.
+ * (`loginFailures`): errar a senha não é ataque por si (até 04/12/2026, ela entrava em `flagged`). Quem chama põe cada linha
+ * num motivo só (`tally.ts`: a falha de login com ferramenta é ataque), e a soma das duas é o `flagged` de antes. As duas
+ * contas também dizem de onde vieram (`origins`): o IPv4 ou o /64, só do cliente direto.
  */
 export class ObjectTraffic {
   /** O horário da linha mais recente; 0 sem nenhuma. */

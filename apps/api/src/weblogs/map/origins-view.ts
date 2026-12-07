@@ -74,6 +74,7 @@ export function buildOrigins(input: {
       tools: safe(row.tools),
       loginFailures: Math.min(requests, safe(row.loginFailures)),
       blocked: Math.min(requests, safe(row.blocked)),
+      ambiguous: Math.min(requests, safe(row.ambiguous)),
       firstSeenAt: new Date(row.firstSeenAt).toISOString(),
       lastSeenAt: new Date(row.lastSeenAt).toISOString(),
       routes: (detail?.routes ?? []).map(({ p, n }) => ({ path: p, count: n })),

@@ -305,7 +305,7 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
       await noHorizontalScroll(page);
       // Só a falha de login, e por rede.
       await list.getByRole('button', { name: 'Falha de login' }).click();
-      await expect(list.locator('[data-origin-row="192.0.2.200"]')).toBeVisible();
+      await expect(list.locator('[data-origin-row="192.0.2.61"]')).toBeVisible();
       await expect(list.locator('[data-origin-row="203.0.113.12"]')).toHaveCount(0);
       await list.getByRole('button', { name: 'Todas' }).click();
       await list.getByRole('button', { name: 'Por rede (/24)' }).click();
