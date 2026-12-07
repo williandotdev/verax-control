@@ -3628,8 +3628,9 @@ uma consulta que falhou já varreu também entra (foi cobrado). Fica 400 dias.
 **O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
 WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
 dia. **Teto:** 400 GB varridos por fonte e dia (uns US$ 2), para caber o pico (uns 336 GB varridos): o dia do ataque é o que
-mais importa ver. Passado dele, as janelas do resto do dia são puladas, contadas, e a fonte fica com o código `waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`,
-quadro "Analisado de passagem") e em cada evidência.
+mais importa ver. Passado dele, as janelas do resto do dia são puladas, contadas, e a fonte fica com o código
+`waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`, quadro "Analisado de
+passagem") e em cada evidência.
 
 **A saúde da fonte** (a mesma das fontes lidas por API, `finding-health.ts`): `collecting` com a última janela lida;
 `permission_error` com a ação negada (`logs:StartQuery`: o papel ainda sem a permissão das consultas, que vem com a atualização

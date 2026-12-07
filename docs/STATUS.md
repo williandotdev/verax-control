@@ -8751,8 +8751,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   - **Medidor:** o volume varrido fica à parte, como "analisado" (`AnalyzedUsageDay`), fora do `IngestUsage` e do
     `IngestUsageDay`; `GET /v1/plan/analyzed` e o quadro "Analisado de passagem" em "Plano e uso", com a estimativa do custo.
   - **Custo na conta do cliente:** US$ 0,005 por GB varrido, duas consultas por janela de 5 min (uns US$ 0,20 por dia com
-    20 GB/dia de log), teto de 400 GB varridos por fonte e dia (uns US$ 2, cabe o pico de 168 GB/dia), depois do qual as janelas são puladas e a
-    fonte fica com `waf_scan_budget`.
+    20 GB/dia de log), teto de 400 GB varridos por fonte e dia (uns US$ 2, cabe o pico de 168 GB/dia de log), depois do
+    qual as janelas são puladas e a fonte fica com `waf_scan_budget`.
   - **Permissão:** sem `logs:StartQuery` no papel (vem com a leitura da conta toda, outra fatia), a fonte fica
     `permission_error` com a ação negada, com recuo de 15 min a 6 h.
   - **Evidência:** versão 2 do `FindingEvidence` (`findingWafEvidenceSchema`), mostrada no detalhe do alerta no lugar do

@@ -412,7 +412,7 @@ export function WafEvidenceView({
           />
           <p className="text-xs text-muted-foreground">
             As rotas são mascaradas antes de sair da sua conta: números e identificadores viram {'{num}'}. A
-            query string, os cabeçalhos e o corpo nunca são lidos.
+            query string e os cabeçalhos, fora o User-Agent, não saem da sua conta.
           </p>
         </Block>
       )}
