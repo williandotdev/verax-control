@@ -17,7 +17,7 @@ import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid, newUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import { FIRST_PROVISIONING_STEP, STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
 import { TenantNotFoundError, TenantStore } from '../tenants/tenant-store.js';
 import { billingModeOf, hostingOf } from '../tenants/tenant.schema.js';
@@ -144,6 +144,7 @@ export class ProvisioningStartController {
   constructor(
     private readonly starts: ProvisioningStartService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @InjectPinoLogger(ProvisioningStartController.name) private readonly logger: PinoLogger,
   ) {}
 
   @Post(':tenantId/provision')
@@ -162,8 +163,7 @@ export class ProvisioningStartController {
         'invalid_request',
       );
     }
-    const actor = ownerActorOf(req, this.config, parsed.data.actor);
-    if (actor === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
+    const actor = requireOwnerActor(req, this.config, parsed.data.actor, this.logger);
     const outcome = await this.starts.start(tenantId, parsed.data.confirmSlug, actor, requestIdOf(req));
     if (outcome.started) return { runId: outcome.runId, step: outcome.step };
     switch (outcome.reason) {

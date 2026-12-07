@@ -119,10 +119,17 @@ const blip = (title: string) =>
   within(radarGroup()).getByRole('link', { name: (name) => name.includes(title) });
 
 describe('radar de detecções', () => {
-  it('tem nome acessível com o total e os setores; cada ponto é um link que diz severidade, origem, hora e incidente', () => {
-    renderRadar(<DetectionRadar radar={radarOf(DETECTIONS)} generatedAt={NOW} />);
+  it('tem nome acessível com o total e as origens; cada ponto é um link que diz severidade, origem, hora e incidente', () => {
+    const { container } = renderRadar(<DetectionRadar radar={radarOf(DETECTIONS)} generatedAt={NOW} />);
     expect(radarGroup()).toHaveAccessibleName(
       /3 detecções; AWS 1, GCP 1, Cloudflare 0, Agentes 1\. O centro é agora e o anel de fora, 24 horas atrás\./,
+    );
+    // Sem os quadrantes: nenhum rótulo de origem no desenho; o resumo abaixo do radar traz só as origens com detecção.
+    for (const label of ['AWS', 'GCP', 'Cloudflare', 'Agentes']) {
+      expect(within(radarGroup()).queryByText(label)).toBeNull();
+    }
+    expect(container.querySelector('[data-radar-sources]')).toHaveTextContent(
+      /^Detecções por origem: AWS 1 · GCP 1 · Agentes 1$/,
     );
     const critical = blip('Tentativa de desligar a trilha');
     expect(critical).toHaveAccessibleName(
@@ -310,7 +317,37 @@ describe('radar de detecções', () => {
     expect(radarGroup()).toHaveAccessibleName(
       /134 detecções, 3 mais recentes no radar; AWS 100, GCP 4, Cloudflare 10, Agentes 20\./,
     );
-    expect(within(radarGroup()).getByText('10 detecções')).toBeInTheDocument();
+    // O Cloudflare, sem ponto desenhado, entra no resumo por origem.
+    expect(document.querySelector('[data-radar-sources]')).toHaveTextContent(
+      'Detecções por origem: AWS 100 · GCP 4 · Cloudflare 10 · Agentes 20',
+    );
+  });
+
+  it('só uma origem (só AWS): os pontos ocupam o círculo inteiro, e o resumo diz só a AWS', () => {
+    const awsOnly = Array.from({ length: 24 }, (_, index): RadarDetection => ({
+      id: id(100 + index),
+      severity: (['critical', 'high', 'medium', 'low'] as const)[index % 4] ?? 'low',
+      status: 'new',
+      source: (['cloudtrail', 'guardduty', 'waf', 'alb'] as const)[index % 4] ?? 'cloudtrail',
+      occurredAt: minutesAgo(10 + index * 55),
+      title: `Detecção da AWS ${index}`,
+      incident: null,
+    }));
+    const { container } = renderRadar(<DetectionRadar radar={radarOf(awsOnly)} generatedAt={NOW} />);
+    const quarters = new Set(
+      [...container.querySelectorAll('[data-blip]')].map((element) => {
+        const hit = element.querySelector('circle');
+        const dx = Number(hit?.getAttribute('cx')) - 200;
+        const dy = Number(hit?.getAttribute('cy')) - 200;
+        return `${dx >= 0 ? 'direita' : 'esquerda'} ${dy < 0 ? 'em cima' : 'embaixo'}`;
+      }),
+    );
+    expect(quarters.size).toBe(4);
+    expect(container.querySelector('[data-radar-sources]')).toHaveTextContent(
+      /^Detecções por origem: AWS 24$/,
+    );
+    // A origem de cada ponto continua no nome dele (e na dica).
+    expect(blip('Detecção da AWS 1.')).toHaveAccessibleName(/GuardDuty/);
   });
 
   it('a tabela tem as mesmas detecções, com severidade por rótulo e links para o achado e o incidente', async () => {
@@ -365,6 +402,7 @@ describe('radar de detecções', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Nenhuma detecção nas últimas 24 horas.')).toBeInTheDocument();
     expect(screen.queryByText(/Ver em tabela/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/por origem/)).toBeNull();
   });
 });
 
@@ -445,7 +483,11 @@ describe('radar de casos', () => {
     expect(screen.getByText('42 alertas em 3 casos').closest('p')).toHaveTextContent(
       /^42 alertas em 3 casos de detecção\. Os outros 58 são de vulnerabilidade e de postura, ou não têm caso\.$/,
     );
-    expect(within(casesGroup()).getByText('90 detecções')).toBeInTheDocument();
+    // As contagens por origem são de alertas, no resumo abaixo do radar (no desenho, nenhum rótulo de origem).
+    expect(document.querySelector('[data-radar-sources]')).toHaveTextContent(
+      'Alertas por origem: AWS 90 · GCP 4 · Cloudflare 1 · Agentes 5',
+    );
+    expect(within(casesGroup()).queryByText('AWS')).toBeNull();
     expect(screen.queryByText(/O radar mostra/)).toBeNull();
   });
 
@@ -515,6 +557,7 @@ describe('radar de casos', () => {
       within(screen.getByRole('list', { name: 'Legenda do radar' })).getByText('Nada pendente'),
     ).toBeVisible();
     expect(screen.getByText(/o tamanho é quantos alertas ele reúne/)).toBeInTheDocument();
+    expect(screen.getByText(/não diz a origem/)).toBeInTheDocument();
   });
 
   it('teclado: uma parada (o mais grave), as setas seguem a ordem da API, e o Enter abre o caso', async () => {

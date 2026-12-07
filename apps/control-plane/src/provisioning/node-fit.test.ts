@@ -54,7 +54,7 @@ describe('nodeFitProblems no ambiente do cliente (contrato direto, nada provisio
 });
 
 describe('accessEmailConfigured (o e-mail "ambiente pronto" do cliente de contrato direto)', () => {
-  const base = { ROLE: 'worker', NODE_ENV: 'test' };
+  const base = { ROLE: 'worker', NODE_ENV: 'test', OWNER_PRINCIPALS: 'responsavel@exemplo.example' };
   const smtp = {
     SMTP_HOST: 'smtp.exemplo.example',
     SMTP_USER: 'nao-responda@verax.example',
