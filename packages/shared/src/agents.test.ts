@@ -25,6 +25,18 @@ const agent = {
 };
 
 describe('agentes do Wazuh', () => {
+  it('o agente é de uma versão final da 4.14.x: nada de release candidate nem de 5.x (decisão de 04/12/2026)', () => {
+    // O caminho oficial para a 5.0 parte de agentes na 4.14.x; um RC nunca chega a uma instância do cliente.
+    expect(WAZUH_AGENT_VERSION).toMatch(/^4\.14\.(0|[1-9]\d*)$/);
+    for (const kind of AGENT_PACKAGE_KINDS) {
+      // packages.wazuh.com é o repositório de produção; os de pré-lançamento ficam em packages-dev.wazuh.com.
+      expect(new URL(WAZUH_AGENT_PACKAGES[kind].url).host).toBe('packages.wazuh.com');
+    }
+    expect(new Set(AGENT_PACKAGE_KINDS.map((kind) => WAZUH_AGENT_PACKAGES[kind].sha512)).size).toBe(
+      AGENT_PACKAGE_KINDS.length,
+    );
+  });
+
   it('os pacotes são os oficiais da versão do manager, com o SHA-512 publicado', () => {
     for (const kind of AGENT_PACKAGE_KINDS) {
       const { file, url, sha512 } = WAZUH_AGENT_PACKAGES[kind];
