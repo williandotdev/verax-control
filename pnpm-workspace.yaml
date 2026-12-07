@@ -48,8 +48,9 @@ overrides:
   # a versão corrigida.
   'effect@<3.22.1': 3.22.1
   # GHSA-g3hv-75wg-m249 (DoS em globparts), GHSA-cf2h-pxjq-68xw e GHSA-c859-jr93-m5j4 (corrigidas na 11.0.7 e na
-  # 11.0.8). Entra via ESLint, typescript-eslint e Nest CLI.
-  'minimatch@<11.0.9': 11.0.9
+  # 11.0.8) e GHSA-3924-r96c-gp9w (chave __proto__ contorna o peso no cache compartilhado; corrigida na 11.0.10).
+  # Entra via ESLint, typescript-eslint e Nest CLI.
+  'minimatch@<11.0.10': 11.0.10
   # GHSA-3g3m-2fjr-6pw4 (o AbortSignal não interrompe a travessia do disco). Entra só pelo plano de controle:
   # @google-cloud/firestore → @google-cloud/firestore-api@0.2 → google-gax@5 → rimraf@5 → glob@10. Ninguém carrega
   # o rimraf em execução (o Firestore usa o google-gax@6, que não o traz); a troca de major é segura porque o
