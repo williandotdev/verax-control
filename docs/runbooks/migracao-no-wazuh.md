@@ -110,7 +110,7 @@ da partida: o Wazuh subiria relendo do início da coleta até o nó perceber o m
 7. **Confira o ponto de retomada** 1 minuto depois (a tarefa `wazuh-config` roda a cada 30 s):
 
    ```bash
-   sudo docker compose ... exec -T postgres psql -U verax -d verax -c 'SELECT kind, state, "collectFrom", "resumeFrom", "lastEventAt" FROM "AwsSource" WHERE "authorizedAt" IS NOT NULL AND "revokedAt" IS NULL ORDER BY kind'
+   sudo docker compose ... exec -T postgres psql -U verax -d verax -c 'SELECT kind, state, "stateCode", "collectFrom", "resumeFrom", "lastEventAt" FROM "AwsSource" WHERE "authorizedAt" IS NOT NULL AND "revokedAt" IS NULL ORDER BY kind'
    ```
 
    Toda fonte com `lastEventAt` tem o `resumeFrom` no dia dele (ou no dia anterior, se o último evento foi nos
@@ -120,7 +120,8 @@ da partida: o Wazuh subiria relendo do início da coleta até o nó perceber o m
    - a fonte que ainda não leu nada (`lastEventAt` vazio);
    - a que tem o último evento no dia do `collectFrom` (ou na primeira meia hora do dia seguinte): ela já começa desse
      dia;
-   - a que está fora da lista (`state` = `ingestion_error`): o manager não a lê.
+   - a que está fora da lista (`ingestion_error` com um motivo de exclusão no `stateCode`, como `source_limit` ou
+     `region_unsupported`): o manager não a lê.
 
    **Se a conferência falhar** (uma fonte fora desses casos sem o `resumeFrom` no dia do último evento), não suba o
    Wazuh:
