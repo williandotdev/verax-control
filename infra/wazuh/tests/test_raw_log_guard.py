@@ -7,7 +7,7 @@ fora do nó:
 
 - o ossec.conf do nó (sozinho e com os agentes) passa pela mesma `check_alerts_only` que o gerador roda antes de
   escrever, e cada desvio conhecido é recusado (`logall`, `logall_json`, `alerts_log`, `log_alert_level` abaixo do corte,
-  bloco de saída novo);
+  bloco de saída novo, módulo fora da lista, como o `command`);
 - o gerador escreve o `analysisd.log_fw=0`;
 - o filebeat só grava em `wazuh-alerts-*` (nada de `wazuh-archives-*`);
 - a retenção do indexer tem teto de 7 dias, não existe snapshot do indexer, e os arquivos do manager saem com 3 dias;
@@ -54,6 +54,9 @@ class NodeConfigTest(unittest.TestCase):
     def test_the_node_config_with_the_agents_only_writes_alerts(self):
         render.check_alerts_only(render.apply_agents(NODE_CONF, AGENTS_FRAGMENT))
 
+    def test_the_aws_module_is_accepted(self):
+        render.check_alerts_only(appended(NODE_CONF, '  <wodle name="aws-s3">\n    <disabled>no</disabled>\n  </wodle>\n'))
+
     def test_the_cut_is_the_one_of_the_findings_sync(self):
         self.assertEqual(render.ALERT_LEVEL_CUT, 5)
         self.assertIn("<log_alert_level>5</log_alert_level>", NODE_CONF)
@@ -90,6 +93,10 @@ class RefusedConfigTest(unittest.TestCase):
         "relatórios por e-mail": lambda c: appended(c, "  <reports>\n    <title>diário</title>\n  </reports>\n"),
         "e-mail granular": lambda c: appended(c, "  <email_alerts>\n    <email_to>x</email_to>\n  </email_alerts>\n"),
         "socket de saída": lambda c: appended(c, "  <socket>\n    <name>saida</name>\n  </socket>\n"),
+        "módulo de comando (copiaria os logs para fora)": lambda c: appended(
+            c, '  <wodle name="command">\n    <command>tar -cf /tmp/l.tar /var/ossec/logs</command>\n  </wodle>\n'
+        ),
+        "módulo sem nome": lambda c: appended(c, "  <wodle>\n    <disabled>no</disabled>\n  </wodle>\n"),
         "XML quebrado": lambda c: c + "<ossec_config>",
     }
 

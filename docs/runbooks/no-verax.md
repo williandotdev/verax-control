@@ -340,27 +340,79 @@ cada cliente estão em `docs/runbooks/celula.md`. O que muda neste roteiro na c�
 ## Migração e restauração de um nó: só o banco e os segredos
 
 A Verax nunca guarda nem faz backup do log bruto do cliente (regra de 04/12/2026; `docs/ARQUITETURA.md`, "Sem cópia de
-log bruto"). Numa migração (outra nuvem, outra VM, outra conta) ou numa restauração, **só saem do nó o banco e os
-segredos**:
+log bruto"). Numa migração (outra nuvem, outra VM, outra conta) ou numa restauração, **só saem do nó o banco, os
+segredos e o marcador de leitura do módulo da AWS** (que não tem conteúdo de log):
 
 1. **O banco:** um `pg_dump` novo (`sudo /opt/verax/bin/backup.sh`, o arquivo de `/var/lib/verax/backups`), com a API e o
    worker parados para nada mudar depois dele. O achado já traz o evento do alerta enxuto e mascarado
-   (`Finding.alertEvent`): o detalhe não precisa do indexer.
+   (`Finding.alertEvent`): o detalhe não precisa do indexer. Num nó atualizado há pouco, antes do dump, confira no log
+   do worker que a tarefa `alert-event-backfill` terminou a passada (`done: true`): é ela que grava o evento nos achados
+   de antes da versão, que ainda o buscavam no índice.
 2. **Os segredos:** de `/var/lib/verax/secrets`, os que o nó novo precisa para abrir o que está no banco (a chave do
    cofre de credenciais, o segredo de sessão e o de CSRF, a chave do segredo do MFA). As senhas internas do Wazuh não
    precisam ir: o nó novo gera as dele. Os segredos vão por um canal cifrado, direto para o nó novo (o Session Manager,
    um cofre), e nunca para um bucket ou disco de passagem.
-3. **No nó novo:** instale a versão com o instalador (o mesmo `node.conf`), pare a API e o worker, restaure o dump
-   (`pg_restore`, acima), ponha os segredos no lugar e suba o nó. O Wazuh do nó novo começa vazio: o módulo da AWS relê os
-   buckets do cliente a partir do `only_logs_after` de cada fonte, e a chave do achado descarta o que já existe (nada
-   duplica, a triagem não se perde).
+3. **O marcador de leitura do módulo da AWS:** `/var/ossec/wodles/aws/s3_cloudtrail.db` e `aws_services.db`, no volume
+   `manager-wodles`. Eles guardam só o que já foi lido de cada bucket e de cada grupo do CloudWatch Logs: o bucket, a
+   conta, a região, o nome do objeto (ou o grupo, o stream e o ponto de continuação) e as datas, nenhum conteúdo de log.
+   Sem eles, o manager novo relê tudo desde o `only_logs_after` de cada fonte, que é o dia do onboarding (`ingestFrom` da
+   conta e `collectFrom` da fonte, gravados uma vez): meses de CloudTrail, WAF e VPC, com GETs cobrados na conta do
+   cliente, horas de carga no analysisd e o medidor de uso inflado. E os achados repetem: o que o histórico do plano já
+   expurgou volta como novo, e a chave do achado sem id nativo usa o id do alerta, que muda na releitura. Com o manager
+   parado no nó antigo, confira as colunas e copie só os dois arquivos (o `aws_services.db` só existe com grupo do
+   CloudWatch Logs), pelo mesmo canal dos segredos:
+
+   ```bash
+   manager=$(sudo docker ps -aq --filter label=com.docker.compose.project=verax \
+     --filter label=com.docker.compose.service=wazuh.manager)
+   sudo docker stop "$manager"
+   for db in s3_cloudtrail aws_services; do
+     sudo docker cp "$manager:/var/ossec/wodles/aws/$db.db" "/root/$db.db" || continue
+     sudo python3 - "/root/$db.db" <<'EOF'
+   import sqlite3, sys
+   db = sqlite3.connect(sys.argv[1])
+   for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+       print(table, [column[1] for column in db.execute(f'PRAGMA table_info("{table}")')])
+   EOF
+   done
+   ```
+
+   Esperado: a tabela `metadata` (`key`, `value`: a versão do módulo) e, nas demais, só as colunas `bucket_path`,
+   `aws_account_id`, `aws_region`, `flow_log_id`, `log_key`, `processed_date` e `created_date` (no `s3_cloudtrail.db`) e
+   `service_name`, `aws_account_id`, `aws_region`, `scan_date`, `aws_log_group`, `aws_log_stream`, `next_token`,
+   `start_time` e `end_time` (no `aws_services.db`; conferido na 4.14.9). Qualquer outra coluna: não copie, e avise o
+   responsável. No nó novo, depois de restaurar o dump e antes de subir o worker (é ele que liga as fontes da AWS no
+   manager, e o módulo lê logo ao ligar), ponha os arquivos no mesmo lugar (o `manager` achado como acima) e apague as
+   cópias de `/root` nos dois nós:
+
+   ```bash
+   for db in s3_cloudtrail aws_services; do
+     [ -f "/root/$db.db" ] && sudo docker cp "/root/$db.db" "$manager:/var/ossec/wodles/aws/$db.db"
+   done
+   sudo rm -f /root/s3_cloudtrail.db /root/aws_services.db
+   ```
+
+   Sem os arquivos (o nó antigo já não existe), e só com o OK do responsável: antes de subir o worker no nó novo, avance
+   o início da coleta para a véspera da virada, aceitando a lacuna entre o último alerta do nó antigo e a virada
+   (`docker compose ... exec -T postgres psql -U verax -d verax`):
+
+   ```sql
+   UPDATE "CloudAccount" SET "ingestFrom" = CURRENT_DATE - 1 WHERE "ingestFrom" < CURRENT_DATE - 1;
+   UPDATE "AwsSource" SET "collectFrom" = CURRENT_DATE - 1 WHERE "collectFrom" < CURRENT_DATE - 1;
+   ```
+
+4. **No nó novo:** instale a versão com o instalador (o mesmo `node.conf`), pare a API e o worker, restaure o dump
+   (`pg_restore`, acima), ponha os segredos e o marcador no lugar e suba o nó. O índice do Wazuh do nó novo começa
+   vazio, e o detalhe dos achados vem do banco. Com o marcador, o módulo da AWS continua do último objeto que o nó
+   antigo leu, sem reler o que já virou achado, e a triagem dos achados que já existem não se perde.
 
 **Nunca:** copiar os volumes do Wazuh (`indexer-data`, `indexer-snapshots`, `manager-logs`, `manager-queue`,
-`filebeat-var` e os demais `manager-*`) nem o disco inteiro da VM para fora do nó, num `tar`, num bucket, num snapshot
-de disco levado para outra conta ou num "resgate". Eles têm o alerta com a linha inteira do log (`full_log`) e, num nó
-antigo, os arquivos `archives` e `firewall` do manager. O `infra/wazuh/tests/test_raw_log_guard.py` quebra o CI se um
-script de `infra/` citar o caminho no host desses volumes. Se uma cópia assim já existir (feita antes desta regra),
-apague-a depois de confirmar que o nó novo está no ar, e registre onde estava e quando saiu.
+`filebeat-var` e os demais `manager-*`; do `manager-wodles`, só os dois arquivos do passo 3) nem o disco inteiro da VM
+para fora do nó, num `tar`, num bucket, num snapshot de disco levado para outra conta ou num "resgate". Eles têm o
+alerta com a linha inteira do log (`full_log`) e, num nó antigo, os arquivos `archives` e `firewall` do manager. O
+`infra/wazuh/tests/test_raw_log_guard.py` quebra o CI se um script de `infra/` citar o caminho no host desses volumes.
+Se uma cópia assim já existir (feita antes desta regra), apague-a depois de confirmar que o nó novo está no ar, e
+registre onde estava e quando saiu.
 
 Para conferir num nó que nada grava evento que não virou alerta:
 

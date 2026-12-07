@@ -345,18 +345,23 @@ sincronização, e o alerta fica no achado do Postgres, com o evento enxuto e ma
 
 - **Retenção:** a política ISM `verax-retencao` apaga os índices diários do Wazuh (`wazuh-alerts-*`,
   `wazuh-monitoring-*` e `wazuh-statistics-*`) com 7 dias (`ALERT_RETENTION_DAYS`, de 1 a 7; acima disso o script
-  recusa, e o Terraform do EC2 tem o mesmo teto). Ela vale para os índices novos, pelo `ism_template`, e é ligada aos
-  que já existiam. Os 7 dias são a folga para um worker parado voltar sem perder alerta.
+  recusa, e o Terraform do EC2 tem o mesmo teto). Ela vale para os índices novos, pelo `ism_template`, e, num nó novo,
+  é ligada aos que já existiam. Os 7 dias são a folga para um worker parado voltar sem perder alerta. Num nó que já
+  tinha a política, os índices que já existem seguem a versão com que nasceram (30 dias, antes de 04/12/2026) até sair,
+  sem `change_policy`: é o prazo para o worker gravar o evento enxuto nos achados de antes
+  (`apps/api/src/alerts/alert-event-backfill.ts`).
 - **1 shard por dia:** o template legado `verax-alertas` (order 1) vale por cima do template do Wazuh (3 shards) nos
   índices `wazuh-alerts-4.x-*`: 1 shard e nenhuma réplica.
 - **Sem snapshot:** nenhuma política de Snapshot Management, nenhum snapshot e nenhuma cópia no S3. Num nó de antes, o
-  script apaga a política `verax-diario`, os snapshots e o registro do repositório `verax-snapshots`; o bootstrap do EC2
+  script apaga os snapshots, a política `verax-diario` (só depois deles: até lá, ela continua expirando os antigos), os
+  snapshots de novo e o registro do repositório `verax-snapshots`; o bootstrap do EC2
   tira o timer `verax-snapshot-sync`. Um índice perdido não volta de backup: o alerta já está no achado, e o banco tem o
   backup dele. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, até um PR seguinte.
 
 Tudo isso é aplicado a cada subida por `scripts/configure-indexer.sh`, de forma idempotente, usando o certificado
-admin do indexer (sem senha). Numa migração ou restauração do nó, os volumes do Wazuh nunca saem dele: só o banco e os
-segredos (`docs/runbooks/no-verax.md`, "Migração e restauração de um nó").
+admin do indexer (sem senha). Numa migração ou restauração do nó, os volumes do Wazuh nunca saem dele: só o banco, os
+segredos e o marcador de leitura do módulo da AWS, sem conteúdo de log (`docs/runbooks/no-verax.md`, "Migração e
+restauração de um nó").
 
 ## Diagnóstico
 

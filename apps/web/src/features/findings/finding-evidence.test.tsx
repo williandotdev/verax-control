@@ -297,6 +297,8 @@ describe('quando não há evidência', () => {
     );
     const note = screen.getByText(/O log bruto fica na conta de origem/);
     expect(note).toHaveTextContent('a Verax não guarda cópia');
+    // Diz só o que a máscara faz: quem agiu continua visível.
+    expect(note).toHaveTextContent('quem agiu aparece');
     expect(note).toHaveTextContent('3 campos ficaram de fora.');
     expect(screen.getByLabelText('Evento do alerta')).toHaveTextContent('"80202"');
   });

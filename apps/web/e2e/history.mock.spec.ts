@@ -128,7 +128,7 @@ test.describe('histórico de 12 meses (modo mock)', () => {
       await panel.getByText('Evento do alerta', { exact: true }).click();
       await expect(
         panel.getByText(
-          'Só os campos que explicam o alerta, com segredos e dados pessoais mascarados. O log bruto fica na conta de origem: a Verax não guarda cópia. O alerta fica pelo histórico do plano, de 365 dias.',
+          'Só os campos que explicam o alerta. Segredos, campos de dado pessoal (e-mail, telefone, CPF) e números de documento e cartão saem mascarados; quem agiu aparece, como no alerta. O log bruto fica na conta de origem: a Verax não guarda cópia. O alerta fica pelo histórico do plano, de 365 dias.',
         ),
       ).toBeVisible();
       await expect(panel.getByText(/"eventName": "StopLogging"/)).toBeVisible();

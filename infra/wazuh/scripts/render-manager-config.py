@@ -79,7 +79,9 @@ não virou alerta ou mandaria alertas para fora do caminho conhecido (filebeat �
 - `<log_alert_level>` escrito, e de `ALERT_LEVEL_CUT` (5, o corte da sincronização dos achados) para cima;
 - só os blocos de primeiro nível de `ALLOWED_BLOCKS`: um destino novo (`<integration>`, `<syslog_output>`,
   `<database_output>`, `<email_alerts>`, `<reports>`, `<socket>`, `<fluent-forward>`, `<cluster>`...) precisa entrar na
-  lista num PR revisado, com o motivo.
+  lista num PR revisado, com o motivo;
+- só os módulos (`<wodle name=...>`) de `ALLOWED_WODLES`: o `command`, por exemplo, roda um comando no manager e poderia
+  copiar os logs ou o alerts.json para fora.
 E escreve <config>/etc/local_internal_options.conf com `analysisd.log_fw=0`: sem isso, o analysisd grava em
 logs/firewall/firewall.log todo evento decodificado como firewall (iptables do kernel, ASA, Windows), mesmo sem alerta
 (conferido na 4.14.9). O arquivo é todo deste gerador: o init da imagem o copia por cima do padrão a cada partida.
@@ -234,6 +236,8 @@ ALLOWED_BLOCKS = frozenset({
     "vulnerability-detection",
     "wodle",
 })
+# Os módulos que o ossec.conf pode ligar: o inventário (desligado no do nó) e o da AWS, que o gerador escreve.
+ALLOWED_WODLES = frozenset({"aws-s3", "syscollector"})
 LOCAL_INTERNAL_OPTIONS_TEXT = (
     "# Verax Control (scripts/render-manager-config.py): reescrito a cada partida, nunca à mão.\n"
     "# A Verax nunca guarda log bruto do cliente: sem o firewall.log, que guardaria todo evento de firewall\n"
@@ -841,6 +845,9 @@ def check_alerts_only(text):
     unknown = sorted({block.tag for block in blocks} - ALLOWED_BLOCKS)
     if unknown:
         raise RawLogConfig(f"bloco fora da lista (destino novo de eventos?): {', '.join(unknown)}")
+    wodles = sorted({block.get("name") or "" for block in blocks if block.tag == "wodle"} - ALLOWED_WODLES)
+    if wodles:
+        raise RawLogConfig(f"módulo fora da lista (comando ou destino novo?): {', '.join(wodles) or 'sem nome'}")
     settings = {}
     for block in blocks:
         for child in block:

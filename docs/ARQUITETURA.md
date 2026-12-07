@@ -2709,31 +2709,54 @@ log bruto fica na conta do cliente. O que o nó guarda, onde e por quanto tempo:
 | ----------------------------------------- | ---------------------------------- | ---------------------------------------------------- |
 | O achado e o evento do alerta enxuto      | banco do nó (`Finding.alertEvent`) | o histórico do plano, com o achado                   |
 | A evidência dos ataques web               | banco do nó (`FindingEvidence`)    | contagens com o achado; amostras mascaradas, 30 dias |
-| O alerta do Wazuh (fila da sincronização) | índice do Wazuh no nó              | 7 dias (teto; `ALERT_RETENTION_DAYS`)                |
+| O alerta do Wazuh (fila da sincronização) | índice do Wazuh no nó              | 7 dias (teto; `ALERT_RETENTION_DAYS`)¹               |
 | O alerta do Wazuh em arquivo (o filebeat) | disco do manager (`logs/alerts`)   | o arquivo do dia; os compactados, 3 dias             |
 | Evento que não virou alerta               | em lugar nenhum                    | nunca gravado                                        |
 | Backup                                    | bucket do nó (`pg_dump`)           | só o banco: nunca o indexer nem os volumes do Wazuh  |
 
+¹ Os índices que já existiam na atualização seguem a retenção com que nasceram (30 dias) até sair; ver abaixo.
+
 - **O evento do alerta no achado (`apps/api/src/alerts/alert-event.ts`):** na chegada, os três syncs que leem o indexer
   (contas AWS, agentes e CloudWatch Logs) gravam em `Finding.alertEvent` o evento reduzido: o horário, a regra (id, nível,
-  descrição, grupos e MITRE), o agente (id e nome), o decoder, a origem (`location`) e os campos decodificados (`data`).
-  Primeiro o saneamento da seção anterior (URLs, queries e cabeçalhos); depois, o valor de todo campo com nome de segredo
-  (`password`, `sessionToken`, `clientSecret`, chave privada, cookie) sai, em qualquer nível, e um JWT solto também. Os
-  campos entram dos mais rasos para os mais fundos (o nome do evento, a origem e o erro antes dos parâmetros), com texto
-  de até 256 caracteres, listas de até 10 itens, até 80 campos e 6 KiB; o que ficou de fora é contado em
-  `_excerpt.omitted` (o painel mostra quantos), e nada do valor dele fica. Nunca o `full_log` (a linha inteira) nem o
-  `previous_output`. O CHECK do banco (`Finding_alertEvent_check`) recusa o que não é objeto ou passa de 8 KiB; o
+  descrição, grupos e MITRE), o agente (id e nome), o decoder, a origem (`location`), os campos decodificados (`data`) e,
+  no alerta de integridade de arquivo (FIM) dos agentes, os campos escolhidos do `syscheck` da raiz (o caminho, o
+  evento, o modo, os atributos que mudaram, o antes e o depois de tamanho, permissão, dono, data, inode e hashes, a
+  chave do registro do Windows e quem mudou, o `audit` do whodata). Primeiro o saneamento da seção anterior (URLs,
+  queries e cabeçalhos); depois, pelo nome do campo (`sensitiveField`, com a lista de nomes de segredo e de dado pessoal
+  da máscara das URLs, `sensitiveName`), o valor sai em qualquer nível: senha (`password`, `senha`, `secret_key`), token,
+  chave, sessão, credencial, assinatura, cookie, e-mail, telefone, CPF, nascimento. Ficam os nomes que só identificam ou
+  descrevem o segredo (`accessKeyId`, `secretArn`, `keyName`, `tokenType`), os códigos que não são segredo
+  (`errorCode`, `httpStatusCode`), o SID do Windows (`subjectUserSid`), o objeto que só reúne campos (`sessionContext`,
+  `accessKeyDetails`, aberto e visto campo a campo) e todo valor verdadeiro ou falso. O par `{ name, value }` (as
+  variáveis de ambiente, as tags) é visto pelo nome que carrega, e o `key` ao lado do `bucketName` (o objeto no S3) fica.
+  Em todo texto, o JWT e os documentos (CPF, CNPJ, cartão e celular, `maskDocuments`) saem; um pedaço hexadecimal (um
+  hash, o id de um recurso) não é visto por dentro. O e-mail fora de um campo de dado pessoal fica: é quem agiu (no ARN
+  da sessão), e o achado já o guarda em `actorUser`. Os campos entram dos mais rasos para os mais fundos (o nome do
+  evento, a origem e o erro antes dos parâmetros), com texto de até 256 caracteres, listas de até 10 itens (na ordem de
+  origem), até 80 campos e 6 KiB; o que ficou de fora é contado em `_excerpt.omitted` (o painel mostra quantos), e nada
+  do valor dele fica. Nunca o `full_log` (a linha inteira), o `previous_output` nem o `diff` do FIM (o conteúdo do
+  arquivo). O CHECK do banco (`Finding_alertEvent_check`) recusa o que não é objeto ou passa de 8 KiB; o
   `alertEventExcerpt` sempre cabe nele, e o `findingRow` ainda confere antes de gravar (um evento acima do teto deixaria o
   alerta de fora). Do evento da AWS fica o `log_info` (o bucket e o objeto): é por ele que o cliente acha o log bruto na
   conta dele. O achado de IOC de outra fonte (990602) leva o mesmo evento do alerta que o originou.
-- **O detalhe não depende do indexer:** mostra o `alertEvent`. Só o achado gravado antes da coluna ainda relê o evento no
-  indexer, enquanto o índice o tiver; em 7 dias depois da atualização, nenhum.
+- **O detalhe não depende do indexer:** mostra o `alertEvent`. Os achados gravados antes da coluna ganham o evento pela
+  tarefa `alert-event-backfill` do worker (`alerts/alert-event-backfill.ts`): uma passada por partida, pelos achados do
+  Wazuh dos últimos 31 dias com o id do alerta e sem o evento, em lotes de 100 (uma consulta `terms` ao indexer por
+  lote), gravando só onde o evento ainda é nulo e sem mexer no `updatedAt`; o relatório no log diz quantos foram
+  preenchidos e quantos o índice já não tinha. Enquanto um achado antigo não tem o evento, o detalhe o relê no indexer e
+  mostra o mesmo formato enxuto (`IndexerRawEvents` usa o `alertEventExcerpt`): o painel nunca mostra mais do que a
+  Verax guardaria.
 - **O índice do Wazuh é a fila de passagem da sincronização:** a política ISM apaga cada índice diário com 7 dias, o teto
   que o `configure-indexer.sh` aceita (e o Terraform do EC2). O worker lê a cada poucos minutos, com o cursor e a
   sobreposição de 10 minutos; os 7 dias são a folga para um worker parado voltar sem perder alerta (um fim de semana
-  prolongado). Sem snapshot: o `configure-indexer.sh` apaga a política `verax-diario`, os snapshots e o registro do
-  repositório `verax-snapshots` que uma versão anterior criou (uma falha só avisa, e a partida seguinte tenta de novo), e o
-  bootstrap do EC2 tira a cópia diária para o S3. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, para a
+  prolongado). Na atualização de um nó que já tinha a política, só os índices novos nascem com a versão de 7 dias: os que
+  já existem seguem a versão com que nasceram (30 dias) até sair, sem `change_policy`. É o prazo para o preenchimento
+  acima gravar o evento dos achados de antes; trocar a versão deles apagaria, na rodada seguinte do ISM, os índices de 8
+  a 30 dias antes disso. Em até 30 dias depois da atualização, nenhum índice passa de 7 dias. Sem snapshot: o
+  `configure-indexer.sh` apaga os snapshots que uma versão anterior criou, depois a política `verax-diario` (que, até lá,
+  continua expirando os antigos), de novo os snapshots (um que ela tenha criado no meio) e o registro do repositório
+  `verax-snapshots`; uma falha só avisa, e a partida seguinte tenta de novo. O bootstrap do EC2 tira a cópia diária para
+  o S3. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, para a
   troca de versão não mexer na partida do indexer; saem num PR seguinte.
 - **O manager:** o `ossec.conf` tem `logall`, `logall_json` e `alerts_log` em `no` e o corte `log_alert_level` em 5. O
   analysisd ainda abre todo dia `logs/archives/<ano>/<mês>/ossec-archive-<dia>.log` e
@@ -2753,7 +2776,8 @@ log bruto fica na conta do cliente. O que o nó guarda, onde e por quanto tempo:
   `alerts_log` nasce ligado); `email_notification` estiver ligado; o `log_alert_level` faltar ou ficar abaixo de 5; ou
   houver um bloco de primeiro nível fora da lista (`ALLOWED_BLOCKS`: um destino novo como `<integration>`,
   `<syslog_output>`, `<database_output>`, `<email_alerts>`, `<reports>` ou `<socket>` precisa entrar nela num PR
-  revisado). O `infra/wazuh/tests/test_raw_log_guard.py`, que roda em todo PR, confere tudo isso no `ossec.conf` do
+  revisado) ou um módulo fora de `ALLOWED_WODLES` (`aws-s3` e `syscollector`: o `<wodle name="command">` rodaria um
+  comando no manager, que poderia copiar os logs para fora). O `infra/wazuh/tests/test_raw_log_guard.py`, que roda em todo PR, confere tudo isso no `ossec.conf` do
   repositório (sozinho e com os agentes) e cada desvio recusado; que o filebeat só grava em `wazuh-alerts-*` (nunca
   `wazuh-archives-*`); o teto de 7 dias do indexer; a ausência de snapshot; os 3 dias do manager; e que nenhum script de
   `infra/` cita o caminho no host de um volume de dados do Wazuh (`_indexer-data`, `_indexer-snapshots`,
@@ -2761,9 +2785,15 @@ log bruto fica na conta do cliente. O que o nó guarda, onde e por quanto tempo:
   ponta (`infra/wazuh/scripts/ci-test.sh`) manda pela fila do analysisd um evento de firewall sem alerta e uma falha de
   login no sshd (nível 5): só o segundo aparece, e só no `alerts.json`; e confere a limpeza de um nó de antes (snapshot,
   política e repositório apagados; retenção acima de 7 dias recusada).
-- **Migração e restauração:** só o banco (o `pg_dump` do `backup.sh`) e os segredos saem do nó; os volumes do Wazuh
-  (indexer, snapshots, logs, fila) nunca. O Wazuh do nó novo começa vazio: o módulo da AWS relê os buckets do cliente a
-  partir do `only_logs_after` de cada fonte, e a chave do achado descarta o que já existe. O roteiro está em
+- **Migração e restauração:** só o banco (o `pg_dump` do `backup.sh`), os segredos e o marcador de leitura do módulo da
+  AWS saem do nó; os volumes do Wazuh (indexer, snapshots, logs, fila) nunca. O marcador são os dois arquivos SQLite de
+  `/var/ossec/wodles/aws` (`s3_cloudtrail.db` e `aws_services.db`), só com o que já foi lido: o bucket, a conta, a
+  região, o nome do objeto (ou o grupo, o stream e o ponto de continuação) e as datas, sem conteúdo de log. Sem ele, o
+  manager novo relê tudo desde o `only_logs_after` de cada fonte, que é o dia do onboarding (`ingestFrom` e
+  `collectFrom`, gravados uma vez): meses de leitura cobrada na conta do cliente, carga no analysisd, o medidor de uso
+  inflado e achados repetidos (o que o histórico do plano expurgou volta como novo, e a chave sem id nativo usa o id do
+  alerta, que muda na releitura). Sem o marcador, a saída é avançar o início da coleta para a véspera da virada,
+  aceitando a lacuna. O índice do nó novo começa vazio, e o detalhe vem do banco. O roteiro está em
   `docs/runbooks/no-verax.md`, "Migração e restauração de um nó".
 - **Fora daqui (pendências do responsável):** o snapshot diário do disco da VM (7 dias, perfil `standard`) inclui os
   volumes do Wazuh, então o alerta do indexer pode viver até 7 dias a mais nele; e cópias dos volumes do Wazuh feitas

@@ -188,8 +188,10 @@ function omittedFields(event: FindingDetail['rawEvent']): number {
 
 /**
  * O que é o evento mostrado (regra de 04/12/2026: a Verax nunca guarda o log bruto do cliente): só os campos que explicam
- * o alerta, reduzidos e mascarados na chegada e guardados com ele, e quantos ficaram de fora. Com o plano conhecido,
- * quanto tempo o alerta fica, pelo histórico do plano.
+ * o alerta, reduzidos e mascarados na chegada e guardados com ele (`apps/api/src/alerts/alert-event.ts`), e quantos ficaram
+ * de fora. Diz só o que a máscara faz: os segredos, os campos de dado pessoal e os números de documento e cartão saem; quem
+ * agiu (o usuário, o ARN da sessão) fica, como no próprio alerta. Com o plano conhecido, quanto tempo o alerta fica, pelo
+ * histórico do plano.
  */
 function AlertEventNote({ event }: { event: FindingDetail['rawEvent'] }) {
   const history = usePlanHistory();
@@ -197,8 +199,9 @@ function AlertEventNote({ event }: { event: FindingDetail['rawEvent'] }) {
   const omitted = omittedFields(event);
   return (
     <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-      Só os campos que explicam o alerta, com segredos e dados pessoais mascarados. O log bruto fica na conta
-      de origem: a Verax não guarda cópia.
+      Só os campos que explicam o alerta. Segredos, campos de dado pessoal (e-mail, telefone, CPF) e números
+      de documento e cartão saem mascarados; quem agiu aparece, como no alerta. O log bruto fica na conta de
+      origem: a Verax não guarda cópia.
       {omitted > 0 && ` ${omitted} ${omitted === 1 ? 'campo ficou' : 'campos ficaram'} de fora.`}
       {typeof days === 'number' && ` O alerta fica pelo histórico do plano, de ${days} dias.`}
     </p>

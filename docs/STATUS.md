@@ -8832,15 +8832,35 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     indexer (`infra/wazuh/README.md` e `scripts/restore-snapshot.sh`).
   - **Painel:** a seção do detalhe vira "Evento do alerta", diz que o log bruto fica na conta de origem e quantos campos
     ficaram de fora; "Plano e uso" diz que o log bruto nunca é guardado.
+- **Depois da revisão (07/12/2026):**
+  - os testes de migration (`aws-onboarding-migration`, `alert-cases-migration`) conhecem a migration nova (o CI estava
+    vermelho por eles);
+  - o evento do alerta de integridade de arquivo (FIM) leva os campos escolhidos do `syscheck` (caminho, o que mudou, o
+    antes e o depois, hashes e quem mudou), nunca o `diff`;
+  - a máscara pelo nome do campo usa a lista da máscara das URLs (`senha`, `secret_key`, `sessionid`, `credential`,
+    `chave`, `signature`, e-mail, telefone, CPF), menos o que só identifica o segredo (`accessKeyId`, `keyName`,
+    `errorCode`, SID do Windows); o par `{ name, value }` é visto pelo nome que carrega; verdadeiro e falso ficam; CPF,
+    CNPJ, cartão e celular saem de todo texto. O painel diz só o que a máscara faz (quem agiu continua visível);
+  - a lista fica na ordem de origem;
+  - tarefa nova do worker, `alert-event-backfill`: grava o evento enxuto nos achados de antes da coluna (Wazuh, últimos
+    31 dias, em lotes de 100 pelo indexer, sem mexer no `updatedAt`); o detalhe de um achado antigo relido no indexer sai
+    no mesmo formato enxuto;
+  - o `configure-indexer.sh` não troca mais a política dos índices que já existem: os de antes seguem os 30 dias com que
+    nasceram até sair (o prazo do preenchimento), e os novos nascem com 7. Os snapshots saem antes da política `verax-diario`,
+    e de novo depois dela;
+  - a guarda recusa módulo fora da lista (`<wodle name="command">`); o comentário do `ossec.conf` fala dos prazos novos;
+  - o roteiro de migração leva também o marcador de leitura do módulo da AWS (`s3_cloudtrail.db` e `aws_services.db`,
+    só metadados), com a conferência das colunas; sem ele, o manager novo relia tudo desde o onboarding e os achados
+    repetiam. O "nada duplica" saiu da ARQUITETURA e do runbook.
 - **Infra e IAM:** `infra/terraform/modules/wazuh` (sem o bucket `wazuh-backup` e as permissões dele; retenção padrão 7 e
   teto 7), `infra/wazuh/scripts/bootstrap-host.sh` (tira o timer `verax-snapshot-sync`),
   `infra/cloudformation/verax-control-node.yaml` (o papel do nó perde `indexer-snapshots/*` no bucket do nó),
   `infra/node/bin/wazuh-alerts-cleanup.sh`, `infra/wazuh/scripts/configure-indexer.sh` e `ci-test.sh`.
 - **Migration:** `20261209120000_finding_alert_event`, só acrescenta (coluna que aceita nulo e CHECK `NOT VALID`);
   **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
-- **Testes:** `infra/wazuh/tests` (92, 2 pulados por permissão POSIX no Windows), shellcheck dos scripts, `alert-event`
-  (unitário), `alert-sync`, `findings`, `detection-rules-worker` e os unitários de `src/alerts` com o banco, e os do painel
-  (`finding-evidence`, `plan-page`). O `ci-test.sh` de ponta a ponta fica para o CI.
+- **Testes:** `infra/wazuh/tests` (93, 2 pulados por permissão POSIX no Windows), shellcheck dos scripts, a suíte
+  inteira da API com o banco, `alert-event` e `alert-event-backfill` inclusive, e os do painel (`finding-evidence`,
+  `plan-page`). O `ci-test.sh` de ponta a ponta e os e2e do painel ficam para o CI.
 - **Fica para o responsável:** apagar as cópias do Wazuh feitas fora do repositório numa migração (o `wazuh.tgz` do
   resgate) e o disco da VM antiga; o snapshot diário do disco da VM (7 dias) inclui os volumes do Wazuh; o `path.repo` e o
   volume `indexer-snapshots` vazios saem num PR seguinte.
