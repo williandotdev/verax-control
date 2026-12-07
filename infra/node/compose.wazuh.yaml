@@ -1,4 +1,4 @@
-# Wazuh no nó de cliente (perfil standard; fase 2, PR-W1): manager e indexer 4.14.9, sem dashboard, no mesmo projeto
+# Wazuh no nó de cliente (perfil standard; fase 2, PR-W1): manager e indexer 4.14.11, sem dashboard, no mesmo projeto
 # `verax` do compose.yaml. O start.sh junta os dois arquivos (-f compose.yaml -f compose.wazuh.yaml) só com
 # NODE_PROFILE=standard; o nó da Verax (lean) nunca lê este arquivo.
 #
@@ -46,7 +46,7 @@ x-wazuh-job: &wazuh-job
 services:
   certs-init:
     <<: *wazuh-job
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     entrypoint: ['/bin/bash', '/verax/init-certs.sh']
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     mem_limit: 128m
@@ -58,7 +58,7 @@ services:
 
   security-init:
     <<: *wazuh-job
-    image: wazuh/wazuh-indexer:4.14.9@sha256:615465315b560d974100ea55bbe67efa72afc6490ef563d4d1bef127df0e98f6
+    image: wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
     entrypoint: ['/bin/bash', '/verax/init-security.sh']
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     env_file: /run/verax/wazuh-security.env
@@ -93,7 +93,7 @@ services:
   # ossec.conf, as regras locais e os profiles da AWS do manager (o token, na mesma pasta, é do host).
   manager-config:
     <<: *wazuh-job
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     entrypoint:
       - /var/ossec/framework/python/bin/python3
       - /verax/render-manager-config.py
@@ -111,7 +111,7 @@ services:
       - /run/verax/wazuh-aws:/out/aws
 
   wazuh.indexer:
-    image: wazuh/wazuh-indexer:4.14.9@sha256:615465315b560d974100ea55bbe67efa72afc6490ef563d4d1bef127df0e98f6
+    image: wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
     hostname: wazuh.indexer
     restart: unless-stopped
     # Heap de 1,5 GiB travado na memória (bootstrap.memory_lock no opensearch.yml): o resto do limite fica para o
@@ -156,7 +156,7 @@ services:
     logging: *wazuh-logging
 
   wazuh.manager:
-    image: wazuh/wazuh-manager:4.14.9@sha256:dbb337727a6b6b17e24b1ccfe4c6e95fd983286ba0ccbf29d568144aa9527c6b
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
     hostname: wazuh.manager
     restart: unless-stopped
     depends_on:
