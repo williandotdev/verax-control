@@ -4,8 +4,7 @@ import { type FindingDraft, severityOfLevel } from '../alerts/finding-draft.js';
 import type { SeveritySignal } from '../alerts/severity-adjust.js';
 import { errorKind } from '../common/logger/error-kind.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
-import type { ManagedListSource } from '../shared-intel/managed-list.js';
-import { type CompiledIoc, loadTenantDetections } from './compile.js';
+import { type CompiledIoc, loadTenantDetections, type SharedIocSource } from './compile.js';
 import {
   detectionResource,
   IOC_FINDING_RULE,
@@ -47,8 +46,8 @@ export interface IocWatchOptions {
   /** Quanto tempo as regras lidas de um cliente valem. */
   ttlMs?: number;
   logger?: { warn(fields: object, message: string): void };
-  /** A lista gerenciada da inteligência compartilhada; sem ela, só as listas do cliente. */
-  shared?: ManagedListSource;
+  /** A lista gerenciada da inteligência compartilhada (`shared-intel/managed-list.ts`); sem ela, só as do cliente. */
+  shared?: SharedIocSource;
 }
 
 interface TenantIocs {
@@ -81,7 +80,7 @@ export class IocWatch {
   }
 
   /** A lista gerenciada da inteligência compartilhada (o painel e o motor do balanceador a leem daqui). */
-  get shared(): ManagedListSource | undefined {
+  get shared(): SharedIocSource | undefined {
     return this.options.shared;
   }
 

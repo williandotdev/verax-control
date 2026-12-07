@@ -8798,3 +8798,41 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **A decidir:** a saída do coletor próprio (o avaliador do produto, proposto, ou a entrega dos eventos ao Wazuh, como o
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
+
+## Inteligência compartilhada, fase 1: indicador de atacante confirmado num cliente protege os outros ⚠️ altera o banco (migration) e o contrato da sincronização (07/12/2026)
+
+- **Por quê:** aprovado pelo responsável em 04/12/2026 ("pode sim"): o indicador de um atacante confirmado num incidente
+  de um cliente passa a proteger os outros, sem identificar de onde veio. Exige uma linha nova nos Termos e no DPA, por
+  isso nasce desligado no plano de controle (`SHARED_INTEL_ENABLED=false`).
+- **Desenho** (`docs/ARQUITETURA.md`, seção nova "Inteligência compartilhada"): o nó manda os indicadores pelo canal que já
+  existe (`POST /v1/node-sync`, capacidade nova `shared_intel`), o plano de controle junta e publica uma lista assinada
+  (Ed25519) igual para todos, e o nó a confere com a chave fixada no código e a usa como lista de IOCs gerenciada pela
+  Verax (990603 no tráfego do balanceador, 990604 nos alertas das outras fontes, sinal `ip_seen_elsewhere` na severidade).
+- **Critério de confirmado:** o alerta num incidente (a promoção por quem tem `incidents:write`), não fechado como
+  legítimo nem como `false_positive`, `expected` ou `duplicate`; das fontes de detecção; dos últimos 30 dias; fora os
+  próprios 990603 e 990604.
+- **O que sai do nó:** só o IP (/32, ou a rede /64 do IPv6), as famílias de ferramenta de ataque da evidência do
+  balanceador e os dias (sem hora), até 300, e só quando o plano de controle pede. Nunca o cliente, conta, usuário, rota,
+  host, horário ou evento. O nó não manda faixas reservadas e CGNAT, grandes nuvens e CDNs (pelo ASN), redes móveis e
+  residenciais, nem o que está nas listas de isenção do cliente.
+- **Plano de controle:** guarda o que cada nó mandou sob o cliente; refaz a lista de hora em hora (quantos clientes, a
+  primeira e a última vez, sem dizer quais), tira faixas reservadas, os IPs de saída dos nós, `SHARED_INTEL_EXCLUDED_CIDRS`,
+  o vencido e o do futuro; assina e manda só a quem tem outra versão. Variáveis novas só do cp-worker:
+  `SHARED_INTEL_ENABLED`, `SHARED_INTEL_SIGNING_KEY` (segredo, SSM) e `SHARED_INTEL_EXCLUDED_CIDRS`.
+- **Painel:** `GET /v1/shared-intel` (administradores; nenhum indicador na resposta) e o quadro "Proteção compartilhada
+  da Verax" (Gerenciada pela Verax) na tela Regras de detecção do cliente.
+- **Rascunho legal:** `docs/rascunhos/inteligencia-compartilhada-termos-dpa.md`, marcado para revisão do responsável e do
+  jurídico, não publicado. **Roteiro:** `docs/runbooks/inteligencia-compartilhada.md` (gerar a chave, fixar, guardar no
+  SSM, ligar, trocar e desligar).
+- **Arquivos:** `packages/shared/src/shared-intel.ts` (novo), `node-sync.ts`, `finding-triage.ts`; `apps/control-plane/src/shared-intel/`
+  (novo), `node-sync/node-sync.service.ts`, `node-sync.module.ts`, `firestore/collections.ts`, `common/config/env.schema.ts`;
+  `apps/api/src/shared-intel/` (novo), `control-plane-sync/`, `detection-rules/` (`compile.ts`, `ioc-findings.ts`,
+  `tenant-rules.ts`), `alerts/finding-store.ts`, `cases/case-key.ts`, `weblogs/` (`detections.ts`, `collect/`),
+  `worker.ts`, `app.module.ts`, migration `20261209120000_shared_intel`; `apps/web` (o quadro, o hook e o mock);
+  `detections/catalog/SC-0029.json`; docs.
+- **Dependências novas:** nenhuma (Ed25519 do `node:crypto`).
+- **Testes:** ver o corpo do PR (o que rodou aqui e o que fica para o CI).
+- **Limites:** o nó na AWS não sincroniza com o plano de controle (sem a identidade dele lá), então não manda nem recebe
+  a lista até essa entrega; a chave pública fixada no código está vazia até o responsável gerar o par (roteiro). Fora
+  desta fase: JA4 (o contrato aceita, nenhuma fonte tem), bloqueio pela lista, lista de permissão no console e a opção de
+  o cliente não contribuir.

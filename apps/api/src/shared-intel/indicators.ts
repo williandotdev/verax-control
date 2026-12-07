@@ -90,11 +90,23 @@ export async function confirmedIndicators(
       ruleId: { notIn: [SHARED_ALB_RULE, SHARED_FINDING_RULE] },
       occurredAt: { gte: new Date(now.getTime() - SHARED_INTEL_VALIDITY_DAYS * DAY_MS) },
     },
-    select: { sourceIp: true, occurredAt: true, evidence: { select: { data: true } } },
+    select: { id: true, sourceIp: true, occurredAt: true, logSource: true },
     orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
     take: MAX_FINDINGS,
   });
   if (findings.length === 0) return [];
+  // As ferramentas só existem na evidência dos alertas do balanceador: lida só deles (poucos num incidente).
+  const albIds = findings.filter((finding) => finding.logSource === 'alb').map((finding) => finding.id);
+  const evidence = new Map(
+    albIds.length === 0
+      ? []
+      : (
+          await db.findingEvidence.findMany({
+            where: { findingId: { in: albIds } },
+            select: { findingId: true, data: true },
+          })
+        ).map((row) => [row.findingId, row.data] as const),
+  );
   const allow = await tenantAllowIndex(prisma, tenantId, now);
   const today = dayOf(now);
   const byValue = new Map<string, { first: string; last: string; tools: Set<SharedIntelTool> }>();
@@ -112,7 +124,7 @@ export async function confirmedIndicators(
     // O dia do alerta, nunca depois de hoje (o relógio da origem pode estar adiantado).
     const day = dayOf(finding.occurredAt) > today ? today : dayOf(finding.occurredAt);
     const held = byValue.get(value);
-    const tools = toolsOf(finding.evidence?.data);
+    const tools = toolsOf(evidence.get(finding.id));
     if (held === undefined) {
       byValue.set(value, { first: day, last: day, tools: new Set(tools) });
       continue;
