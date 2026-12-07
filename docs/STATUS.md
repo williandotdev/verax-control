@@ -8815,7 +8815,10 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `pages/detections-page.tsx`, `features/cases/cases-view.tsx` (a ordem dos casos), `features/detections/situation-strip.tsx`
   (o link do radar), `features/tour/steps.ts`, comentários em `case-detail.tsx`, `finding-detail.tsx` e
   `detection-list.tsx`; os testes Vitest das telas de Detecções e dos casos e os e2e mock (`deteccoes`, `casos`,
-  `casos-torre`, `radar`, `origens`, `history`, `tour`); `docs/ARQUITETURA.md`.
+  `casos-torre`, `radar`, `origens`, `history`, `tour` e `bloqueio-aprovacao`, onde a confirmação do "Bloquear IP" se
+  acha pelo nome, porque o detalhe também é um diálogo); `docs/ARQUITETURA.md`.
+- **Testes:** `typecheck` do painel; no CI, o Vitest do painel inteiro (99 arquivos, 1386 testes) e o e2e mock (365
+  passaram; os 2 que falharam, `bloqueio-aprovacao` e o link direto de `origens`, foram corrigidos e passam aqui).
 - **Dependências novas:** nenhuma. **Infra, IAM e API:** nada.
 - **Fica para depois:** "Anterior" e "Próximo" param na ponta da página (não viram a página) e não existem na lista
   agrupada das vulnerabilidades.
