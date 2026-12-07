@@ -301,8 +301,15 @@ export function describeDirectTenantContract(
       releases.set(`${RELEASE}/manifest.json`, manifest);
       releases.set(`${RELEASE}/manifest.json.sig`, releaseKey.sign(manifest));
       // Uma cópia sem o congelamento do loadConfig: um teste tira a versão do nó.
+      const owners = `${OWNER.email},${OTHER_OWNER.email}`;
       workerConfig = {
-        ...loadConfig({ ROLE: 'worker', NODE_ENV: 'test', RELEASE_BUCKET: RELEASES, NODE_RELEASE: RELEASE }),
+        ...loadConfig({
+          ROLE: 'worker',
+          NODE_ENV: 'test',
+          OWNER_PRINCIPALS: owners,
+          RELEASE_BUCKET: RELEASES,
+          NODE_RELEASE: RELEASE,
+        }),
       };
       // Só o bucket de releases: qualquer outra API da nuvem quebraria o teste (nada deve ser chamado).
       const apis = {
@@ -318,6 +325,7 @@ export function describeDirectTenantContract(
       const revealConfig = loadConfig({
         ROLE: 'worker',
         NODE_ENV: 'test',
+        OWNER_PRINCIPALS: owners,
         NODES_PROJECT_ID: 'projeto-dos-nos-demo',
       });
       worker = new InProcessWorker(
@@ -343,7 +351,7 @@ export function describeDirectTenantContract(
         ROLE: 'admin',
         NODE_ENV: 'test',
         ADMIN_SECRETS_PROJECT_ID: 'projeto-exemplo',
-        OWNER_PRINCIPALS: `${OWNER.email},${OTHER_OWNER.email}`,
+        OWNER_PRINCIPALS: owners,
       });
       service = build(worker);
       await seedPublishedTable(h.documents, fictitiousPriceTable(), {
