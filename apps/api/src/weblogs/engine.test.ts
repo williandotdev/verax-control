@@ -146,6 +146,7 @@ describe('objetos e slots', () => {
       details: 0,
       pathSets: 0,
       hashCells: 0,
+      apiHashCells: 0,
     });
   });
 
@@ -600,6 +601,11 @@ describe('chave e formato do achado', () => {
       '990405': ['T1110'],
       '990406': ['T1110', 'T1078'],
       '990407': ['T1110'],
+      '990408': ['T1110'],
+      '990409': ['T1078', 'T1119'],
+      '990410': ['T1595.003'],
+      '990411': ['T1119'],
+      '990412': ['T1213'],
     });
   });
 
@@ -924,7 +930,7 @@ describe('a classe de um endereço muda com a configuração', () => {
     const ids = [...harness.engine['tally'].slots.values()].flatMap((slot) => [...slot.clients.keys()]);
     expect(ids.sort()).toEqual([ATTACKER, `customer_proxy!${ATTACKER}!2`, `customer_proxy!${ATTACKER}!4`]);
     harness.evaluate(T0 + 2 * 60 * MINUTE);
-    expect(Object.values(harness.engine.usage)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(Object.values(harness.engine.usage)).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
 
   it('a limpeza de memória acha o registro certo, mesmo o que ficou de lado', () => {

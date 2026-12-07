@@ -14,6 +14,7 @@ import { MAX_EVIDENCE_BYTES, webEvidenceSchema } from './evidence.js';
 import { EvictedLedger, isSampled } from './evicted.js';
 import { clientKeyOf, parseIp } from './ip.js';
 import { DEFAULT_LIMITS, type WebLimits } from './limits.js';
+import type { WebRoute } from './routes.js';
 import type { WebRuleId } from './rules.js';
 
 /**
@@ -745,6 +746,128 @@ describe('texto do atacante', () => {
     expect(lines + malformed + foreign).toBe(total);
     expect(lines).toBeGreaterThan(5_000);
     for (const draft of result.drafts) expect(webEvidenceSchema.safeParse(draft.evidence).success).toBe(true);
+  });
+});
+
+describe('abuso de API (990408 a 990412) contra quem escreve o log', () => {
+  const DAY = 24 * 60 * 60_000;
+  const SENSITIVE: WebRoute = {
+    id: 'saldo',
+    host: null,
+    method: 'ANY',
+    path: '/api/balance/*',
+    kind: 'sensitive',
+    failureCodes: [],
+    successCodes: [],
+    multiplier: 1,
+  };
+  /** Um balanceador que já aprendeu: 8 dias de linha de base, sem nada de conhecido. */
+  const learned = (options: ConstructorParameters<typeof Harness>[0] = {}): Harness => {
+    const harness = new Harness(options);
+    harness.engine.restoreHistory(
+      {
+        version: 1,
+        since: T0 - 8 * DAY,
+        settledThrough: null,
+        login: [],
+        sensitive: [],
+        templates: [],
+        admin: [],
+      },
+      T0,
+    );
+    return harness;
+  };
+  const apiDrafts = (result: { drafts: WebFindingDraft[]; learning: WebFindingDraft[] }) =>
+    [...result.drafts, ...result.learning].filter((draft) => Number(draft.ruleId) >= 990408);
+
+  it('20 mil rotas inventadas não passam do teto, e a rota sensível declarada continua contada', () => {
+    const harness = learned({ routes: [SENSITIVE] });
+    harness.feed([
+      ...times(20_000, (i) => ({
+        client: visitor(i),
+        path: `/w${i}x/abc`,
+        userAgent: 'python-requests/2.32.3',
+      })),
+      { client: ATTACKER, path: '/api/balance/9', userAgent: 'curl/8.5.0' },
+    ]);
+    const slot = [...harness.engine['tally'].slots.values()][0];
+    const routes = slot?.api?.routes;
+    expect(routes?.size ?? 0).toBeLessThanOrEqual(DEFAULT_LIMITS.maxApiRoutes + 1);
+    expect(routes?.has('d:saldo')).toBe(true);
+    expect(slot?.api?.truncated).toBe(true);
+    const result = harness.evaluate();
+    expect(apiDrafts(result).some((draft) => draft.ruleId === '990412')).toBe(true);
+  });
+
+  it('100 mil identificadores numa rota: o conjunto tem teto, a memória também, e o corte é dito', () => {
+    const limits: WebLimits = { ...DEFAULT_LIMITS, maxApiHashCells: 32_768 };
+    const harness = learned({ limits });
+    harness.feed(times(100_000, (i) => ({ client: visitor(i % 5_000), path: `/api/tickets/${i}` })));
+    expect(harness.engine.usage.apiHashCells).toBeLessThanOrEqual(limits.maxApiHashCells);
+    const result = harness.evaluate();
+    const draft = apiDrafts(result).find((item) => item.ruleId === '990411');
+    expect(draft?.evidence.truncated).toBe(true);
+    expect(draft?.evidence.notes).toContain('counts_are_floor');
+    harness.evaluate(T0 + 2 * 60 * 60_000);
+    expect(harness.engine.usage.apiHashCells).toBe(0);
+  });
+
+  it('o texto de quem pede não entra em título nem evento, e a evidência é o caminho mascarado', () => {
+    const mark = 'ZQMARCAZQ';
+    const harness = learned({ routes: [SENSITIVE] });
+    harness.feed([
+      ...times(40, (i) => ({ client: visitor(i), method: 'POST', path: `/login/${mark}`, status: 401 })),
+      ...times(6, (i) => ({ client: visitor(i), path: `/admin/${mark}${i}?${mark}=1`, status: 403 })),
+      ...times(40, (i) => ({
+        client: visitor(i % 20),
+        path: `/api/${mark}/${i}`,
+        userAgent: `curl/8 ${mark}`,
+      })),
+      { client: visitor(1), path: `/api/${mark}/1`, status: 401 },
+      { client: ATTACKER, path: `/api/balance/${mark}`, userAgent: `python ${mark}`, method: 'POST' },
+    ]);
+    const drafts = apiDrafts(harness.evaluate());
+    expect(new Set(drafts.map((draft) => draft.ruleId))).toEqual(
+      new Set(['990408', '990409', '990410', '990411', '990412']),
+    );
+    for (const draft of drafts) {
+      expect(`${draft.title} ${draft.eventName}`.toLowerCase()).not.toContain(mark.toLowerCase());
+      expect(JSON.stringify(draft.evidence)).not.toContain(`${mark}=1`);
+      expect(draft.sourceIp).toBeNull();
+    }
+  });
+
+  it('trocar de User-Agent a cada requisição não esconde o cliente de script: cada família nova soma', () => {
+    const agents = ['curl/8', 'python-requests/2', 'Go-http-client/2.0', 'node', 'okhttp/4', 'Wget/1.21'];
+    const harness = learned();
+    harness.feed([
+      ...agents.map((userAgent, i) => ({ client: visitor(i), path: '/api/orders', userAgent })),
+      { client: visitor(99), path: '/api/orders', status: 401 },
+    ]);
+    const draft = apiDrafts(harness.evaluate()).find((item) => item.ruleId === '990409');
+    expect(draft?.evidence.userAgents.families).toEqual(['curl', 'wget', 'python', 'go', 'okhttp', 'node']);
+  });
+
+  it('a linha de base guardada de fora do formato, ou grande demais, é recusada inteira', () => {
+    const harness = new Harness();
+    const base = {
+      version: 1,
+      since: T0,
+      settledThrough: null,
+      login: [],
+      sensitive: [],
+      templates: [],
+      admin: [],
+    };
+    const tooMany = {
+      ...base,
+      admin: times(33, (i) => ({ host: `h${i}.exemplo.com.br`, firstDay: 1, paths: [] })),
+    };
+    const foreign = { ...base, admin: [{ host: null, firstDay: 1, paths: [['../../etc/passwd', 1]] }] };
+    for (const state of [tooMany, foreign, { ...base, extra: 1 }]) {
+      expect(() => harness.engine.restoreHistory(state, T0)).toThrow();
+    }
   });
 });
 

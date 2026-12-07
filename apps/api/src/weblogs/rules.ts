@@ -1,3 +1,4 @@
+import { type ApiContext, apiHits, API_RULES } from './api-rules.js';
 import type { ClientClass } from './client-class.js';
 import { type EvidenceNote, MAX_EVIDENCE_SAMPLES, type WebEvidence } from './evidence.js';
 import { isSampled } from './evicted.js';
@@ -21,7 +22,8 @@ import {
 /**
  * Regras 990400 a 990407, sobre a contagem em memória (`tally.ts`). W15 são os 3 slots e W60 os 12 que terminam no slot
  * avaliado. Níveis na escala das outras regras (12 crítica, 10 alta, 7 média, abaixo baixa); MITRE só o da tabela do
- * desenho de 24/11/2026.
+ * desenho de 24/11/2026. As de abuso de API (990408 a 990412, por rota e somando todos os endereços) estão em
+ * `api-rules.ts` e entram aqui na mesma tabela e na mesma avaliação.
  *
  * O título é fixo e em português; o texto do evento leva só contagens. Nada que o atacante escolhe (caminho, host,
  * User-Agent) entra em título, evento ou e-mail.
@@ -67,6 +69,7 @@ export const WEB_RULES = {
     tactics: ['Credential Access'],
     techniques: ['T1110'],
   },
+  ...API_RULES,
 } as const;
 export type WebRuleId = keyof typeof WEB_RULES;
 
@@ -128,6 +131,8 @@ export interface RuleContext {
   tagOf: (client: ClientRef) => number;
   /** O multiplicador do cliente para o balanceador. */
   multiplier: number;
+  /** A linha de base e os slots vivos das regras de abuso de API (`api-rules.ts`); null as desliga. */
+  api: ApiContext | null;
 }
 
 export const baselineKey = (host: string | null, routeId: string): string => `${host ?? ''}|${routeId}`;
@@ -146,7 +151,8 @@ export interface WebHit {
   client: ClientRef | null;
   clientClass: ClientClass | null;
   host: string | null;
-  route: { id: string; label: string; kind: WebRouteKind; semantics: Semantics } | null;
+  /** O tipo e a semântica só nas rotas de login e nas declaradas; a rota mascarada das de abuso de API não tem. */
+  route: { id: string; label: string; kind: WebRouteKind | null; semantics: Semantics | null } | null;
   techniques: readonly string[];
   eventName: string;
   /** A contagem que disparou a regra: a ordem dentro do nível. */
@@ -164,6 +170,12 @@ export interface WebHit {
   toMs: number;
   /** Completa a detecção com o resto do que o cliente fez, só se ela virar achado (`loadHit`). */
   load: ((hit: WebHit) => void) | null;
+  /** Ainda aprendendo o normal da rota (`api-history.ts`): conta na observação, não vira alerta. */
+  learning?: boolean;
+  /** As famílias de User-Agent e a amostra, quando não vêm dos registros por cliente (`entries`). */
+  agents?: WebEvidence['userAgents'];
+  /** As rotas mascaradas, quando não vêm dos registros por cliente. */
+  routes?: WebEvidence['routes'];
 }
 
 /** Preenche o que só o achado precisa. */
@@ -1007,6 +1019,8 @@ export function* evaluateWindow(view: WindowView, context: RuleContext): Generat
   bruteForceHits(view, context.multiplier, short, semantics, natKeys, hits);
   yield;
   yield* clientHits(view, context, natKeys, hits);
+  yield;
+  apiHits(view, context, hits);
   if (view.late) for (const hit of hits) hit.notes.add('late_object').add('counts_are_floor');
   return { hits, catchAllSuppressed, natKeys };
 }

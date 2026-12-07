@@ -1,4 +1,5 @@
 import { type AlbLine, parseAlbLine } from './alb/alb-line.js';
+import type { ApiSlot } from './api-watch.js';
 import type { ClientClass, ClientClassifier } from './client-class.js';
 import type { DetectionSlot } from './detections.js';
 import { methodOf, type WebMethod } from './evidence.js';
@@ -41,6 +42,21 @@ export interface LineObserver {
   readonly active: boolean;
   see(slot: Slot, input: ObservedLine): void;
   release(slot: Slot): void;
+}
+
+/** Vários observadores como um: a linha é montada uma vez, para os que têm o que contar. */
+export function combineObservers(observers: readonly LineObserver[]): LineObserver {
+  return {
+    get active() {
+      return observers.some((observer) => observer.active);
+    },
+    see(slot, input) {
+      for (const observer of observers) if (observer.active) observer.see(slot, input);
+    },
+    release(slot) {
+      for (const observer of observers) observer.release(slot);
+    },
+  };
 }
 
 /**
@@ -220,6 +236,8 @@ export interface LoginRoute {
   declaredCodes: boolean;
   multiplier: number;
   attempts: number;
+  /** Todas as falhas (as barradas pelo WAF também), de todos os clientes: a soma da 990408, que sobrevive aos tetos. */
+  failures: number;
   /** Recusas da aplicação que não são limite de taxa: provam que a rota distingue falha de sucesso. */
   hard: number;
   cells: Map<string, { client: ClientRef; cell: LoginCell }>;
@@ -290,6 +308,8 @@ export class Slot {
   trimmed = false;
   /** O que as regras por cliente contaram neste slot (`detections.ts`); null se nada. */
   detections: DetectionSlot | null = null;
+  /** O que o abuso de API contou neste slot, por rota (`api-watch.ts`); null se nada. */
+  api: ApiSlot | null = null;
 
   constructor(index: number, late: boolean) {
     this.index = index;
@@ -929,6 +949,7 @@ export class WebTally {
       });
     }
     route.attempts += 1;
+    if (failure) route.failures += 1;
     if (failure && !line.blocked && line.elbStatus !== 429) route.hard += 1;
     const cell = this.loginCell(slot, route, entry);
     cell.attempts += 1;
@@ -985,6 +1006,7 @@ export class WebTally {
     const route: LoginRoute = {
       ...identity,
       attempts: 0,
+      failures: 0,
       hard: 0,
       cells: new Map(),
       evicted: null,
@@ -1047,6 +1069,7 @@ export class WebTally {
 
   private absorb(slot: Slot, target: LoginRoute, source: LoginRoute): void {
     target.attempts += source.attempts;
+    target.failures += source.failures;
     target.hard += source.hard;
     this.absorbLedger(slot, target, source);
     for (const [key, item] of source.cells) {

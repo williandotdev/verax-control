@@ -59,6 +59,16 @@ export const EVIDENCE_NOTES = [
   'client_not_direct',
   /** O balanceador conta os cabeçalhos em `bytes`. */
   'bytes_include_headers',
+  /** A contagem passou do normal da rota (a mesma hora dos 7 dias anteriores, `api-history.ts`). */
+  'above_baseline',
+  /** Família de User-Agent de automação sem histórico na rota nos últimos 30 dias. */
+  'new_agent',
+  /** País sem histórico na rota nos últimos 30 dias. */
+  'new_country',
+  /** Houve escrita (POST, PUT, PATCH ou DELETE) aceita com 2xx. */
+  'write_success',
+  /** A rota recusa (401 ou 403) quem não tem credencial: o 2xx quer dizer credencial válida. */
+  'protected_route',
 ] as const;
 export type EvidenceNote = (typeof EVIDENCE_NOTES)[number];
 

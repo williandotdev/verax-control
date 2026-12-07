@@ -68,7 +68,8 @@ export const AGENT_RULES_NAMED_IN_CODE = ['550', '553', '2902', '19007'] as cons
 
 /**
  * O maior nível de cada regra do ALB. A tabela `WEB_RULES` não tem nível: ele é dado na contagem, em
- * `apps/api/src/weblogs/rules.ts` (o resumo do dia, 990400, em `digest.ts`). Copiado daqui só para conferir a
+ * `apps/api/src/weblogs/rules.ts` (o resumo do dia, 990400, em `digest.ts`; as de abuso de API, 990408 a 990412, em
+ * `api-rules.ts`, que está no fecho de imports de `rules.ts` e entra na fingerprint). Copiado daqui só para conferir a
  * severidade dos cenários; não entra na fingerprint (o texto daqueles módulos já entra).
  */
 const WEB_RULE_MAX_LEVEL: Readonly<Record<string, number>> = {
@@ -80,6 +81,11 @@ const WEB_RULE_MAX_LEVEL: Readonly<Record<string, number>> = {
   '990405': 10,
   '990406': 12,
   '990407': 10,
+  '990408': 10,
+  '990409': 10,
+  '990410': 10,
+  '990411': 10,
+  '990412': 10,
 };
 
 /** Os módulos de cada família de regras do worker (a entrada do fecho da fingerprint). */

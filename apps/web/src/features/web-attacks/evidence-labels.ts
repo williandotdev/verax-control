@@ -36,6 +36,14 @@ const NOTE_TEXTS: Readonly<Record<string, string>> = {
     'O uso de uma conta válida é uma possibilidade, não uma constatação. Confira na sua aplicação.',
   client_not_direct: 'O endereço é de uma CDN, de um proxy ou de rede privada: nenhum visitante é apontado.',
   bytes_include_headers: 'Os bytes de cada amostra incluem os cabeçalhos da resposta.',
+  above_baseline:
+    'A contagem passou muito do normal desta rota para o horário (a mesma hora dos 7 dias anteriores).',
+  new_agent:
+    'Um tipo de cliente (script, biblioteca ou sem User-Agent) que esta rota não tinha atendido nos últimos 30 dias.',
+  new_country: 'Um país que esta rota não tinha atendido nos últimos 30 dias.',
+  write_success: 'Houve escrita aceita (POST, PUT, PATCH ou DELETE com resposta de sucesso).',
+  protected_route:
+    'A rota recusa quem não tem credencial: a resposta de sucesso quer dizer que a credencial usada era válida.',
 };
 
 /** O que uma observação da evidência quer dizer; a que a tela não conhece aparece pelo código. */
