@@ -20,6 +20,7 @@ describe('cp-worker sem WORKER_URL (CP-05)', () => {
       env: {
         PUBLIC_SA_EMAIL: 'cp-public@projeto-exemplo.iam.gserviceaccount.com',
         WORKER_SA_EMAIL: 'cp-invoker@projeto-exemplo.iam.gserviceaccount.com',
+        OWNER_PRINCIPALS: 'responsavel@exemplo.example',
       },
     });
     await app.listen(0, '127.0.0.1');

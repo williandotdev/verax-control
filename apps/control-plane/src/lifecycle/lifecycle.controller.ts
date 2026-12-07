@@ -11,11 +11,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { isUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import { type ContractOutcome, ContractService } from './contract.service.js';
 import { DeletionService } from './deletion.service.js';
 import { ExportService } from './export.service.js';
@@ -55,13 +56,6 @@ const contractCancelSchema = z.strictObject({
   at: z.iso.datetime({ offset: true }).optional(),
 });
 
-/** Quem agiu, para a auditoria; sem um responsável identificado, 403 (o console precisa dizer quem). */
-export function ownerActorOrForbid(req: Request, config: AppConfig, actor: string | undefined): string {
-  const who = ownerActorOf(req, config, actor);
-  if (who === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
-  return who;
-}
-
 /**
  * As operações do responsável sobre um cliente (CP-11), auditadas como `owner:<e-mail>`. Quem chama: o console do
  * responsável (`cp-admin`, com o token da conta dele e quem agiu em `actor`) ou um responsável direto
@@ -81,7 +75,13 @@ export class LifecycleOwnerController {
     private readonly exports: ExportService,
     private readonly contracts: ContractService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @InjectPinoLogger(LifecycleOwnerController.name) private readonly logger: PinoLogger,
   ) {}
+
+  /** Quem agiu, para a auditoria; sem um responsável identificado, 403 (o console precisa dizer quem). */
+  private actor(req: Request, actor: string | undefined): string {
+    return requireOwnerActor(req, this.config, actor, this.logger);
+  }
 
   @Post(':tenantId/delete-now')
   @HttpCode(HttpStatus.OK)
@@ -102,7 +102,7 @@ export class LifecycleOwnerController {
     const outcome = await this.deletions.deleteNow(
       tenantId,
       parsed.data.confirmSlug,
-      ownerActorOrForbid(req, this.config, parsed.data.actor),
+      this.actor(req, parsed.data.actor),
       requestIdOf(req),
     );
     switch (outcome.kind) {
@@ -151,7 +151,7 @@ export class LifecycleOwnerController {
     const outcome = await this.exports.createLink(
       tenantId,
       parsed.data.object,
-      ownerActorOrForbid(req, this.config, parsed.data.actor),
+      this.actor(req, parsed.data.actor),
       requestIdOf(req),
     );
     switch (outcome.kind) {
@@ -204,7 +204,7 @@ export class LifecycleOwnerController {
         tenantId,
         confirmSlug,
         at === undefined ? undefined : new Date(at),
-        ownerActorOrForbid(req, this.config, actor),
+        this.actor(req, actor),
         requestIdOf(req),
       ),
     );
@@ -219,12 +219,7 @@ export class LifecycleOwnerController {
   ): Promise<Record<string, unknown>> {
     const { confirmSlug, actor } = this.contractBody(tenantId, body);
     return contractResponse(
-      await this.contracts.suspend(
-        tenantId,
-        confirmSlug,
-        ownerActorOrForbid(req, this.config, actor),
-        requestIdOf(req),
-      ),
+      await this.contracts.suspend(tenantId, confirmSlug, this.actor(req, actor), requestIdOf(req)),
     );
   }
 
@@ -237,12 +232,7 @@ export class LifecycleOwnerController {
   ): Promise<Record<string, unknown>> {
     const { confirmSlug, actor } = this.contractBody(tenantId, body);
     return contractResponse(
-      await this.contracts.reactivate(
-        tenantId,
-        confirmSlug,
-        ownerActorOrForbid(req, this.config, actor),
-        requestIdOf(req),
-      ),
+      await this.contracts.reactivate(tenantId, confirmSlug, this.actor(req, actor), requestIdOf(req)),
     );
   }
 
