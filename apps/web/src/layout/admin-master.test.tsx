@@ -9,7 +9,7 @@ import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
 import { demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
-import { SSO_REFUSED_MESSAGE } from '@/pages/login-page';
+import { SSO_REAUTH_MESSAGE, SSO_REFUSED_MESSAGE } from '@/pages/login-page';
 import { routes } from '@/routes/router';
 
 const server = setupServer();
@@ -60,6 +60,12 @@ describe('Admin master no painel', () => {
   it('retorno recusado (?sso=recusado): a mensagem genérica, sem o motivo', async () => {
     renderApp('/login?sso=recusado', null, CONSOLE);
     expect(await screen.findByRole('alert')).toHaveTextContent(SSO_REFUSED_MESSAGE);
+  });
+
+  it('login antigo no console, no nó de um cliente (?sso=reentrar): pede para sair e entrar de novo', async () => {
+    renderApp('/login?sso=reentrar', null, CONSOLE);
+    expect(await screen.findByRole('alert')).toHaveTextContent(SSO_REAUTH_MESSAGE);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(SSO_REFUSED_MESSAGE);
   });
 
   it('menu do admin_verax: o item "Admin master" abre o console na mesma aba', async () => {
