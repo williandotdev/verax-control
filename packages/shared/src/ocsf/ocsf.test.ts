@@ -446,6 +446,16 @@ describe('alerta → Detection Finding (2004)', () => {
       JSON.stringify(findingToOcsf(finding(), CONTEXT)),
     );
   });
+
+  it('o link do painel sai sem barra dobrada, e sem a origem não há link', () => {
+    const link = (panelOrigin?: string) =>
+      findingToOcsf(finding(), { ...CONTEXT, panelOrigin }).finding_info.src_url;
+    expect(link('https://painel.example.com//')).toBe(
+      'https://painel.example.com/?alerta=0193a1b2-0000-7000-8000-000000000001',
+    );
+    expect(link(`https://painel.example.com${'/'.repeat(10_000)}`)).toBe(link('https://painel.example.com'));
+    expect(link(undefined)).toBeUndefined();
+  });
 });
 
 describe('vulnerabilidade → Vulnerability Finding (2002)', () => {

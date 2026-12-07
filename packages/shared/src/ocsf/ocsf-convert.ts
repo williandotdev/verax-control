@@ -352,7 +352,14 @@ function metadataOf(context: OcsfContext, cloud: boolean): OcsfMetadata {
  */
 function panelLink(context: OcsfContext, param: 'alerta' | 'incidente', id: string): string | undefined {
   if (context.panelOrigin === undefined) return undefined;
-  return `${context.panelOrigin.replace(/\/+$/, '')}/?${param}=${encodeURIComponent(id)}`;
+  return `${withoutTrailingSlashes(context.panelOrigin)}/?${param}=${encodeURIComponent(id)}`;
+}
+
+/** Tira as barras do fim sem expressão regular (a `/\/+$/` é polinomial em texto com muitas barras, segundo o CodeQL). */
+function withoutTrailingSlashes(origin: string): string {
+  let end = origin.length;
+  while (end > 0 && origin[end - 1] === '/') end -= 1;
+  return origin.slice(0, end);
 }
 
 const unique = (values: readonly string[]): string[] => [...new Set(values.filter((value) => value !== ''))];
