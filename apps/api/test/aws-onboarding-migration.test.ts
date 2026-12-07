@@ -78,7 +78,9 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
-/** A inteligência compartilhada: quatro colunas em `ControlPlaneSync`, com padrão ou nulas. */
+// A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
+const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
+/** A inteligência compartilhada: cinco colunas em `ControlPlaneSync`, com padrão ou nulas. */
 const SHARED_INTEL = '20261209120000_shared_intel';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
@@ -149,6 +151,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
       SHARED_INTEL,
     ]);
     const additive = [
@@ -169,6 +172,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
+      SESSION_CONSOLE_MFA,
       SHARED_INTEL,
     ];
     for (const name of additive) {

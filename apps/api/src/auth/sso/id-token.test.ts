@@ -143,6 +143,21 @@ describe('token de identidade da entrada única', () => {
     expect(reasonOf(signed(claims({ auth_time: NOW_S + 600 })))).toBe('bad_claims');
   });
 
+  it('no nó de um cliente (maxAuthAgeSeconds): o login no console precisa ser recente', () => {
+    const limit = { maxAuthAgeSeconds: 15 * 60 };
+    // Sem o limite (célula e nó da Verax), a idade do login no console não conta.
+    expect(reasonOf(signed(claims({ auth_time: NOW_S - 6 * 60 * 60 })))).toBe('ok');
+    expect(reasonOf(signed(claims({ auth_time: NOW_S - 60 })), limit)).toBe('ok');
+    // No limite, com a folga de relógio de 30 s: ainda vale; passado disso, recusado.
+    expect(reasonOf(signed(claims({ auth_time: NOW_S - 15 * 60 - 30 })), limit)).toBe('ok');
+    expect(reasonOf(signed(claims({ auth_time: NOW_S - 15 * 60 - 31 })), limit)).toBe('stale_authentication');
+    expect(reasonOf(signed(claims({ auth_time: NOW_S - 6 * 60 * 60 })), limit)).toBe('stale_authentication');
+    // O segundo fator continua conferido antes da idade.
+    expect(reasonOf(signed(claims({ amr: ['pwd'], auth_time: NOW_S - 6 * 60 * 60 })), limit)).toBe(
+      'weak_authentication',
+    );
+  });
+
   it('declaração a mais, faltando ou com tipo errado: recusado', () => {
     expect(reasonOf(signed(claims({ role: 'admin_verax' })))).toBe('bad_claims');
     const { email: _email, ...withoutEmail } = claims();
