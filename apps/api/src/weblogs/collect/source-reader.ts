@@ -4,6 +4,7 @@ import type { FindingStore } from '../../alerts/finding-store.js';
 import { lockAwsOnboarding } from '../../aws/discovery/discovery-runs.js';
 import { type Sleep, withThrottleRetry } from '../../aws/findings/throttle.js';
 import type { PrismaService } from '../../common/prisma/prisma.service.js';
+import { SHARED_INTEL_RULE_ID } from '../../detection-rules/tenant-rules.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { COLLECTING_TENANT } from '../../tenants/tenant-status.js';
 import { objectHash } from '../../usage/aws-volume.js';
@@ -545,6 +546,8 @@ export class SourceReader {
     }
     const db = this.deps.prisma.forTenant(tenantId);
     for (const [id, { count, lastAt }] of seen) {
+      // A lista gerenciada da inteligência compartilhada não é uma linha de `DetectionRule`: nada a somar.
+      if (id === SHARED_INTEL_RULE_ID) continue;
       // A regra apagada no meio não é recriada: as duas atualizações não acham nada.
       await db.detectionRule.updateMany({ where: { id }, data: { matchCount: { increment: count } } });
       await db.detectionRule.updateMany({

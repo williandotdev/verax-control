@@ -37,6 +37,12 @@ import {
   equalValues,
   parseDocument,
 } from '../firestore/document-store.js';
+import { SharedIntelPublisher } from '../shared-intel/shared-intel-publisher.js';
+import {
+  NODE_SYNC_SHARED_INTEL_DOC,
+  nodeSharedIntelSchema,
+  type PublishedSharedIntel,
+} from '../shared-intel/shared-intel.schema.js';
 import { TenantStore } from '../tenants/tenant-store.js';
 import { hostingOf, type TenantRecord } from '../tenants/tenant.schema.js';
 import { NodeIdentityVerifier } from './node-identity.js';
@@ -187,6 +193,9 @@ interface SyncCounts {
   /** Outra instalação (outro cliente no banco do nó ou outra chave do cofre): a sequência recomeçou. */
   newInstallation: boolean;
   firstSeen: boolean;
+  /** Inteligência compartilhada: os indicadores que o nó mandou e se a lista foi na resposta. */
+  sharedIntelIndicators: number;
+  sharedIntelListSent: boolean;
 }
 
 type ApplyResult =
@@ -217,7 +226,10 @@ type Resolution = { ok: true; tenant: TenantRecord } | { ok: false; reason: 'una
  *    envelopes consumidos;
  * 5. responde o estado desejado das capacidades que o nó anunciou (a de `cloudflare_oauth` é a configuração do app, só
  *    para o nó gerenciado de um cliente liberado, e `null` para os outros), conferido com os schemas estritos do protocolo e
- *    dentro do que o nó lê (`NODE_SYNC_RESPONSE_MAX_BYTES`): o que não cabe fica para a próxima chamada, nunca um 503.
+ *    dentro do que o nó lê (`NODE_SYNC_RESPONSE_MAX_BYTES`): o que não cabe fica para a próxima chamada, nunca um 503;
+ * 6. com `shared_intel` (a inteligência compartilhada, `shared-intel/`): ligada, guarda os indicadores que o nó mandou
+ *    (`nodeSync/sharedIntel`, sob o cliente) e pede que ele continue mandando (`contribute`); desligada, apaga o que
+ *    havia. A lista assinada vai na resposta só quando o nó tem outra versão.
  */
 @Injectable()
 export class NodeSyncService {
@@ -226,6 +238,7 @@ export class NodeSyncService {
     private readonly tenants: TenantStore,
     private readonly audit: AuditService,
     private readonly verifier: NodeIdentityVerifier,
+    private readonly sharedIntel: SharedIntelPublisher,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @InjectPinoLogger(NodeSyncService.name) private readonly logger: PinoLogger,
@@ -269,8 +282,12 @@ export class NodeSyncService {
       );
       return { ok: false, reason: 'clock_skew' };
     }
+    // A lista da inteligência compartilhada fora da transação do nó (refazê-la lê todos os clientes).
+    const published = respondsTo(request.capabilities, 'shared_intel')
+      ? await this.sharedIntel.current()
+      : null;
     const result = await this.store.runTransaction((tx) =>
-      this.apply(tx, tenant, authKind, request, now, requestId),
+      this.apply(tx, tenant, authKind, request, now, requestId, published),
     );
     if (!result.ok) {
       this.logger.info(
@@ -390,6 +407,7 @@ export class NodeSyncService {
     request: NodeSyncRequest,
     now: Date,
     requestId: string | undefined,
+    published: PublishedSharedIntel | null,
   ): Promise<ApplyResult> {
     const tenantId = tenant.id;
     const stateCollection = COLLECTIONS.nodeSync(tenantId);
@@ -432,6 +450,10 @@ export class NodeSyncService {
     const users = await readCollection(tx, COLLECTIONS.nodeUsers(tenantId), nodeUserSchema);
     const userSecrets = await readCollection(tx, COLLECTIONS.nodeUserSecrets(tenantId), nodeUserSecretSchema);
     const userReports = await readCollection(tx, COLLECTIONS.nodeUserReports(tenantId), nodeUserReportSchema);
+    const sharedIntelData =
+      request.sharedIntel === undefined
+        ? undefined
+        : await tx.get(stateCollection, NODE_SYNC_SHARED_INTEL_DOC);
 
     const counts: SyncCounts = {
       unknownSources: 0,
@@ -445,6 +467,8 @@ export class NodeSyncService {
       identityChanged: false,
       newInstallation,
       firstSeen: state === undefined,
+      sharedIntelIndicators: request.sharedIntel?.indicators.length ?? 0,
+      sharedIntelListSent: false,
     };
     const previousFingerprint = state?.vaultKey?.fingerprint ?? null;
     const fingerprint = node.vaultKey?.fingerprint ?? null;
@@ -544,6 +568,23 @@ export class NodeSyncService {
         nodeCloudflareOauthSchema.parse({ sequence: request.sequence, seenAt: now }),
       );
     }
+    // --- a inteligência compartilhada: o que o nó mandou fica sob o cliente, só com ela ligada --------------------
+    if (request.sharedIntel !== undefined) {
+      const previous = nodeSharedIntelSchema.safeParse(sharedIntelData);
+      if (this.sharedIntel.enabled) {
+        const indicators = request.sharedIntel.indicators;
+        if (!previous.success || !equalValues(previous.data.indicators, indicators)) {
+          tx.set(
+            stateCollection,
+            NODE_SYNC_SHARED_INTEL_DOC,
+            nodeSharedIntelSchema.parse({ indicators, reportedAt: now }),
+          );
+        }
+      } else if (sharedIntelData !== undefined) {
+        // Desligada: o que o nó mandou antes deixa de existir aqui.
+        tx.delete(stateCollection, NODE_SYNC_SHARED_INTEL_DOC);
+      }
+    }
     if (counts.identityChanged) {
       this.audit.record(tx, {
         actor: 'system',
@@ -579,6 +620,13 @@ export class NodeSyncService {
     if (respondsTo(request.capabilities, 'users')) {
       items.push(...this.userItems(users, userSecrets, consumedUsers, userReports, usable, now, counts));
     }
+    // A lista vai inteira no esqueleto (tem teto próprio, `SHARED_INTEL_MAX_PAYLOAD_LENGTH`): as fontes e os usuários
+    // ficam com o resto do limite. Só quando o nó não tem esta versão.
+    const listSent =
+      published !== null &&
+      request.sharedIntel !== undefined &&
+      request.sharedIntel.listVersion !== published.version;
+    counts.sharedIntelListSent = listSent;
     const response = this.fit(
       {
         protocol: NODE_SYNC_PROTOCOL,
@@ -587,6 +635,14 @@ export class NodeSyncService {
         ...(respondsTo(request.capabilities, 'log_sources') ? { sources: [] } : {}),
         ...(respondsTo(request.capabilities, 'users') ? { users: [] } : {}),
         ...(announcesOauth ? { cloudflareOauth: this.cloudflareOauthOf(tenant, authKind) } : {}),
+        ...(request.sharedIntel !== undefined
+          ? {
+              sharedIntel: {
+                contribute: this.sharedIntel.enabled,
+                list: listSent && published !== null ? published.signed : null,
+              },
+            }
+          : {}),
       },
       items,
       counts,

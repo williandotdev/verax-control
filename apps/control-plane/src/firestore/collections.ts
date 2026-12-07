@@ -95,7 +95,8 @@ export const COLLECTIONS = {
    * de controle"), tudo sob o cliente e apagado pelo passo `deletion.node_sync`:
    * - `nodeSync/state` (o que o nó disse de si na última chamada, gravado pelo cp-worker) e `nodeSync/desired` (a
    *   geração do estado desejado, gravada pelo console); `nodeSync/cloudflareOauth`, só do nó que anuncia a conexão do
-   *   Cloudflare por OAuth (gravado pelo cp-worker com o estado);
+   *   Cloudflare por OAuth (gravado pelo cp-worker com o estado); `nodeSync/sharedIntel`, os indicadores confirmados que
+   *   o nó mandou para a inteligência compartilhada (gravado pelo cp-worker, só com ela ligada);
    * - `logSources/{id}` e `nodeUsers/{id}`: o que o responsável cadastrou no console (o id da fonte é um UUID; o do
    *   pedido de usuário, um ULID);
    * - `logSourceSecrets/{id}` e `nodeUserSecrets/{id}`: o envelope cifrado para o cofre do nó, apagado pelo cp-worker
@@ -103,6 +104,12 @@ export const COLLECTIONS = {
    * - `logSourceReports/{id}` e `nodeUserReports/{id}`: o que o nó contou de cada item.
    */
   nodeSync: (tenantId: string): string => tenantSubcollection(tenantId, 'nodeSync'),
+  /**
+   * Inteligência compartilhada (`shared-intel/`): a lista assinada publicada (`sharedIntel/current`), igual para todos os
+   * nós, sem nenhum cliente nela. O que cada nó mandou fica sob o cliente (`nodeSync/sharedIntel`) e sai com ele na
+   * exclusão (`deletion.node_sync`). Só o cp-worker lê e grava.
+   */
+  sharedIntel: 'sharedIntel',
   logSources: (tenantId: string): string => tenantSubcollection(tenantId, 'logSources'),
   logSourceSecrets: (tenantId: string): string => tenantSubcollection(tenantId, 'logSourceSecrets'),
   logSourceReports: (tenantId: string): string => tenantSubcollection(tenantId, 'logSourceReports'),

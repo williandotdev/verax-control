@@ -18,6 +18,7 @@ import { AppValidationPipe } from './common/http/validation.pipe.js';
 import { buildLoggerParams, type LoggerParamsOptions } from './common/logger/logger.options.js';
 import { PrismaModule } from './common/prisma/prisma.module.js';
 import { DetectionRulesModule } from './detection-rules/detection-rules.module.js';
+import { SharedIntelModule } from './shared-intel/shared-intel.module.js';
 import { WafBlocksModule } from './waf-blocks/waf-blocks.module.js';
 import { DetectionsModule } from './detections/detections.module.js';
 import { EscalationModule } from './escalation/escalation.module.js';
@@ -67,6 +68,7 @@ export class AppModule {
         IncidentsModule,
         DetectionsModule,
         DetectionRulesModule,
+        SharedIntelModule,
         WafBlocksModule,
         CasesModule,
         PostureModule,

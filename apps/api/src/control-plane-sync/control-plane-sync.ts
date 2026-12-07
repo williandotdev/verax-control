@@ -22,6 +22,7 @@ import {
   type NodeSyncUserCode,
   type NodeSyncUserReport,
   type NodeSyncVaultKey,
+  SHARED_INTEL_PUBLIC_KEYS,
 } from '@verax/shared';
 import { publicKeyFingerprint } from '@verax/vault-envelope';
 import { accountSelect, type NodeFacts, toAccount } from '../cloud-accounts/cloud-account-data.js';
@@ -32,6 +33,8 @@ import { scopeToTenant } from '../common/prisma/tenant-scope.js';
 import type { VaultKeyring } from '../credentials/credential-keys.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { TenantPlans } from '../plan/tenant-plan.js';
+import { confirmedIndicators } from '../shared-intel/indicators.js';
+import { openSharedIntelList } from '../shared-intel/signed-list.js';
 import { applySource, type SyncLogger } from './apply-source.js';
 import { applyUser } from './apply-user.js';
 import type { SourceCredentialChecks } from './credential-checks.js';
@@ -62,10 +65,20 @@ export const CONTROL_PLANE_SYNC_CAPABILITIES = [
  */
 const CLOUDFLARE_OAUTH_CAPABILITY = 'cloudflare_oauth' satisfies NodeSyncCapability;
 /**
- * O plano de controle anterior recusa a chamada inteira (400) com uma capacidade que não conhece: o nó a refaz sem ela na
- * hora e fica este tempo sem anunciá-la (na memória: uma partida nova tenta de novo).
+ * A inteligência compartilhada (`shared-intel/`, `announceSharedIntel`): o nó manda os indicadores dos incidentes
+ * confirmados quando o plano de controle pede, e recebe a lista assinada.
+ */
+const SHARED_INTEL_CAPABILITY = 'shared_intel' satisfies NodeSyncCapability;
+/**
+ * O plano de controle anterior recusa a chamada inteira (400) com uma capacidade que não conhece: o nó a refaz sem as
+ * opcionais (`cloudflare_oauth` e `shared_intel`) na hora e fica este tempo sem anunciá-las (na memória: uma partida nova
+ * tenta de novo).
  */
 export const CLOUDFLARE_OAUTH_REFUSED_MS = 60 * 60 * 1000;
+const OPTIONAL_CAPABILITIES: readonly NodeSyncCapability[] = [
+  CLOUDFLARE_OAUTH_CAPABILITY,
+  SHARED_INTEL_CAPABILITY,
+];
 
 /** As esperas depois de uma falha: o nó não reconhecido (1 h), o cliente não apto (6 h) e as que passam sozinhas. */
 export const UNAUTHENTICATED_RETRY_MS = 60 * 60 * 1000;
@@ -185,6 +198,14 @@ export interface ControlPlaneSyncOptions {
    * o cofre e o coletor do Cloudflare (`controlPlaneSyncTask`). Sem informar, não.
    */
   announceCloudflareOauth?: boolean;
+  /**
+   * Anuncia a capacidade `shared_intel` (a inteligência compartilhada): os indicadores dos incidentes confirmados vão no
+   * pedido quando o plano de controle pede, e a lista assinada que vier é guardada (`controlPlaneSyncTask` liga). Sem
+   * informar, não.
+   */
+  announceSharedIntel?: boolean;
+  /** As chaves em que o nó confia para a lista (`SHARED_INTEL_PUBLIC_KEYS`; os testes passam a deles). */
+  sharedIntelKeys?: readonly string[];
   logger: SyncLogger;
   /** O token do Google para o audience da rota (só no nó da GCP; `aws/web-identity.ts`, `fetchNodeSyncToken`). */
   idToken?: (audience: string, signal: AbortSignal) => Promise<string>;
@@ -268,8 +289,8 @@ export class ControlPlaneSync {
   private readonly random: () => number;
   /** A próxima chamada, como foi gravada (evita ler o banco a cada 15 s); null antes da primeira leitura. */
   private nextAt: Date | null = null;
-  /** Até quando não anunciar a capacidade do OAuth, depois de um plano de controle que não a conhece. */
-  private oauthRefusedUntil: Date | null = null;
+  /** Até quando não anunciar as capacidades opcionais, depois de um plano de controle que não as conhece. */
+  private optionalRefusedUntil: Date | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -332,17 +353,21 @@ export class ControlPlaneSync {
             if (sequence === null) return report;
             continue;
           }
-          // Um plano de controle anterior não conhece a capacidade: sem ela, as fontes e os usuários seguem como sempre.
+          // Um plano de controle anterior não conhece uma capacidade: sem as opcionais, as fontes e os usuários seguem como
+          // sempre.
+          const optional = built.request.capabilities.filter((capability) =>
+            OPTIONAL_CAPABILITIES.includes(capability),
+          );
           if (
             result.code === 'bad_request' &&
             report.roundTrips < MAX_ROUND_TRIPS &&
-            built.request.capabilities.includes(CLOUDFLARE_OAUTH_CAPABILITY) &&
+            optional.length > 0 &&
             !clockSkewExceeded(result.clockSkewMs)
           ) {
-            this.oauthRefusedUntil = new Date(this.now().getTime() + CLOUDFLARE_OAUTH_REFUSED_MS);
+            this.optionalRefusedUntil = new Date(this.now().getTime() + CLOUDFLARE_OAUTH_REFUSED_MS);
             this.options.logger.warn(
-              { code: result.code, status: result.status },
-              'sincronização com o plano de controle: pedido recusado; refeito sem a capacidade cloudflare_oauth',
+              { code: result.code, status: result.status, capabilities: optional },
+              `sincronização com o plano de controle: pedido recusado; refeito sem a capacidade ${optional.join(' e ')}`,
             );
             sequence = await this.claim(false);
             if (sequence === null) return report;
@@ -355,6 +380,9 @@ export class ControlPlaneSync {
         lastResponse = result.response;
         if (built.request.capabilities.includes(CLOUDFLARE_OAUTH_CAPABILITY)) {
           await this.keepCloudflareOauth(result.response);
+        }
+        if (built.request.sharedIntel !== undefined) {
+          await this.keepSharedIntel(built.request.sharedIntel.indicators, result.response);
         }
         const cloudflareOauth = await this.cloudflareOauthOn();
         if (tenant.kind === 'single') await this.markReported(tenant.id, built.reported);
@@ -494,13 +522,77 @@ export class ControlPlaneSync {
 
   /** As capacidades desta chamada. */
   private capabilities(): NodeSyncCapability[] {
-    const refused = this.oauthRefusedUntil !== null && this.now() < this.oauthRefusedUntil;
+    const refused = this.optionalRefusedUntil !== null && this.now() < this.optionalRefusedUntil;
     return [
       ...CONTROL_PLANE_SYNC_CAPABILITIES,
       ...(this.options.announceCloudflareOauth === true && !refused
         ? [CLOUDFLARE_OAUTH_CAPABILITY as NodeSyncCapability]
         : []),
+      ...(this.options.announceSharedIntel === true && !refused
+        ? [SHARED_INTEL_CAPABILITY as NodeSyncCapability]
+        : []),
     ];
+  }
+
+  /**
+   * A seção `sharedIntel` do pedido: a versão da lista guardada e, só quando o plano de controle pediu na última resposta
+   * (`sharedIntelContribute`) e o nó tem um cliente só, os indicadores confirmados dele (`shared-intel/indicators.ts`).
+   */
+  private async sharedIntelSection(tenant: NodeTenant): Promise<NodeSyncRequest['sharedIntel']> {
+    const row = await this.prisma.controlPlaneSync.findUnique({
+      where: { id: SYNC_ROW_ID },
+      select: { sharedIntelVersion: true, sharedIntelContribute: true },
+    });
+    const indicators =
+      row?.sharedIntelContribute === true && tenant.kind === 'single'
+        ? await confirmedIndicators(this.prisma, tenant.id, this.now())
+        : [];
+    return { listVersion: row?.sharedIntelVersion ?? null, indicators };
+  }
+
+  /**
+   * O que a resposta trouxe da inteligência compartilhada: o pedido do plano de controle (`contribute`), os valores que
+   * ele aceitou (o que o próprio nó mandou sozinho não volta como "visto em outro cliente") e a lista, guardada só se
+   * abrir (chave fixada, assinatura, contrato, validade) e for mais nova que a guardada. Lista recusada: a anterior fica,
+   * com aviso no log (só o motivo). A seção que falta (plano de controle de antes) não muda nada.
+   */
+  private async keepSharedIntel(
+    sent: readonly { value: string }[],
+    response: NodeSyncResponse,
+  ): Promise<void> {
+    const section = response.sharedIntel;
+    if (section === undefined) return;
+    const now = this.now();
+    const keys = this.options.sharedIntelKeys ?? SHARED_INTEL_PUBLIC_KEYS;
+    const data: Prisma.ControlPlaneSyncUpdateManyMutationInput = {
+      sharedIntelContribute: section.contribute,
+      sharedIntelReported: section.contribute ? sent.map((item) => item.value) : [],
+    };
+    if (section.list !== null) {
+      const opened = openSharedIntelList(section.list, now, keys);
+      if (!opened.ok) {
+        this.options.logger.warn(
+          { code: `shared_intel_${opened.reason}` },
+          'sincronização com o plano de controle: a lista da inteligência compartilhada foi recusada; segue a anterior',
+        );
+      } else {
+        const row = await this.prisma.controlPlaneSync.findUnique({
+          where: { id: SYNC_ROW_ID },
+          select: { sharedIntel: true },
+        });
+        const current = openSharedIntelList(row?.sharedIntel ?? null, now, keys);
+        // Nunca volta para uma lista mais velha (um plano de controle restaurado, uma resposta repetida).
+        if (!current.ok || Date.parse(opened.list.issuedAt) > Date.parse(current.list.issuedAt)) {
+          data.sharedIntel = { ...section.list };
+          data.sharedIntelVersion = opened.list.version;
+          this.options.logger.info(
+            { version: opened.list.version, entries: opened.list.entries.length },
+            'sincronização com o plano de controle: lista da inteligência compartilhada guardada',
+          );
+        }
+      }
+    }
+    await this.prisma.controlPlaneSync.updateMany({ where: { id: SYNC_ROW_ID }, data });
   }
 
   /**
@@ -563,6 +655,10 @@ export class ControlPlaneSync {
       sources: [],
       users: [],
     };
+    // A seção da inteligência compartilhada vai no esqueleto (até 300 indicadores, cerca de 30 KiB): os relatos ficam
+    // com o resto do limite.
+    if (base.capabilities.includes(SHARED_INTEL_CAPABILITY))
+      base.sharedIntel = await this.sharedIntelSection(tenant);
     if (tenant.kind !== 'single') return { request: base, reported: [], omitted: 0 };
     const maxBytes = this.options.requestMaxBytes ?? NODE_SYNC_REQUEST_MAX_BYTES;
     // Os relatos dos usuários vão primeiro, com a mesma régua e o teto deles: são pequenos (perto de 150 bytes; os

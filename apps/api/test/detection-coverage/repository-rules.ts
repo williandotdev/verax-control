@@ -21,7 +21,13 @@ import {
 import { GCP_RULES } from '../../src/gcp/gcp-rules.js';
 import { WEB_RULES } from '../../src/weblogs/rules.js';
 import { DETECTION_RULE_LEVEL_MAX } from '@verax/shared';
-import { IOC_FINDING_SOURCES, TENANT_RULES } from '../../src/detection-rules/tenant-rules.js';
+import {
+  IOC_FINDING_RULE,
+  IOC_FINDING_SOURCES,
+  SHARED_FINDING_RULE,
+  SHARED_RULE_LEVELS,
+  TENANT_RULES,
+} from '../../src/detection-rules/tenant-rules.js';
 
 /**
  * O inventário das regras de detecção do repositório (Cobertura de detecção, UC-1): o que o catálogo
@@ -45,8 +51,8 @@ export interface RepositoryRule {
   /** A fonte do achado (`logSource`). */
   source: FindingSource;
   /**
-   * Só na regra cujo achado leva a fonte de outro (990602, o endereço de IOC num alerta): todas as fontes que ele pode
-   * ter. Sem a lista, só `source`.
+   * Só nas regras cujo achado leva a fonte de outro (990602 e 990604, o endereço de IOC num alerta): todas as fontes que
+   * ele pode ter. Sem a lista, só `source`.
    */
   sources?: readonly FindingSource[];
   /** O nível, quando o código o fixa (as regras do ALB e dos provedores têm o nível dado na hora). */
@@ -94,12 +100,14 @@ const WORKER_MODULES = {
 /**
  * As regras por cliente (990600 a 990602): o detector é do código, e a configuração é dado do banco. A fingerprint sai dos
  * módulos que contam e montam o achado; o nível é o maior que a regra do cliente pode ter (12), e o MITRE é o dela (nada
- * fixo no código).
+ * fixo no código). As da inteligência compartilhada (990603 e 990604) usam o mesmo detector com a lista gerenciada pela
+ * Verax (`shared-intel/`): nível fixo no código e nenhum MITRE.
  */
 const TENANT_RULE_MODULES = [
   'apps/api/src/detection-rules/tenant-rules.ts',
   'apps/api/src/weblogs/detections.ts',
   'apps/api/src/detection-rules/ioc-findings.ts',
+  'apps/api/src/shared-intel/managed-list.ts',
 ];
 
 /** Os módulos que montam o achado do GuardDuty pela API: a regra do Wazuh, a severidade e o MITRE pelo tipo. */
@@ -247,14 +255,19 @@ export function repositoryRules(): Map<string, RepositoryRule> {
 
   // As regras por cliente: o endereço de IOC num alerta leva a fonte do alerta (`IOC_FINDING_SOURCES`).
   const tenantModules = moduleClosure(TENANT_RULE_MODULES, readRepoFile);
+  const sharedLevels: Readonly<Record<string, number>> = SHARED_RULE_LEVELS;
   for (const [id, rule] of Object.entries(TENANT_RULES)) {
-    const meta = { id, title: rule.title, level: DETECTION_RULE_LEVEL_MAX };
+    const level = sharedLevels[id] ?? DETECTION_RULE_LEVEL_MAX;
+    const meta = { id, title: rule.title, level };
     add({
       id,
       origin: 'worker',
       source: 'alb',
-      ...(id === '990602' && { source: IOC_FINDING_SOURCES[0], sources: IOC_FINDING_SOURCES }),
-      level: DETECTION_RULE_LEVEL_MAX,
+      ...((id === IOC_FINDING_RULE || id === SHARED_FINDING_RULE) && {
+        source: IOC_FINDING_SOURCES[0],
+        sources: IOC_FINDING_SOURCES,
+      }),
+      level,
       findable: true,
       tactics: [],
       techniques: [],

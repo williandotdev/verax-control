@@ -40,6 +40,7 @@ export * from './protected-resources.js';
 export * from './read-keys.js';
 export * from './reports.js';
 export * from './session.js';
+export * from './shared-intel.js';
 export * from './sso.js';
 export * from './tenant-baseline.js';
 export * from './tenants.js';

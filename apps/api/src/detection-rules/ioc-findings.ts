@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto';
 import { type ActiveException, matchingException } from '../alerts/exception-match.js';
 import { type FindingDraft, severityOfLevel } from '../alerts/finding-draft.js';
+import type { SeveritySignal } from '../alerts/severity-adjust.js';
 import { errorKind } from '../common/logger/error-kind.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
+import type { ManagedListSource } from '../shared-intel/managed-list.js';
 import { type CompiledIoc, loadTenantDetections } from './compile.js';
 import {
   detectionResource,
   IOC_FINDING_RULE,
   IOC_FINDING_SOURCES,
+  SHARED_FINDING_RULE,
+  SHARED_RULE_LEVELS,
   TENANT_RULE_IDS,
   TENANT_RULES,
 } from './tenant-rules.js';
@@ -25,6 +29,10 @@ import {
  * - A exceção do cliente para a 990602 vale como em qualquer achado (a ampla, pelo `FindingStore`).
  * - Observando (a regra nova, nas primeiras 24 h), só conta: a regra soma a detecção, e nenhum achado é gravado.
  * - Nunca lança: a leitura que falha vira nenhuma regra e um aviso no log (só o tipo do erro), e o alerta segue como sempre.
+ *
+ * Com a lista gerenciada da inteligência compartilhada (`shared`), ela entra como mais uma regra de IOC: o achado
+ * acompanhante sai como 990604 ("Indicador visto em outro cliente da Verax, em outro alerta", nível 10), e o alerta de
+ * origem ganha o sinal `ip_seen_elsewhere` na severidade ajustada (`sharedSignal`, eleva um degrau, fraco: até alto).
  */
 
 export interface IocCompanion {
@@ -39,6 +47,8 @@ export interface IocWatchOptions {
   /** Quanto tempo as regras lidas de um cliente valem. */
   ttlMs?: number;
   logger?: { warn(fields: object, message: string): void };
+  /** A lista gerenciada da inteligência compartilhada; sem ela, só as listas do cliente. */
+  shared?: ManagedListSource;
 }
 
 interface TenantIocs {
@@ -49,6 +59,9 @@ interface TenantIocs {
 const MAX_COUNTED = 5_000;
 const NOTHING: TenantIocs = { rules: [], exceptions: [] };
 const SOURCES: ReadonlySet<string> = new Set(IOC_FINDING_SOURCES);
+/** O sinal da severidade vale também nos alertas do balanceador (o 990604 não: o tráfego já tem o 990603). */
+const SIGNAL_SOURCES: ReadonlySet<string> = new Set([...IOC_FINDING_SOURCES, 'alb']);
+const IOC_COMPANION_RULES = [IOC_FINDING_RULE, SHARED_FINDING_RULE];
 const hourOf = (iso: string): string => {
   const at = new Date(iso);
   at.setUTCMinutes(0, 0, 0);
@@ -65,6 +78,11 @@ export class IocWatch {
     private readonly options: IocWatchOptions = {},
   ) {
     this.ttlMs = options.ttlMs ?? 60_000;
+  }
+
+  /** A lista gerenciada da inteligência compartilhada (o painel e o motor do balanceador a leem daqui). */
+  get shared(): ManagedListSource | undefined {
+    return this.options.shared;
   }
 
   /** O alerta entra na procura: de uma fonte de detecção, com endereço, e não de uma regra por cliente. */
@@ -90,9 +108,33 @@ export class IocWatch {
       });
   }
 
-  /** Soma cada achado novo uma vez na contagem da regra. Nunca lança. */
+  /**
+   * O sinal da severidade ajustada: o endereço de origem do alerta está na lista gerenciada da inteligência compartilhada
+   * (confirmado como atacante num incidente de outro cliente da Verax). Eleva, fraco (no máximo até alto). Null sem
+   * lista, sem endereço ou num achado das regras por cliente. Nunca lança.
+   */
+  async sharedSignal(
+    draft: Pick<FindingDraft, 'tenantId' | 'sourceIp' | 'logSource' | 'ruleId'>,
+    now: Date,
+  ): Promise<SeveritySignal | null> {
+    const shared = this.options.shared;
+    const ip = draft.sourceIp;
+    if (shared === undefined || ip === null || !SIGNAL_SOURCES.has(draft.logSource)) return null;
+    if (TENANT_RULE_IDS.has(draft.ruleId)) return null;
+    const list = await shared.forTenant(draft.tenantId, now);
+    if (list === null || !list.index.hasText(ip)) return null;
+    return {
+      code: 'ip_seen_elsewhere',
+      direction: 'up',
+      strength: 'weak',
+      text: 'O IP de origem foi confirmado como atacante num incidente de outro cliente da Verax (proteção compartilhada).',
+    };
+  }
+
+  /** Soma cada achado novo uma vez na contagem da regra (a lista gerenciada não tem contagem). Nunca lança. */
   async count(tenantId: string, companions: readonly IocCompanion[]): Promise<void> {
     for (const { draft, ruleId } of companions) {
+      if (draft.ruleId === SHARED_FINDING_RULE) continue;
       const id = draft.recurrence?.sourceEventId ?? draft.sourceEventId;
       if (this.counted.has(id)) continue;
       if (this.counted.size >= MAX_COUNTED) this.counted.clear();
@@ -124,11 +166,14 @@ export class IocWatch {
 
   private async read(tenantId: string, now: Date): Promise<TenantIocs> {
     try {
-      const detections = await loadTenantDetections(this.prisma, tenantId, now);
+      const detections = await loadTenantDetections(this.prisma, tenantId, now, this.options.shared);
       const rules = detections.iocs.filter((rule) => rule.findings);
       if (rules.length === 0) return NOTHING;
       const rows = await this.prisma.forTenant(tenantId).alertException.findMany({
-        where: { ruleId: IOC_FINDING_RULE, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+        where: {
+          ruleId: { in: IOC_COMPANION_RULES },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
         select: { id: true, ruleId: true, field: true, value: true, expiresAt: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
@@ -146,16 +191,11 @@ export class IocWatch {
   }
 }
 
-/** O achado 990602 de um alerta e de uma regra de IOC. */
+/** O achado 990602 (990604, da lista gerenciada) de um alerta e de uma regra de IOC. */
 export function companionOf(draft: FindingDraft, rule: CompiledIoc, ip: string): FindingDraft {
-  const identity = [
-    IOC_FINDING_RULE,
-    draft.accountId,
-    rule.id,
-    ip.toLowerCase(),
-    draft.logSource,
-    rule.level,
-  ].join('|');
+  const ruleId = rule.shared === true ? SHARED_FINDING_RULE : IOC_FINDING_RULE;
+  const level = rule.shared === true ? SHARED_RULE_LEVELS[SHARED_FINDING_RULE] : rule.level;
+  const identity = [ruleId, draft.accountId, rule.id, ip.toLowerCase(), draft.logSource, level].join('|');
   const key = `detection/ioc:${createHash('sha256').update(identity, 'utf8').digest('hex').slice(0, 40)}`;
   const version = hourOf(draft.occurredAt);
   return {
@@ -165,10 +205,10 @@ export function companionOf(draft: FindingDraft, rule: CompiledIoc, ip: string):
     sourceEventId: key,
     ...(draft.rawEventId !== undefined && { rawEventId: draft.rawEventId }),
     occurredAt: draft.occurredAt,
-    severity: severityOfLevel(rule.level),
-    ruleId: IOC_FINDING_RULE,
-    ruleLevel: rule.level,
-    title: TENANT_RULES[IOC_FINDING_RULE].title,
+    severity: severityOfLevel(level),
+    ruleId,
+    ruleLevel: level,
+    title: TENANT_RULES[ruleId].title,
     logSource: draft.logSource,
     eventName: `${rule.name} (alerta da regra ${draft.ruleId})`.slice(0, 256),
     region: draft.region,

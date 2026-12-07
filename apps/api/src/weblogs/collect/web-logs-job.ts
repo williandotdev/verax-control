@@ -32,6 +32,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { concurrencyLimit } from '../../inventory/inventory.js';
 import type { AlertNotices } from '../../notifications/finding-notices.js';
 import type { ScopedExceptionSource } from '../../alerts/scoped-exception-match.js';
+import type { SharedIocSource } from '../../detection-rules/compile.js';
 import type { IocWatch } from '../../detection-rules/ioc-findings.js';
 import { COLLECTING_TENANT } from '../../tenants/tenant-status.js';
 import type { ProviderRanges } from '../data/proxy-ranges.js';
@@ -318,6 +319,7 @@ export class WebLogsCollector {
   private readonly lease: SyncLease;
   private readonly cursors: CollectorCursors;
   private readonly store: FindingStore;
+  private readonly shared: SharedIocSource | undefined;
   private readonly traffic: WebTrafficStore;
   private readonly hashKey = randomBytes(16);
   private readonly countries: CountryLookup | null;
@@ -389,6 +391,8 @@ export class WebLogsCollector {
       ...(scopedExceptions !== undefined && { scopedExceptions }),
       ...(iocs !== undefined && { iocs }),
     });
+    // A lista gerenciada da inteligência compartilhada entra nas regras de IOC do tráfego (990603).
+    this.shared = iocs?.shared;
     this.traffic = new WebTrafficStore(prisma);
     this.countries = countries;
     this.name = name;
@@ -711,9 +715,9 @@ export class WebLogsCollector {
       sourceId: source.id,
       authorizedAt: source.authorizedAt,
     };
-    let config = await loadSourceConfig(this.prisma, owner, now);
+    let config = await loadSourceConfig(this.prisma, owner, now, this.shared);
     const replaced = await this.replacedBalancer(item, target, now, context);
-    if (replaced) config = await loadSourceConfig(this.prisma, owner, now);
+    if (replaced) config = await loadSourceConfig(this.prisma, owner, now, this.shared);
     const memory = await this.memoryOf(item, target, config, now);
     const readerSource: ReaderSource = {
       ...owner,
@@ -1053,7 +1057,7 @@ export class WebLogsCollector {
     const engine = this.engineOf(item, target, backlogClock(index), Math.max(BACKLOG_SHARE, this.share));
     const stored = await this.storedState(source.sourceId, source.tenantId);
     if (stored !== null) this.restore(engine, stored);
-    const config = await loadSourceConfig(this.prisma, source, new Date(pass.nowMs));
+    const config = await loadSourceConfig(this.prisma, source, new Date(pass.nowMs), this.shared);
     engine.configure({
       now: pass.nowMs,
       routes: config.routes,

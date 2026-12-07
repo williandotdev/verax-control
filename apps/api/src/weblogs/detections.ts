@@ -5,6 +5,7 @@ import {
   detectionResource,
   IOC_ALB_RULE,
   ROUTE_RATE_RULE,
+  SHARED_ALB_RULE,
   TENANT_RULES,
 } from '../detection-rules/tenant-rules.js';
 import type { WebCorrelation, WebFindingDraft, WebSource } from './draft.js';
@@ -35,6 +36,9 @@ import { UA_FAMILIES } from './user-agent.js';
  *   endereço (`trusted`), e o endereço de uma lista de isenção da regra nem conta.
  * - **Endereço de IOC (990601):** qualquer requisição de um endereço de uma lista de IOCs da regra (cliente direto) vira
  *   achado. A fonte confiável não cala.
+ * - **Indicador da inteligência compartilhada (990603):** o mesmo, com a lista gerenciada pela Verax (indicadores
+ *   confirmados num incidente de outro cliente). Aqui a fonte confiável do cliente cala: o pentest ou o monitor que ele
+ *   declarou podem ter sido acusados em outro cliente.
  *
  * O achado é um por regra do cliente e por chave (o endereço ou a família), com a versão na hora cheia da última
  * atividade, como os do motor: reavaliar a mesma janela cai na mesma chave. Os acima de 10 por regra numa avaliação viram
@@ -87,7 +91,7 @@ export interface DetectionView {
 }
 
 export interface DetectionHit {
-  tenantRule: typeof ROUTE_RATE_RULE | typeof IOC_ALB_RULE;
+  tenantRule: typeof ROUTE_RATE_RULE | typeof IOC_ALB_RULE | typeof SHARED_ALB_RULE;
   rule: CompiledRouteRate | CompiledIoc;
   /** O endereço (IPv4 ou /64), a família do User-Agent ou, no resumo, `*`. */
   key: string;
@@ -341,16 +345,27 @@ export class DetectionTally {
         const slots = slotsOf(view.endIndex - SHORT_SLOTS + 1);
         for (const [key, cell] of cells) {
           if (cell.client === null || cell.client.cls !== 'direct') continue;
+          if (rule.shared === true && trusted(cell.client.ip)) continue;
           const count = slots.reduce(
             (sum, slot) => sum + (slot.detections?.iocs.get(rule.id)?.get(key)?.total ?? 0),
             0,
           );
           keep(
-            hitOf(IOC_ALB_RULE, rule, key, cell.client, count, slots, 'iocs', rule.id, {
-              windowFromMs: slots[0]?.startMs ?? last.startMs,
-              windowToMs: last.endMs,
-              late: view.late !== null,
-            }),
+            hitOf(
+              rule.shared === true ? SHARED_ALB_RULE : IOC_ALB_RULE,
+              rule,
+              key,
+              cell.client,
+              count,
+              slots,
+              'iocs',
+              rule.id,
+              {
+                windowFromMs: slots[0]?.startMs ?? last.startMs,
+                windowToMs: last.endMs,
+                late: view.late !== null,
+              },
+            ),
           );
         }
       }
@@ -510,6 +525,9 @@ export function detectionFindingKey(
 
 function eventNameOf(hit: DetectionHit): string {
   const { rule } = hit;
+  if (hit.tenantRule === SHARED_ALB_RULE) {
+    return `${rule.name}: ${hit.count} ${hit.count === 1 ? 'requisição' : 'requisições'} de um indicador confirmado em outro cliente, em 15 min`;
+  }
   if (hit.tenantRule === IOC_ALB_RULE) {
     return `${rule.name}: ${hit.count} ${hit.count === 1 ? 'requisição' : 'requisições'} de endereço da lista em 15 min`;
   }

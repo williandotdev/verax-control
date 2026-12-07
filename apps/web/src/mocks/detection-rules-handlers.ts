@@ -23,6 +23,7 @@ import {
   type Me,
   normalizeDetectionValue,
   type Permission,
+  type SharedIntelStatus,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
@@ -398,6 +399,18 @@ export function createDetectionRulesHandlers(
       if (!store.rules.some((rule) => rule.id === params['id'])) return problem(404, 'Regra não encontrada');
       store.rules = store.rules.filter((rule) => rule.id !== params['id']);
       return new HttpResponse(null, { status: 204 });
+    }),
+
+    // --- A proteção compartilhada da Verax (só leitura: a lista é da Verax) ---
+    http.get(url('/v1/shared-intel'), ({ request }) => {
+      const check = read(request);
+      if ('error' in check) return check.error;
+      return HttpResponse.json({
+        state: 'on',
+        indicators: 37,
+        updatedAt: new Date(Date.now() - 40 * MINUTE).toISOString(),
+        contributing: true,
+      } satisfies SharedIntelStatus);
     }),
 
     // --- As listas ---

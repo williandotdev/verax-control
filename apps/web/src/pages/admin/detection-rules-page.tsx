@@ -16,13 +16,16 @@ import {
   detectionRuleCreateSchema,
   type DetectionStatusClass,
   type DetectionUaSelector,
+  type SharedIntelStatus,
 } from '@verax/shared';
 import { type FormEvent, useState } from 'react';
 import { type Column, DataTable } from '@/components/data-table';
 import { EmptyState } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Sheet } from '@/components/ui/sheet';
+import { Tag, ToneBadge } from '@/components/ui/status';
 import { AdminShell, ConfirmButton, FormError, SelectInput, TextAreaField } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
 import {
@@ -36,6 +39,7 @@ import {
   useDetectionListEntries,
   useDetectionLists,
   useDetectionRules,
+  useSharedIntel,
   useUpdateDetectionRule,
 } from '@/features/detection-rules/detection-rules-api';
 import {
@@ -69,6 +73,7 @@ export function DetectionRulesPage() {
   const canWrite = me?.permissions.includes('tenants:write') === true;
   const rules = useDetectionRules(scoped && reader);
   const lists = useDetectionLists(scoped && reader);
+  const sharedIntel = useSharedIntel(scoped && reader);
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const allLists = lists.data?.items ?? [];
@@ -157,6 +162,7 @@ export function DetectionRulesPage() {
         )
       }
     >
+      {sharedIntel.data !== undefined && <SharedIntelCard status={sharedIntel.data} />}
       <h2 className="text-lg font-semibold">Regras</h2>
       <DataTable
         caption="Regras de detecção do cliente"
@@ -202,6 +208,51 @@ export function DetectionRulesPage() {
         {list !== undefined && <ListDetail list={list} canWrite={canWrite} onDone={close} />}
       </Sheet>
     </AdminShell>
+  );
+}
+
+const SHARED_INTEL_STATE = {
+  on: { tone: 'ok', label: 'Ligada' },
+  waiting: { tone: 'progress', label: 'Ligada, esperando a primeira lista' },
+  off: { tone: 'idle', label: 'Desligada neste servidor' },
+} as const satisfies Record<SharedIntelStatus['state'], { tone: 'ok' | 'progress' | 'idle'; label: string }>;
+
+/**
+ * A proteção compartilhada da Verax: a lista de IOCs gerenciada pela Verax (indicadores de atacantes confirmados em
+ * incidentes de outros clientes, sem dizer de qual), usada nas regras de IOC. Ninguém edita aqui: só a situação.
+ */
+function SharedIntelCard({ status }: { status: SharedIntelStatus }) {
+  const state = SHARED_INTEL_STATE[status.state];
+  return (
+    <Card aria-labelledby="protecao-compartilhada">
+      <CardHeader>
+        <div className="space-y-1">
+          <CardTitle id="protecao-compartilhada">Proteção compartilhada da Verax</CardTitle>
+          <CardDescription>
+            Endereços confirmados como atacantes em incidentes de outros clientes da Verax, sem identificar de
+            onde vieram. O tráfego do balanceador e a origem dos alertas são comparados com eles: quando um
+            aparece, sai o alerta “Indicador visto em outro cliente da Verax” e a severidade do alerta sobe um
+            degrau.
+          </CardDescription>
+        </div>
+        <Tag>Gerenciada pela Verax</Tag>
+      </CardHeader>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
+        {status.state === 'on' && (
+          <span>
+            {status.indicators.toLocaleString('pt-BR')}{' '}
+            {status.indicators === 1 ? 'indicador em vigor' : 'indicadores em vigor'}
+          </span>
+        )}
+        {status.updatedAt !== null && <span>Lista publicada {formatRelative(status.updatedAt)}</span>}
+        {status.contributing && (
+          <span className="text-muted-foreground">
+            Este servidor também contribui com os incidentes confirmados dele.
+          </span>
+        )}
+      </div>
+    </Card>
   );
 }
 

@@ -83,6 +83,8 @@ export async function controlPlaneSyncTask(
     },
     plans: deps.plans,
     announceCloudflareOauth: announcesCloudflareOauth(config),
+    // A inteligência compartilhada em todo nó que sincroniza: os indicadores só saem quando o plano de controle pede.
+    announceSharedIntel: true,
     checks:
       deps.checks ??
       panelCredentialChecks(
