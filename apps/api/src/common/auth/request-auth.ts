@@ -28,6 +28,12 @@ export interface RequestAuth {
    * próprio servidor: nunca sai no `/v1/me`. A auditoria continua com o `userId` de verdade (a pessoa é da Verax).
    */
   staffAsCustomer?: true;
+  /**
+   * A sessão do console (`Session.consoleMfa`): a conta da Verax no nó de um cliente, aberta pela entrada única, com a
+   * senha e o MFA do console (`mfaEnabled` verdadeiro e `mustChangePassword` falso por isso). Ela não mexe em credencial
+   * local (senha e MFA do painel). Só para o próprio servidor: nunca sai no `/v1/me`.
+   */
+  consoleMfa?: true;
 }
 
 declare module 'express' {

@@ -26,8 +26,8 @@ import {
 } from './auth.constants.js';
 import { claimTotpCode, clearLoginAttempts, normalizeEmail, reserveLoginAttempt } from './login-attempts.js';
 import { passwordLinkMail } from './password-links.js';
-import { ssoPlugin } from './sso/sso-plugin.js';
-import { ssoSiteOf } from './sso/sso-site.js';
+import { SSO_CALLBACK_ENDPOINT, ssoPlugin } from './sso/sso-plugin.js';
+import { consoleOnlyAccount, ssoSiteOf } from './sso/sso-site.js';
 import type { SsoFetch } from './sso/token-exchange.js';
 import { temporaryPasswordExpired } from './temporary-password.js';
 import {
@@ -85,6 +85,13 @@ const TEMPORARY_EXPIRED = { code: 'TEMPORARY_PASSWORD_EXPIRED', message: 'Tempor
 // Cliente suspenso por falta de pagamento (CE-02, célula): o login diz o motivo de forma genérica, para a pessoa
 // procurar quem cuida da contratação. Como a senha vencida, só chega aqui quem acertou a senha.
 const TENANT_SUSPENDED = { code: 'TENANT_SUSPENDED', message: 'Tenant access suspended' };
+// A conta da Verax no nó de um cliente entra só pelo console (decisão de 04/12/2026; `sso/sso-site.ts`,
+// `consoleOnlyAccount`): o login com e-mail e senha diz por onde entrar. Como a senha vencida, só chega aqui quem acertou a
+// senha (a conta que o primeiro acesso cria agora nem tem senha), então a resposta não diz a ninguém que a conta existe.
+const CONSOLE_LOGIN_REQUIRED = {
+  code: 'CONSOLE_LOGIN_REQUIRED',
+  message: 'This account signs in only through the Admin master console',
+};
 // Na troca, a senha nova não pode repetir a atual: a troca obrigatória precisa tirar de uso a senha temporária.
 const SAME_AS_CURRENT = {
   code: 'PASSWORD_UNCHANGED',
@@ -276,6 +283,15 @@ export function createAuth({ config, prisma, logger, audit, mail, ssoFetch, ...d
       // (`refuseForeignResetToken`).
       sendResetPassword: async ({ user, token }) => {
         let webOrigin = config.WEB_ORIGIN;
+        // A conta da Verax no nó de um cliente não tem senha no painel (entra só pelo console): nada é enviado, e a
+        // resposta é a mesma.
+        if (consoleOnlyAccount(config, { role: 'admin_verax', tenantId: null })) {
+          const owner = await prisma.user.findUnique({
+            where: { id: user.id },
+            select: { role: true, tenantId: true },
+          });
+          if (owner === null || consoleOnlyAccount(config, owner)) return;
+        }
         if (cell !== null) {
           const host = currentHostTenant();
           const owner = await prisma.user.findUnique({
@@ -307,6 +323,12 @@ export function createAuth({ config, prisma, logger, audit, mail, ssoFetch, ...d
         activeTenantId: { type: 'string', required: false, input: false },
         // Célula (CE-01): o cliente do endereço onde a sessão nasceu, gravado pelo hook de criação. Só existe na célula.
         ...(cell !== null && { hostTenantId: { type: 'string', required: false, input: false } }),
+        // A sessão do console no nó de um cliente (decisão de 04/12/2026): só o plugin da entrada única grava `true`
+        // (`sso/sso-plugin.ts`), e o hook de criação recusa a marca em qualquer outro caminho. Sem `defaultValue` aqui: o
+        // padrão `false` é do banco (um padrão daqui passaria por cima da marca na criação da sessão). Fica só no
+        // servidor (`returned: false`: nem o `get-session` nem o `list-sessions` a devolvem); o `resolveSession` a lê do
+        // banco.
+        consoleMfa: { type: 'boolean', required: false, input: false, returned: false },
       },
     },
 
@@ -368,8 +390,18 @@ export function createAuth({ config, prisma, logger, audit, mail, ssoFetch, ...d
               if (ctx?.path === SIGN_IN_PATH) throw new APIError('UNAUTHORIZED', INVALID_CREDENTIALS);
               return false;
             }
+            // A conta da Verax no nó de um cliente entra só pelo console (decisão de 04/12/2026): a única sessão dela é
+            // a que a entrada única abre, com a marca `consoleMfa` (que nenhum outro caminho grava: o campo não aceita
+            // entrada do cliente HTTP). O login com e-mail e senha diz por onde entrar. E a marca só vale nesse caso.
+            const consoleOnly = consoleOnlyAccount(config, user);
+            const viaConsole = (session as { consoleMfa?: unknown }).consoleMfa === true;
+            if (consoleOnly !== viaConsole || (viaConsole && ctx?.path !== SSO_CALLBACK_ENDPOINT)) {
+              if (consoleOnly && signingIn) throw new APIError('FORBIDDEN', CONSOLE_LOGIN_REQUIRED);
+              return false;
+            }
             // Senha temporária vencida: nenhuma sessão nasce com ela (nem a do desafio do MFA), e o login diz o motivo.
-            if (temporaryPasswordExpired(user)) {
+            // A sessão do console não usa a senha do painel.
+            if (!viaConsole && temporaryPasswordExpired(user)) {
               if (signingIn) throw new APIError('UNAUTHORIZED', TEMPORARY_EXPIRED);
               return false;
             }

@@ -35,8 +35,8 @@ require_ok "template dos alertas (1 shard)"
 # traz em previous_output o log inteiro de até 10 eventos que somaram, e esses eventos não viraram alerta. O Wazuh 4.x
 # não tem opção para não gravar o campo. O filebeat do manager manda cada alerta pelo pipeline do módulo wazuh, que
 # redireciona o documento para o índice do dia (date_index_name), e depois de um redirecionamento o OpenSearch não roda
-# o final_pipeline de índice nenhum (conferido na 2.19.6 da imagem fixada). Por isso o ID que o filebeat usa vira um
-# invólucro: roda o pipeline do módulo (copiado da imagem do manager da compose, com outro nome) e tira o
+# o final_pipeline de índice nenhum (conferido no OpenSearch 2.19.6 do indexer 4.14.9). Por isso o ID que o filebeat
+# usa vira um invólucro: roda o pipeline do módulo (copiado da imagem do manager da compose, com outro nome) e tira o
 # previous_output. O filebeat não sobrescreve um pipeline que já existe (overwrite_pipelines desligado), e este script
 # roda antes de o manager subir. O ID leva a versão do filebeat da imagem (7.10.2): numa versão nova, o ci-test.sh
 # falha (o alerta indexado volta com o previous_output) até o ID ser acertado aqui.

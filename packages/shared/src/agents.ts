@@ -12,7 +12,7 @@ import { paginatedSchema, withPagination } from './pagination.js';
  * API confere). O manager recusa agente mais novo que ele (`allow_higher_versions`, o padrão), então os dois sobem
  * juntos.
  */
-export const WAZUH_AGENT_VERSION = '4.14.9';
+export const WAZUH_AGENT_VERSION = '4.14.11';
 /** Eventos dos agentes (conexão segura, com a chave de cada agente). */
 export const WAZUH_AGENT_EVENTS_PORT = 1514;
 /** Registro (enrollment) com a senha do nó. */
@@ -47,31 +47,31 @@ export const WAZUH_AGENT_PACKAGES: Readonly<Record<AgentPackageKind, AgentPackag
     file: `wazuh-agent_${WAZUH_AGENT_VERSION}-1_amd64.deb`,
     url: `${PACKAGES_BASE}/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}-1_amd64.deb`,
     sha512:
-      'b359cd8b73c024afec048a220b9762606cd02eb74da14eab557b7d424ae530d9406e9071bbefab679bb045e8dcb28c3c19ffac60bda1675f0106e3d814576df4',
+      'be316bf792cf03c5af52d82b989d73771c47d3aab3e847bd97d5bfe65903fb3d510d5959348d69a3d23ab8e648161c716dd07e1d261856538315918e8e370ca6',
   },
   'deb-arm64': {
     file: `wazuh-agent_${WAZUH_AGENT_VERSION}-1_arm64.deb`,
     url: `${PACKAGES_BASE}/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_AGENT_VERSION}-1_arm64.deb`,
     sha512:
-      '414f59163ea80ee3cdbb90099ad93922abee26c98af6645e8887e433d4f005b3c7d30955169ab67a3587c6751a4489412d17a9ac6eed6ea885b56dfdc8234c5a',
+      '4e22844696a1269cbbee20c2c322cf7ed68874dd3460add77afbdd2767be722f6c47ed6d0996cf6d1a925d4b0b6e1adf3d1df52ede63ffabc62402b1b9c50f67',
   },
   'rpm-x86_64': {
     file: `wazuh-agent-${WAZUH_AGENT_VERSION}-1.x86_64.rpm`,
     url: `${PACKAGES_BASE}/yum/wazuh-agent-${WAZUH_AGENT_VERSION}-1.x86_64.rpm`,
     sha512:
-      'd4ad14b5759a73ed8e047f1b834e9943bbedbb8e17914267ac906e89304b583cc4e78e088a8494260b49a644d29e133e65582f5fe2fd8902325a7e213a15acd6',
+      '7c7b4038ffce2b5b75c0623f4d9ac79eeaba5647f455939d20a2822fe9d22dcda88640e20cb046384aad8838cf8bfa4fc1f00f76922fdbf70cd201c9daf200a9',
   },
   'rpm-aarch64': {
     file: `wazuh-agent-${WAZUH_AGENT_VERSION}-1.aarch64.rpm`,
     url: `${PACKAGES_BASE}/yum/wazuh-agent-${WAZUH_AGENT_VERSION}-1.aarch64.rpm`,
     sha512:
-      '355d2a5ae190e94c071dc49c61fec8c19ad6d6e80a7244232793273f20bb564226bf6f06e1eb8c37b9031da5fd2af8680dd5b5b6b1f9f4bac5a10434bc9dbef7',
+      '2999a4e0f83269ed1f8ffd2e912cae5cccc97a0bf262edb4692c89ad731dc76cdcf5109849aed0054aab4dd1959ec6f9a80587c76e5c7943cffa9ebb39fb711d',
   },
   msi: {
     file: `wazuh-agent-${WAZUH_AGENT_VERSION}-1.msi`,
     url: `${PACKAGES_BASE}/windows/wazuh-agent-${WAZUH_AGENT_VERSION}-1.msi`,
     sha512:
-      'ec49c7a39936bcd5cb480807a074dfc513f105d05025704a42a3401772d78bc1bc6a88404f0fe561a5afff3095f158481f1fb884469770cb4bdd899ef142d4f5',
+      'ef7416efc09b01267a9fbccb40b64512c57743aa1f7d41800148f61778b2c2757b44fbcc6ee8fe4ab1a4cb32a8fd31712f825f08b62d61ca56e490542072609e',
   },
 };
 
