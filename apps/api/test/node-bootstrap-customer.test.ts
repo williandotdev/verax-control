@@ -16,6 +16,7 @@ import {
   bootstrapModeSchema,
   type BootstrapResult,
   CUSTOMER_PAYLOADS,
+  CUSTOMER_SSO_MISSING_WARNING,
   customerBootstrapLines,
   customerBootstrapPayload,
   type PayloadSink,
@@ -74,7 +75,8 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       dir = newDir(),
       plan = resolvePlan('essencial'),
       sink,
-    }: { dir?: string; plan?: ResolvedPlan; sink?: PayloadSink } = {},
+      ssoConfigured,
+    }: { dir?: string; plan?: ResolvedPlan; sink?: PayloadSink; ssoConfigured?: boolean } = {},
   ): Promise<Run> {
     const out: string[] = [];
     const err: string[] = [];
@@ -104,6 +106,7 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
         plan,
         { out: (line) => out.push(line), err: (line) => err.push(line) },
         sink,
+        ssoConfigured,
       );
       return { code, out, err, printed: printed.join('\n'), dir };
     } finally {
@@ -144,7 +147,7 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     await app.close();
   });
 
-  it('cria o cliente, o admin_cliente e o admin_verax de suporte; cada senha só no arquivo, no formato do contrato', async () => {
+  it('cria o cliente, o admin_cliente (senha só no arquivo, no formato do contrato) e o suporte da Verax sem senha', async () => {
     const env = customerEnv({ BOOTSTRAP_ADMIN_NAME: 'Pessoa Admin' });
     const adminEmail = env.BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
     const supportEmail = env.BOOTSTRAP_SUPPORT_EMAIL.toLowerCase();
@@ -155,10 +158,11 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       'Cliente do nó: created.',
       'Plano do nó: Essencial (set).',
       'Conta do administrador do cliente: criada com senha temporária.',
-      'Conta de suporte da Verax: criada com senha temporária.',
-      'Senhas para o Secret Manager: admin-bootstrap, support-bootstrap.',
+      'Conta de suporte da Verax: criada sem senha (entra só pelo Admin master).',
+      'Senhas para o Secret Manager: admin-bootstrap.',
     ]);
-    expect(files(result.dir)).toEqual(['admin-bootstrap.json', 'support-bootstrap.json']);
+    // Nenhuma senha da conta de suporte sai daqui (o antigo support-bootstrap não recebe mais versão).
+    expect(files(result.dir)).toEqual(['admin-bootstrap.json']);
 
     const tenant = await prisma.tenant.findFirstOrThrow({ where: { name: env.BOOTSTRAP_TENANT_NAME } });
     expect(tenant.plan).toBe('Essencial');
@@ -170,35 +174,38 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       name: 'Pessoa Admin',
       mustChangePassword: true,
     });
+    // A conta de suporte é "só pelo console": ativa, sem senha (nenhuma conta `credential`), sem troca pendente e sem
+    // MFA do painel. Quem entra nela é o responsável, pela entrada única (`sso-dedicated-customer-node.test.ts`).
     const support = await prisma.user.findUniqueOrThrow({ where: { email: supportEmail } });
     expect(support).toMatchObject({
       role: 'admin_verax',
       tenantId: null,
       status: 'active',
       name: 'Suporte Verax',
-      mustChangePassword: true,
+      mustChangePassword: false,
+      temporaryPasswordExpiresAt: null,
+      twoFactorEnabled: false,
     });
+    expect(await prisma.account.count({ where: { userId: support.id } })).toBe(0);
 
     // O contrato: exatamente três campos, aceitos pelo leitor do plano de controle como estão.
     const adminRaw = readFileSync(join(result.dir, 'admin-bootstrap.json'), 'utf8');
     expect(Object.keys(JSON.parse(adminRaw) as object)).toEqual(['email', 'password', 'expiresAt']);
     const adminPayload = take(result.dir, 'admin-bootstrap');
-    const supportPayload = take(result.dir, 'support-bootstrap');
     const parsed = parseBootstrapPayload(adminRaw);
     expect(parsed).toEqual({
       email: adminEmail,
       password: adminPayload.password,
       expiresAt: admin.temporaryPasswordExpiresAt,
     });
-    expect(parseBootstrapPayload(JSON.stringify(supportPayload)).email).toBe(supportEmail);
-    expect(adminPayload.password).not.toBe(supportPayload.password);
 
-    // Cada senha abre o primeiro login (troca de senha e MFA), como qualquer conta nova.
+    // A senha abre o primeiro login (troca de senha e MFA), como qualquer conta nova.
     const adminCookie = await signIn(app, adminEmail, adminPayload.password);
     const me = (await request(app.getHttpServer()).get('/v1/me').set('Cookie', adminCookie).expect(200))
       .body as { mustChangePassword: boolean; role: string; tenantId: string };
     expect(me).toMatchObject({ mustChangePassword: true, role: 'admin_cliente', tenantId: tenant.id });
-    await signIn(app, supportEmail, supportPayload.password);
+    // A conta de suporte não tem senha nenhuma: nem a do administrador abre ela.
+    await signInRequest(app, supportEmail, adminPayload.password).expect(401);
 
     // Auditoria de sistema: o cliente e o admin na trilha do cliente; a conta de suporte (da Verax) fora dela.
     const audits = await prisma.auditLog.findMany({
@@ -212,9 +219,9 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       ['user.create', admin.id, 'system', tenant.id, 'success'],
       ['user.create', support.id, 'system', null, 'success'],
     ]);
+    expect(audits.at(-1)?.after).toEqual({ role: 'admin_verax', status: 'active', access: 'console' });
     expect(JSON.stringify(audits)).not.toContain(adminPayload.password);
-    expect(JSON.stringify(audits)).not.toContain(supportPayload.password);
-    expectNoPasswordAnywhere(result, [adminPayload.password, supportPayload.password]);
+    expectNoPasswordAnywhere(result, [adminPayload.password]);
     // Nem o e-mail nem o nome do cliente vão para a saída.
     const output = [...result.out, result.printed].join('\n');
     expect(output).not.toContain(adminEmail);
@@ -227,7 +234,6 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     const dir = newDir();
     expect((await run(env, { dir })).code).toBe(0);
     const first = take(dir, 'admin-bootstrap');
-    take(dir, 'support-bootstrap');
 
     const second = await run(env, { dir });
     expect(second.code).toBe(0);
@@ -263,7 +269,6 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     const dir = newDir();
     await run(env, { dir });
     take(dir, 'admin-bootstrap');
-    take(dir, 'support-bootstrap');
     const result = await run(env, { dir, plan: resolvePlan('profissional') });
     expect(result.out.slice(0, 2)).toEqual(['Cliente do nó: exists.', 'Plano do nó: Profissional (set).']);
     expect(files(dir)).toEqual([]);
@@ -289,12 +294,11 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     expect(await prisma.tenant.count({ where: { name: env.BOOTSTRAP_TENANT_NAME } })).toBe(0);
   });
 
-  it('pedido explícito: senha nova só da conta pedida; a anterior e as sessões deixam de valer', async () => {
+  it('pedido explícito: senha nova do administrador; a anterior e as sessões deixam de valer', async () => {
     const env = customerEnv();
     const dir = newDir();
     await run(env, { dir });
     const firstAdmin = take(dir, 'admin-bootstrap');
-    const firstSupport = take(dir, 'support-bootstrap');
     const adminEmail = env.BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
 
     const renewed = await run({ ...env, BOOTSTRAP_RENEW_ADMIN_PASSWORD: 'true' }, { dir });
@@ -315,25 +319,51 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       }),
     ).toMatchObject({ actorType: 'system', tenantId: admin.tenantId, outcome: 'success' });
     expectNoPasswordAnywhere(renewed, [firstAdmin.password, secondAdmin.password]);
-
-    const support = await run({ ...env, BOOTSTRAP_RENEW_SUPPORT_PASSWORD: 'true' }, { dir });
-    expect(files(dir)).toEqual(['support-bootstrap.json']);
-    const secondSupport = take(dir, 'support-bootstrap');
-    expect(secondSupport.password).not.toBe(firstSupport.password);
-    await signInRequest(app, env.BOOTSTRAP_SUPPORT_EMAIL.toLowerCase(), firstSupport.password).expect(401);
-    expectNoPasswordAnywhere(support, [firstSupport.password, secondSupport.password]);
   });
 
-  it('execução anterior que parou entre criar a conta e gravar a senha: a próxima gera a primeira senha', async () => {
+  it('sem a entrada única no nó: avisa que a Verax não entra até as linhas SSO_*, sem parar o primeiro acesso', async () => {
+    const env = customerEnv();
+    const dir = newDir();
+    const result = await run(env, { dir, ssoConfigured: false });
+    expect(result.code).toBe(0);
+    expect(result.err).toEqual([CUSTOMER_SSO_MISSING_WARNING]);
+    expect(CUSTOMER_SSO_MISSING_WARNING).toContain('a Verax não entra neste nó até as linhas SSO_*');
+    expect(result.out).toContain('Conta de suporte da Verax: criada sem senha (entra só pelo Admin master).');
+    take(dir, 'admin-bootstrap');
+    // A cada partida, enquanto faltar; com a entrada única, nenhum aviso.
+    expect((await run(env, { dir, ssoConfigured: false })).err).toEqual([CUSTOMER_SSO_MISSING_WARNING]);
+    expect((await run(env, { dir, ssoConfigured: true })).err).toEqual([]);
+  });
+
+  it('senha nova para a conta de suporte: recusada antes de qualquer escrita, dizendo por onde ela entra', async () => {
     const env = customerEnv();
     const dir = newDir();
     await run(env, { dir });
     take(dir, 'admin-bootstrap');
-    take(dir, 'support-bootstrap');
+    const result = await run({ ...env, BOOTSTRAP_RENEW_SUPPORT_PASSWORD: 'true' }, { dir });
+    expect(result.code).toBe(1);
+    expect(result.err.join('\n')).toContain(
+      'BOOTSTRAP_RENEW_SUPPORT_PASSWORD: a conta de suporte da Verax não tem senha: ela entra só pelo Admin master',
+    );
+    expect(files(dir)).toEqual([]);
+    const support = await prisma.user.findUniqueOrThrow({
+      where: { email: env.BOOTSTRAP_SUPPORT_EMAIL.toLowerCase() },
+    });
+    expect(await prisma.account.count({ where: { userId: support.id } })).toBe(0);
+    // `false` (o que o start.sh de uma versão anterior passava) segue valendo.
+    expect((await run({ ...env, BOOTSTRAP_RENEW_SUPPORT_PASSWORD: 'false' }, { dir })).code).toBe(0);
+  });
+
+  it('execução anterior que parou entre criar a conta e gravar a senha: a próxima ativa o suporte, sem senha', async () => {
+    const env = customerEnv();
+    const dir = newDir();
+    await run(env, { dir });
+    take(dir, 'admin-bootstrap');
     const tenant = await prisma.tenant.findFirstOrThrow({ where: { name: env.BOOTSTRAP_TENANT_NAME } });
-    // Outra conta de suporte, criada sem senha (o que sobra se o processo cair no meio).
+    // Outra conta de suporte, criada sem senha e sem acesso (o que sobra se o processo de uma versão anterior caiu no
+    // meio).
     const supportEmail = `suporte-${randomUUID()}@verax.example`;
-    await provisionUser(auth, {
+    const { id } = await provisionUser(auth, {
       email: supportEmail,
       name: 'Suporte Verax',
       role: 'admin_verax',
@@ -341,12 +371,56 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       status: 'invited',
     });
     const result = await run({ ...env, BOOTSTRAP_SUPPORT_EMAIL: supportEmail }, { dir });
-    expect(result.out).toContain('Conta de suporte da Verax: existia sem senha: senha temporária gerada.');
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(
+      'Conta de suporte da Verax: existia sem acesso: ativada, sem senha (entra só pelo Admin master).',
+    );
     expect(result.out).toContain('Conta do administrador do cliente: já existe: nada alterado.');
-    const payload = take(dir, 'support-bootstrap');
-    await signIn(app, supportEmail, payload.password);
-    expect((await prisma.user.findUniqueOrThrow({ where: { email: supportEmail } })).status).toBe('active');
+    expect(files(dir)).toEqual([]);
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'active',
+      mustChangePassword: false,
+    });
+    expect(await prisma.account.count({ where: { userId: id } })).toBe(0);
+    expect(
+      await prisma.auditLog.findFirstOrThrow({ where: { action: 'user.update', resourceId: id } }),
+    ).toMatchObject({
+      actorType: 'system',
+      tenantId: null,
+      outcome: 'success',
+      before: { status: 'invited' },
+      after: { status: 'active', access: 'console' },
+    });
     expect(await prisma.tenant.count({ where: { id: tenant.id } })).toBe(1);
+  });
+
+  it('a conta de suporte de uma versão anterior (com senha) ou desativada fica como está', async () => {
+    const env = customerEnv();
+    const dir = newDir();
+    await run(env, { dir });
+    take(dir, 'admin-bootstrap');
+    // Com a senha temporária do primeiro acesso antigo: nada muda aqui; é a API que recusa o login com ela onde a
+    // entrada única existe (`sso-dedicated-customer-node.test.ts`).
+    const old = await createUser(app, {
+      role: 'admin_verax',
+      email: `suporte-${randomUUID()}@verax.example`,
+    });
+    const kept = await run({ ...env, BOOTSTRAP_SUPPORT_EMAIL: old.email }, { dir });
+    expect(kept.code).toBe(0);
+    expect(kept.out).toContain('Conta de suporte da Verax: já existe: nada alterado.');
+    expect(await prisma.account.count({ where: { userId: old.id } })).toBe(1);
+    // Desativada (e sem senha): continua desativada, sem recusa.
+    const disabled = await createUser(app, {
+      role: 'admin_verax',
+      email: `suporte-${randomUUID()}@verax.example`,
+    });
+    await prisma.account.deleteMany({ where: { userId: disabled.id } });
+    await prisma.user.update({ where: { id: disabled.id }, data: { status: 'disabled' } });
+    const quiet = await run({ ...env, BOOTSTRAP_SUPPORT_EMAIL: disabled.email }, { dir });
+    expect(quiet.code).toBe(0);
+    expect(quiet.out).toContain('Conta de suporte da Verax: já existe: nada alterado.');
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: disabled.id } })).status).toBe('disabled');
+    expect(files(dir)).toEqual([]);
   });
 
   describe('A/B: o administrador do cliente só alcança o próprio cliente', () => {
@@ -392,7 +466,6 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
       const dir = newDir();
       expect((await run(env, { dir })).code).toBe(0);
       const { email, password } = take(dir, 'admin-bootstrap');
-      take(dir, 'support-bootstrap');
 
       const cookie = await signIn(app, email, password);
       await authPost(app, '/change-password', cookie, {
@@ -415,7 +488,6 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     const dir = newDir();
     await run(env, { dir });
     take(dir, 'admin-bootstrap');
-    take(dir, 'support-bootstrap');
     const email = env.BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
     await prisma.user.update({ where: { email }, data: { status: 'disabled' } });
     const result = await run({ ...env, BOOTSTRAP_RENEW_ADMIN_PASSWORD: 'true' }, { dir });
@@ -435,7 +507,6 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     // A primeira conta sempre tem vaga.
     expect((await run(env, { dir, plan })).code).toBe(0);
     take(dir, 'admin-bootstrap');
-    take(dir, 'support-bootstrap');
     const tenant = await prisma.tenant.findFirstOrThrow({ where: { name: env.BOOTSTRAP_TENANT_NAME } });
     // O cliente completa as vagas pelo painel (a conta de suporte da Verax não ocupa nenhuma).
     let last = '';
@@ -541,7 +612,7 @@ describe('bootstrap do nó de cliente (modo customer, fase 3, CP-10)', () => {
     ]);
     // O modo cliente nunca escreve as linhas marcadas.
     const lines = customerBootstrapLines(
-      { tenant: 'created', plan: 'set', admin: 'created', support: 'reset', written: ['admin-bootstrap'] },
+      { tenant: 'created', plan: 'set', admin: 'created', support: 'exists', written: ['admin-bootstrap'] },
       'Essencial',
     );
     expect(lines.join('\n')).not.toContain('VERAX_SENHA_TEMPORARIA');

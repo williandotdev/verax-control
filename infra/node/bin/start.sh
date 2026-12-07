@@ -94,9 +94,11 @@ CUSTOMER_BOOTSTRAP_INPUTS=(
 )
 # As senhas novas: cada uma é um arquivo `<nome>.json` (o JSON do contrato com o plano de controle) que o node-bootstrap
 # deixa na pasta do tmpfs montada no contêiner dele, e o nome é o sufixo do segredo `<prefixo>-<nome>`: `admin-bootstrap`
-# (o plano de controle revela uma vez ao cliente) e `support-bootstrap` (a conta de suporte da Verax, que só o
-# responsável lê). A pasta é `$run/customer-bootstrap`, do usuário do contêiner (o `node` da imagem da API, o mesmo do
-# worker), dentro de /run/verax (0700, só root).
+# (o plano de controle revela uma vez ao cliente). Desde 04/12/2026, a conta de suporte da Verax entra só pelo Admin
+# master (a entrada única do console) e não tem senha: o node-bootstrap não escreve mais o `support-bootstrap`. O nome
+# fica na lista só para entregar a sobra de uma versão anterior (uma senha que ainda não tinha chegado ao cofre); essa
+# senha não abre mais o painel onde a entrada única existe. A pasta é `$run/customer-bootstrap`, do usuário do
+# contêiner (o `node` da imagem da API, o mesmo do worker), dentro de /run/verax (0700, só root).
 CUSTOMER_SECRETS=(admin-bootstrap support-bootstrap)
 CUSTOMER_PAYLOADS_MOUNT=/run/verax-bootstrap
 BOOTSTRAP_UID=$WORKER_UID
@@ -1372,9 +1374,10 @@ push_payloads() { # <pasta> <prefixo do segredo> <nome...>
 # Fora da GCP (sem Secret Manager): a senha do administrador do cliente vai para um arquivo só de root
 # (customer_output/admin-bootstrap.json, 0600, troca de uma vez). Na VM própria, o instalador a entrega ao plano de
 # controle e a apaga; a da conta de suporte da Verax não fica na VM nem sai dela (a Verax não tem acesso à VM): é
-# descartada. No nó na AWS, a EC2 é da Verax e não há plano de controle para receber as senhas: as duas ficam, cada uma
-# no seu arquivo (support-bootstrap.json para a de suporte), e quem opera a EC2 as entrega e apaga
-# (docs/runbooks/no-na-aws.md). Nenhuma senha vai para a tela.
+# descartada. No nó na AWS, a EC2 é da Verax e não há plano de controle para receber as senhas: elas ficam, cada uma
+# no seu arquivo, e quem opera a EC2 as entrega e apaga (docs/runbooks/no-na-aws.md). Desde 04/12/2026 só a do
+# administrador é gerada: a conta de suporte entra só pelo Admin master, e o `support-bootstrap.json` aparece só como a
+# sobra de uma versão anterior. Nenhuma senha vai para a tela.
 keep_payload() { # <nome> <conteúdo> <arquivo da pasta montada>
   local file
   if [[ $1 == admin-bootstrap ]] || on_aws; then
@@ -1414,8 +1417,10 @@ local_attribute() { # <chave>
 # o nome do cliente, o e-mail do administrador do cliente e o da conta de suporte, roda o node-bootstrap no modo
 # customer (as entradas vão por variável de ambiente do `compose run`, nunca pelo bootstrap.env, que não aceita aspas
 # simples num nome, nem por argumento) e grava cada senha nova no Secret Manager. Idempotente: depois da primeira vez,
-# nenhuma senha sai, a não ser a pedido (BOOTSTRAP_RENEW_ADMIN_PASSWORD ou BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true no
-# ambiente de quem roda). Uma senha que não chegou ao cofre vai antes de qualquer outra: sem isso, o bootstrap não roda.
+# nenhuma senha sai, a não ser a pedido (BOOTSTRAP_RENEW_ADMIN_PASSWORD=true no ambiente de quem roda). A conta de suporte
+# da Verax não tem senha (entra só pelo Admin master): o BOOTSTRAP_RENEW_SUPPORT_PASSWORD=true continua indo ao
+# contêiner, que o recusa dizendo por onde ela entra. Uma senha que não chegou ao cofre vai antes de qualquer outra: sem
+# isso, o bootstrap não roda.
 customer_bootstrap() {
   if ! customer; then
     echo 'O customer-bootstrap só existe no modo cliente (CUSTOMER_MODE=true em /etc/verax/node.conf).' >&2
