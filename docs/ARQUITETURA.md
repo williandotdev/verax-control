@@ -2051,6 +2051,14 @@ O sync só atribui o alerta cujo horário está **entre `since` mais 15 min e a 
   recomendado para o GuardDuty continua sendo a API (PR-C2).
 - **O marcador só aparece quando o módulo termina a leitura do bucket:** numa primeira leitura longa, a fonte fica em
   "aguardando eventos" até o fim dela.
+- **Objeto acima de 512 MiB é pulado sem aviso (desde a 4.14.11):** o objeto do bucket com mais de 512 MiB, ou que
+  passa disso descomprimido (wazuh/wazuh#41059), vira um arquivo que não descomprime. Com o nosso `skip_on_error`, o
+  módulo o pula e o marcador avança: o aviso vai só para o log de depuração do módulo (desligado no nó) e o evento com
+  `error_msg` que ele manda para o analysisd casa só a 80200, de nível 0. Nada aparece no `ossec.log`, no painel nem nos
+  alertas, e os eventos daquele objeto (um intervalo de 5 min de um ALB ou de uma Web ACL num pico de tráfego, por
+  exemplo) nunca viram alerta. Na 4.14.9, o objeto era lido inteiro na memória do manager, o que falhava ou travava a
+  fonte, e isso aparecia como fonte parada. Avisar o operador (uma regra local filha da 80200 com `error_msg`, ou a
+  contagem desses eventos no `wazuh-progress`) fica para depois.
 
 ### Achados pela API
 
@@ -2591,8 +2599,9 @@ candidate) troca o índice de alertas que a API lê, o formato das regras e o lu
   `4.14.12-rc1` se diz 4.14.12, e o `VERSION.json` das versões finais diz `"stage": "rc2"` (a final é o último RC
   promovido). O indexer é montado em dois estágios e não guarda o argumento do build: dele, só a versão.
 - **Agentes já instalados:** os de 4.14.9 continuam falando com o manager 4.14.11 (agente mais velho é aceito). O script
-  do painel instala a versão do manager; rodado de novo, atualiza no Debian e no Ubuntu (`dpkg -i`), e não no RHEL e
-  derivados (`rpm -ivh` recusa outra versão instalada).
+  do painel instala a versão do manager e, rodado de novo numa instância com um agente mais velho, atualiza, mantendo o
+  `ossec.conf` e o `client.keys`: `dpkg -i` no Debian e no Ubuntu, `rpm -Uvh` no RHEL e derivados (antes era `rpm -ivh`,
+  que recusa outra versão do pacote já instalada).
 - **Diferença de versão:** `agentInstallSchema.version` é literal. Uma aba aberta desde antes (o painel de antes) num
   nó novo recusa a resposta das instruções de instalação até recarregar; a lista dos agentes não muda (a versão de cada
   agente é texto livre). O painel de produção sai junto com o nó (o bundle da versão do nó), então fora da aba aberta o
@@ -2605,9 +2614,27 @@ do wazuh/wazuh):
   8030x, o WAF e os flow logs) e o decoder JSON não mudaram. As regras de fábrica novas são de agente: 2946 e 2947
   (usuário posto num grupo pelo `usermod`; a 2947, grupo sudo, é nível 5, abaixo do corte de 7 dos agentes), 88104
   (falha de login no MariaDB, nível 9: vira achado dos agentes na faixa `ml`, fora de `HOST_LOGIN_RULES`, que é de nível
-  10 ou mais) e 65076 a 65078 (GCP, módulo que o nó não usa). No Windows, os campos de `win.eventdata` com espaço
-  perderam o espaço (`featureName`); o código só lê `targetUserName`, que não muda. O analysisd ganhou um teto de memória
-  da árvore de regras (aviso em 25% da memória, limite desligado por padrão), longe do tamanho do nosso conjunto.
+  10 ou mais) e 65076 a 65078 (GCP, módulo que o nó não usa). O analysisd ganhou um teto de memória da árvore de regras
+  (aviso em 25% da memória, limite desligado por padrão), longe do tamanho do nosso conjunto.
+- **Achados dos agentes:** duas correções do manager mudam o que vira achado, mesmo com os agentes ainda na 4.14.9 (a
+  decodificação e a varredura são feitas no manager). Só valem no nó com agentes (`WAZUH_AGENTS=true`, perfil
+  `standard`; desligado por padrão):
+  - **Windows Defender** (wazuh/wazuh#36459): o decoder do eventchannel deixava espaço nos nomes dos campos de
+    `win.eventdata` (o `Error Code` virava `error Code`). Agora o espaço sai e a letra seguinte fica maiúscula
+    (`errorCode`, `threatName`, `featureName`). O código só lê `targetUserName`, que não muda. O efeito está nas regras
+    de fábrica: as 62162 a 62212 (nível 12), que casam o `win.eventdata.errorCode` de um erro do Defender, nunca
+    disparavam, e o evento ficava na 62102, de nível 5, abaixo do corte de 7 dos agentes (`AGENT_MIN_LEVEL`). Agora
+    disparam, e pelo `severityOfLevel` o nível 12 vira **achado crítico**, inclusive nos erros de manutenção
+    (`REBOOT REQUIRED` 62166, `THREAT NOT FOUND` 62167, `FULL SCAN REQUIRED` 62168). Aceitar o nível de fábrica ou
+    rebaixar essas regras com uma regra local `overwrite="yes"` (com um caso no `test-rules.sh` e o cenário no
+    catálogo) é decisão do responsável, antes de ligar agentes Windows num cliente.
+  - **CVEs de kernel no Ubuntu** (wazuh/wazuh#39267): a varredura de vulnerabilidades comparava os kernels variantes
+    (HWE, cloud e outros) com o produto genérico `linux`, e os kernels cloud, OEM e low-latency nem eram avaliados.
+    Agora cada um é comparado com o produto do próprio pacote de origem. Numa instância Ubuntu de EC2 ou GCE (kernel
+    `linux-aws` ou `linux-gcp`), a primeira varredura depois da atualização pode trazer uma leva de CVEs de kernel que
+    antes não aparecia (regras 23504 a 23506, níveis 7 a 13), e nos kernels HWE os CVEs mudam. Essas regras são
+    vulnerabilidade, que é risco e não alerta (`isVulnerabilityFinding`): ficam fora do fluxo de alertas e incidentes
+    e aparecem na lista pelo tipo vulnerabilidade.
 - **Módulo aws-s3:** as mesmas tabelas SQLite (o `export-aws-progress.py` lê igual), o mesmo boto3 e botocore 1.34.135,
   as mesmas regiões (`aws_tools.py` igual) e o mesmo caminho do `aws_profile`. O que muda:
   - CloudTrail e ALB entregues fora da ordem das chaves passam a ser lidos (antes, nunca; 4.14.10). O marcador recua um
@@ -2619,8 +2646,9 @@ do wazuh/wazuh):
     frequência podem disparar de novo sobre eventos reenviados.
   - GuardDuty de várias regiões no mesmo bucket: corrigido (seção "Limites conhecidos da coleta pelo Wazuh").
   - Objeto acima de 512 MiB, ou que passa disso descomprimido, vira arquivo que não descomprime: com o nosso
-    `skip_on_error`, é pulado com aviso no log (antes, era lido inteiro na memória do manager). O gzip deixou de ser
-    descomprimido duas vezes, e a leitura do WAF e dos JSON concatenados deixou de crescer com o quadrado do tamanho.
+    `skip_on_error`, é pulado sem aviso e o marcador avança (antes, era lido inteiro na memória do manager; ver
+    "Limites conhecidos da coleta pelo Wazuh"). O gzip deixou de ser descomprimido duas vezes, e a leitura do WAF e
+    dos JSON concatenados deixou de crescer com o quadrado do tamanho.
   - CloudWatch Logs: sem `discard_regex`, o módulo descartava toda linha que começasse com `None`; o gerador sempre
     manda o filtro do `integration` (contra alerta forjado), então nada muda para nós.
   - A sessão renovável do papel de `iam_role_arn` (4.14.11) não nos toca: o nó usa `aws_profile`.

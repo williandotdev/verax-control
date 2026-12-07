@@ -23,8 +23,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 SERIES = (4, 14)
 FINAL_VERSION = re.compile(r"^4\.14\.(0|[1-9][0-9]*)$")
 
-# Qualquer referência a uma imagem do Wazuh com tag (o `[^...]` dos scripts que procuram a imagem não casa).
-IMAGE_REF = re.compile(r"wazuh/wazuh-([a-z-]+):([A-Za-z0-9._-]+)(@sha256:[0-9a-f]+)?")
+# Qualquer referência a uma imagem do Wazuh: com tag, com tag e digest, ou só com o digest, que escaparia da conferência
+# da versão se a busca exigisse a tag (o `[^...]` dos scripts que procuram a imagem não casa).
+IMAGE_REF = re.compile(r"wazuh/wazuh-([a-z-]+)(?::[A-Za-z0-9._-]+(?:@sha256:[0-9a-f]+)?|@sha256:[0-9a-f]+)")
 # Uma referência fixada como deve ser: o componente, a tag e o digest do índice multiarquitetura.
 PINNED_IMAGE = re.compile(r"^wazuh/wazuh-(manager|indexer):([0-9][0-9a-z.-]*)@sha256:[0-9a-f]{64}$")
 
@@ -66,21 +67,28 @@ def image_references():
     return found
 
 
-COMPOSE_IMAGE = re.compile(r"^\s*image:\s*(wazuh/\S+)\s*$", re.MULTILINE)
+# O valor de cada linha `image:` das compose, com ou sem aspas.
+COMPOSE_IMAGE = re.compile(r"^\s*image:\s*['\"]?([^\s'\"]+)['\"]?\s*$", re.MULTILINE)
 
 
 def compose_images():
-    """As imagens do Wazuh nas compose: {arquivo: [referência, ...]}."""
-    return {path: COMPOSE_IMAGE.findall(read(path)) for path in COMPOSE_FILES}
+    """As imagens do Wazuh nas compose (toda linha `image:` que cita o Wazuh, em qualquer formato): {arquivo: [...]}."""
+    return {
+        path: [image for image in COMPOSE_IMAGE.findall(read(path)) if "wazuh" in image.lower()]
+        for path in COMPOSE_FILES
+    }
+
+
+def pinned(image):
+    """A referência fixada como deve ser; nenhuma imagem do Wazuh fora do formato fica de fora da conferência."""
+    match = PINNED_IMAGE.match(image)
+    if match is None:
+        raise AssertionError(f"imagem do Wazuh sem tag e digest, ou de um componente que não usamos: {image}")
+    return match
 
 
 def compose_version():
-    versions = {
-        PINNED_IMAGE.match(image).group(2)
-        for images in compose_images().values()
-        for image in images
-        if PINNED_IMAGE.match(image)
-    }
+    versions = {pinned(image).group(2) for images in compose_images().values() for image in images}
     if len(versions) != 1:
         raise AssertionError(f"as compose devem fixar uma versão só do Wazuh, e fixam {sorted(versions)}")
     return versions.pop()
@@ -94,6 +102,18 @@ class WazuhVersionPolicyTest(unittest.TestCase):
         for bad in ("4.14.12-rc1", "5.0.0", "5.0.0-rc3", "4.15.0", "4.10.5", "4.14", "4.14.011", "v4.14.11", "latest"):
             self.assertNotRegex(bad, FINAL_VERSION)
 
+    def test_search_sees_digest_only_and_quoted_images(self):
+        # A própria busca: a referência só por digest (de um RC ou de uma 5.x, sem a tag) e a imagem entre aspas na
+        # compose são vistas e reprovadas. Montadas aos pedaços para este arquivo não conter uma referência de verdade.
+        repository, digest = "wazuh/" + "wazuh-", "0" * 64
+        digest_only = f"{repository}manager@sha256:{digest}"
+        self.assertEqual([match.group(0) for match in IMAGE_REF.finditer(f"x {digest_only} y")], [digest_only])
+        with self.assertRaises(AssertionError):
+            pinned(digest_only)
+        for line in (f"    image: {digest_only}", f'    image: "{digest_only}"', f"    image: '{digest_only}'"):
+            with self.subTest(linha=line):
+                self.assertEqual(COMPOSE_IMAGE.findall(line), [digest_only])
+
     def test_every_wazuh_image_is_pinned_final_4_14(self):
         references = image_references()
         self.assertTrue(references, "nenhuma imagem do Wazuh encontrada: a busca está quebrada")
@@ -106,7 +126,8 @@ class WazuhVersionPolicyTest(unittest.TestCase):
     def test_compose_files_pin_the_same_manager_and_indexer(self):
         images = compose_images()
         for path in COMPOSE_FILES:
-            components = {PINNED_IMAGE.match(image).group(1) for image in images[path] if PINNED_IMAGE.match(image)}
+            # Toda imagem do Wazuh da compose, sem filtro: a que não está no formato reprova aqui (`pinned`).
+            components = {pinned(image).group(1) for image in images[path]}
             self.assertEqual(components, {"manager", "indexer"}, path)
         self.assertEqual(set(images[COMPOSE_FILES[0]]), set(images[COMPOSE_FILES[1]]))
         # Manager e indexer na mesma versão (a Wazuh publica os dois juntos).
