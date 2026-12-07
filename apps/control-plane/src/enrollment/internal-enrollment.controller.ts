@@ -17,7 +17,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { forgetLiveSecret } from '../common/logger/sanitize.js';
 import { isUlid } from '../common/ulid.js';
-import { ownerActorOf, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
+import { requireOwnerActor, WorkerCallerGuard, WorkerCallers } from '../internal/worker-caller.js';
 import {
   type ClaimResponse,
   claimRequestSchema,
@@ -164,8 +164,7 @@ export class EnrollmentCodeController {
         'invalid_request',
       );
     }
-    const actor = ownerActorOf(req, this.config, parsed.data.actor);
-    if (actor === undefined) throw new ApiError(HttpStatus.FORBIDDEN, 'Sem permissão', 'actor_not_owner');
+    const actor = requireOwnerActor(req, this.config, parsed.data.actor, this.logger);
     const outcome = await this.enrollments.issueCode(
       tenantId,
       parsed.data.confirmSlug,

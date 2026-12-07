@@ -56,6 +56,7 @@ describe('cp-public: página de status e revelação única (CP-05)', () => {
     ROLE: 'worker',
     NODE_ENV: 'test',
     NODES_PROJECT_ID: 'projeto-dos-nos-demo',
+    OWNER_PRINCIPALS: 'responsavel@exemplo.example',
   });
   const revealService = new RevealService(access, secrets, queue, workerConfig, clock, silentLogger());
   const gateway = new InProcessRevealGateway(() => revealService);
