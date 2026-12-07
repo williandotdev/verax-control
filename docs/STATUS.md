@@ -8863,6 +8863,57 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   cliente mostra a entrada com o e-mail do console. Depois do deploy, destruir as versões que sobraram no
   `vx-<slug>-support-bootstrap` (GCP) ou apagar o `support-bootstrap.json` (AWS).
 
+## Nós e agentes no Wazuh 4.14.11, só versão final da 4.14.x ⚠️ altera `infra/` (04/12/2026)
+
+- **Pedido (decisão do responsável, 04/12/2026):** ficar no Wazuh 4.14.x e preparar o caminho para a 5.0 (o caminho
+  oficial 4.14 → 5.0 exige os agentes já na 4.14.x); nada de RC. Desenho e impacto em `docs/ARQUITETURA.md`, seção
+  "Versão do Wazuh".
+- **O que mudou:**
+  - manager e indexer 4.14.9 → **4.14.11** nas duas compose, com o digest do índice multiarquitetura conferido no
+    registro (manager `5294323d…`, indexer `d7ebaad7…`; amd64 e arm64);
+  - agente das instâncias do cliente 4.14.9 → 4.14.11, dos pacotes de produção (`packages.wazuh.com/4.x`), com o SHA-512
+    publicado pela Wazuh, conferido no download de cada um dos cinco pacotes (deb amd64 e arm64, rpm x86_64 e aarch64,
+    msi);
+  - trava contra RC e 5.x: `infra/wazuh/tests/test_wazuh_version.py` (todo CI) e, no `ci-test.sh`, a versão que as
+    imagens rodam e o manager construído com os pacotes de produção (`WAZUH_PACKAGES_SOURCE=production`);
+  - `UPGRADE_FROM` do `ci-test.sh`: 4.14.8 → 4.14.9, com o digest que estava em produção;
+  - a trava também vê a imagem do Wazuh só por digest (sem a tag) e toda linha `image:` das compose que cite o Wazuh,
+    com ou sem aspas, sem filtro;
+  - o guia do agente no RHEL e derivados instala com `rpm -Uvh` (antes `rpm -ivh`): rodado de novo numa instância com o
+    agente 4.14.9, atualiza para a 4.14.11 em vez de recusar.
+- **Notas de versão (4.14.10 e 4.14.11) conferidas contra o código:** nenhuma mudança exige ajuste nas regras XML da
+  Verax, no gerador da configuração, no `export-aws-progress.py`, nos testes do `wazuh-logtest` nem na API do manager
+  que usamos. Mudam o comportamento da coleta da AWS: o CloudTrail e o ALB entregues fora de ordem passam a ser lidos,
+  o GuardDuty de várias regiões no mesmo bucket deixa de ler só a última região, e um objeto acima de 512 MiB (ou que
+  passa disso descomprimido) é pulado **sem aviso**, com o marcador avançando, em vez de lido inteiro na memória (limite
+  novo, em "Limites conhecidos da coleta pelo Wazuh"). **Na primeira leitura depois da atualização:** um bucket
+  movimentado reenvia uma vez parte dos dois últimos dias (os achados não duplicam, mas o medidor de GB/dia conta o
+  reenvio naquele dia), e as regiões do GuardDuty que ficaram para trás são lidas do último objeto de cada uma ou do
+  `only_logs_after`.
+- **Achados dos agentes mudam com o manager novo** (só no nó com `WAZUH_AGENTS=true`, desligado por padrão; vale mesmo
+  com os agentes na 4.14.9):
+  - Windows Defender (wazuh/wazuh#36459): o decoder do eventchannel deixou de pôr espaço nos campos de `win.eventdata`
+    (`error Code` → `errorCode`). As regras de fábrica 62162 a 62212 (nível 12), que nunca disparavam, passam a
+    disparar no lugar da 62102 (nível 5, abaixo do corte de 7), e um erro do Defender, inclusive de manutenção
+    (`REBOOT REQUIRED`, `THREAT NOT FOUND`, `FULL SCAN REQUIRED`), vira achado **crítico**;
+  - CVEs de kernel no Ubuntu (wazuh/wazuh#39267): os kernels cloud, OEM e low-latency (`linux-aws`, `linux-gcp`)
+    passam a ser avaliados, e os HWE são comparados com o produto certo. A primeira varredura pode trazer uma leva de
+    CVEs de kernel (regras 23504 a 23506), que entram como vulnerabilidade (risco, fora dos alertas e incidentes).
+- **Arquivos:** `infra/wazuh/docker-compose.yml`, `infra/node/compose.wazuh.yaml`, `infra/wazuh/scripts/ci-test.sh`,
+  `infra/wazuh/tests/test_wazuh_version.py` (novo), `infra/wazuh/README.md`, `packages/shared/src/agents.ts` e
+  `agents.test.ts`, `apps/web/src/features/agents/install-commands.ts` e o teste, `docs/ARQUITETURA.md` (seção nova
+  "Versão do Wazuh", agentes e limites conhecidos da coleta).
+- **Dependências:** as imagens do Wazuh e os pacotes do agente (4.14.9 → 4.14.11). Os PRs do Dependabot #130
+  (indexer) e #131 (manager), para a 4.14.10, ficam superados por este.
+- **A decidir (responsável):** aceitar o nível 12 de fábrica dos erros do Windows Defender ou rebaixá-los com uma
+  regra local `overwrite="yes"` (todos ou só os de manutenção), antes de ligar agentes Windows num cliente.
+- **Fica para depois:** atualizar os agentes já instalados (4.14.9 segue aceito; rodar o guia de novo atualiza); o
+  `ignore` da 5.x no `dependabot.yml` (fora deste PR, que não mexe em `.github/`); testar num bucket real se a trilha de
+  conta e a de organização no mesmo bucket deixaram de dividir o marcador; avisar o operador do objeto da AWS pulado
+  por tamanho (regra local filha da 80200 com `error_msg`, ou a contagem no `wazuh-progress`); apagar no nó as imagens
+  do Wazuh e da aplicação que a versão em uso não usa mais (o `update.sh` só baixa, e cada troca do Wazuh deixa alguns
+  GB de imagens antigas no disco do nó, de 60 GB no padrão).
+
 ## Exportação em OCSF: achados e incidentes no formato aberto (04/12/2026)
 
 - **O que mudou:** decisão do responsável (04/12/2026): o OCSF é vocabulário e formato de saída, não modelo de
