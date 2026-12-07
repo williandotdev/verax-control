@@ -237,7 +237,8 @@ sinal dizia ok. Agora:
   `manager-etc` só leitura, sem rede e só com a capability de ler) imprime o hash dos arquivos que o manager tem em
   `/var/ossec/etc`, nos caminhos da configuração gerada e com a mesma conta do hash dela (o `authd.pass` fica de fora,
   nem é lido; um link não é seguido; o que o manager tem a mais não conta). O sinal só diz `ok` com o hash igual ao
-  do gerador. A conferência roda depois de cada troca e a cada execução com a configuração que o manager deveria
+  do gerador; com o manager parado não há o que conferir, e o sinal fica como estava até ele subir (o `wazuh-up` chama
+  o `wazuh-apply.sh` de novo depois da partida). A conferência roda depois de cada troca e a cada execução com a configuração que o manager deveria
   rodar, sem reiniciar nada: um manager que subiu de novo por fora (um `docker start`, uma partida antiga) com o
   volume de antes é visto, e a configuração é aplicada de novo (contada como duas trocas);
 - **a recuperação**, quando o contêiner novo sobe saudável sem a configuração gerada: a mesma cópia do init, de dentro
@@ -250,7 +251,9 @@ sinal dizia ok. Agora:
 O `journalctl -u verax-wazuh-apply` diz, pelo nome, quais arquivos o manager tem diferentes da configuração gerada. O
 `tests/wazuh-apply-test.sh` do nó simula o init da imagem (a cópia só num contêiner novo) e o `scripts/ci-test.sh`
 reproduz o defeito com a imagem: o reinício do mesmo contêiner fica registrado, e o contêiner novo e a recuperação têm de
-fazer o manager ler a configuração gerada.
+fazer o manager ler a configuração gerada. O init ainda troca dois marcadores no `ossec.conf` depois da cópia
+(`to_be_replaced_by_hostname` e `to_be_replaced_by_cluster_key`): a configuração gerada não pode ter nenhum dos dois,
+ou a conferência nunca daria igual (`tests/test_render_manager_config.py` confere).
 
 No fim de cada execução, o `wazuh-apply.sh` grava para o worker o sinal `applied` (`/run/verax/wazuh-signal/applied`,
 sem segredo): a geração da lista (o SHA-256 dela), `ok` ou `error`, a hora e `seq`, o número de sequência das trocas

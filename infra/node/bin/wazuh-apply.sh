@@ -28,7 +28,8 @@
 # fora do script com o volume de antes (um `docker start`, uma partida antiga) é visto, e a configuração é aplicada de
 # novo. Sem o healthcheck, a configuração anterior volta ao lugar (o gerador a guardou em .prev), o manager sobe com ela
 # num contêiner novo, conferida do mesmo jeito, e a que falhou não é tentada de novo enquanto for a mesma. Um manager
-# parado nunca é ligado aqui: o `start.sh wazuh-up` o sobe num contêiner novo e chama este script de novo, para conferir.
+# parado nunca é ligado aqui: a configuração fica pronta para a partida dele, sem sinal (não há o que conferir), e o
+# `start.sh wazuh-up` o sobe num contêiner novo e chama este script de novo, para conferir e gravar o sinal.
 #
 # Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS), o gerador recebe
 # VERAX_AWS_STATIC_KEYS=1: os profiles ficam sem o papel e o token do Google, e as credenciais vêm do arquivo
@@ -38,7 +39,8 @@
 #
 # No fim, o sinal sem segredo para o worker: /run/verax/wazuh-signal/applied, com a geração (o SHA-256 da lista, o mesmo
 # que o worker calcula; null se a lista nem chegou), ok ou error, a hora e o número de sequência (seq). Com error, o
-# worker marca as contas AWS com `wazuh_apply_failed`.
+# worker marca as contas AWS com `wazuh_apply_failed`. Ok só sai com a conferência: o manager no ar, lendo o hash do
+# gerador. Com ele parado, o sinal fica como estava (o worker vê a geração nova como pendente até a conferência).
 #
 # O número de sequência conta as trocas da configuração que o manager roda: cada contêiner novo dele com outra
 # configuração (o da volta à anterior também), o reinício da recuperação, a configuração deixada para a próxima partida
@@ -170,10 +172,12 @@ manager_reads() { # <hash>
 
 # Sobe o manager num contêiner novo, com a configuração que está no volume, e confere se ele a lê. Sem isso, a
 # recuperação: a cópia que o init da imagem faria, de dentro do manager, e o reinício (os arquivos já estão no lugar,
-# faça o init o que fizer), contado como outra troca. 0: saudável e lendo o <hash>; 1: não ficou saudável; 2: saudável,
-# mas sem ler o <hash> nem depois da recuperação (ou sem conferir); 3: o Docker recusou o contêiner novo.
+# faça o init o que fizer). Cada partida é uma troca, contada antes de acontecer. 0: saudável e lendo o <hash>; 1: não
+# ficou saudável; 2: saudável, mas sem ler o <hash> nem depois da recuperação (ou sem conferir); 3: o Docker recusou o
+# contêiner novo (ou o reinício).
 start_manager() { # <hash>
   local status=0
+  count_change
   compose up --detach --force-recreate --no-deps wazuh.manager || return 3
   manager_healthy || return 1
   manager_reads "$1" || status=$?
@@ -231,12 +235,13 @@ fi
 if ! manager_running; then
   # Parado (o wazuh-up o sobe em seguida, num contêiner novo, e chama este script de novo para conferir; ou alguém o
   # parou): ele lê esta configuração quando subir. Se não é a que ele rodava (depois de um reboot, nem se sabe qual
-  # era), é uma troca.
+  # era), é uma troca. Sem sinal: ok só com a conferência, e com ele parado não há o que conferir (até 04/12/2026, o
+  # sinal dizia ok aqui, e o manager que voltava no mesmo contêiner seguia com a configuração de antes).
   if [[ $hash != "$running" ]]; then count_change; fi
   printf '%s\n' "$hash" >"$state/running"
   rm -f "$state/unapplied"
-  signal_applied "$generation" ok
-  echo 'Configuração do manager pronta para a próxima partida dele.'
+  echo 'Configuração do manager pronta para a próxima partida dele; o sinal sai com a conferência, depois que ele' \
+    'subir.'
   exit 0
 fi
 if [[ $hash == "$running" || $hash == "$unapplied" ]]; then
@@ -270,9 +275,9 @@ if [[ $hash == "$running" || $hash == "$unapplied" ]]; then
 fi
 
 echo 'Configuração do manager nova: subindo só o manager, num contêiner novo.'
-# A troca é contada e o hash da que ele rodava é esquecido antes da troca: se o script parar daqui até o sinal, a
-# execução seguinte não sabe o que o manager roda, troca de novo e conta outra troca (o worker vê o salto).
-count_change
+# O hash da que ele rodava é esquecido antes da troca (que o start_manager conta antes de fazer): se o script parar
+# daqui até o sinal, a execução seguinte não sabe o que o manager roda, troca de novo e conta outra troca (o worker vê o
+# salto).
 rm -f "$state/running"
 result=0
 start_manager "$hash" || result=$?
@@ -304,13 +309,13 @@ esac
 echo "ERRO: o manager não ficou saudável em $HEALTH_TIMEOUT s com a configuração nova: voltando a anterior." >&2
 printf '%s\n' "$hash" >"$state/failed"
 previous=$(rollback)
-# A volta à configuração anterior é outra troca.
-count_change
 result=0
 if [[ $previous =~ ^[0-9a-f]{64}$ ]]; then
+  # A volta à configuração anterior é outra troca (contada no start_manager).
   start_manager "$previous" || result=$?
 else
-  # Sem a anterior, o volume segue com a que falhou: o contêiner novo é só a última chance de ele voltar.
+  # Sem a anterior, o volume segue com a que falhou: o contêiner novo é só a última chance de ele voltar, e outra troca.
+  count_change
   compose up --detach --force-recreate --no-deps wazuh.manager || true
   result=1
 fi

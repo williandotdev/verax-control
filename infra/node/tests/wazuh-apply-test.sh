@@ -21,12 +21,13 @@
 # dela; o manager só sobe de novo quando o hash muda e está no ar, e sempre num contêiner novo; sem o healthcheck, a
 # configuração anterior volta e o manager sobe com ela, e a mesma configuração não é tentada outra vez; um erro do CLI
 # nunca vira "nenhuma conta"; o sinal `applied` diz ok ou error com a geração. Ok só com a conferência: o que o manager
-# lê é o que o gerador escreveu. A configuração nova depois da primeira partida (o defeito de 04/12/2026: o reinício do
-# mesmo contêiner, com o multigroups vazio, deixava o manager com a configuração da instalação e o sinal ok), o manager
-# que sobe de novo por fora com o volume de antes, o init que não copia nem no contêiner novo (a recuperação, e sem ela o
-# erro, sem reiniciar em laço) e a conferência que não roda. Nos cenários com o gerador de verdade (python3), a
-# conferência também é a de verdade, e o manager lê os arquivos byte a byte; a volta traz os profiles da AWS junto com a
-# configuração, e o token do Google fica como o host o deixou.
+# lê é o que o gerador escreveu (com ele parado, a configuração fica pronta e o sinal fica como estava). A configuração
+# nova depois da primeira partida (o defeito de 04/12/2026: o reinício do mesmo contêiner, com o multigroups vazio,
+# deixava o manager com a configuração da instalação e o sinal ok), o manager que sobe de novo por fora com o volume de
+# antes, o init que não copia nem no contêiner novo (a recuperação, e sem ela o erro, sem reiniciar em laço) e a
+# conferência que não roda. Nos cenários com o gerador de verdade (python3), a conferência também é a de verdade, e o
+# manager lê os arquivos byte a byte; a volta traz os profiles da AWS junto com a configuração, e o token do Google fica
+# como o host o deixou.
 #
 # O número de sequência do sinal `applied` (seq): começa na hora do host, fica no disco do nó (fora do /run), só cresce
 # e conta cada troca da configuração do manager (o contêiner novo com a nova, o da volta à anterior, o reinício da
@@ -221,8 +222,9 @@ events() { tr '\n' ' ' <"$state/events" | sed 's/ $//'; }
 # O número de sequência: o do sinal `applied` e o do contador no disco (vazio sem o arquivo ou sem o campo).
 applied_seq() { applied | grep -oE '"seq":[0-9]+' | cut -d: -f2 || true; }
 counter() { cat "$seq_dir/seq" 2>/dev/null || true; }
-# Quanto o número de sequência do sinal andou desde <antes>.
+# Quanto o número de sequência do sinal andou desde <antes>; e o do contador (com o manager parado, não há sinal).
 seq_step() { echo $(($(applied_seq) - $1)); }
+counter_step() { echo $(($(counter) - $1)); }
 
 # Um token no formato do Google (três partes em base64 da URL), montado aqui: nenhum token fica no repositório.
 segment() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
@@ -390,16 +392,17 @@ expect "a lista inteira do CLI na entrada do gerador" igual "$(same "$SOURCES" "
 expect "o IP de saída do node.conf para as regras do papel" 'VERAX_NODE_EGRESS_IPS=203.0.113.10/32' \
   "$(cat "$state/render.egress")"
 expect "o hash fica como o da configuração do manager" "$HASH_A" "$(cat "$run/wazuh-apply/running")"
-expect "applied: ok com a geração (o SHA-256 da lista), a hora e o número de sequência" \
-  "\\{\"generation\":\"$GENERATION\",\"status\":\"ok\",\"at\":\"$ISO\",\"seq\":[1-9][0-9]{9,14}\\}" "$(applied)"
-expect "applied 0440 na pasta 1770; o estado do host 0700" '440 1770 700' \
-  "$(mode "$run/wazuh-signal/applied") $(mode "$run/wazuh-signal") $(mode "$run/wazuh-apply")"
-expect "nenhum arquivo temporário na pasta dos sinais" 'applied' "$(listing "$run/wazuh-signal")"
+expect "  sem sinal e sem conferência: ok só com o manager no ar, lendo a gerada" 'ausente 0' "$(applied) $(checks)"
 
 manager_up
 expect "manager no ar com a mesma configuração: nada reinicia" '0 ' "$(code_of wazuh-apply) $(events)"
 expect "  e a conferência (o job só leitura) confirma que ele lê a gerada" '1 1' \
   "$(checks) $(grep -c ' --profile setup run --rm -T manager-config-check$' "$state/docker.log")"
+expect "applied: ok com a geração (o SHA-256 da lista), a hora e o número de sequência" \
+  "\\{\"generation\":\"$GENERATION\",\"status\":\"ok\",\"at\":\"$ISO\",\"seq\":[1-9][0-9]{9,14}\\}" "$(applied)"
+expect "applied 0440 na pasta 1770; o estado do host 0700" '440 1770 700' \
+  "$(mode "$run/wazuh-signal/applied") $(mode "$run/wazuh-signal") $(mode "$run/wazuh-apply")"
+expect "nenhum arquivo temporário na pasta dos sinais" 'applied' "$(listing "$run/wazuh-signal")"
 
 printf '%s\n' "$HASH_B" >"$state/hash"
 echo healthy >"$state/health.seq"
@@ -439,17 +442,19 @@ expect "uma configuração diferente é tentada, e a marca da que falhou sai" '0
 echo "== wazuh-apply.sh: o número de sequência do sinal applied conta cada troca da configuração do manager"
 scenario
 before=$(date -u +%s)
-expect "a primeira execução (manager parado, configuração para a próxima partida): aplicada" 0 "$(code_of wazuh-apply)"
-first=$(applied_seq)
+expect "a primeira execução (manager parado, configuração para a próxima partida): pronta, sem sinal" '0 ausente' \
+  "$(code_of wazuh-apply) $(applied)"
+first=$(counter)
 expect "  o contador nasce da hora do host e já conta essa troca" sim \
   "$( ((first > before && first <= $(date -u +%s) + 1)) && echo sim || echo "não: $first")"
-expect "  o número do sinal é o do contador, guardado no disco do nó, fora do /run" "$first sim" \
-  "$(counter) $([[ $seq_dir != "$run"/* && -f $seq_dir/seq ]] && echo sim || echo não)"
+expect "  guardado no disco do nó, fora do /run" sim \
+  "$([[ $seq_dir != "$run"/* && -f $seq_dir/seq ]] && echo sim || echo não)"
 expect "  contador 0600 numa pasta 0700, sem arquivo temporário" '600 700 seq' \
   "$(mode "$seq_dir/seq") $(mode "$seq_dir") $(listing "$seq_dir")"
-expect "manager parado e a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(seq_step "$first")"
+expect "manager parado e a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(counter_step "$first")"
 manager_up
-expect "manager no ar com a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(seq_step "$first")"
+expect "manager no ar com a mesma configuração: nenhuma troca, e o primeiro sinal leva o número do contador" \
+  "0 0 $first" "$(code_of wazuh-apply) $(seq_step "$first") $(counter)"
 printf '%s\n' "$HASH_B" >"$state/hash"
 echo healthy >"$state/health.seq"
 expect "configuração nova, manager saudável: uma troca" '0 1' "$(code_of wazuh-apply) $(seq_step "$first")"
@@ -473,8 +478,8 @@ expect "o contador no disco acompanha o sinal" "$(applied_seq)" "$(counter)"
 rm -rf "$run/wazuh-apply" "$run/wazuh-signal"
 rm -f "$state/running"
 printf '%s\n' "$HASH_B" >"$state/hash"
-expect "depois do reboot (o /run vazio): o contador continua de onde estava, e a partida conta uma troca" '0 4' \
-  "$(code_of wazuh-apply) $(seq_step "$first")"
+expect "depois do reboot (o /run vazio): o contador continua de onde estava, e a partida conta uma troca" '0 4 ausente' \
+  "$(code_of wazuh-apply) $(counter_step "$first") $(applied)"
 
 # A troca que para no meio (o Docker recusa o contêiner novo): o número já andou no disco, o sinal diz error com ele, e
 # a execução seguinte não confia no que o manager roda: troca de novo e conta outra troca.
@@ -573,8 +578,8 @@ echo "== wazuh-apply.sh: configuração nova depois da primeira partida, com o m
 scenario
 real_generator
 printf '[%s]\n' "$SOURCES_A" >"$state/sources"
-expect "a instalação: com o manager parado, a configuração fica pronta para a partida dele" '0 ' \
-  "$(code_of wazuh-apply) $(events)"
+expect "a instalação: com o manager parado, a configuração fica pronta para a partida dele, sem sinal" '0  ausente' \
+  "$(code_of wazuh-apply) $(events) $(applied)"
 manager_up
 expect "o wazuh-up confere com o manager no ar: ele lê a da instalação, e nada reinicia" '0  ok' \
   "$(code_of wazuh-apply) $(events) $(status_of_applied)"
@@ -597,11 +602,13 @@ echo "== wazuh-apply.sh: o manager que sobe de novo por fora com o volume de ant
 rm -f "$state/running"
 printf '[%s]\n' "$SOURCES_NEW" >"$state/sources"
 : >"$state/events"
+signal_before=$(applied)
 expect "manager parado: a configuração pronta para a próxima partida dele" '0 ' "$(code_of wazuh-apply) $(events)"
+expect "  o sinal fica como estava: nenhum ok sem a conferência" igual "$(same "$signal_before" "$(applied)")"
 touch "$state/running"
 expect "  ele volta no mesmo contêiner, lendo a de antes" diferente "$(reads_generated)"
 echo healthy >"$state/health.seq"
-before=$(applied_seq)
+before=$(counter)
 expect "a conferência vê que ele não lê a gerada e aplica de novo, num contêiner novo" '0 recreate ok' \
   "$(code_of wazuh-apply) $(events) $(status_of_applied)"
 expect "  agora ele lê a gerada" igual "$(reads_generated)"

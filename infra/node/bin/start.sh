@@ -1133,9 +1133,10 @@ wazuh_up() {
   # inteiro, e no reinício do mesmo contêiner (o parado pelo wazuh-down, ou o de antes do reboot) ele para antes da
   # cópia num nó sem grupos de agentes (infra/node/compose.wazuh.yaml). O indexer já está no ar e fica como está.
   compose up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager
-  # A conferência do que ele lê (o wazuh-apply.sh de novo, agora com ele no ar): diferente da gerada, ele aplica de novo
-  # e, sem conseguir, grava o sinal de erro para o worker. Uma falha não para a partida: o resto (o usuário do medidor,
-  # o smoke test e a guarda do metadata) roda do mesmo jeito.
+  # A conferência do que ele lê (o wazuh-apply.sh de novo, agora com ele no ar), que grava o sinal para o worker (a
+  # chamada de cima, com ele parado, só deixa a configuração pronta): ok com a gerada; diferente, ele aplica de novo e,
+  # sem conseguir, grava o erro. Uma falha não para a partida: o resto (o usuário do medidor, o smoke test e a guarda do
+  # metadata) roda do mesmo jeito.
   /opt/verax/bin/wazuh-apply.sh ||
     echo 'AVISO: o manager subiu, mas a configuração dele não foi conferida (veja acima); o timer tenta de novo.' >&2
   # O usuário verax_stats da API do manager (só manager:read), que o worker usa no medidor (PR-V6): criado ou acertado

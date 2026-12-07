@@ -194,20 +194,53 @@ describe("AWS sem chave no Wazuh do nó: o template, o gerador, o host e o worke
     expect(10 ** (Number(digits) + 1) - 1).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
     // Sem contador, ele recomeça da hora do host, em segundos: acima de qualquer valor que o worker já viu.
     expect(apply).toContain('  seq=$(date -u +%s)\n  write_seq\n');
-    // Toda troca do que o manager roda é contada antes de acontecer: os dois reinícios e a configuração deixada para a
-    // próxima partida dele.
-    const lines = apply.split('\n');
-    const restarts = lines.flatMap((line, index) =>
-      line === 'compose restart wazuh.manager' ? [index] : [],
+    // Toda troca do que o manager roda é contada antes de acontecer: cada partida dele (o contêiner novo do
+    // start_manager, com a configuração nova ou com a anterior; o da volta sem a anterior; o reinício da recuperação),
+    // a configuração deixada para a próxima partida dele e as trocas que a conferência acha feitas por fora.
+    const lines = apply.split('\n').map((line) => line.trim());
+    const starts = lines.flatMap((line, index) =>
+      /^compose (?:up --detach --force-recreate --no-deps|restart) wazuh\.manager\b/.test(line)
+        ? [index]
+        : [],
     );
-    expect(restarts).toHaveLength(2);
-    for (const index of restarts) {
+    expect(starts).toHaveLength(3);
+    for (const index of starts) {
       expect(lines.slice(index - 2, index)).toContain('count_change');
     }
+    // O reinício do mesmo contêiner só vem depois da cópia de dentro do manager: nele, o init da imagem para antes de
+    // copiar /wazuh-config-mount num nó sem grupos de agentes (04/12/2026), e a configuração não chegava ao manager.
+    const restarts = lines.flatMap((line, index) =>
+      line.startsWith('compose restart wazuh.manager') ? [index] : [],
+    );
+    expect(restarts).toHaveLength(1);
+    expect(lines[(restarts[0] ?? 0) - 1]).toMatch(
+      /^compose exec -T wazuh\.manager cp -r \/wazuh-config-mount\/etc \/var\/ossec\/ /,
+    );
     expect(apply).toContain(
       '  if [[ $hash != "$running" ]]; then count_change; fi\n  printf \'%s\\n\' "$hash" >"$state/running"\n',
     );
-    expect(apply.match(/\bcount_change\b/g)).toHaveLength(4);
+    // A definição e as seis chamadas: as duas do start_manager, a da volta sem a anterior, a da configuração deixada
+    // para a próxima partida, a da que chegou ao manager por fora e a da troca por fora que a conferência acha.
+    expect(apply.match(/\bcount_change\b/g)).toHaveLength(7);
+    // Ok só com a conferência (o manager lendo o hash do gerador): o manager parado não grava sinal nenhum, e os dois
+    // ok são o da conferência sem troca e o do start_manager, que confere depois da partida.
+    expect(statuses.filter((status) => status === 'ok')).toHaveLength(2);
+    const stopped = /^if ! manager_running; then\n([\s\S]*?)^fi$/m.exec(apply)?.[1];
+    expect(stopped).toBeDefined();
+    expect(stopped).not.toContain('signal_applied');
+    expect(apply).toMatch(/^ {2}manager_reads "\$1" \|\| status=\$\?$/m);
+  });
+
+  it('a conferência do que o manager lê: o gerador com --effective, só leitura, nos volumes que o manager usa', () => {
+    // O job lê o volume da configuração gerada e o do /var/ossec/etc do manager, os dois só leitura.
+    expect(composeWazuh).toContain('      - --effective\n');
+    expect(composeWazuh).toContain(
+      '      - manager-config:/verax/config:ro\n      - manager-etc:/verax/effective/etc:ro\n',
+    );
+    expect(composeWazuh).toContain('      - manager-etc:/var/ossec/etc\n');
+    expect(composeWazuh).toContain('      - manager-config:/wazuh-config-mount:ro\n');
+    expect(constant(renderer, /^EFFECTIVE_FLAG = "(.+)"$/m)).toBe('--effective');
+    expect(apply).toContain('compose --profile setup run --rm -T manager-config-check </dev/null');
   });
 
   it('a lista: a versão, os campos e os tetos que o worker e o CLI imprimem são os que o gerador aceita', () => {

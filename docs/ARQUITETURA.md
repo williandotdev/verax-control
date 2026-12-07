@@ -1169,13 +1169,15 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      `--effective`; os volumes da configuração gerada e do `/var/ossec/etc` do manager só leitura, sem rede, só com a
      capability de ler) imprime o hash dos arquivos que o manager tem nos caminhos da configuração gerada, com a mesma
      conta do hash do gerador (sem o `authd.pass`, sem seguir link, sem contar o que o manager tem a mais). O sinal só
-     diz ok com os dois iguais. Diferente depois da troca, uma recuperação que não depende do init: a mesma cópia, de
+     diz ok com os dois iguais; com o manager parado, não há o que conferir: a configuração fica pronta para a partida
+     dele e o sinal fica como estava (a geração nova aparece como pendente até a execução do `wazuh-up` depois da
+     partida, ou a do timer, conferir). Diferente depois da troca, uma recuperação que não depende do init: a mesma cópia, de
      dentro do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`), e o reinício do mesmo contêiner, contado como outra
      troca. Ainda diferente, o sinal de erro, e a configuração fica marcada (`unapplied`): enquanto a lista for a mesma,
      as execuções seguintes só conferem, sem reiniciar em laço, até ela chegar ao manager (pelo
      `systemctl restart verax-wazuh`) ou a lista mudar. A cada execução com a configuração que o manager deveria rodar,
-     a conferência é refeita sem reiniciar nada: o manager que subiu de novo por fora com o volume de antes é visto, e a configuração é
-     aplicada de novo, contada como duas trocas (a de fora, que ninguém contou, e a de agora). A conferência que não roda
+     a conferência é refeita sem reiniciar nada: o manager que subiu de novo por fora com o volume de antes é visto, e a
+     configuração é aplicada de novo, contada como duas trocas (a de fora, que ninguém contou, e a de agora). A conferência que não roda
      nunca vira ok nem reinício.
    - **Os sinais, sem segredo**, em `/run/verax/wazuh-signal` (root e o grupo do worker, 1770; montada com escrita só
      no worker, em `WAZUH_SIGNAL_DIR`): a tarefa `wazuh-config` do worker (a cada 30 s) grava a `generation` (o SHA-256

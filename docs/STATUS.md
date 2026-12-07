@@ -8821,7 +8821,9 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   execuções seguintes só conferem, sem reiniciar em laço; `sudo systemctl restart verax-wazuh` tenta de novo). A
   conferência roda também a cada execução com a configuração que o manager deveria rodar (o timer de 15 min), sem
   reiniciar: o manager que subiu de novo por fora com o volume de antes é visto e recebe a configuração de novo, e o
-  `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. O `seq` conta a recuperação e a
+  `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. Com o manager parado, não há o
+  que conferir: a configuração fica pronta para a partida dele e o sinal fica como estava (antes, dizia ok sem
+  conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `seq` conta a recuperação e a
   troca feita por fora (a prova do dono dos alertas do CloudWatch Logs cai nesses casos). Avaliado e não escolhido como
   caminho principal: copiar a configuração para o volume `manager-etc` antes de reiniciar (escreveria na pasta de um
   manager que processa log de fora como root, e num volume ainda vazio, antes da primeira partida, quebraria o init); e
@@ -8834,8 +8836,12 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Testes novos:** o Docker simulado do `wazuh-apply-test.sh` copia a configuração só num contêiner novo ou pela cópia
   de dentro do manager, como a 4.14.9; cenários da fonte nova depois da instalação com o gerador e a conferência de
   verdade (byte a byte), do manager que sobe de novo por fora, do init que não copia nem no contêiner novo (a
-  recuperação, e sem ela o erro sem laço), da conferência que não roda e da célula. Contra o `wazuh-apply.sh` anterior,
-  31 verificações falham. No gerador, a classe `EffectiveTest`. No `ci-test.sh`, a conferência em cada subida e o item
+  recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem sinal e da célula. Contra
+  o `wazuh-apply.sh` anterior, 36 verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os
+  gerados, byte a byte" com o sinal ok). No gerador, a classe `EffectiveTest` (com a guarda dos dois marcadores que o
+  init troca no `ossec.conf` depois da cópia). No contrato da API (`apps/api/test/wazuh-contract.test.ts`), cada
+  partida do manager contada antes, o reinício só depois da cópia de dentro dele, nenhum sinal com ele parado e o job
+  só leitura. No `ci-test.sh`, a conferência em cada subida e o item
   10: com a imagem, o reinício do mesmo contêiner fica registrado, e o contêiner novo e a recuperação têm de fazer o
   manager ler a configuração gerada. No `aws-node-test.sh`, o `wazuh-up` com o contêiner novo e as duas chamadas.
 - **Arquivos:** `infra/node/bin/wazuh-apply.sh`, `infra/node/bin/start.sh`, `infra/node/compose.wazuh.yaml` (job
@@ -8843,7 +8849,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   até quatro partidas do manager), `infra/wazuh/scripts/render-manager-config.py` (`--effective`),
   `infra/wazuh/docker-compose.yml` (só o comentário: no EC2 legado a configuração já muda pela label, que recria o
   contêiner), `infra/wazuh/scripts/ci-test.sh`, `infra/node/tests/wazuh-apply-test.sh`,
-  `infra/node/tests/aws-node-test.sh`, `infra/wazuh/tests/test_render_manager_config.py`, `infra/wazuh/README.md`,
+  `infra/node/tests/aws-node-test.sh`, `infra/wazuh/tests/test_render_manager_config.py`,
+  `apps/api/test/wazuh-contract.test.ts`, `infra/wazuh/README.md`,
   `docs/ARQUITETURA.md`, `docs/runbooks/homologacao-onboarding-aws.md` (H-26).
 - **Dependências novas:** nenhuma. **IAM:** nenhum.
 - **No nó já instalado:** a versão nova do pacote sobe o manager num contêiner novo no primeiro `wazuh-up`, e a
