@@ -108,8 +108,8 @@ function newPasswordProblem(error: ApiRequestError): string | undefined {
 
 /**
  * Mensagens de erro da autenticação. Nunca dizem se um e-mail existe: credencial errada, usuário
- * inexistente ou desativado recebem a mesma mensagem. A senha temporária vencida e o cliente suspenso têm mensagem
- * própria: a API só as devolve a quem acertou a senha.
+ * inexistente ou desativado recebem a mesma mensagem. A senha temporária vencida, o cliente suspenso e a conta da Verax
+ * que entra só pelo Admin master têm mensagem própria: a API só as devolve a quem acertou a senha.
  */
 export function authErrorMessage(error: unknown, step: AuthStep): string {
   if (!(error instanceof ApiRequestError))
@@ -125,6 +125,10 @@ export function authErrorMessage(error: unknown, step: AuthStep): string {
   // Cliente suspenso por falta de pagamento (CE-02): como a senha vencida, só chega a quem acertou a senha.
   if (error.code === 'TENANT_SUSPENDED' && (step === 'sign-in' || step === 'code'))
     return 'O acesso da sua empresa está suspenso por uma pendência de pagamento. Fale com o responsável pela contratação na sua empresa.';
+  // A conta da Verax no nó de um cliente entra só pelo console (decisão de 04/12/2026): como a senha vencida, só chega a
+  // quem acertou a senha.
+  if (error.code === 'CONSOLE_LOGIN_REQUIRED' && (step === 'sign-in' || step === 'code'))
+    return 'Esta conta da Verax não entra com senha. Use "Entrar com o Admin master".';
 
   switch (step) {
     case 'sign-in':

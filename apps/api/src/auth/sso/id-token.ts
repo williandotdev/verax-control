@@ -21,7 +21,8 @@ import {
  *   `ed25519` não aceita outro algoritmo, nem um HMAC com a chave pública como segredo);
  * - as declarações: objeto estrito (campo a mais recusa), `iss` igual à origem do console, `aud` igual ao cliente (texto,
  *   nunca lista), prazo vigente com 30 s de folga, `iat` no passado, validade de no máximo 5 min, `auth_time` antes do
- *   `iat`, o `nonce` do pedido e `amr` com senha e código de uso único.
+ *   `iat`, o `nonce` do pedido e `amr` com senha e código de uso único. Com `maxAuthAgeSeconds` (o nó de um cliente,
+ *   onde o segundo fator é o do console), o login no console (`auth_time`) também não pode ser mais velho que isso.
  *
  * O `jti` de uso único é conferido por quem chama, no banco (`SsoTokenUse`): aqui só o formato.
  */
@@ -33,6 +34,8 @@ export interface IdTokenExpectations {
   audience: string;
   nonce: string;
   now: Date;
+  /** A idade máxima do login no console (`auth_time`), em segundos; sem informar, sem limite além do do console. */
+  maxAuthAgeSeconds?: number | undefined;
 }
 
 /** Por que um token foi recusado (vai ao log e à auditoria; a pessoa vê só a recusa genérica). */
@@ -48,7 +51,8 @@ export type IdTokenRefusal =
   | 'not_yet_valid'
   | 'too_long_lived'
   | 'wrong_nonce'
-  | 'weak_authentication';
+  | 'weak_authentication'
+  | 'stale_authentication';
 
 export type IdTokenResult = { ok: true; claims: SsoIdTokenClaims } | { ok: false; reason: IdTokenRefusal };
 
@@ -127,6 +131,12 @@ export function verifyIdToken(token: string, expected: IdTokenExpectations): IdT
   if (!sameSecret(claims.nonce, expected.nonce)) return { ok: false, reason: 'wrong_nonce' };
   if (!SSO_AMR.every((method) => claims.amr.includes(method))) {
     return { ok: false, reason: 'weak_authentication' };
+  }
+  if (
+    expected.maxAuthAgeSeconds !== undefined &&
+    now - claims.auth_time > expected.maxAuthAgeSeconds + SSO_CLOCK_SKEW_SECONDS
+  ) {
+    return { ok: false, reason: 'stale_authentication' };
   }
   return { ok: true, claims };
 }
