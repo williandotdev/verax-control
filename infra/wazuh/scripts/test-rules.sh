@@ -423,17 +423,17 @@ critical_identity() { # <root|root-servico|usuario|sso|sessao>
     # O usuário IAM com chave de longa duração (AKIA), a mesma chave numa chamada que um serviço da AWS faz em nome
     # dele, outro usuário com chave, o usuário pela sessão do console (ASIA), a chave de API do Bedrock (sem
     # accessKeyId) e o papel de uma instância (credencial entregue pelo serviço de metadados).
-    usuario-chave) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000000", "userName": "dev"}' \
+    usuario-chave) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIA-EXEMPLO-0000000", "userName": "dev"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
-    usuario-chave-servico) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000000", "userName": "dev", "invokedBy": "cloudformation.amazonaws.com"}' \
+    usuario-chave-servico) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "AKIA-EXEMPLO-0000000", "userName": "dev", "invokedBy": "cloudformation.amazonaws.com"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
-    ops) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL2", "arn": "arn:aws:iam::%s:user/ops", "accountId": "%s", "accessKeyId": "AKIAEXEMPLO000000009", "userName": "ops"}' \
+    ops) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL2", "arn": "arn:aws:iam::%s:user/ops", "accountId": "%s", "accessKeyId": "AKIA-EXEMPLO-0000009", "userName": "ops"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
-    usuario-console) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "ASIAEXEMPLO000000000", "userName": "dev", "sessionContext": {"attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "true"}}}' \
+    usuario-console) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:user/dev", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000000", "userName": "dev", "sessionContext": {"attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "true"}}}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
     chave-api) printf '{"type": "IAMUser", "principalId": "EXEMPLOPRINCIPAL3", "arn": "arn:aws:iam::%s:user/BedrockAPIKey-exemplo", "accountId": "%s", "userName": "BedrockAPIKey-exemplo"}' \
       "$ACCOUNT_A" "$ACCOUNT_A" ;;
-    papel-instancia) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:i-0exemplo", "arn": "arn:aws:sts::%s:assumed-role/app/i-0exemplo", "accountId": "%s", "accessKeyId": "ASIAEXEMPLO000000001", "sessionContext": {"sessionIssuer": {"type": "Role", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:role/app", "accountId": "%s", "userName": "app"}, "attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "false"}, "ec2RoleDelivery": "2.0"}}' \
+    papel-instancia) printf '{"type": "AssumedRole", "principalId": "EXEMPLOPRINCIPAL:i-0exemplo", "arn": "arn:aws:sts::%s:assumed-role/app/i-0exemplo", "accountId": "%s", "accessKeyId": "ASIA-EXEMPLO-0000001", "sessionContext": {"sessionIssuer": {"type": "Role", "principalId": "EXEMPLOPRINCIPAL", "arn": "arn:aws:iam::%s:role/app", "accountId": "%s", "userName": "app"}, "attributes": {"creationDate": "2026-11-01T09:00:00Z", "mfaAuthenticated": "false"}, "ec2RoleDelivery": "2.0"}}' \
       "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" "$ACCOUNT_A" ;;
     *) identity "$1" ;;
   esac
