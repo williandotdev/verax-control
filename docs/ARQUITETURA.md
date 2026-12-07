@@ -536,6 +536,10 @@ nas instâncias do cliente (regras do próprio Wazuh). Um teste confere que toda
 título e que nenhum título leva campo do evento: é o título, e não a descrição, que o aviso por e-mail (PR-16) pode
 usar.
 
+**Os números desta tabela são IDs Verax** (decisão de 04/12/2026, "Independência do motor de detecção"): o ID que vai
+para o achado é do produto, congelado como está, mesmo nas faixas que hoje coincidem com o ID da regra no Wazuh. O ID no
+motor vira referência guardada no catálogo, e uma regra nova pode ter, no motor, um ID diferente do ID Verax.
+
 ### Cobertura de detecção: o catálogo de cenários (UC-1)
 
 _(UC-1 feito: contratos, catálogo e validação. A construir: o corredor de evidências no CI (UC-2), a API e a situação por
@@ -572,6 +576,333 @@ cliente (UC-3), a tela (UC-5) e o artefato do catálogo na versão do nó (UC-6)
 - **Fora do catálogo hoje:** as regras genéricas do Wazuh no CloudWatch Logs e as demais regras de fábrica dos agentes
   (nível 7 ou mais) que o código não cita por ID, como as do detector de vulnerabilidades: viram achado, mas não têm
   lista fechada no repositório. O nó não envia nada do catálogo ao plano de controle.
+
+## Independência do motor de detecção (decisão de 04/12/2026)
+
+_(Desenho, nada construído ainda: orienta os PRs da fase 2. O inventário do que hoje depende do Wazuh, conferido no
+código, fica em [`docs/inventario-do-motor.md`](inventario-do-motor.md), e cada PR da fase 2 risca o que resolver.)_
+
+**Por quê.** A 5.0 do Wazuh ainda não saiu (só existe a `v5.0.0-rc3`, de 04/12/2026, sem data de versão final), e o que
+ela muda atinge o produto de uma vez: o manager deixa de avaliar regras (elas passam a Sigma com extensões da Wazuh,
+avaliadas em detectores agendados no indexer); as regras XML não migram e não há conversor; não há correlação nem
+frequência (`if_sid`, `if_matched_sid`, `frequency`, `timeframe`, `same_*` e `different_*` deixam de existir); o índice
+`wazuh-alerts-*` some (o equivalente é `wazuh-findings-v5-*`, com o ID da regra em UUID e a severidade em palavra, e os
+níveis 4, 5 e 6 viram todos `low`); o módulo da AWS sai do manager e passa ao agente; o manager e o indexer não se
+atualizam no lugar (é instalação nova), e o histórico do indexer não vem junto. **Decisão do responsável:** o Wazuh fica
+na 4.14.x e vira peça trocável. O produto passa a ter o próprio contrato de detecção, e o motor só entrega fatos a ele.
+
+**O que muda e o que fica:**
+
+- achado, caso, incidente, exceções, relatórios e painel só conhecem o **evento de detecção interno**, com ID de regra e
+  severidade da Verax; o `rule.id` e o `rule.level` do motor viram referência. Hoje o painel ainda lê o documento do motor
+  no detalhe do achado (o `rawEvent`, seção 2.2 do inventário), e isso muda junto;
+- um **adaptador por motor** é o único código que lê o documento do motor (hoje, o `wazuh-alerts-*` do 4.14.x);
+- o **catálogo** (`detections/`) é a fonte do ID, da severidade, do ATT&CK, do playbook, da origem e da licença, dos
+  eventos de teste e dos IDs de cada regra no motor;
+- **repetição e correlação** saem do XML e vão para o produto;
+- **Sigma** é a fonte das detecções novas da AWS, com conversão própria para o XML da 4.x enquanto a fonte estiver no
+  motor;
+- **OCSF** é vocabulário e formato de exportação, nunca o banco;
+- a **coleta da AWS** (S3 e CloudWatch Logs) passa a um coletor próprio no worker, antes de qualquer 5.0;
+- o **agente** nas instâncias continua o pacote oficial do Wazuh 4.14.x, sem fork; ele não é o foco desta mudança, e os
+  alertas dele passam pelo mesmo adaptador.
+
+### O evento de detecção interno
+
+Contrato único entre quem detecta (o adaptador de um motor, o coletor próprio, as regras do worker) e o resto do produto.
+Vive na API (`apps/api/src/detection/event.ts`, schema zod); o painel continua lendo o achado. O `rawEvent` do detalhe
+(`FindingDetail`, hoje o alerta do Wazuh inteiro, de onde o painel tira o `data.aws` para a alteração) passa a ser a
+evidência mínima do evento; o documento do motor fica só para os achados antigos, lido pelo `engine.alertRef` e mostrado
+como JSON, sem o painel ler campo dele. A alteração sai só da API, que já a extrai no adaptador.
+
+| Campo                                      | O que é                                                                                                                           | De onde vem                                                                                                      |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `version`                                  | Versão do contrato (`1`)                                                                                                          | fixo                                                                                                             |
+| `ruleId`                                   | **ID Verax** da regra: de 1 a 6 dígitos (`^\d{1,6}$`, o formato e o `VarChar(6)` de hoje)                                         | catálogo, pela referência do motor                                                                               |
+| `severity`                                 | `critical`, `high`, `medium` ou `low`, **da Verax**                                                                               | catálogo; no GuardDuty, a faixa da própria AWS, como hoje                                                        |
+| `level`                                    | Nível Verax (0 a 15), só para ordenar e mostrar                                                                                   | catálogo                                                                                                         |
+| `title`                                    | Título fixo em português, sem campo do evento                                                                                     | catálogo                                                                                                         |
+| `mitre`                                    | Táticas e técnicas do ATT&CK, explícitas                                                                                          | catálogo; no GuardDuty, pelo tipo do achado (`aws-mitre.ts`)                                                     |
+| `logSource`                                | Fonte do achado (`FINDING_SOURCES`)                                                                                               | adaptador ou coletor                                                                                             |
+| `occurredAt`                               | Horário do evento na origem, em UTC                                                                                               | evento                                                                                                           |
+| `identity`                                 | `nativeId` (o ID do evento na origem), `findingId` e `lastSeenAt` (a versão), como hoje                                           | evento                                                                                                           |
+| `ownership`                                | Os fatos que decidem o dono: provedor, contas citadas, bucket ou grupo de logs lido, agente                                       | adaptador ou coletor; quem decide continua sendo `alert-owner.ts`, `agent-owner.ts` e a prova do CloudWatch Logs |
+| `actor`, `resource`, `region`, `eventName` | Quem agiu, sobre o quê, onde e com qual chamada                                                                                   | evento, conferido no formato                                                                                     |
+| `evidence`                                 | Evidência mínima: os campos que a regra escolhe, a alteração (`change`) e, na correlação, a contagem e poucas amostras mascaradas | adaptador ou coletor                                                                                             |
+| `correlation`                              | Só na correlação: a chave do grupo, a janela, a contagem e os IDs Verax das regras de base                                        | correlacionador do produto                                                                                       |
+| `engine`                                   | Referência: motor e versão (`wazuh` 4.14.x), ID e nível da regra no motor, ID do alerta                                           | adaptador; nunca decide nada                                                                                     |
+
+- **ID Verax congelado.** O número de toda regra que hoje vira achado passa a ser o ID Verax, sem renumerar: as regras XML
+  da Verax (1002xx a 1005xx), as do worker (990xxx) e as de fábrica que viram achado (80250, 80252, que na 4.14.9 nem
+  dispara, 80254, 80255, 80301 a 80307, 80443 e as dos agentes). É o que deixa sem migração os achados, as exceções
+  (`AlertException` e `ScopedException`), os casos (a chave do caso leva a regra), a chave do achado e os relatórios. O
+  UUID da 5.0 não cabe em nada disso, e não precisa: ele fica no catálogo. Um ID Verax nunca é reusado. Regra nova ganha o
+  ID numa faixa da Verax reservada na tabela de faixas acima, e o ID dela no motor (no XML da 4.x, a próxima faixa livre,
+  hoje a 1006xx) fica só no catálogo.
+- **A severidade é do catálogo.** O adaptador não calcula severidade pelo nível do motor. Para a virada não mudar nada, o
+  catálogo nasce com a severidade que `severityOfLevel` dá hoje a cada regra (teste de equivalência); depois as duas
+  podem divergir de propósito.
+- **Chave do achado sem motor.** Continua `wazuh/<conta>/<tipo>:<id nativo>:<ID Verax>` (nos agentes,
+  `wazuh/agent:<id>/alert:<id do alerta>:<ID Verax>`), e o `source` dos achados de nuvem continua `wazuh`: são nomes de
+  dado, e não dependência, e mudá-los duplicaria os achados relidos. O coletor próprio grava com a mesma chave, como o
+  GuardDuty lido pela API já faz (`aws/findings/finding-keys.ts`); é isso que deixa os dois caminhos rodarem juntos sem
+  duplicar nada.
+- **Sem log bruto** (regra do produto de 04/12/2026). O evento leva só a evidência mínima; o log fica na conta do cliente.
+  O `engine.alertRef` serve só aos achados antigos, enquanto o indexer ainda guarda o alerta.
+
+**Regra de mapeamento** (do documento do motor ao evento):
+
+1. O adaptador valida o documento (zod) e extrai os fatos da fonte (hoje, o que fazem `wazuh-alert.ts`, `agent-alert.ts`
+   e `cloudwatch-alert.ts`).
+2. Procura no catálogo a regra Verax pela referência do motor (`engine.wazuh4` contém o `rule.id`). Uma referência do
+   motor aponta para no máximo uma regra Verax (teste); várias referências podem apontar para a mesma regra (a 5.0 pode
+   dividir uma regra em duas).
+3. Achou: ID, severidade, nível, título e ATT&CK vêm do catálogo. Se a regra Verax é uma correlação que já roda no produto,
+   o alerta de correlação do motor não vira achado: quem a emite é o produto. Mas ele não é descartado: no Wazuh, cada
+   evento gera um alerta só, e o que completa a contagem chega com o ID da correlação, e não com o da base (o 6º login
+   com falha chega como 80255). O adaptador reemite esse evento como a regra de base (`correlation.rules`; com mais de
+   uma base, pelos campos do evento, como o XML decide), e assim ele entra no achado de base e na contagem.
+4. Não achou (regra de fábrica fora do catálogo, como a 80250 e as genéricas dos agentes e do CloudWatch Logs): **só na
+   4.x**, o ID do motor vira ID Verax provisório, com a severidade pela tabela de níveis de hoje e a marca
+   `catalogued: false`, que aparece na Cobertura de detecção. Isso só existe porque o ID da 4.x é numérico: antes de
+   qualquer motor com outro formato de ID, toda regra que vira achado está no catálogo ou cai num ID Verax genérico por
+   fonte.
+5. Quem decide se vira alerta é o catálogo (`alert`), e não o nível do motor. O corte por nível na consulta ao indexer
+   (`rule.level` 5 na AWS, 7 nos agentes e no CloudWatch Logs) fica dentro do adaptador, só como filtro de volume.
+6. **Precedência:** quando o mesmo evento (mesmo `nativeId`) casa com mais de uma regra Verax da mesma família, vale a
+   mais específica (`supersedes` no catálogo). Hoje o Wazuh faz isso sozinho (a filha antes da mãe e, entre irmãs, o
+   nível maior); a 5.0 gera um achado por regra que casa.
+
+### Onde fica o adaptador
+
+- `apps/api/src/detection/` (novo): o contrato (`event.ts`), a leitura do catálogo (`catalog.ts`) e um diretório por motor.
+  O `engines/wazuh4/` recebe, sem mudar o comportamento, o que hoje está espalhado: as consultas
+  (`indexer/alert-queries.ts`), os três leitores (`alerts/wazuh-alert.ts`, `agent-alert.ts` e `cloudwatch-alert.ts`), a
+  leitura do alerta antigo no indexer (`findings/indexer-raw-events.ts` e `alerts/raw-alert.ts`) e as referências de
+  fábrica (a regra 8030x que o GuardDuty lido pela API leva, em `aws/findings/finding-keys.ts`).
+- Os três syncs (`alert-sync.ts`, `agent-alert-sync.ts` e `cloudwatch-alert-sync.ts`) passam a receber eventos de
+  detecção, e `finding-draft.ts` monta o achado só a partir do evento.
+- **Trava:** os tipos e os leitores do documento do motor só existem em `detection/engines/`, e o resto do código entra
+  por um ponto só, `detection/index.ts` (o contrato, o catálogo e a fábrica do adaptador, que o worker monta). Duas
+  regras: `no-restricted-imports` do ESLint (só `detection/` importa de `detection/engines/*`) e um teste que varre
+  `apps/api/src`, `apps/web/src` e `packages/shared/src` fora de `engines/` atrás de `wazuh-alerts`, de acesso a
+  `rule.level` e `rule.id` num documento e de acesso a campo do `rawEvent`. A varredura não procura `data.` nem
+  `location`: são nomes comuns (o `parsed.data` do zod) e dariam falso positivo; o resto quem garante é a importação. As
+  tabelas de IDs do motor que hoje estão no código (seção 4.3 do inventário) saem para o catálogo.
+- Um motor novo é outro diretório (`engines/wazuh5/`, lendo `wazuh-findings-v5-*`), com os mesmos testes de contrato: os
+  eventos de teste do catálogo têm de dar o mesmo evento de detecção nos dois.
+
+### O catálogo guarda os IDs do motor
+
+Hoje o catálogo é de **cenários** (`detections/catalog/SC-xxxx.json`, UC-1), e cada cenário lista os IDs das regras dele.
+Ele ganha um arquivo por **regra Verax** (`detections/rules/<ID Verax>.json`; o cenário continua citando os IDs), no
+schema de `packages/shared/src/detection-coverage.ts`:
+
+| Campo                | O que guarda                                                                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | O ID Verax, congelado                                                                                                                                |
+| `title`              | O título fixo do achado (hoje em `alerts/aws-rule-titles.ts` e nas tabelas do worker)                                                                |
+| `severity` e `level` | A severidade e o nível Verax                                                                                                                         |
+| `kind`               | `event` (um evento basta), `correlation` (contagem ou sequência) ou `suppression` (silencia; nunca vira achado)                                      |
+| `alert`              | Se vira alerta (as regras de base abaixo do corte e as de silêncio não viram)                                                                        |
+| `mitre`              | Táticas e técnicas explícitas. Hoje a tática vem do banco MITRE do Wazuh na hora do alerta (o XML só traz a técnica), e ele não conhece técnica nova |
+| `supersedes`         | As regras que esta vence no mesmo evento (a precedência)                                                                                             |
+| `playbook`           | O que o analista faz quando a regra dispara (hoje só no cenário, `expectedResponse`)                                                                 |
+| `origin`             | `verax`, `sigma`, `engine-builtin` ou `provider`, com autor, licença e link; nas regras do SigmaHQ e nas derivadas delas, a DRL 1.1                  |
+| `tests`              | Os eventos de teste fictícios, positivos e negativos (`detections/evidence/`)                                                                        |
+| `engine.wazuh4`      | Os IDs da regra no XML da 4.x e o arquivo, ou `builtin` (regra de fábrica)                                                                           |
+| `engine.wazuh5`      | O UUID da regra na 5.0, quando houver (vazio até lá)                                                                                                 |
+| `product`            | Onde o produto avalia a regra (módulo do worker ou do coletor), quando não é no motor                                                                |
+| `correlation`        | Só nas de correlação (próxima seção)                                                                                                                 |
+
+Os testes do catálogo (estendem `catalog.test.ts`) conferem: toda regra que vira achado tem arquivo; toda regra XML da
+Verax tem entrada; uma referência do motor aponta para uma regra só; ID repetido ou reusado; a severidade de cada regra
+existente igual à que `severityOfLevel` dá hoje (até a virada); `origin.kind = sigma` com autor, link e licença; e os
+eventos de teste de cada regra. O artefato do catálogo que vai na imagem (UC-6) leva as regras, e é dele que o adaptador
+lê em execução.
+
+### Correlação no produto
+
+O inventário (seção 1) separa os usos de `if_*` e das contagens nas regras XML da Verax em quatro tipos, e cada um tem um
+destino:
+
+| Tipo no XML                                                                                                   | Regras                                                  | Destino no produto                                                                       |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Cadeia de mães sem estado (`if_sid` 80200, 80202, 80203, 80250, 80251, 80253 e 80254)                         | 26 (1002xx e 1003xx)                                    | Some: a regra fica autocontida ("evento do CloudTrail"); no avaliador próprio, é a fonte |
+| Refinamento do mesmo evento (`if_sid` de uma regra da Verax ou do bloqueio do WAF)                            | 7: 100301, 100304, 100316 a 100318, 100510 e 100511     | Regra autocontida, mais `supersedes`                                                     |
+| Silêncio (`level="0"`, dentro da cadeia)                                                                      | 2: 100200 e 100201 (as leituras do próprio nó)          | `kind: suppression`, aplicada pelo coletor antes de avaliar                              |
+| Contagem e sequência (`frequency`, `timeframe`, `if_matched_sid`, `if_matched_group`, `same_field`, `ignore`) | 7: 80252, 80255, 80443, 100400, 100401, 100503 e 100512 | Correlacionador do produto                                                               |
+
+As outras quatro regras XML da Verax (100500, 100501, 100502 e 100504) não usam `if_*`: casam pelo `<location>` do módulo
+da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Nenhuma regra da Verax usa `different_*`.
+
+**O correlacionador:**
+
+- **Declaração no catálogo** (`correlation`), num subconjunto do formato de correlação do Sigma: `type` (`event_count`;
+  `value_count` depois), `rules` (os IDs Verax das regras de base), `groupBy` (campos do evento interno: conta, endereço de
+  origem, Web ACL...), `timespan` e `condition` (`gte`), mais `suppress`: o `ignore` do Wazuh, mas por chave do grupo, e
+  não pela regra inteira. Hoje o `ignore` cala a regra para todos os endereços (o limite conhecido dos flow logs: no
+  máximo um alerta de cada regra por leitura).
+- **Onde roda depende de a base chegar ao produto:**
+  - **base que vira um achado por evento** (só a 80254, para a 80255: o achado dela é um por `eventID`): a contagem é
+    sobre os achados no Postgres, como a janela que `finding-store.ts` já consulta para o login depois de falhas. O 6º
+    evento, que o motor entrega como 80255, entra reemitido como 80254 (passo 3 do mapeamento), e o sinal do login depois
+    de falhas passa a contar as seis falhas, e não cinco e a rajada;
+  - **base que chega ao indexer, mas não ao Postgres um a um** (100510 e 100511, para a 100512): o achado delas junta Web
+    ACL, IP e hora cheia (`alerts/wazuh-alert.ts`, a identidade da injeção barrada pelo WAF), e a tabela não tem
+    contador: cinco bloqueios do mesmo IP são uma linha só. A 100512 vai com o coletor do WAF, junto da 80443. Contar no
+    sync, sobre os documentos do indexer antes da deduplicação, pediria estado entre as rodadas (a janela de 10 min
+    atravessa rodadas) e seria jogado fora com o coletor;
+  - **bases abaixo do corte do nó** (80251, nível 3, para a 80252, que na 4.14.9 nem dispara; 80402, nível 4, para a
+    100400 e a 100401; 80442, nível 3, para a 80443; 100502, nível 3, para a 100503): elas nunca chegam ao indexer,
+    então a contagem só sai do motor junto com o coletor próprio daquela fonte, em memória e por janela, como a contagem
+    do ALB (`weblogs/tally.ts`). Até lá, a correlação continua no XML, e o adaptador só traduz o alerta para o ID Verax.
+    Baixar o corte do nó para trazer as bases ao indexer não é opção: seria guardar o volume que o corte existe para
+    evitar.
+- **Em sombra primeiro:** o correlacionador conta o que emitiria e compara com o alerta do motor pela chave do grupo e pela
+  janela (o molde do `CASES_MODE`). Com a diferença conhecida e aceita, o adaptador passa a reemitir o alerta de
+  correlação do motor como a regra de base (passo 3 do mapeamento), e o produto emite a correlação.
+- **O que muda de propósito:** o Wazuh conta pela chegada ao analysisd, e o produto conta pelo horário do evento; o Wazuh
+  não conta de novo o registro que já entrou num alerta de nível igual ou maior, e o produto resolve isso pela
+  precedência.
+- Os casos (`apps/api/src/cases/`) continuam agrupando alertas. A correlação vem antes: ela cria o alerta que o caso agrupa.
+
+### Sigma como fonte das detecções novas da AWS
+
+- **Onde:** `detections/sigma/<ID Verax>.yml`, um arquivo por regra, com o `id` do Sigma (UUID), `author`, `license`,
+  `references`, `logsource` (`product: aws`, `service: cloudtrail`), `detection`, `level` e as tags do ATT&CK. O ID Verax e
+  o resto ficam no catálogo.
+- **Subconjunto aceito:** seleção por igualdade e por lista, `contains`, `startswith`, `endswith`, campo ausente ou nulo
+  (`errorCode: null`), e `and`, `or` e `not` entre seleções. Fora: correlação e agregação do Sigma (vão para o
+  correlacionador do produto), `fieldref`, `re` sem revisão e modificadores de tempo. O conversor recusa o que não conhece
+  em vez de aproximar.
+- **Conversão própria para o XML da 4.x**, por um script do repositório, sem dependência nova e sem conversor da
+  comunidade: o mapa de campos (`eventName` vira `aws.eventName`, `eventSource` vira `aws.eventSource`, `userIdentity.type`
+  vira `aws.userIdentity.type`...), a cadeia de mães do CloudTrail posta pelo conversor, o `<mitre>` das tags, o nível pela
+  severidade do catálogo e o comentário com autor, link e licença. O XML gerado é versionado, e o CI confere que ele é o
+  que o conversor gera.
+- **Vida útil do conversor:** o XML gerado de uma fonte só vale enquanto ela estiver no motor (no CloudTrail, do passo 5
+  à virada, no passo 7 da ordem de migração). Isso depende da saída do coletor, ainda a decidir: com o avaliador do
+  produto (a proposta), o conversor só se paga para uma detecção nova que não possa esperar a virada da fonte, e o Sigma
+  de CloudTrail pode entrar direto no avaliador, em sombra no passo 6; se a saída fosse o motor, o conversor seria
+  permanente na 4.x.
+- **O mesmo Sigma alimenta o avaliador próprio** do coletor (próxima seção): uma fonte, dois alvos, e os mesmos eventos de
+  teste do catálogo têm de dar o mesmo resultado nos dois (teste de paridade). Na 5.0, a regra não roda sem mudança: os
+  campos passam a ser os do WCS e o `product` passa a ser o nome da integração; o que muda é o mapa de campos.
+- **DRL 1.1** (regra do SigmaHQ ou derivada dela): autor, link e licença no catálogo e no XML gerado, e o autor visível no
+  detalhe do alerta gerado pela regra.
+- **Por onde começar:** das 58 regras de CloudTrail do SigmaHQ, 30 são só listas de `eventSource` e `eventName`. As regras
+  XML de hoje não precisam virar Sigma de uma vez: já têm ID Verax e testes, e mudam de lugar quando a família delas for
+  para o avaliador próprio. As que olham o conteúdo de uma política ou de um grupo de segurança são mais simples como
+  regra do produto em TypeScript, lendo o JSON (como as do ALB), do que em Sigma; ficam assim, com os mesmos eventos de
+  teste.
+
+### OCSF: vocabulário e exportação
+
+- **Nada de banco em OCSF:** `Finding`, `AlertCase` e `Incident` ficam como estão. O esquema muda cerca de três vezes por
+  ano, tem classes obsoletas e não tem "caso"; a própria AWS usa versões diferentes em cada serviço.
+- **Vocabulário:** as enumerações próprias ganham correspondência fixa. Severidade: `low` 2, `medium` 3, `high` 4 e
+  `critical` 5 (`severity_id`). Status: `new` 1 (New), `investigating` 2 (In Progress), `resolved` e `legitimate` 4
+  (Resolved, com o motivo em `status_detail`) e o esperado por exceção 3 (Suppressed). ATT&CK em `finding_info.attacks`.
+- **Exportador, quando um cliente pedir:** um serializador do achado para Detection Finding (2004), do incidente para
+  Incident Finding (2005), do risco de CVE para Vulnerability Finding (2002) e da postura para Compliance Finding (2003),
+  com o ID Verax em `finding_info.analytic.uid`; em JSON e, para o Security Lake, em Parquet de fonte própria. A versão
+  declarada é escolha do exportador (a 1.1.0 atende o Security Lake; a 1.6 alinha com o Security Hub).
+
+### Coleta própria da AWS
+
+O módulo aws-s3 roda hoje dentro do manager (`<wodle name="aws-s3">`, gerado por `render-manager-config.py`). Na 5.0 ele
+sai do manager (o schema da configuração recusa `<wodle>`) e passa a exigir um agente 5.0 no próprio nó. Ele também traz
+os limites de "Limites conhecidos da coleta pelo Wazuh": o marcador sem a conta no CloudWatch Logs e no GuardDuty, a
+leitura que para num grupo negado e o alerta do CloudWatch Logs sem conta nem grupo, que pede a prova do dono.
+
+**Desenho:** um coletor no worker, no molde da leitura dos logs do ALB (`apps/api/src/weblogs/collect/`), que já faz o
+que é preciso:
+
+- lê com a sessão de leitura da conta (`ListObjectsV2` e `GetObject` no S3; a leitura dos grupos no CloudWatch Logs), só as
+  fontes autorizadas, e confere a autorização antes de abrir cada objeto;
+- lê o log de passagem, em pedaços, e nunca o grava: no banco ficam o registro do objeto lido (chave, tamanho e horário),
+  o volume medido e a evidência que a regra escolhe;
+- guarda o marcador por conta, região e fonte no Postgres (o do módulo não separa a conta);
+- entrega o evento já com a conta e a fonte (o grupo de logs, a trilha), e o dono deixa de depender da prova da
+  configuração aplicada;
+- passa a ser o **medidor do volume da AWS** (GB/dia, a cobrança), fonte por fonte: em sombra, o coletor mede sem
+  cobrar (o analysisd ainda conta a mesma fonte); na virada de uma fonte, a cobrança dela passa ao coletor. O volume dos
+  agentes do Wazuh nas instâncias também passa pelo analysisd (`usage/wazuh-usage.ts`, `meterOwner`) e continua medido
+  por lá enquanto houver agente: a leitura de `GET /manager/daemons/stats` só para em nó sem agente. Na 5.0 ela some
+  (`/manager/*`), e o volume dos agentes passa a sair das estatísticas que a 5.0 grava no indexer (o índice
+  `wazuh-agent-stats` e os `wazuh-metrics-*`, a conferir na versão final), pelo adaptador `engines/wazuh5/`.
+
+**Saída: o avaliador do produto, e não o motor.** O coletor monta o evento de detecção interno com as regras do catálogo
+(o Sigma compilado para o avaliador e as regras em TypeScript), e a correlação de alto volume (flow logs, bloqueios do
+WAF, linhas das aplicações) roda em memória no próprio coletor. Entregar os eventos ao Wazuh foi a alternativa
+considerada: a 4.x aceitaria (um arquivo lido pelo manager, no envelope do módulo), mas a 5.0 recusa `<localfile>` no
+manager, e a entrega voltaria a pedir um agente no nó, as regras reescritas no WCS e uma correlação que a 5.0.0 não tem. O
+produto já avalia assim o ALB, a GCP e o Cloudflare (IDs 990xxx), com evidência e contagem próprias, e a leitura do log do
+WAF de passagem no worker (em andamento em 04/12/2026) segue o mesmo caminho.
+
+**Uma fonte primeiro: a trilha do CloudTrail, em sombra.** O coletor avalia e conta o que emitiria, e o Wazuh continua
+gravando. A chave do achado é a mesma nos dois caminhos (conta, `eventID` e ID Verax), então o coletor ligado com o Wazuh
+ainda lendo não duplica nada, e a diferença entre os dois se mede pela chave. Com a paridade aceita, a fonte sai do
+`<wodle>` pelo padrão da versão (o nó gerenciado não recebe linha nova no `node.conf`). Depois, uma por vez: flow logs
+(com a 100400 e a 100401 no coletor), WAF (80443 e 100512), CloudWatch Logs (100500 a 100504) e o export do GuardDuty (a
+API já cobre).
+
+### O que não fazer
+
+Regra para todo PR, enquanto o Wazuh for o motor:
+
+- fork do agente, troca do nome dele ou o pacote do agente embutido num instalador nosso: o agente é sempre o pacote
+  oficial, baixado da Wazuh e conferido (é o que `apps/web/src/features/agents/install-commands.ts` faz hoje);
+- integração com caminhos da API do servidor do Wazuh que somem na 5.0: `/rules`, `/decoders`, `/lists`, `/logtest`,
+  `/manager/*`, `/active-response`, `/syscollector` e `/sca`. O único uso de hoje é o do medidor de volume
+  (`/manager/daemons/stats`): o volume da AWS sai dele com o coletor próprio, e o dos agentes fica nele até a 5.0;
+- leitura de `wazuh-alerts-*` ou de campo do motor (`rule.*`, `agent.*`, `data.*`, `decoder.*`, `location`, `full_log`)
+  fora do adaptador, ou tabela nova de IDs do motor no código (vai para o catálogo);
+- regra nova que dependa de `if_matched_sid`, `if_matched_group`, `frequency`, `timeframe`, `same_*` ou `different_*`: a
+  correlação nova nasce no produto;
+- plano que conte com migração dos dados do indexer 4.x para a 5.0, que não existe: o histórico de referência é o
+  Postgres;
+- versão de teste (RC) da 5.0 em nó de cliente;
+- a marca Wazuh no site ou em material de venda sem autorização escrita da Wazuh (o painel cita o Wazuh só para dizer o
+  que roda no ambiente do cliente).
+
+### Ordem de migração (fase 2, PRs pequenos)
+
+Cada PR deixa o produto como estava para o cliente até o interruptor dele, e nenhum mexe no agente.
+
+1. **Adaptador 4.x sem mudança de comportamento:** o contrato, o `engines/wazuh4/` com os leitores de hoje, os syncs e o
+   `finding-draft.ts` só com o evento, e a trava. O `rawAws` do painel (a alteração tirada do evento bruto, para o nó sem
+   a rota `GET /v1/findings/:id/change` e o alerta gravado antes dela) sai quando todo nó tiver a rota; até lá, é a única
+   exceção declarada da trava. Teste dourado: para cada documento dos testes de hoje, o achado gerado é o mesmo, campo a
+   campo.
+2. **Catálogo de regras com IDs próprios:** `detections/rules/`, o schema e os testes; as tabelas do código (os títulos, o
+   `RULE_MITRE`, os conjuntos de IDs dos casos, da severidade, das exceções amplas e da explicação) passam a sair do
+   catálogo, com teste de equivalência.
+3. **Severidade, título e ATT&CK pelo catálogo:** o nível do motor vira `engine`; o resultado nos achados é o mesmo
+   (teste).
+4. **Correlação no produto, com a base que já chega um a um:** a 80255 (da 80254), em sombra e depois ligada; o adaptador
+   passa a reemitir como 80254 o alerta 80255 do motor (o 6º evento), e o produto emite a 80255. A 100512 fica para o
+   coletor do WAF (passo 8): a base dela não chega ao Postgres um a um.
+5. **Sigma como fonte:** `detections/sigma/`, o schema no catálogo e a DRL. O conversor para o XML da 4.x e a primeira
+   detecção nova no motor só entram se ela não puder esperar o coletor (o XML vale até o passo 7); senão, ela nasce no
+   avaliador próprio, no passo 6.
+6. **Coletor do CloudTrail em sombra:** leitura, marcadores, avaliador próprio (o Sigma compilado e as regras em
+   TypeScript da família), medidor de volume no coletor e a comparação pela chave.
+7. **Virada do CloudTrail:** pelo padrão da versão, a trilha sai do `<wodle>`. A lista `aws-eventnames` é dependência
+   de paridade: a 80250 só vê os eventos dela. A 80252 entra no coletor como regra nova: na 4.14.9 ela nunca dispara (o
+   `DeleteObjects` não está na lista), e no coletor veria todo `DeleteObjects`, então o limiar é revisto e ela passa pela
+   sombra antes de alertar.
+8. **As outras fontes, uma por PR:** flow logs, WAF (com a 80443 e a 100512), CloudWatch Logs e o export do GuardDuty. A
+   cada uma, as regras XML dela saem do nó, e a cobrança do volume dela passa ao coletor. Quando a última sair, o
+   `GET /manager/daemons/stats` deixa de ser lido em nó sem agente; com agente, ele segue medindo o volume dos agentes
+   até a 5.0 (seção "Coleta própria da AWS").
+9. **Exportador OCSF,** quando um cliente pedir (não depende dos outros, só do passo 3).
+
+**Quando olhar a 5.0:** com a versão final publicada, ao menos uma correção (a 5.0.1), a correlação resolvida no produto
+e a coleta da AWS fora do motor. Aí entram um adaptador `engines/wazuh5/` (lendo `wazuh-findings-v5-*`), os UUIDs no
+catálogo e um nó novo ao lado do antigo (o indexer 4.x fica só para consulta durante a retenção). Antes disso, os agentes
+dos clientes vão para a 4.14.x, que é o caminho obrigatório do agente para a 5.0.
 
 ## Cofre de credenciais
 
