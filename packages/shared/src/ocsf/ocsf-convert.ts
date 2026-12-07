@@ -18,6 +18,7 @@ import {
   type OcsfActivity,
   type OcsfClassKey,
   type OcsfEnumValue,
+  ocsfActivityOf,
   ocsfTypeUid,
 } from './ocsf-enums.js';
 
@@ -34,9 +35,12 @@ import {
  * Verax não sabe em que nuvem a instância está. O incidente também sai sem perfil, porque junta contas: elas vão nos
  * observáveis.
  *
- * **Tempo.** Os horários são em milissegundos desde 1970 (o `timestamp_t` do OCSF). `time` é o do registro (quando o
- * achado foi criado, na atividade Create; a última mudança, nas outras), e não o do evento: o evento vai em
- * `finding_info.first_seen_time`/`last_seen_time` (e `start_time`/`end_time` no incidente), como o OCSF 1.10 pede.
+ * **Tempo.** Os horários são em milissegundos desde 1970 (o `timestamp_t` do OCSF). `time` é o do registro, a última
+ * mudança do item (`updatedAt`; no item que nunca mudou, é a criação), e não o do evento: o evento vai em
+ * `finding_info.first_seen_time`/`last_seen_time` (e `start_time`/`end_time` no incidente), como o OCSF 1.10 pede. A
+ * exportação é o retrato do estado atual: o `time` de um mesmo item só avança de uma exportação para a outra, e o SIEM
+ * que guarda o último estado por `finding_info.uid` (ou o `unmapped.incident_uid`) fica com o certo, mesmo com o alerta
+ * reaberto depois de fechado.
  */
 
 /** O produto que gerou o registro (`metadata.product`). O nome é o `PRODUCT_NAME` do pacote. */
@@ -112,6 +116,8 @@ export interface OcsfFindingInput {
   lastSeenAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  /** A primeira saída de "novo" pela pessoa; nula no alerta que ninguém triou (ou que já nasceu legítimo). */
+  triagedAt: Date | null;
   severity: FindingSeverity;
   status: FindingStatus;
   closeReason: CloseReason | null;
@@ -166,6 +172,11 @@ export interface OcsfIncidentInput {
   mitreTactics: readonly string[];
   mitreTechniques: readonly string[];
   assignee: { id: string; name: string } | null;
+  /**
+   * Quem confirmou o incidente está registrado (`createdById`). Sem ele (agrupamento automático de antes de 17/11/2026,
+   * ou pessoa excluída), o registro sai sem veredito.
+   */
+  confirmed: boolean;
   /** Os alertas do incidente, do mais antigo ao mais recente (a exportação lê até `OCSF_INCIDENT_MAX_FINDINGS`). */
   findings: readonly OcsfIncidentFindingInput[];
 }
@@ -263,8 +274,18 @@ interface OcsfBase {
   message: string;
   metadata: OcsfMetadata;
   observables?: OcsfObservable[];
-  unmapped?: Record<string, string | number>;
+  unmapped?: OcsfUnmapped;
 }
+
+/**
+ * O que não tem atributo na classe (`unmapped`): o ID do incidente, a nota de risco, o total de alertas e, no incidente,
+ * as entidades dos observáveis (`entities`), para o nome de cada observável apontar um atributo do próprio registro.
+ */
+export type OcsfUnmapped = Record<string, string | number | OcsfIncidentEntities>;
+
+/** As entidades do incidente, pelo tipo: os valores que os observáveis dele apontam (`unmapped.entities.ip`...). */
+export type OcsfIncidentEntities = Partial<Record<IncidentEntityKind, string[]>>;
+type IncidentEntityKind = 'ip' | 'user_name' | 'credential_uid' | 'resource_uid' | 'account_uid';
 
 export interface OcsfDetectionFinding extends OcsfBase {
   class_uid: 2004;
@@ -297,8 +318,8 @@ export interface OcsfIncidentFinding extends OcsfBase {
   start_time: number;
   end_time: number;
   resolved_time?: number;
-  verdict_id: number;
-  verdict: string;
+  verdict_id?: number;
+  verdict?: string;
   assignee?: { uid: string; name: string };
   assignee_group: { uid: string; type: string };
   finding_info_list: OcsfFindingInfo[];
@@ -469,31 +490,56 @@ function observable(kind: keyof typeof OCSF_OBSERVABLE_TYPES, name: string, valu
 }
 
 /**
- * Os observáveis do alerta: os valores por onde o SIEM cruza registros. O nome é o caminho do atributo no registro do
- * alerta, o mesmo nos observáveis do incidente (um IP é `evidences.src_endpoint.ip` em todo registro).
+ * Os observáveis do alerta: os valores por onde o SIEM cruza registros (pelo `type_id`: um IP é o tipo 2 em todo
+ * registro). O nome é o caminho do atributo no próprio registro, como o OCSF pede. O valor que a classe emitida não tem
+ * onde pôr (o IP, o usuário e a chave na vulnerabilidade, que não leva `evidences`; a chave sem o nome do usuário, porque
+ * o usuário do OCSF pede nome, ID ou conta) vai em `unmapped`, e o observável aponta para lá.
  */
-function findingObservables(finding: OcsfFindingInput, cloud: boolean): OcsfObservable[] {
-  return [
-    ...(finding.sourceIp !== null ? [observable('ip', 'evidences.src_endpoint.ip', finding.sourceIp)] : []),
-    ...(finding.actorUser !== null
-      ? [observable('userName', 'evidences.actor.user.name', finding.actorUser)]
-      : []),
-    ...(finding.accessKeyId !== null
-      ? [observable('credential', 'evidences.actor.user.credential_uid', finding.accessKeyId)]
-      : []),
-    ...(finding.resource !== null ? [observable('resource', 'resources.uid', finding.resource)] : []),
-    ...(cloud ? [observable('account', 'cloud.account.uid', finding.accountId)] : []),
-  ];
+function findingObservables(
+  finding: OcsfFindingInput,
+  evidences: readonly OcsfEvidence[],
+  cloud: boolean,
+): { observables: OcsfObservable[]; loose: Record<string, string> } {
+  const observables: OcsfObservable[] = [];
+  const loose: Record<string, string> = {};
+  const add = (
+    kind: keyof typeof OCSF_OBSERVABLE_TYPES,
+    value: string | null,
+    path: string | null,
+    key: string,
+  ) => {
+    if (value === null) return;
+    if (path === null) loose[key] = value;
+    observables.push(observable(kind, path ?? `unmapped.${key}`, value));
+  };
+  const evidence = evidences[0];
+  const inEvidence = (present: unknown, path: string) => (present === undefined ? null : path);
+  add('ip', finding.sourceIp, inEvidence(evidence?.src_endpoint, 'evidences.src_endpoint.ip'), 'src_ip');
+  add('userName', finding.actorUser, inEvidence(evidence?.actor, 'evidences.actor.user.name'), 'user_name');
+  add(
+    'credential',
+    finding.accessKeyId,
+    inEvidence(evidence?.actor?.user.credential_uid, 'evidences.actor.user.credential_uid'),
+    'credential_uid',
+  );
+  add('resource', finding.resource, 'resources.uid', 'resource_uid');
+  if (cloud) add('account', finding.accountId, 'cloud.account.uid', 'account_uid');
+  return { observables, loose };
 }
 
-/** O status, a atividade e o desfecho do alerta, pela tabela única. */
-function findingState(finding: Pick<OcsfFindingInput, 'status' | 'closeReason' | 'createdAt' | 'updatedAt'>) {
+/**
+ * O status, a atividade e o desfecho do alerta, pela tabela única. A hora do registro é a da última mudança: o alerta
+ * reaberto (de volta a "novo") sai como Update, com hora depois do Close que o SIEM já recebeu.
+ */
+function findingState(
+  finding: Pick<OcsfFindingInput, 'status' | 'closeReason' | 'createdAt' | 'updatedAt' | 'triagedAt'>,
+) {
   const { status, activity } = OCSF_FINDING_STATUS[finding.status];
   const reason = finding.closeReason;
   return {
     status,
-    activity,
-    time: activity === 'create' ? ms(finding.createdAt) : ms(finding.updatedAt),
+    activity: ocsfActivityOf(activity, finding),
+    time: ms(finding.updatedAt),
     statusCode: reason === null ? finding.status : `${finding.status}/${reason}`,
     statusDetail: reason === null ? undefined : OCSF_CLOSE_REASON[reason].detail,
   };
@@ -526,8 +572,15 @@ export function findingToOcsf(
   const state = findingState(finding);
   const resources = resourcesOf(finding, cloud !== undefined);
   const vulnerability = finding.vulnerability ? vulnerabilityOf(finding) : null;
+  // A evidência só existe no Detection Finding (o Vulnerability Finding não tem o atributo).
+  const evidences = vulnerability === null ? evidencesOf(finding) : [];
+  const found = findingObservables(finding, evidences, cloud !== undefined);
+  const unmapped = {
+    ...found.loose,
+    ...(finding.incidentId !== null && { incident_uid: finding.incidentId }),
+  };
   const observables = [
-    ...findingObservables(finding, cloud !== undefined),
+    ...found.observables,
     ...(vulnerability?.cve === undefined
       ? []
       : [observable('cve', 'vulnerabilities.cve.uid', vulnerability.cve.uid)]),
@@ -545,7 +598,7 @@ export function findingToOcsf(
     ...(cloud !== undefined && { cloud }),
     ...(resources.length > 0 && { resources }),
     ...(observables.length > 0 && { observables }),
-    ...(finding.incidentId !== null && { unmapped: { incident_uid: finding.incidentId } }),
+    ...(Object.keys(unmapped).length > 0 && { unmapped }),
   };
   if (vulnerability !== null) {
     return {
@@ -555,39 +608,56 @@ export function findingToOcsf(
       vulnerabilities: [vulnerability],
     };
   }
-  const evidences = evidencesOf(finding);
   return {
     ...eventHeader('detection', state.activity, finding.severity, state.status),
     class_uid: OCSF_CLASSES.detection.uid,
     ...common,
-    // Alerta em aberto é sinal para o SIEM; o fechado, não (o OCSF sugere falso ou ausente no Close).
-    is_alert: state.activity !== 'close',
+    // Alerta em aberto é sinal para o SIEM; o fechado, não (o OCSF sugere falso ou ausente no Close). A vulnerabilidade
+    // sem CVE nem boletim também não: é risco mapeado, não alerta (`isVulnerabilityFinding`), como no registro 2002.
+    is_alert: !finding.vulnerability && state.activity !== 'close',
     ...(evidences.length > 0 && { evidences }),
   };
 }
 
-/** Os observáveis do incidente: as chaves do agrupamento e as contas, com os mesmos nomes dos registros dos alertas. */
-function incidentObservables(incident: OcsfIncidentInput): OcsfObservable[] {
+/** O tipo do observável de cada entidade do incidente. */
+const ENTITY_OBSERVABLE: Readonly<Record<IncidentEntityKind, keyof typeof OCSF_OBSERVABLE_TYPES>> = {
+  ip: 'ip',
+  user_name: 'userName',
+  credential_uid: 'credential',
+  resource_uid: 'resource',
+  account_uid: 'account',
+};
+
+/**
+ * As entidades do incidente: as chaves do agrupamento, os recursos e as contas (sem os agentes). A classe 2005 não tem
+ * atributo para elas (nem `evidences`, `resources` ou `cloud`): vão em `unmapped.entities`, e os observáveis apontam
+ * para lá, porque o nome do observável é o caminho de um atributo do próprio registro.
+ */
+function incidentEntities(incident: OcsfIncidentInput): OcsfIncidentEntities {
   const keys = parseCorrelationKeys(incident.keys);
-  return [
-    ...unique(keys.ip ?? []).map((value) => observable('ip', 'evidences.src_endpoint.ip', value)),
-    ...unique(keys.user ?? []).map((value) => observable('userName', 'evidences.actor.user.name', value)),
-    ...unique(keys.key ?? []).map((value) =>
-      observable('credential', 'evidences.actor.user.credential_uid', value),
+  const all: Record<IncidentEntityKind, string[]> = {
+    ip: unique(keys.ip ?? []),
+    user_name: unique(keys.user ?? []),
+    credential_uid: unique(keys.key ?? []),
+    resource_uid: unique([...(keys.resource ?? []), ...incident.resources]),
+    account_uid: unique(incident.accounts).filter((account) => !account.startsWith(AGENT_PREFIX)),
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, values]) => values.length > 0));
+}
+
+function incidentObservables(entities: OcsfIncidentEntities): OcsfObservable[] {
+  return (Object.keys(ENTITY_OBSERVABLE) as IncidentEntityKind[]).flatMap((kind) =>
+    (entities[kind] ?? []).map((value) =>
+      observable(ENTITY_OBSERVABLE[kind], `unmapped.entities.${kind}`, value),
     ),
-    ...unique([...(keys.resource ?? []), ...incident.resources]).map((value) =>
-      observable('resource', 'resources.uid', value),
-    ),
-    ...unique(incident.accounts)
-      .filter((account) => !account.startsWith(AGENT_PREFIX))
-      .map((value) => observable('account', 'cloud.account.uid', value)),
-  ];
+  );
 }
 
 /**
  * O incidente no OCSF: Incident Finding (2005). Os alertas dele vão em `finding_info_list` (até o teto da exportação;
- * o total fica em `unmapped.finding_count`). Todo incidente da Verax é ameaça confirmada por uma pessoa: veredito
- * `True Positive`. Sem responsável, o grupo dono é a equipe do cliente (o OCSF pede responsável ou grupo).
+ * o total fica em `unmapped.finding_count`). O incidente confirmado por uma pessoa leva o veredito `True Positive`; o
+ * sem quem confirmou registrado sai sem veredito. Sem responsável, o grupo dono é a equipe do cliente (o OCSF pede
+ * responsável ou grupo). Reaberto, sai como Update, com a hora da reabertura.
  *
  * A classe não tem atributo para o ID do incidente: ele vai em `unmapped.incident_uid`, o mesmo nome com que o registro
  * de cada alerta aponta o incidente dele, para o SIEM cruzar os dois (e reconhecer o mesmo incidente numa exportação
@@ -597,12 +667,13 @@ export function incidentToOcsf(incident: OcsfIncidentInput, context: OcsfContext
   const { status, activity } = OCSF_INCIDENT_STATUS[incident.status];
   const title = incidentTitleOf(incident.keys);
   const attacks = ocsfAttacks(incident.mitreTactics, incident.mitreTechniques);
-  const observables = incidentObservables(incident);
+  const entities = incidentEntities(incident);
+  const observables = incidentObservables(entities);
   const link = panelLink(context, 'incidente', incident.id);
   return {
-    ...eventHeader('incident', activity, incident.severity, status),
+    ...eventHeader('incident', ocsfActivityOf(activity, incident), incident.severity, status),
     class_uid: OCSF_CLASSES.incident.uid,
-    time: activity === 'create' ? ms(incident.createdAt) : ms(incident.updatedAt),
+    time: ms(incident.updatedAt),
     status_code: incident.status,
     message: title,
     desc: title,
@@ -610,8 +681,10 @@ export function incidentToOcsf(incident: OcsfIncidentInput, context: OcsfContext
     end_time: ms(incident.lastSeenAt),
     ...(incident.status === 'resolved' &&
       incident.resolvedAt !== null && { resolved_time: ms(incident.resolvedAt) }),
-    verdict_id: OCSF_INCIDENT_VERDICT.id,
-    verdict: OCSF_INCIDENT_VERDICT.caption,
+    ...(incident.confirmed && {
+      verdict_id: OCSF_INCIDENT_VERDICT.id,
+      verdict: OCSF_INCIDENT_VERDICT.caption,
+    }),
     ...(incident.assignee !== null && {
       assignee: { uid: incident.assignee.id, name: incident.assignee.name },
     }),
@@ -625,6 +698,7 @@ export function incidentToOcsf(incident: OcsfIncidentInput, context: OcsfContext
       incident_uid: incident.id,
       risk_score: incident.riskScore,
       finding_count: incident.findingCount,
+      ...(Object.keys(entities).length > 0 && { entities }),
     },
   };
 }

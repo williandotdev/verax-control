@@ -23,6 +23,7 @@ import {
   OCSF_OBSERVABLE_TYPES,
   OCSF_SEVERITY,
   OCSF_VERSION,
+  ocsfActivityOf,
 } from './ocsf-enums.js';
 import { OCSF_EXPORT_PAGE, ocsfExportQuerySchema } from './ocsf-export.js';
 
@@ -63,8 +64,25 @@ function expectValidOcsf(record: OcsfRecord): void {
   expect(line.category_uid).toBe(2);
   expect(line.metadata.version).toBe(OCSF_VERSION);
   expect('cloud' in line).toBe(line.metadata.profiles?.includes('cloud') === true);
+  // O nome do observável aponta um atributo do próprio registro, com o valor lá (o OCSF o define como ponteiro).
+  for (const item of line.observables ?? [])
+    expect(valuesAt(line, item.name), item.name).toContain(item.value);
   // Nada de log bruto, em lugar nenhum do registro.
   expect(JSON.stringify(line)).not.toMatch(/"raw_data|"rawEvent|"raw_event/);
+}
+
+/** Os valores no caminho (`evidences.src_endpoint.ip`), atravessando as listas, como o consumidor do OCSF resolve. */
+function valuesAt(node: unknown, path: string): unknown[] {
+  let nodes: unknown[] = [node];
+  for (const key of path.split('.')) {
+    nodes = nodes.flatMap((item) => {
+      const value =
+        item !== null && typeof item === 'object' ? (item as Record<string, unknown>)[key] : undefined;
+      if (value === undefined) return [];
+      return Array.isArray(value) ? (value as unknown[]) : [value];
+    });
+  }
+  return nodes;
 }
 
 const T0 = new Date('2026-11-30T12:00:00.000Z');
@@ -83,6 +101,7 @@ function finding(overrides: Partial<OcsfFindingInput> = {}): OcsfFindingInput {
     lastSeenAt: null,
     createdAt: minutes(2),
     updatedAt: minutes(2),
+    triagedAt: null,
     severity: 'high',
     status: 'new',
     closeReason: null,
@@ -114,13 +133,14 @@ function incident(overrides: Partial<OcsfIncidentInput> = {}): OcsfIncidentInput
     lastSeenAt: minutes(30),
     resolvedAt: null,
     createdAt: minutes(40),
-    updatedAt: minutes(45),
+    updatedAt: minutes(40),
     keys: ['ip:203.0.113.10', 'user:deploy-bot', 'key:DEMOKEY0000000000001', 'resource:arn:aws:s3:::dados'],
     accounts: ['111111111111', '222222222222', 'agent:001'],
     resources: ['arn:aws:s3:::dados'],
     mitreTactics: ['Defense Evasion', 'Impact'],
     mitreTechniques: ['T1562.008', 'T1485'],
     assignee: { id: 'usr_analista', name: 'Analista Demo' },
+    confirmed: true,
     findings: [finding(), finding({ id: '0193a1b2-0000-7000-8000-000000000002', occurredAt: minutes(30) })],
     ...overrides,
   };
@@ -176,6 +196,16 @@ describe('tabela única: Verax → OCSF', () => {
       const record = findingToOcsf(finding({ status: 'resolved', closeReason: reason }), CONTEXT);
       expect([record.status_id, record.status_code]).toEqual([4, `resolved/${reason}`]);
     }
+  });
+
+  it('Create só no item que nunca mudou depois de gravado; o que mudou (reaberto, versão nova) é Update', () => {
+    const item = { createdAt: T0, updatedAt: T0 };
+    expect(ocsfActivityOf('create', item)).toBe('create');
+    expect(ocsfActivityOf('create', { ...item, triagedAt: null })).toBe('create');
+    expect(ocsfActivityOf('create', { ...item, updatedAt: minutes(1) })).toBe('update');
+    expect(ocsfActivityOf('create', { ...item, triagedAt: T0 })).toBe('update');
+    expect(ocsfActivityOf('update', item)).toBe('update');
+    expect(ocsfActivityOf('close', { ...item, updatedAt: minutes(1) })).toBe('close');
   });
 
   it('todo número da tabela existe na lista do esquema oficial', () => {
@@ -316,6 +346,41 @@ describe('alerta → Detection Finding (2004)', () => {
     expect('status_detail' in old).toBe(false);
   });
 
+  it('o alerta reaberto sai como Update, com a hora da reabertura depois da do Close', () => {
+    // Fechado pela pessoa aos 20 min; reaberto por ela aos 30 min (volta a "novo", com a triagem já marcada).
+    const closed = findingToOcsf(
+      finding({
+        status: 'legitimate',
+        closeReason: 'expected',
+        triagedAt: minutes(20),
+        updatedAt: minutes(20),
+      }),
+      CONTEXT,
+    );
+    const reopened = findingToOcsf(
+      finding({ status: 'new', triagedAt: minutes(20), updatedAt: minutes(30) }),
+      CONTEXT,
+    );
+    expectValidOcsf(reopened);
+    expect(reopened).toMatchObject({
+      activity_id: 2,
+      type_uid: 200402,
+      type_name: 'Detection Finding: Update',
+      time: minutes(30).getTime(),
+      status_id: 1,
+      status: 'New',
+      is_alert: true,
+    });
+    expect(reopened.time).toBeGreaterThan(closed.time);
+    expect(reopened.finding_info.modified_time).toBe(minutes(30).getTime());
+    // Nascido legítimo pela exceção ampla e reaberto pelo sistema (versão nova fora dela): nunca triado, mas mudou.
+    const bySystem = findingToOcsf(finding({ status: 'new', updatedAt: minutes(30) }), CONTEXT);
+    expect([bySystem.activity_id, bySystem.time]).toEqual([2, minutes(30).getTime()]);
+    // Só o que nunca mudou depois de gravado é Create, com a hora da criação.
+    const fresh = findingToOcsf(finding(), CONTEXT);
+    expect([fresh.activity_id, fresh.time]).toEqual([1, minutes(2).getTime()]);
+  });
+
   it('o GuardDuty leva o tipo do achado; a GCP leva o projeto; o Cloudflare, a conta como Other', () => {
     const guardDuty = findingToOcsf(
       finding({
@@ -426,11 +491,13 @@ describe('alerta → Detection Finding (2004)', () => {
     expect(record.resources).toBeUndefined();
     expect(record.finding_info.attacks).toBeUndefined();
     expect(record.finding_info.src_url).toBeUndefined();
-    // A chave sem o nome do usuário fica só nos observáveis (o usuário do OCSF pede nome, ID ou conta).
-    expect(record.observables?.map((item) => item.type)).toEqual([
-      'User Credential ID',
-      'Account Object: uid',
+    // A chave sem o nome do usuário não cabe na evidência (o usuário do OCSF pede nome, ID ou conta): vai em
+    // `unmapped`, e o observável aponta para lá.
+    expect(record.observables?.map((item) => [item.type, item.name])).toEqual([
+      ['User Credential ID', 'unmapped.credential_uid'],
+      ['Account Object: uid', 'cloud.account.uid'],
     ]);
+    expect(record.unmapped).toEqual({ credential_uid: 'DEMOKEY0000000000002' });
   });
 
   it('não copia campo que não é da entrada (o evento bruto, se viesse junto, fica de fora)', () => {
@@ -531,7 +598,7 @@ describe('vulnerabilidade → Vulnerability Finding (2002)', () => {
     ]);
   });
 
-  it('sem CVE nem boletim (detector de código), sai como Detection Finding', () => {
+  it('sem CVE nem boletim (detector de código), sai como Detection Finding, sem sinal de alerta', () => {
     const record = findingToOcsf(
       inspector({
         ruleId: '990513',
@@ -542,6 +609,27 @@ describe('vulnerabilidade → Vulnerability Finding (2002)', () => {
     );
     expectValidOcsf(record);
     expect(record.class_uid).toBe(2004);
+    // Vulnerabilidade é risco mapeado, não alerta, com ou sem identificador (regra de 28/11/2026).
+    expect(record.class_uid === 2004 && record.is_alert).toBe(false);
+  });
+
+  it('o IP, o usuário e a chave, que a classe 2002 não tem onde pôr, vão em unmapped, e o observável aponta para lá', () => {
+    const record = findingToOcsf(
+      inspector({ sourceIp: '198.51.100.9', actorUser: 'scanner', accessKeyId: 'DEMOKEY0000000000003' }),
+      CONTEXT,
+    );
+    expectValidOcsf(record);
+    expect(record.class_uid).toBe(2002);
+    expect(record.unmapped).toEqual({
+      src_ip: '198.51.100.9',
+      user_name: 'scanner',
+      credential_uid: 'DEMOKEY0000000000003',
+    });
+    expect(record.observables?.slice(0, 3).map((item) => item.name)).toEqual([
+      'unmapped.src_ip',
+      'unmapped.user_name',
+      'unmapped.credential_uid',
+    ]);
   });
 
   it('o alerta que não é vulnerabilidade nunca vira 2002, mesmo com CVE no título', () => {
@@ -592,6 +680,48 @@ describe('incidente → Incident Finding (2005)', () => {
       'Account Object: uid=111111111111',
       'Account Object: uid=222222222222',
     ]);
+    // A classe 2005 não tem `evidences`, `resources` nem `cloud`: as entidades vão em `unmapped.entities`, e o nome de
+    // cada observável aponta para lá (o agente fica de fora das contas).
+    expect(record.observables?.map((item) => item.name)).toEqual([
+      'unmapped.entities.ip',
+      'unmapped.entities.user_name',
+      'unmapped.entities.credential_uid',
+      'unmapped.entities.resource_uid',
+      'unmapped.entities.account_uid',
+      'unmapped.entities.account_uid',
+    ]);
+    expect(record.unmapped?.['entities']).toEqual({
+      ip: ['203.0.113.10'],
+      user_name: ['deploy-bot'],
+      credential_uid: ['DEMOKEY0000000000001'],
+      resource_uid: ['arn:aws:s3:::dados'],
+      account_uid: ['111111111111', '222222222222'],
+    });
+  });
+
+  it('reaberto sai como Update, com a hora da reabertura depois da do Close', () => {
+    const closed = incidentToOcsf(
+      incident({ status: 'resolved', resolvedAt: minutes(90), updatedAt: minutes(90) }),
+      CONTEXT,
+    );
+    const reopened = incidentToOcsf(incident({ status: 'open', updatedAt: minutes(120) }), CONTEXT);
+    expectValidOcsf(reopened);
+    expect(reopened).toMatchObject({
+      activity_id: 2,
+      type_uid: 200502,
+      type_name: 'Incident Finding: Update',
+      time: minutes(120).getTime(),
+      status_id: 1,
+    });
+    expect(reopened.time).toBeGreaterThan(closed.time);
+    expect('resolved_time' in reopened).toBe(false);
+  });
+
+  it('sem quem confirmou registrado (agrupamento automático de antes de 17/11/2026), sai sem veredito', () => {
+    const record = incidentToOcsf(incident({ confirmed: false }), CONTEXT);
+    expectValidOcsf(record);
+    expect('verdict_id' in record).toBe(false);
+    expect('verdict' in record).toBe(false);
   });
 
   it('resolvido, sem responsável: Close com a data da resolução e o grupo do cliente como dono', () => {

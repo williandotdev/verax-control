@@ -8816,6 +8816,17 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     10.000 registros; a demonstração responde com o mesmo contrato.
   - **Esquema oficial nos testes:** recorte do JSON Schema do OCSF 1.10.0 (Apache-2.0, com `LICENSE`, `NOTICE` e a
     atribuição em `packages/shared/src/ocsf/schema/README.md`), gerado por `scripts/update-ocsf-schema.mjs`.
+  - **Ajustes da revisão (07/12/2026):**
+    - a exportação é o retrato do estado atual: `time` é sempre a última mudança (`updatedAt`) e Create fica só para o
+      item que nunca mudou (`ocsfActivityOf`). O alerta reaberto (pela pessoa ou pelo sistema, quando a versão nova passa
+      da exceção ampla) e o incidente reaberto saem como Update, com hora depois do Close já exportado. Antes saíam como
+      Create com a hora da criação, e o SIEM que guarda o último estado pelo maior `time` ficava com o Close;
+    - a vulnerabilidade sem CVE nem boletim (2004) sai com `is_alert` falso, como a 2002;
+    - o incidente sem quem confirmou registrado (agrupamento automático de antes de 17/11/2026) sai sem veredito;
+    - o nome de todo observável aponta um atributo do próprio registro: no incidente, as entidades vão em
+      `unmapped.entities`; na 2002 e na chave sem usuário, em `unmapped` (o teste confere cada ponteiro);
+    - a doc, a dica do botão e o comentário da rota avisam que cada exportação é o retrato do intervalo pela data do
+      evento, e que a importação periódica precisa sobrepor as janelas.
 - **Arquivos:** `packages/shared/src/ocsf/` (novo: `ocsf-convert.ts`, `ocsf-enums.ts`, `ocsf-export.ts`, `json-schema.ts`,
   `ocsf.test.ts` e `schema/`), `packages/shared/src/incidents.ts` (o título do incidente, agora compartilhado) e
   `index.ts`; `scripts/update-ocsf-schema.mjs` (novo); `apps/api/src/export/` (novo: módulo, controller, service, cursor
@@ -8824,11 +8835,13 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `apps/web/src/lib/api-client.ts` (`getText`), `apps/web/src/pages/detections-page.tsx` e o teste,
   `apps/web/src/features/incidents/narrative.ts`, `apps/web/src/mocks/export-handlers.ts` (novo) e `handlers.ts`;
   `docs/ARQUITETURA.md`.
-- **Testes:** `ocsf.test.ts` (26: tabela, cada classe contra o esquema oficial, o validador recusa o que o esquema
-  recusa, o link do painel, a consulta); `ocsf-cursor.test.ts` (2); `test/ocsf-export.test.ts` (7, banco real: alerta,
-  vulnerabilidade e incidente, paginação sem pular nem repetir, recusas, sessão e isolamento entre clientes); no painel,
+- **Testes:** `ocsf.test.ts` (31: tabela, a atividade do item que mudou, cada classe contra o esquema oficial, o
+  alerta e o incidente reabertos, o ponteiro de cada observável, o incidente sem veredito, o validador recusa o que o
+  esquema recusa, o link do painel, a consulta); `ocsf-cursor.test.ts` (2); `test/ocsf-export.test.ts` (9, banco real:
+  alerta, vulnerabilidade e incidente, o alerta e o incidente reabertos, o incidente sem quem confirmou, paginação sem
+  pular nem repetir os que já existiam, recusas, sessão e isolamento entre clientes); no painel,
   `ocsf-export.test.ts` (5) e dois casos novos em `detections-page.test.tsx`. O link do painel tira as barras do fim sem
   expressão regular (o CodeQL apontou a `/\/+$/` como polinomial).
 - **Migration:** nenhuma. **Dependências novas:** nenhuma. **Infra/IAM:** nada.
-- **Fica para depois:** a postura como Compliance Finding (2003), o Parquet para o Security Lake e os filtros da tela na
-  exportação.
+- **Fica para depois:** a postura como Compliance Finding (2003), o Parquet para o Security Lake, os filtros da tela na
+  exportação e um modo "alterados desde" (pelo `updatedAt`, com cursor próprio) para a importação periódica.

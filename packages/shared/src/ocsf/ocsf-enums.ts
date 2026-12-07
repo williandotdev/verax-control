@@ -56,6 +56,10 @@ export const OCSF_SEVERITY: Readonly<Record<FindingSeverity, OcsfEnumValue>> = {
  * Status do alerta → `status_id` do achado (Detection e Vulnerability Finding) e a atividade do registro. O legítimo
  * (comportamento esperado, falso positivo ou duplicado) é o `Suppressed` do OCSF ("reviewed, determined to be benign or
  * a false positive"); o resolvido (era ataque ou problema, e foi tratado) é o `Resolved` ("reviewed, remediated").
+ *
+ * A atividade `create` do novo vale só para o item que nunca mudou depois de gravado (`ocsfActivityOf`): o alerta
+ * reaberto (pela pessoa, ou pelo sistema quando a versão nova passa da exceção ampla) ou com versão nova da origem sai
+ * como `update`, para o SIEM não guardar um Create mais antigo que o Close que já recebeu.
  */
 export const OCSF_FINDING_STATUS: Readonly<
   Record<FindingStatus, { status: OcsfEnumValue; activity: OcsfActivity }>
@@ -68,7 +72,8 @@ export const OCSF_FINDING_STATUS: Readonly<
 
 /**
  * Status do incidente → `status_id` do Incident Finding (lista própria da classe: New, In Progress, On Hold, Resolved,
- * Closed) e a atividade. O incidente da Verax não tem "em espera" nem o "fechado" depois do resolvido.
+ * Closed) e a atividade. O incidente da Verax não tem "em espera" nem o "fechado" depois do resolvido. Como no alerta, o
+ * `create` do aberto vale só para o incidente que nunca mudou; o reaberto sai como `update` (`ocsfActivityOf`).
  */
 export const OCSF_INCIDENT_STATUS: Readonly<
   Record<IncidentStatus, { status: OcsfEnumValue; activity: OcsfActivity }>
@@ -82,7 +87,7 @@ export const OCSF_INCIDENT_STATUS: Readonly<
  * O desfecho (motivo do fechamento do alerta) no OCSF. O `status_id` já diz suprimido ou resolvido (pelo status); o
  * desfecho vai no código da origem (`status_code`, `legitimate/false_positive`), sem perda, e o texto em
  * `status_detail`. O veredito (`verdict_id`) é o do perfil `incident` do OCSF, que a exportação não liga nos achados:
- * fica aqui para a tabela ser uma só, e é o que o incidente leva (todo incidente da Verax é ameaça confirmada).
+ * fica aqui para a tabela ser uma só, ao lado do veredito do incidente confirmado (`OCSF_INCIDENT_VERDICT`).
  */
 export const OCSF_CLOSE_REASON: Readonly<Record<CloseReason, { verdict: OcsfEnumValue; detail: string }>> = {
   false_positive: {
@@ -107,8 +112,28 @@ export const OCSF_CLOSE_REASON: Readonly<Record<CloseReason, { verdict: OcsfEnum
   },
 };
 
-/** O veredito do incidente: só nasce quando uma pessoa confirma a ameaça (taxonomia de 17/11/2026). */
+/**
+ * O veredito do incidente confirmado por uma pessoa (taxonomia de 17/11/2026: o incidente só nasce da confirmação). O
+ * incidente sem quem confirmou registrado (os do agrupamento automático de antes de 17/11/2026, ou o de uma pessoa
+ * excluída) sai sem veredito: ninguém o deu, e o atributo não é obrigatório na classe.
+ */
 export const OCSF_INCIDENT_VERDICT: OcsfEnumValue = { id: 2, caption: 'True Positive' };
+
+/**
+ * A atividade do registro: a da tabela, menos o `create` do item que já mudou depois de gravado (`updatedAt` depois do
+ * `createdAt`, ou já triado), que vira `update`. A exportação é o retrato do estado atual: o reaberto não pode chegar ao
+ * SIEM como criação, com hora anterior ao Close que ele já recebeu.
+ */
+export function ocsfActivityOf(
+  activity: OcsfActivity,
+  item: { createdAt: Date; updatedAt: Date; triagedAt?: Date | null },
+): OcsfActivity {
+  if (activity !== 'create') return activity;
+  const changed =
+    item.updatedAt.getTime() > item.createdAt.getTime() ||
+    (item.triagedAt !== undefined && item.triagedAt !== null);
+  return changed ? 'update' : 'create';
+}
 
 /** Analítica do tipo regra (`analytic.type_id`): todo alerta da Verax vem de uma regra. */
 export const OCSF_ANALYTIC_RULE: OcsfEnumValue = { id: 1, caption: 'Rule' };

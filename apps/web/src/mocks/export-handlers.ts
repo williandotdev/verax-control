@@ -57,6 +57,8 @@ function findingInfo(finding: FindingDetail): OcsfIncidentFindingInput {
 function findingInput(finding: FindingDetail): OcsfFindingInput {
   return {
     ...findingInfo(finding),
+    // A demonstração não guarda a triagem: o status diz a atividade (o novo sai como Create).
+    triagedAt: null,
     accountId: finding.accountId,
     severity: finding.severity,
     status: finding.status,
@@ -137,6 +139,8 @@ export function createExportHandlers(
                     createdAt: new Date(incident.firstSeenAt),
                     updatedAt: at,
                     resolvedAt: incident.status === 'resolved' ? at : null,
+                    // Os incidentes fictícios são os confirmados por uma pessoa (taxonomia de 17/11/2026).
+                    confirmed: true,
                     findings: details,
                   },
                   context,

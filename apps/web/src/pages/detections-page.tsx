@@ -684,7 +684,7 @@ function OcsfExportButton({ type, range }: { type: OcsfExportType; range: OcsfEx
         size="sm"
         disabled={busy}
         aria-busy={busy}
-        title={`Os ${what} do período em OCSF ${OCSF_VERSION}, um por linha (JSON Lines), para o SIEM. Os outros filtros não entram.`}
+        title={`Os ${what} do período em OCSF ${OCSF_VERSION}, um por linha (JSON Lines), para o SIEM. É o retrato do estado atual, pela data do evento: para importar de tempos em tempos, sobreponha os períodos. Os outros filtros não entram.`}
         onClick={() => void exportNow()}
       >
         <FileBraces aria-hidden />

@@ -14,6 +14,7 @@ import {
   type OcsfExportType,
   type OcsfFindingInput,
   type OcsfIncidentFindingInput,
+  type OcsfIncidentInput,
 } from '@verax/shared';
 import { isVulnerabilityFinding } from '../cases/vulnerability-finding.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
@@ -47,6 +48,7 @@ const findingExportSelect = {
   severity: true,
   status: true,
   closeReason: true,
+  triagedAt: true,
   region: true,
   resource: true,
   actorUser: true,
@@ -72,6 +74,8 @@ const incidentExportSelect = {
   resources: true,
   mitreTactics: true,
   mitreTechniques: true,
+  // Quem confirmou: sem ele (agrupamento automático de antes de 17/11/2026), o registro sai sem veredito.
+  createdById: true,
   assignee: { select: { id: true, name: true } },
   // Os primeiros alertas, do mais antigo ao mais recente (a linha do tempo); o total vai no `findingCount`.
   findings: {
@@ -124,7 +128,10 @@ function incidentsAfter(cursor: OcsfCursor | null): Prisma.IncidentWhereInput[] 
  * A exportação em OCSF (`GET /v1/export/ocsf`), sempre do cliente da sessão (`prisma.scoped()`), só leitura. O OCSF é
  * formato de saída (decisão do responsável de 04/12/2026): o banco continua o mesmo, e a conversão é a de
  * `@verax/shared` (`findingToOcsf`, `incidentToOcsf`). A ordem é a da data que não muda (o evento no alerta, a criação
- * no incidente) e o ID: o cursor não pula nem repete item enquanto a pessoa exporta, mesmo com alerta novo chegando.
+ * no incidente) e o ID: o cursor não pula nem repete os itens que já existiam quando a exportação começou, mesmo com
+ * alerta novo chegando. Cada exportação é o retrato do intervalo pela data do evento, no estado atual: a importação
+ * periódica precisa sobrepor as janelas (o alerta chega minutos depois do evento) ou reexportar o período para ver o
+ * fechamento de um alerta antigo.
  */
 @Injectable()
 export class OcsfExportService {
@@ -247,9 +254,11 @@ export class OcsfExportService {
     };
   }
 
-  private incidentInput(row: IncidentExportRow) {
+  private incidentInput(row: IncidentExportRow): OcsfIncidentInput {
+    const { createdById, ...incident } = row;
     return {
-      ...row,
+      ...incident,
+      confirmed: createdById !== null,
       findings: row.findings.flatMap((finding) => {
         const info = this.findingInfo(finding);
         return info === null ? [] : [info];

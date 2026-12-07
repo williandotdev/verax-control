@@ -41,6 +41,8 @@ describe('exportação em OCSF (GET /v1/export/ocsf)', () => {
   let tenantB: string;
   let cookieA: string;
   let cookieB: string;
+  /** A pessoa de A, que confirma os incidentes (`createdById`). */
+  let userA: string;
 
   const get = (cookie: string, query: string) =>
     request(app.getHttpServer()).get(`/v1/export/ocsf?${query}`).set('Cookie', cookie);
@@ -117,7 +119,9 @@ describe('exportação em OCSF (GET /v1/export/ocsf)', () => {
     prisma = app.get(PrismaService);
     tenantA = await createTenant(app, 'Cliente Demo A');
     tenantB = await createTenant(app, 'Cliente Demo B');
-    cookieA = (await createSignedInUser(app, { role: 'leitura', tenantId: tenantA })).cookie;
+    const signedA = await createSignedInUser(app, { role: 'leitura', tenantId: tenantA });
+    cookieA = signedA.cookie;
+    userA = signedA.id;
     cookieB = (await createSignedInUser(app, { role: 'leitura', tenantId: tenantB })).cookie;
   }, 60_000);
 
@@ -202,6 +206,7 @@ describe('exportação em OCSF (GET /v1/export/ocsf)', () => {
         tenantId: tenantA,
         severity: 'critical',
         status: 'investigating',
+        createdById: userA,
         riskScore: 80,
         findingCount: 2,
         firstSeenAt: new Date(lastSeenAt.getTime() - HOUR),
@@ -240,6 +245,61 @@ describe('exportação em OCSF (GET /v1/export/ocsf)', () => {
     expect(records.find((item) => item.finding_info.uid === second)?.unmapped).toEqual({
       incident_uid: incident.id,
     });
+  });
+
+  it('o alerta reaberto sai como Update, com a hora depois da do Close já exportado', async () => {
+    const id = await insertFinding(tenantA);
+    const recordOf = async () =>
+      (await exportAll(cookieA, 'type=findings')).records.find((item) => item.finding_info.uid === id);
+    // Recém-gravado, nunca mudou: Create, com a hora da criação (o Prisma grava `createdAt` e `updatedAt` iguais).
+    const fresh = await recordOf();
+    expect(fresh).toMatchObject({ activity_id: 1, status_id: 1 });
+    expect(fresh?.time).toBe(fresh?.finding_info.created_time);
+    await prisma.finding.update({
+      where: { id },
+      data: { status: 'legitimate', closeReason: 'expected', triagedAt: new Date() },
+    });
+    const closed = await recordOf();
+    expect(closed).toMatchObject({ activity_id: 3, status_id: 3 });
+    // A pessoa reabre (de volta a "novo", sem o motivo).
+    await prisma.finding.update({ where: { id }, data: { status: 'new', closeReason: null } });
+    const reopened = await recordOf();
+    expect(reopened).toMatchObject({ activity_id: 2, type_uid: 200402, status_id: 1, is_alert: true });
+    expect(reopened?.time).toBeGreaterThan(closed?.time ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('o incidente sem quem confirmou sai sem veredito; reaberto, sai como Update', async () => {
+    const at = new Date(Date.now() - HOUR);
+    const { id } = await prisma.incident.create({
+      data: {
+        tenantId: tenantA,
+        severity: 'high',
+        riskScore: 40,
+        findingCount: 0,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        keys: ['ip:198.51.100.41'],
+        accounts: [ACCOUNT_A],
+        resources: [],
+        mitreTactics: [],
+        mitreTechniques: [],
+      },
+      select: { id: true },
+    });
+    const recordOf = async () =>
+      recordsOf<OcsfIncidentFinding>((await get(cookieA, 'type=incidents').expect(200)).text).find(
+        (item) => item.unmapped?.['incident_uid'] === id,
+      );
+    const fresh = await recordOf();
+    expect(fresh).toMatchObject({ activity_id: 1, status_id: 1 });
+    expect(fresh && 'verdict_id' in fresh).toBe(false);
+    await prisma.incident.update({ where: { id }, data: { status: 'resolved', resolvedAt: new Date() } });
+    const closed = await recordOf();
+    expect(closed).toMatchObject({ activity_id: 3, status_id: 4 });
+    await prisma.incident.update({ where: { id }, data: { status: 'open', resolvedAt: null } });
+    const reopened = await recordOf();
+    expect(reopened).toMatchObject({ activity_id: 2, type_uid: 200502, status_id: 1 });
+    expect(reopened?.time).toBeGreaterThan(closed?.time ?? Number.POSITIVE_INFINITY);
   });
 
   it('pagina por cursor, sem pular nem repetir, com o total na primeira página', async () => {
