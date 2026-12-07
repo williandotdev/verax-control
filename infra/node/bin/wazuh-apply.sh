@@ -16,10 +16,11 @@
 # tentada de novo enquanto for a mesma. Um manager parado nunca é ligado aqui: ele lê a configuração ao subir.
 #
 # Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS), o gerador recebe
-# VERAX_AWS_STATIC_KEYS=1: os profiles ficam sem o papel e o token do Google, e as credenciais vêm do arquivo
-# `credentials` que o aws-token.sh escreve (as sessões de 1 hora de cada conta: da chave de leitura, na VM própria; do
-# papel de leitura assumido com o papel da instância, no nó na AWS). Com uma lista aplicada, o aws-token.sh roda logo em
-# seguida: uma conta que acabou de entrar no manager ganha a sessão dela sem esperar o timer.
+# VERAX_AWS_STATIC_KEYS=1: os profiles ficam sem o papel e o token do Google, e cada um pede a sessão ao ajudante do nó
+# (/verax/aws-session.py, `credential_process`), que a lê do arquivo `sessions` que o aws-token.sh escreve (as sessões
+# de 1 hora de cada conta: da chave de leitura, na VM própria; do papel de leitura assumido com o papel da instância, no
+# nó na AWS). Com uma lista aplicada, o aws-token.sh roda logo em seguida: uma conta que acabou de entrar no manager
+# ganha a sessão dela sem esperar o timer.
 #
 # No fim, o sinal sem segredo para o worker: /run/verax/wazuh-signal/applied, com a geração (o SHA-256 da lista, o mesmo
 # que o worker calcula; null se a lista nem chegou), ok ou error, a hora e o número de sequência (seq). Com error, o

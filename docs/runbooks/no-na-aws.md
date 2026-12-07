@@ -210,9 +210,15 @@ cliente nunca cai num nó instalado).
   sessão encadeada). Uma sessão por conta, renovada 5 minutos antes de vencer. O STS é o da região da conta; se o
   cliente o desligou, o de us-east-1, com o aviso `region_disabled`. A conferência da conexão, o inventário, a
   descoberta e a coleta pela API são os mesmos da GCP.
-- **O Wazuh** recebe as sessões no arquivo `credentials` da pasta dele, como na VM própria: o `verax-aws-token.timer` (a
+- **O Wazuh** recebe as sessões no arquivo `sessions` da pasta dele, como na VM própria: o `verax-aws-token.timer` (a
   cada 10 minutos) roda o CLI `aws-sessions --assume-role` dentro do worker (`docker compose exec`, com o heap
-  limitado a 128 MB), na sessão `verax-control-wazuh`. O host confere cada linha e troca o arquivo de uma vez.
+  limitado a 128 MB), na sessão `verax-control-wazuh`. O host confere cada linha (com a validade de cada sessão) e
+  troca o arquivo de uma vez; o botocore do manager pede a sessão nova perto do vencimento pelo ajudante
+  `aws-session.py` (`credential_process`), e uma leitura que passa de 1 hora não morre com a sessão vencida.
+- **Leitura que termina com erro a cada execução:** a fonte aparece como "Parada" com o motivo `run_failing` e o
+  worker registra `fonte da AWS: a leitura do Wazuh termina com erro a cada execução` no log. O erro em si fica no
+  registro do manager: as linhas `wazuh-modulesd:aws-s3` com `Returned exit code` em `/var/ossec/logs/ossec.log`,
+  dentro do contêiner `wazuh.manager`.
 - **A pilha do cliente** confia no papel do nó (`Principal` = `AWS_NODE_ROLE_ARN`) com a condição `sts:ExternalId` igual
   ao do nó. O painel mostra os dois valores; o template novo do papel de leitura é de outra entrega.
 - **Erros na conta:** `trust_denied` (a pilha ainda não existe, não confia neste papel ou pede outro ExternalId; ou o

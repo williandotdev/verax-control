@@ -652,11 +652,13 @@ token do Cloudflare. Os nós da GCP continuam sem chave.
   cifrado for o mesmo). O `GetCallerIdentity` precisa ser um usuário IAM da conta (senão `account_mismatch`); a chave
   recusada é `key_invalid` e a ausente, `key_missing`; a simulação diária da permissão demais é no próprio usuário.
 - **AWS no Wazuh:** o manager nunca recebe a chave. O gerador (`VERAX_AWS_STATIC_KEYS=1`, que o `wazuh-apply.sh` passa no
-  modo vm) escreve os profiles só com a região e as tentativas, e o `aws-token.sh` (o mesmo timer de 10 min), no lugar
-  do token do Google, roda o job `aws-sessions` (imagem da API, ambiente do worker, o banco, o cofre só leitura e o STS),
-  que troca a chave de cada conta do manager por uma sessão de 1 hora (`GetSessionToken`) e imprime o arquivo
-  `credentials`; o host o confere linha a linha (só o nome do profile, `ASIA...`, o segredo e o token da sessão) e o grava
-  por troca atômica, 0600, na pasta do manager. Uma falha mantém as sessões anteriores, e o sinal `aws-token` do worker
+  modo vm) escreve os profiles com a região, as tentativas e o `credential_process` do ajudante das sessões (seção "Por
+  que papel sem chave", "Fora da GCP: a sessão renovável"), e o `aws-token.sh` (o mesmo timer de 10 min), no lugar do
+  token do Google, roda o job `aws-sessions` (imagem da API, ambiente do worker, o banco, o cofre só leitura e o STS),
+  que troca a chave de cada conta do manager por uma sessão de 1 hora (`GetSessionToken`) e imprime o arquivo das
+  sessões, com a validade de cada uma; o host o confere bloco a bloco e linha a linha (só o nome do profile, `ASIA...`,
+  o segredo, o token da sessão e a validade, no futuro e de no máximo 1 hora) e o grava por troca atômica, 0600, no
+  arquivo `sessions` da pasta do manager. Uma falha mantém as sessões anteriores, e o sinal `aws-token` do worker
   (`aws_token_stale`) vale igual. O job é o único, além do worker, que monta a pasta do cofre (definido no `compose.vault.yaml`; o CI confere a definição inteira: só leitura,
   endurecido, perfil `setup`).
 - **GCP no worker** (`gcp/vault-pubsub-reader.ts`): o cliente cria o tópico, a assinatura e o sink no **próprio projeto**
@@ -812,8 +814,10 @@ caminho manual, que continua valendo (a pilha criada pela CLI, ou com o template
    - **O gerador** (`render-manager-config.py`, job `manager-config`, sem rede), o único que escreve na pasta além do
      token: um profile por conta em `/root/.aws/config`, só com as chaves de uma lista (`role_arn` derivado do ID,
      `web_identity_token_file`, `role_session_name = verax-control-wazuh`, `region`, `sts_regional_endpoints =
-regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_process`, sem arquivo `credentials`,
-     sem `<access_key>`, `<secret_key>` nem `<iam_role_arn>` no `ossec.conf`. Cada bucket com `remove_from_bucket no`
+regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_process` nos nós da GCP (fora dela, só o
+     do ajudante das sessões, abaixo), sem arquivo `credentials` em modo nenhum (o gerador apaga o que sobrou de outra
+     versão), sem `<access_key>`, `<secret_key>` nem `<iam_role_arn>` no `ossec.conf`.
+     Cada bucket com `remove_from_bucket no`
      (o papel também nega qualquer escrita nos logs), o WAF sem as requisições liberadas (`discard_regex` em
      `ALLOW`). No CloudTrail, cada conta lê só a pasta dela (`aws_account_id`); um bucket do GuardDuty ou do WAF
      listado por mais de uma conta é lido uma vez só, pelo papel da conta de menor ID e desde a data mais antiga entre
@@ -828,6 +832,45 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      seguem no ar. Roda pelo `verax-wazuh-apply.path` (o worker gravou uma geração nova), pelo timer de 15 min e pelo
      `wazuh-up`, uma execução por vez (`flock`), com no máximo 5 partidas em 5 min (o timer cobre o resto e arma o
      `.path` de novo).
+   - **Fora da GCP: a sessão renovável** (a VM própria do cliente, `NODE_PLATFORM=vm`, e o nó na AWS, `aws`; correção
+     de 04/12/2026). Não há token do Google: o host grava uma sessão de 1 hora por conta (a da chave de leitura, na VM
+     própria; a do papel de leitura assumido com o papel da instância, no nó na AWS, que como papel encadeado não passa
+     de 1 hora). Até 04/12/2026 ela ia pronta para o arquivo `credentials` do manager, que o botocore lê uma vez, no
+     começo de cada execução do módulo aws-s3, e não relê. Uma leitura atrasada que passava de 1 hora (o estado do
+     módulo zerado, o `only_logs_after` de 11 dias atrás e a trilha de 17 regiões, ~1,3 GB/dia) morria com a sessão
+     vencida (`Returned exit code 1`, `Unknown error`, `Interval overtaken`), sem gravar marcador (o módulo só os
+     grava no fim), e a seguinte relia o mesmo trecho: 15 vezes, 36 h de fonte parada, 21 milhões de eventos repetidos
+     no analysisd e 30 GB num dia no medidor. Nos nós da GCP não acontece: o `web_identity_token_file` é renovável.
+     Agora:
+     - o CLI `aws-sessions` imprime, por conta, a sessão **com a validade** (`expiration`), conferida (no futuro e no
+       máximo 1 hora mais 15 min de folga de relógio, a que o S3 aceita numa requisição assinada);
+     - o `aws-token.sh` confere o que veio bloco a bloco e linha a linha (cada conta uma vez, as cinco linhas na ordem,
+       a validade dentro da janela) e grava o arquivo `sessions` (não o `credentials`) na pasta do manager, por troca
+       atômica, 0600, no mesmo timer de 10 min e com o mesmo sinal `aws-token` ao worker;
+     - o profile de cada conta leva o `credential_process` igual a
+       `/var/ossec/framework/python/bin/python3 -I /verax/aws-session.py verax-<conta>`. O ajudante
+       (`infra/wazuh/scripts/aws-session.py`, do pacote do nó, montado só leitura no manager) recebe só o nome do
+       profile, confere o formato, lê o `sessions` e devolve a sessão daquela conta no formato do `credential_process`
+       (versão 1, com `Expiration`). Com a validade, o botocore trata a credencial como renovável e volta a chamar o
+       ajudante quando faltam menos de 15 min; a essa altura o host já gravou a sessão seguinte. O
+       `scripts/test-aws-profile.sh` confere isso com o botocore da imagem do Wazuh: assina com a sessão do arquivo,
+       pede de novo perto do vencimento e assina com a nova depois de o host trocar o arquivo.
+     - **A regra que mudou:** "nunca `credential_process`" existia para que dado do cliente nunca vire execução de
+       processo, e continua valendo. A exceção é uma só e fechada: o comando é montado só de constantes do gerador e do
+       nome do profile (`verax-<12 dígitos>`, conferido no gerador e no ajudante), comparado inteiro antes de ser
+       escrito (outro programa, outro argumento ou o profile de outra conta são recusados), executado pelo botocore sem
+       shell, com o Python isolado (`-I`); o ajudante só lê um arquivo de caminho fixo e não chama a AWS, não guarda
+       nada e não entra em papel nenhum. O manager continua só com a sessão de 1 hora do papel (ou do usuário) de
+       leitura de cada conta. O `credentials` que sobrou de uma versão anterior sai pelo gerador (o botocore o leria
+       antes do ajudante).
+     - Uma conta sem sessão no arquivo (a entrada no papel recusada, a chave ausente, o STS fora) faz o botocore falhar
+       com a frase fixa do ajudante, sem nada do arquivo; a execução do módulo termina com erro e a fonte cai no estado
+       abaixo.
+   - **A execução que termina com erro sem marcador novo** (`stalled`/`run_failing`; seção "Onboarding AWS
+     self-service", "Saúde da coleta"): o exportador do sinal `progress` lê também o fim do registro do manager
+     (`ossec.log`, só leitura) e conta, por bucket, as execuções seguidas do módulo que terminaram com erro. Com 3 e o
+     marcador parado desde a primeira, a fonte fica parada com esse motivo, o worker avisa no log (o ID interno da
+     fonte, o tipo e a contagem) e a mudança entra na trilha do cliente.
    - **Os sinais, sem segredo**, em `/run/verax/wazuh-signal` (root e o grupo do worker, 1770; montada com escrita só
      no worker, em `WAZUH_SIGNAL_DIR`): a tarefa `wazuh-config` do worker (a cada 30 s) grava a `generation` (o SHA-256
      da lista que o CLI imprime) só quando ela muda; o host grava `applied` (`{generation, status ok|error, at}`),
@@ -987,8 +1030,9 @@ Roteiro de operação: `docs/runbooks/no-na-aws.md`.
 - **Wazuh:** o gerador escreve os profiles sem o papel do Google (`VERAX_AWS_STATIC_KEYS=1`, como na VM própria), e o
   `aws-token.sh` roda o CLI `aws-sessions --assume-role` **dentro do worker que está no ar** (`docker compose exec`, o
   único contêiner com o metadata), na sessão `verax-control-wazuh`, com o heap limitado (o CLI divide a memória do
-  contêiner com o worker). O arquivo `credentials`, a conferência linha a linha no host, a troca atômica, o timer de
-  10 minutos e o sinal `aws-token` são os da VM própria.
+  contêiner com o worker). O arquivo `sessions` (com a validade de cada sessão), a conferência linha a linha no host, a
+  troca atômica, o timer de 10 minutos, o sinal `aws-token` e o ajudante que o botocore chama para renovar a sessão no
+  meio de uma leitura longa são os da VM própria (seção "Por que papel sem chave", "Fora da GCP: a sessão renovável").
 - **Guarda do metadata** (`infra/node/bin/aws-metadata-guard.sh`, `verax-aws-metadata-guard.service`, antes do Docker e
   de novo em todo `start.sh up`): a mesma semântica da guarda dos nós da GCP, na cadeia `VERAX-IMDS` do `DOCKER-USER`:
   só o IP fixo do worker alcança `169.254.169.254`, e só no TCP 80; o IPv6 do metadata (`fd00:ec2::254`) fica fechado
@@ -1497,6 +1541,21 @@ Gravada pela tarefa `wazuh-config`, em `apps/api/src/aws/wazuh-source-health.ts`
   de 30 min, na pasta da conta (uma listagem de `MaxKeys = 1` por pasta de dia, a partir do último objeto lido, com a
   sessão de leitura da conta e a trava de só leitura; no máximo uma por fonte a cada 30 min). Sem objeto novo, a
   conta só está quieta. As outras fontes nunca ficam paradas por silêncio.
+- `stalled` (`run_failing`), em qualquer fonte de bucket, e vale mais que o `no_progress`: a leitura termina com erro a
+  cada execução, sem marcador novo. O módulo só grava os marcadores no fim de uma execução, e a que termina com erro não
+  grava nenhum: a seguinte relê o mesmo trecho (e manda os mesmos eventos ao analysisd, que o medidor conta de novo).
+  Pelos marcadores, isso parecia só uma fonte parada; a parte `runs` do sinal `progress` diz por quê. O exportador
+  (`export-aws-progress.py`) lê, só para leitura, o fim do `ossec.log` do manager (8 MB) e, por bucket, tipo e conta,
+  conta as execuções seguidas que terminaram com erro (a linha `Executing Bucket Analysis` seguida de
+  `Returned exit code`), desde quando, o código da última e quando foi a última que deu certo; só as linhas no formato
+  exato do `wm_aws.c` 4.14.9, e de cada uma só campos conferidos, nunca a mensagem. Com 3 seguidas e o marcador parado
+  desde o começo da primeira, a fonte fica parada com esse motivo (no GuardDuty e no WAF, o bucket que mais de uma conta
+  lista é lido uma vez só, e a execução dele vale para as fontes de todas); o worker avisa no log
+  (`fonte da AWS: a leitura do Wazuh termina com erro a cada execução`, com o ID interno, o tipo, a contagem e o código,
+  sem nome de conta nem de bucket), conta as fontes assim no relatório da tarefa (`failingRuns`) e grava a mudança na
+  trilha do cliente. A fonte sai daí quando o marcador anda ou uma execução dá certo; sem a contagem (a troca diária do
+  `ossec.log`, ou o exportador de uma versão anterior), fica como está. Os grupos do CloudWatch Logs ainda não têm essa
+  conta.
 - `ingestion_error`: a fonte ficou de fora da lista (o motivo é o código); o token do nó parou (`aws_token_stale`,
   todas as fontes); ou a lista de agora não foi aplicada (`wazuh_apply_failed`) e a fonte ainda não tinha entrado no
   manager. A que o manager já lia segue pelo marcador dela.
