@@ -1,4 +1,5 @@
 import {
+  AWS_LOG_GROUP_CATEGORY_WEIGHT,
   AWS_SOURCE_GLOBAL_REGION,
   AWS_SOURCE_NONE_RESOURCE,
   type AwsLogGroupCategory,
@@ -56,6 +57,20 @@ export interface CatalogueContext {
   capabilities: readonly AwsReaderCapability[] | null;
   /** O que o nó tem ligado (`AWS_WEB_LOGS_ENABLED`); sem informar, nada. */
   features?: Readonly<AwsSourceFeatures>;
+  /**
+   * Que grupos do CloudWatch Logs o papel lê (`awsReaderLogGroupScope`): `account`, todos os da conta (modelo 6);
+   * `tagged`, só os com a etiqueta (até o 5); null sem a autorização. Sem informar, o que as capacidades dizem, como
+   * antes do modelo 6 (`tagged` com a autorização ou sem saber dela).
+   */
+  logGroupScope?: AwsLogGroupScope | null;
+}
+
+export type AwsLogGroupScope = 'account' | 'tagged';
+
+/** Que grupos de logs o papel lê, pelo contexto: o informado ou, sem ele, o que as capacidades dizem (até o modelo 5). */
+export function logGroupScopeOf(context: CatalogueContext): AwsLogGroupScope | null {
+  if (context.logGroupScope !== undefined) return context.logGroupScope;
+  return context.capabilities === null || context.capabilities.includes('log-groups') ? 'tagged' : null;
 }
 
 // --- O que os serviços responderam ---
@@ -609,13 +624,15 @@ export function notEnabledSource(kind: AwsSourceKind, regionsChecked: readonly s
 
 // --- CloudWatch Logs ---
 
-/** Grupos de métricas de desempenho: não são eventos de segurança. */
-const METRIC_PREFIXES = [
-  '/aws/ecs/containerinsights',
-  '/aws/containerinsights',
-  '/aws/lambda-insights',
-  'RDSOSMetrics',
-] as const;
+/** Métricas em forma de log (Lambda Insights e o Enhanced Monitoring do RDS): não são eventos de segurança. */
+const METRIC_PREFIXES = ['/aws/lambda-insights', 'RDSOSMetrics'] as const;
+/**
+ * O Container Insights: o `/performance` é métrica (um evento por contêiner por minuto); os outros (`/application`,
+ * `/host`, `/dataplane`) são os logs dos contêineres e dos nós.
+ */
+const CONTAINER_INSIGHTS_PREFIXES = ['/aws/ecs/containerinsights/', '/aws/containerinsights/'] as const;
+/** Os logs das tarefas do ECS (o padrão do driver `awslogs` é `/ecs/<família>`). */
+const CONTAINER_PREFIXES = ['/ecs/', '/aws/ecs/'] as const;
 
 /** A categoria pelo nome do grupo (os padrões da própria AWS). */
 const NAME_CATEGORIES: readonly (readonly [string, AwsLogGroupCategory])[] = [
@@ -631,6 +648,11 @@ const NAME_CATEGORIES: readonly (readonly [string, AwsLogGroupCategory])[] = [
 
 export function logGroupCategory(name: string): AwsLogGroupCategory {
   if (METRIC_PREFIXES.some((prefix) => name.startsWith(prefix))) return 'metrics';
+  if (CONTAINER_INSIGHTS_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+    return name.endsWith('/performance') ? 'metrics' : 'containers';
+  }
+  if (name.startsWith('/aws/codebuild/')) return 'codebuild';
+  if (CONTAINER_PREFIXES.some((prefix) => name.startsWith(prefix))) return 'containers';
   return NAME_CATEGORIES.find(([marker]) => name.includes(marker))?.[1] ?? 'other';
 }
 
@@ -648,18 +670,21 @@ function isHighVolume(group: LogGroupFact, category: AwsLogGroupCategory): boole
 
 /**
  * Um grupo do CloudWatch Logs. `feeds` é quem grava nele, quando a descoberta sabe (a trilha, o flow log ou a Web ACL
- * que apontam para o grupo); sem isso, a categoria sai do nome. Todo grupo é sensível: pode trazer dado de aplicação,
- * e só é lido com a tag `verax-control = leitura`.
+ * que apontam para o grupo); sem isso, a categoria sai do nome. Todo grupo é sensível: pode trazer dado de aplicação.
+ * Do modelo 6 (`scope` `account`), o papel lê todos, e a etiqueta não conta; até o 5, só o grupo com a tag
+ * `verax-control = leitura` (a nota `tag_required` no que não a tem). O grupo de métricas ou de saída de build nasce
+ * fora da leitura (`not_security_events`).
  */
 export function logGroupSource(
   group: LogGroupFact,
   region: string,
   feeds?: Extract<AwsLogGroupCategory, 'cloudtrail' | 'vpc_flow_logs' | 'waf'>,
+  scope: AwsLogGroupScope | null = 'tagged',
 ): DiscoveredSource {
   const category = feeds ?? logGroupCategory(group.name);
   const notes: AwsSourceNote[] = [];
-  if (group.tagged !== true) notes.push('tag_required');
-  if (category === 'metrics') notes.push('not_security_events');
+  if (scope !== 'account' && group.tagged !== true) notes.push('tag_required');
+  if (AWS_LOG_GROUP_CATEGORY_WEIGHT[category] === 'noise') notes.push('not_security_events');
   if (isHighVolume(group, category)) notes.push('high_volume');
   const arn = arnOrUndefined(group.arn);
   const kmsKeyArn = arnOrUndefined(group.kmsKeyId);

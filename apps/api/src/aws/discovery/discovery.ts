@@ -21,6 +21,7 @@ import { bucketRisk } from '../../inventory/risk-rules.js';
 import { AwsConnectionError, awsErrorName, STS_FALLBACK_REGION } from '../web-identity.js';
 import {
   analyzerSource,
+  type AwsLogGroupScope,
   type CatalogueContext,
   configSource,
   detectorSources,
@@ -30,6 +31,7 @@ import {
   inspectorSource,
   loadBalancerSources,
   type LogGroupFact,
+  logGroupScopeOf,
   logGroupSource,
   NOT_ENABLED_KINDS,
   notEnabledSource,
@@ -96,6 +98,11 @@ export interface DiscoveryTarget {
   capabilities: readonly AwsReaderCapability[] | null;
   /** O papel é de um template anterior: a fonte sem permissão ganha a nota de atualizar a pilha. */
   templateOutdated: boolean;
+  /**
+   * Que grupos do CloudWatch Logs o papel lê (`awsReaderLogGroupScope`): todos, no modelo 6; só os etiquetados, antes;
+   * null sem a autorização. Sem informar, o que as capacidades dizem (como antes do modelo 6).
+   */
+  logGroupScope?: AwsLogGroupScope | null;
   /** Os buckets do cadastro anterior da conta. */
   legacyBuckets: LogBuckets;
   /** O que o nó tem ligado; sem informar, nada. */
@@ -250,7 +257,9 @@ export async function discoverAccount(
     legacyBuckets: target.legacyBuckets,
     capabilities: target.capabilities,
     features: target.features,
+    ...(target.logGroupScope !== undefined && { logGroupScope: target.logGroupScope }),
   };
+  const scope = logGroupScopeOf(context);
   const monitored = [...new Set(target.regions.filter(isAwsRegion))];
   const home = monitored[0] ?? STS_FALLBACK_REGION;
 
@@ -261,8 +270,9 @@ export async function discoverAccount(
   const listed = [...new Set((enabled ?? monitored).filter(isAwsRegion))].slice(0, MAX_REGIONS);
   const regions = listed.length > 0 ? listed : [home];
 
-  // 2. Cada região, com as leituras dela isoladas uma da outra.
-  const readTags = target.capabilities === null || target.capabilities.includes('log-groups');
+  // 2. Cada região, com as leituras dela isoladas uma da outra. As tags dos grupos só no papel até o modelo 5: no 6, todo
+  // grupo é lido, e a tag não muda nada.
+  const readTags = scope === 'tagged';
   const facts = await mapLimited(regions, regionConcurrency, async (region): Promise<RegionFacts> => {
     signal.throwIfAborted();
     const [
@@ -459,7 +469,8 @@ export async function discoverAccount(
       group: { name, arn: null, storedBytes: null, retentionDays: null, kmsKeyId: null, tagged: null },
     });
   }
-  for (const [key, { region, group }] of groups) sources.push(logGroupSource(group, region, feeds.get(key)));
+  for (const [key, { region, group }] of groups)
+    sources.push(logGroupSource(group, region, feeds.get(key), scope));
 
   // O serviço desligado na conta inteira: uma linha por tipo, só quando toda região respondeu e nenhuma tem o serviço.
   const readOf: Record<(typeof NOT_ENABLED_KINDS)[number], (region: RegionFacts) => unknown> = {

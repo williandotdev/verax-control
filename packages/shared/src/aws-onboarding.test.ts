@@ -4,6 +4,10 @@ import {
   AWS_DISCOVERY_MAX_ERRORS,
   AWS_DISCOVERY_STATUSES,
   AWS_DISCOVERY_TRIGGERS,
+  AWS_LOG_GROUP_CATEGORIES,
+  AWS_LOG_GROUP_CATEGORY_WEIGHT,
+  AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_MAX_SOURCES_PER_ACCOUNT,
   AWS_ONBOARDING_CHECK_IDS,
   AWS_ONBOARDING_CHECK_STATUSES,
@@ -23,9 +27,13 @@ import {
   awsConnectSchema,
   awsDiscoveryRunSchema,
   awsInfrastructureSummarySchema,
+  awsLogGroupReader,
+  awsLogGroupWeight,
   awsOnboardingSchema,
+  awsSourceCollector,
   awsSourceDetailsSchema,
   awsSourceIdleState,
+  awsSourceReadByDefault,
   awsSourceSchema,
   awsSourcesAuthorizeSchema,
   hasAwsLogGroupReadTag,
@@ -602,5 +610,74 @@ describe('pedido de autorização', () => {
     ]) {
       expect(awsSourcesAuthorizeSchema.safeParse(body).success).toBe(false);
     }
+  });
+});
+
+describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por padrão', () => {
+  it('toda categoria tem um peso; só o standard é do Wazuh, e o grupo sem categoria fica com ele', () => {
+    expect(Object.keys(AWS_LOG_GROUP_CATEGORY_WEIGHT).sort()).toEqual([...AWS_LOG_GROUP_CATEGORIES].sort());
+    // Os pesados da decisão de 04/12/2026: o log do WAF, os de aplicação, do ECS e da API, os VPC Flow Logs.
+    for (const category of [
+      'waf',
+      'vpc_flow_logs',
+      'api_gateway',
+      'containers',
+      'lambda',
+      'other',
+    ] as const) {
+      expect(awsLogGroupWeight({ category }), category).toBe('heavy');
+      expect(awsLogGroupReader({ category }), category).toBe('passthrough');
+    }
+    for (const category of ['cloudtrail', 'rds', 'eks'] as const) {
+      expect(awsLogGroupReader({ category }), category).toBe('wazuh');
+    }
+    for (const category of ['metrics', 'codebuild'] as const) {
+      expect(awsLogGroupWeight({ category }), category).toBe('noise');
+      expect(awsLogGroupReader({ category }), category).toBe('passthrough');
+    }
+    expect(awsLogGroupReader({})).toBe('wazuh');
+    expect(AWS_MAX_AUTHORIZED_LOG_GROUPS).toBe(50);
+    expect(AWS_MAX_PASSTHROUGH_LOG_GROUPS).toBe(200);
+  });
+
+  it('quem lê a fonte: o coletor do tipo, menos o grupo pesado ou ruído, que é do worker', () => {
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' })).toBe('worker');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'metrics' })).toBe('worker');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'cloudtrail' })).toBe('wazuh');
+    expect(awsSourceCollector('cloudwatch_log_group', {})).toBe('wazuh');
+    for (const kind of AWS_SOURCE_KINDS.filter((item) => item !== 'cloudwatch_log_group')) {
+      expect(awsSourceCollector(kind, { category: 'waf' }), kind).toBe(AWS_SOURCE_KIND_INFO[kind].collector);
+    }
+  });
+
+  it('a leitura por padrão: o que existe, o papel lê e não é ruído, repetição nem balanceador', () => {
+    const source = (overrides: Partial<Parameters<typeof awsSourceReadByDefault>[0]> = {}) => ({
+      kind: 'cloudwatch_log_group' as const,
+      availability: 'available' as const,
+      permission: 'granted' as const,
+      notes: [],
+      details: { category: 'waf' as const },
+      ...overrides,
+    });
+    expect(awsSourceReadByDefault(source())).toBe(true);
+    expect(awsSourceReadByDefault(source({ kind: 'cloudtrail', details: {} }))).toBe(true);
+    expect(awsSourceReadByDefault(source({ kind: 'guardduty', details: {} }))).toBe(true);
+    // Sem permissão, fora do ar, ou ainda não coletado.
+    expect(awsSourceReadByDefault(source({ permission: 'missing' }))).toBe(false);
+    expect(awsSourceReadByDefault(source({ permission: 'unknown' }))).toBe(false);
+    expect(awsSourceReadByDefault(source({ availability: 'no_destination' }))).toBe(false);
+    expect(awsSourceReadByDefault(source({ kind: 'config', details: {} }))).toBe(false);
+    // Ruído: métricas e saída de build nascem fora da leitura.
+    expect(awsSourceReadByDefault(source({ details: { category: 'metrics' } }))).toBe(false);
+    expect(awsSourceReadByDefault(source({ details: { category: 'codebuild' } }))).toBe(false);
+    // Repetiria outra leitura.
+    expect(
+      awsSourceReadByDefault(source({ kind: 'guardduty_export', details: {}, notes: ['covered_by_api'] })),
+    ).toBe(false);
+    expect(awsSourceReadByDefault(source({ kind: 'waf', details: {}, notes: ['covered_by_legacy'] }))).toBe(
+      false,
+    );
+    // O balanceador pede a ciência da estimativa, mesmo no nó com os ataques web ligados.
+    expect(awsSourceReadByDefault(source({ kind: 'elb_logs', details: {} }), { webLogs: true })).toBe(false);
   });
 });

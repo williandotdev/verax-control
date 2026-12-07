@@ -79,7 +79,9 @@ GCP do cliente: sink de log ──► tópico do Pub/Sub no projeto do nó (sem 
   - pelo módulo `aws-s3` do Wazuh, dos buckets S3: CloudTrail, VPC Flow Logs (só o tráfego rejeitado), log do WAF
     (só BLOCK e COUNT; ALLOW é descartado, por causa do volume) e os findings do GuardDuty exportados (o export exige
     SSE-KMS);
-  - pelo mesmo módulo, os grupos do CloudWatch Logs que o cliente marcar com a tag `verax-control = leitura`;
+  - pelo mesmo módulo, os grupos do CloudWatch Logs de eventos de segurança em volume que ele aguenta (CloudTrail, bancos,
+    EKS); do modelo 6 da pilha de leitura, o papel lê todos os grupos da conta, e os pesados (o log do WAF, os de
+    aplicação, do ECS e da API, os VPC Flow Logs) ficam com o leitor de passagem do worker (seção "O modelo 6");
   - pelo worker, sem o Wazuh, os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer, pela API
     de cada serviço.
 
@@ -1042,7 +1044,9 @@ protege a entrada nele continuam os da seção "Por que papel sem chave"; esta s
 - **Logs no S3:** o papel lê, em qualquer bucket, só os objetos em `AWSLogs/<conta>/` (e, na trilha de organização,
   `AWSLogs/o-…/<conta>/`). O cliente não digita bucket.
 - **CloudWatch Logs:** o papel lê só os grupos que o cliente marcar com a tag `verax-control = leitura`. A descoberta
-  lista todos (só metadados), e a escolha no painel é grupo a grupo.
+  lista todos (só metadados), e a escolha no painel é grupo a grupo. _(Mudou em 04/12/2026, no modelo 6: o papel lê
+  todos os grupos da conta, sem etiqueta, e toda fonte descoberta é lida por padrão, com "Remover da leitura" no
+  painel. Ver "O modelo 6: a conta inteira".)_
 - **Nós dedicados primeiro.** Na célula compartilhada, a coleta da AWS ainda não existe (CE-11 e CE-12), e a
   descoberta fica desligada; o código novo não supõe um cliente por nó (toda linha tem `tenantId`, e as credenciais
   passam por `AwsReaderCredentials`).
@@ -1084,9 +1088,11 @@ protege a entrada nele continuam os da seção "Por que papel sem chave"; esta s
   byte dele (para provar a chave KMS), e nada é guardado. Dos erros da AWS, só o nome (nunca a mensagem).
 - **Isolamento por cliente:** o painel só alcança a conta e as fontes do cliente da sessão (o resto é 404), e o banco
   recusa a linha de um cliente na conta de outro. Os argumentos, ponto a ponto, estão em "Isolamento entre clientes".
-- **Fontes sensíveis:** um grupo do CloudWatch Logs pode trazer dado de aplicação. Só é lido com a tag
-  `verax-control = leitura` (posta pelo cliente) e só é autorizado citado um a um na confirmação
-  (`sensitiveSourceIds`): não existe "autorizar tudo" para eles.
+- **Fontes sensíveis:** um grupo do CloudWatch Logs pode trazer dado de aplicação. Até o modelo 5, só era lido com a
+  tag `verax-control = leitura` (posta pelo cliente); do 6, o papel lê todos, a descoberta os põe na leitura por padrão
+  (fora os de métricas e de build) e o cliente tira cada um no painel. A autorização pelo painel continua citando o
+  grupo um a um (`sensitiveSourceIds`), e o Verax nunca guarda o log bruto: lê de passagem e guarda o alerta e a
+  evidência mínima.
 - **Toda escrita é auditada** na trilha do cliente, com quem, quando e o quê: `cloud_account.aws_connect` e
   `aws_verify` (com a escolha das autorizações, antes e depois), `aws_discovery_request`, `aws_source_authorized`,
   `aws_source_revoked` e `aws_source_retry` (pelo usuário); `aws_check`, `aws_template`, `aws_discovery` e
@@ -1189,6 +1195,97 @@ recarregada. O painel novo num nó de antes: o "Conectar com AWS" e o "Verificar
 recusa (400) até ser atualizado. O nó de antes lê um papel do modelo 4 sem erro (ignora `runtime` e não o acha
 desatualizado). Voltar a imagem do nó deixa os CHECK aceitando `runtime`, e o código de antes o ignora
 (`accountCapabilities` e `parseChosenCapabilities`).
+
+### O modelo 6: a conta inteira (decisão de 04/12/2026)
+
+_(Do responsável: "Liberei a conta, tem que ler a conta toda, e tem um botão para remover se eu quiser. Tudo dentro da
+Verax, sem rodar comando na AWS do cliente." Num cliente piloto, os 66 grupos descobertos ficaram sem permissão, entre
+eles o do log do WAF e os da API. A etiqueta `verax-control:template` passa a `6`: a pilha de antes aparece como de um
+modelo anterior, com "Atualize a pilha", e o cliente atualiza uma vez. Uma migration só de dado, a da passagem dos
+grupos pesados que o Wazuh já lia, abaixo.)_
+
+**A pilha** (`infra/cloudformation/verax-control-reader.yaml`; as declarações, no README da pasta):
+
+- O parâmetro `ReadTaggedLogGroups` vira `ReadLogGroups` (padrão `true`, a mesma capacidade `log-groups`). A
+  declaração `LerGruposDeLog` libera `logs:DescribeLogStreams`, `logs:FilterLogEvents`, `logs:GetLogEvents`,
+  `logs:StartQuery` e `logs:GetQueryResults` em `arn:aws:logs:*:<esta conta>:log-group:*` (o `*` do fim cobre o grupo
+  com `:*` e os streams), sem a condição da etiqueta; a `PararConsulta`, só o `logs:StopQuery`, em `*` (a ação não tem
+  recurso no IAM). Grupo de outra conta (a conta de monitoramento do CloudWatch, por exemplo) continua fora.
+- **Continua negado:** o `logs:Unmask` (o dado mascarado pela proteção de dados segue mascarado) e toda escrita nos logs
+  (`NuncaAlterarLogs`: gravar, criar, apagar, etiquetar, assinar e exportar). O cfn-guard confere as duas declarações
+  exatas (`grupos_de_log_so_desta_conta`) e a negação com o `logs:Unmask` e as escritas, sem condição que a estreite
+  (`logs_sem_unmask_nem_escrita`). O usuário de leitura da VM própria ganha as mesmas declarações (`read-keys.ts`).
+- **Tamanho:** a maior política (dez buckets e dez chaves, todos os opcionais) fica em 5.619 dos 6.144 caracteres; o
+  template, em 48.680 bytes, com o pior caso preenchido a mais de 2.000 bytes do limite do `TemplateBody`.
+- **Quem está no modelo 5** continua lendo só os grupos etiquetados (`awsReaderLogGroupScope`: a etiqueta só conta do
+  modelo 5 para trás, ou sem saber a versão), e a fonte sem a etiqueta pede "Atualize a pilha", não mais o comando da
+  etiqueta. No console do CloudFormation, o parâmetro novo entra com o valor do arquivo do painel.
+
+**A leitura por padrão** (`aws/discovery/discovery-store.ts`, `awsSourceReadByDefault`): a descoberta grava já lida, a
+partir do dia de hoje e sem histórico, a fonte que o nó coleta, existe, o papel lê (`granted`) e não é:
+
+- um grupo de ruído (`noise`: métricas e saída de build, com a nota `not_security_events`), que nasce fora da leitura
+  com o motivo, e o cliente liga com "Ler";
+- o export do GuardDuty com a API dele já lida (`covered_by_api`) nem o bucket que o cadastro manual já lê
+  (`covered_by_legacy`): duplicariam a leitura;
+- o balanceador (`elb_logs`): o volume dele conta no plano e pede a ciência da estimativa, a cada um.
+
+Vale para a fonte nova e para a conhecida que nunca foi lida nem tirada da leitura (a de antes desta regra, a que ganhou
+a permissão com a pilha atualizada). A que o cliente tirou não volta sozinha. Ela fica `authorized`
+(`awaiting_collector`), com `authorizedBy` vazio (quem a pôs foi o sistema), e a trilha ganha
+`cloud_account.aws_source_read_by_default` (ator sistema, a execução e a lista das fontes, até 200). Cabe nos mesmos
+tetos da autorização pelo painel: 200 fontes de bucket, 50 grupos lidos pelo Wazuh e 200 lidos de passagem
+(`AWS_MAX_PASSTHROUGH_LOG_GROUPS`); a que não cabe fica disponível, e o "Ler" dela é recusado
+(`SOURCE_LIMIT_REACHED`) até o cliente tirar outra. Uma conta que já estava conectada passa por isso na descoberta
+seguinte (a diária, ou "Descobrir de novo"); a pilha atualizada já pede uma descoberta, quando a etiqueta do papel muda.
+O "Tentar de novo" de uma fonte (`applySourceReading`) segue a mesma regra: a fonte nunca decidida que a sondagem viu
+poder ser lida (a SCP corrigida, a chave KMS liberada) entra na leitura ali mesmo, com a trilha (`trigger: probe`).
+
+**"Remover da leitura" e "Voltar a ler"** são a revogação e a autorização de sempre (`…/sources/:sourceId/revoke` e
+`…/sources/authorize` com a fonte só), na linha de cada fonte, com a trilha de quem mudou e quando
+(`aws_source_revoked` e `aws_source_authorized`).
+
+**O peso de cada grupo e quem o lê** (`AWS_LOG_GROUP_CATEGORY_WEIGHT`, em `packages/shared/src/aws-onboarding.ts`),
+pela categoria, que sai do nome (estável: o grupo não troca de leitor a cada descoberta):
+
+| Peso       | Categorias                                                                                   | Quem lê                                                 |
+| ---------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `standard` | `cloudtrail`, `rds`, `eks`                                                                   | O módulo `aws-cloudwatchlogs` do Wazuh do nó            |
+| `heavy`    | `waf`, `vpc_flow_logs`, `api_gateway`, `route53`, `lambda`, `amplify`, `containers`, `other` | O leitor de passagem do worker (`awsSourceCollector`)   |
+| `noise`    | `metrics` (Container Insights `/performance`, Lambda Insights, `RDSOSMetrics`), `codebuild`  | Ninguém, por padrão; ligado pelo cliente, o de passagem |
+
+Os pesados são um documento por requisição ou por conexão (o WAF, o API Gateway, os flow logs e as consultas do
+Route 53) ou logs de aplicação (ECS, Lambda, Amplify e os grupos de nome próprio, que na prática são de aplicação); no
+Wazuh, cada evento é um documento, pesado demais para o manager (e uma cópia do log bruto, que a Verax não guarda). A
+lista do `wazuh-sources` só leva o `standard`: o grupo pesado autorizado nunca entra no manager nem na saúde que a tarefa
+`wazuh-config` grava, e fica `authorized` (`awaiting_collector`) até o leitor de passagem gravar a saúde dele. O do log
+do WAF vem no PR `feat/waf-de-passagem`; o dos outros pesados (aplicação, ECS, API Gateway, flow logs no CloudWatch)
+ainda não existe, e até lá ninguém os lê. As regras dos logs das aplicações (`verax_app_rules.xml`, 100500 a 100504)
+rodam no Wazuh: com os grupos de aplicação lidos de passagem, o leitor de passagem é quem precisa aplicá-las. O grupo
+gravado antes das categorias, sem nenhuma, continua com o Wazuh até a descoberta seguinte dar a categoria. As
+categorias novas: `containers` (`/ecs/…`, `/aws/ecs/…` e o Container Insights que não é `/performance`) e `codebuild`
+(`/aws/codebuild/…`).
+
+**A passagem do Wazuh ao leitor de passagem:**
+
+- **Na troca de versão** (a migration `20261209160000_cloudwatch_passthrough_handoff`, só dado, uma vez): o grupo
+  pesado ou de ruído já autorizado que o Wazuh lia sai da lista do manager, e a saúde que a tarefa `wazuh-config`
+  gravou nele (configurando, sem eventos, coletando, parado ou o erro da coleta) deixaria de ser verdade. Ele volta a
+  `authorized` (`awaiting_collector`), sem a última confirmação nem o atraso, com a autorização intacta e um registro
+  `cloud_account.aws_source_collection` (ator sistema, `reason: passthrough_reader`) na trilha do cliente.
+- **Depois dela** (`readerHandoff`, na descoberta): o grupo que troca de leitor porque a categoria mudou (a trilha ou o
+  flow log deixou de gravar nele, ou passou a gravar) volta a esperar o coletor novo.
+
+**No painel:** "Fontes autorizadas" mostra "Lida por padrão" e "Lida de passagem" na fonte, e o botão "Remover da
+leitura" (com a confirmação); em "Fontes de log", cada fonte fora da leitura tem "Ler" (a que nasceu fora) ou "Voltar
+a ler" (a que alguém tirou), com uma confirmação na linha; os grupos dizem por que estão fora ("removido da leitura",
+"fora da leitura por padrão", "sem permissão de leitura"). Sai o comando da etiqueta: a correção do `tag_missing` é
+atualizar a pilha.
+
+**Diferença de versão:** o painel de antes num nó novo recusa, no esquema estrito, uma categoria nova (`containers`,
+`codebuild`) e mostra o erro até a aba ser recarregada. O nó de antes lê um papel do modelo 6 sem erro, mas só sonda o
+grupo etiquetado. O comando da CLI do painel novo leva `ReadLogGroups`, que a pilha de antes não conhece: o arquivo
+baixado é sempre o do modelo atual.
 
 ### Modelo de dados
 
@@ -1331,7 +1428,8 @@ novo, uma a uma, em `sensitiveSourceIds`: não existe "autorizar tudo" para elas
 
 **Desautorizar (`POST …/aws/sources/:sourceId/revoke`).** A fonte sai da coleta na execução seguinte do coletor dela,
 e a linha fica, com quem tinha autorizado. Vale também com a conta desativada: tirar uma fonte nunca é bloqueado.
-Nada é apagado na origem.
+Nada é apagado na origem. No painel é o "Remover da leitura" (do modelo 6, a descoberta põe na leitura por padrão o que
+o papel lê; ver "O modelo 6: a conta inteira").
 
 **A descoberta nunca apaga nem muda em silêncio uma fonte autorizada:** a que some (num escopo que a execução leu por
 inteiro) fica `source_missing`; a que perde a permissão, `permission_error`; a revogada fica revogada. As linhas dos
@@ -1462,6 +1560,8 @@ conhece e ainda aceita a lista simples de antes (a que uma API de versão anteri
 - **A fonte que perde a permissão ou some** (`permission_error` e `source_missing`, que a descoberta grava) sai da
   lista até voltar, e a revogada sai de vez. Uma mudança da lista só reinicia o manager quando a configuração dele
   muda.
+- **O grupo de logs pesado não existe para o Wazuh:** do grupo do CloudWatch Logs, só o `standard` entra na lista
+  (`awsSourceCollector`); o pesado e o ruído são do leitor de passagem do worker ("O modelo 6: a conta inteira").
 - **Os tipos do worker não existem para o Wazuh:** a busca da lista e o plano só conhecem os tipos dele
   (`AWS_WAZUH_SOURCE_KINDS`). Com qualquer número de balanceadores autorizados, a lista é, byte a byte, a de sem nenhum (e
   a lista é a única entrada do gerador), a conta que só tem deles não entra, e a saúde, a conferência de fonte parada e o

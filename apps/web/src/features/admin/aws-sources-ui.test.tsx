@@ -61,6 +61,7 @@ function open(
 }
 
 const sourcesRegion = () => screen.findByRole('region', { name: 'Fontes de log' });
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const group = (region: HTMLElement, title: RegExp) => within(region).getByRole('region', { name: title });
 /** A fonte autorizada, como a API a devolveria depois do pedido. */
 const authorized = (source: AwsSource): AwsSource => ({
@@ -263,10 +264,10 @@ describe('fontes de log: os grupos da tela', () => {
     expect(within(needs).getAllByRole('button', { name: /^Verificar de novo: / })).toHaveLength(8);
   });
 
-  it('sem fonte para autorizar, a seção diz por quê: antes da descoberta e depois de autorizar tudo', async () => {
+  it('sem fonte fora da leitura, a seção diz por quê: antes da descoberta e com tudo já lido', async () => {
     open([authorizedSourceFixture('guardduty', 'collecting')]);
     expect(await sourcesRegion()).toHaveTextContent(
-      'Não há fonte de log para autorizar agora: tudo o que a descoberta encontrou já está em "Fontes autorizadas".',
+      'Não há fonte fora da leitura: tudo o que a descoberta encontrou e o Verax consegue ler já está em "Fontes autorizadas".',
     );
   });
 });
@@ -433,7 +434,7 @@ describe('autorizar fontes', () => {
     expect(region).toHaveTextContent('management-events');
     expect(within(region).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(region).queryByRole('button')).not.toBeInTheDocument();
-    expect(region).toHaveTextContent('Quem administra as contas autoriza as fontes.');
+    expect(region).toHaveTextContent('Quem administra as contas põe e tira as fontes da leitura.');
   });
 });
 
@@ -465,12 +466,17 @@ describe('grupos do CloudWatch Logs', () => {
       },
     });
 
-  it('a lista com busca: nome, região, tamanho, retenção, categoria e etiqueta; sem "marcar todos"', async () => {
+  it('a lista com busca: nome, região, tamanho, retenção, categoria e por que está fora; sem "marcar todos"', async () => {
     const user = userEvent.setup();
     const many = Array.from({ length: 60 }, (_, index) =>
       untagged(`/aws/lambda/servico-${String(index + 1).padStart(2, '0')}`),
     );
-    open([logGroup('/aplicacao/auditoria'), logGroup('/aws/rds/loja', { region: 'us-east-1' }), ...many]);
+    const removed = logGroup('/aws/rds/loja', {
+      region: 'us-east-1',
+      state: 'revoked',
+      authorization: { authorizedAt: minutesAgo(3 * 24 * 60), authorizedBy: null, revokedAt: minutesAgo(60) },
+    });
+    open([logGroup('/aplicacao/auditoria'), removed, ...many]);
     const groups = group(await sourcesRegion(), /^Grupos do CloudWatch Logs \(62\)$/);
     expect(groups).toHaveTextContent('Logs de aplicação podem conter dados pessoais.');
     expect(within(groups).getByRole('status')).toHaveTextContent('Mostrando 25 de 62 grupos.');
@@ -479,7 +485,7 @@ describe('grupos do CloudWatch Logs', () => {
     // Os que já podem ser marcados vêm primeiro, cada um com a própria caixa; não há caixa para todos.
     const first = within(list).getAllByRole('listitem')[0];
     expect(first).toHaveTextContent('/aplicacao/auditoria');
-    expect(first).toHaveTextContent('com a etiqueta de leitura');
+    expect(first).toHaveTextContent('pode ser lido');
     expect(first).toHaveTextContent('sa-east-1 · 2,5 GB guardados · retenção de 30 dias · Lambda');
     expect(within(list).getAllByRole('checkbox')).toHaveLength(2);
     expect(within(groups).queryByRole('checkbox', { name: /todos/i })).not.toBeInTheDocument();
@@ -495,30 +501,34 @@ describe('grupos do CloudWatch Logs', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     expect(list).toHaveTextContent('/aws/rds/loja');
     await user.clear(within(groups).getByLabelText('Buscar grupo de logs'));
-    await user.click(within(groups).getByRole('checkbox', { name: 'Só os que têm a etiqueta' }));
-    expect(within(groups).getByRole('status')).toHaveTextContent('Mostrando 2 de 2 grupos.');
+    await user.click(within(groups).getByRole('checkbox', { name: 'Só os removidos da leitura' }));
+    expect(within(groups).getByRole('status')).toHaveTextContent('Mostrando 1 de 1 grupo.');
+    expect(list).toHaveTextContent('removido da leitura');
+    expect(list).toHaveTextContent(/Removido da leitura em \d{2}\/\d{2}\/\d{4}\./);
     await user.type(within(groups).getByLabelText('Buscar grupo de logs'), 'nada-disso');
     expect(within(groups).getByRole('status')).toHaveTextContent('Nenhum grupo com esse filtro.');
   });
 
-  it('grupo sem a etiqueta: o comando de uma linha com cópia, e o "Verificar de novo"', async () => {
+  it('grupo sem a etiqueta numa pilha de antes do modelo 6: atualizar a pilha, sem comando na AWS, e o "Verificar de novo"', async () => {
     const user = userEvent.setup();
     const source = untagged('/aws/lambda/loja-checkout');
     const { fake, view } = open([source]);
     fake.on('retry', () => view([{ ...source, probeRequestedAt: new Date().toISOString() }]));
     const groups = group(await sourcesRegion(), /^Grupos do CloudWatch Logs \(1\)$/);
-    expect(groups).toHaveTextContent('sem a etiqueta de leitura');
+    expect(groups).toHaveTextContent('sem permissão de leitura');
     expect(groups).toHaveTextContent('0,1 GB guardados · sem prazo de retenção · Aplicação ou outro');
     expect(within(groups).queryByRole('checkbox', { name: /loja-checkout/ })).not.toBeInTheDocument();
-    const command =
-      "aws logs tag-resource --resource-arn 'arn:aws:logs:sa-east-1:111111111111:log-group:/aws/lambda/loja-checkout' --tags verax-control=leitura";
-    expect(within(groups).getByText(command)).toBeInTheDocument();
-    await user.click(
-      within(groups).getByRole('button', {
-        name: 'Copiar o comando da etiqueta do grupo /aws/lambda/loja-checkout',
-      }),
+    expect(within(groups).queryByRole('button', { name: /^(Ler|Voltar a ler): / })).not.toBeInTheDocument();
+    // A correção é atualizar a pilha, uma vez: nada de etiqueta nem de comando para o cliente rodar.
+    expect(groups).toHaveTextContent(
+      'A pilha é de um modelo anterior, que só lê o grupo de logs etiquetado.',
     );
-    expect(await navigator.clipboard.readText()).toBe(command);
+    expect(groups).toHaveTextContent('Não é preciso etiquetar nem rodar comando');
+    expect(groups).not.toHaveTextContent('aws logs tag-resource');
+    expect(within(groups).getAllByRole('link', { name: 'Atualize a pilha' })[0]).toHaveAttribute(
+      'href',
+      '#aws-pilha',
+    );
     await user.click(within(groups).getByRole('button', { name: /^Verificar de novo: / }));
     await waitFor(() =>
       expect(fake.calls).toEqual([{ route: 'retry', sourceId: source.id, body: undefined }]),
@@ -530,6 +540,45 @@ describe('grupos do CloudWatch Logs', () => {
     expect(checking).toHaveTextContent('Conferindo…');
     expect(checking).toBeDisabled();
     expect(within(groups).queryByRole('button', { name: /^Verificar de novo/ })).not.toBeInTheDocument();
+  });
+
+  it('o grupo de métricas nasce fora da leitura, com o motivo; "Ler" o liga, citado como sensível, depois da confirmação', async () => {
+    const user = userEvent.setup();
+    const metrics = logGroup('/aws/containerinsights/loja/performance', {
+      notes: ['not_security_events'],
+      details: {
+        logGroup: '/aws/containerinsights/loja/performance',
+        category: 'metrics',
+        storedBytes: 1_000,
+      },
+    });
+    const { fake, view } = open([metrics]);
+    fake.on('authorize', () => view([authorized(metrics)]));
+    const groups = group(await sourcesRegion(), /^Grupos do CloudWatch Logs \(1\)$/);
+    expect(groups).toHaveTextContent('fora da leitura por padrão');
+    expect(groups).toHaveTextContent(AWS_SOURCE_NOTE_TEXTS.not_security_events);
+    await user.click(
+      within(groups).getByRole('button', {
+        name: 'Ler: Grupo do CloudWatch Logs /aws/containerinsights/loja/performance',
+      }),
+    );
+    const ask = within(groups).getByRole('group', {
+      name: 'Ler: Grupo do CloudWatch Logs /aws/containerinsights/loja/performance',
+    });
+    expect(ask).toHaveTextContent('Logs de aplicação podem conter dados pessoais');
+    // "Cancelar" volta ao botão, sem pedido nenhum.
+    await user.click(within(ask).getByRole('button', { name: 'Cancelar' }));
+    expect(fake.calls).toEqual([]);
+    await user.click(within(groups).getByRole('button', { name: /^Ler: / }));
+    await user.click(within(groups).getByRole('button', { name: 'Confirmar: ler' }));
+    await waitFor(() =>
+      expect(fake.calls).toEqual([
+        { route: 'authorize', body: { sourceIds: [metrics.id], sensitiveSourceIds: [metrics.id] } },
+      ]),
+    );
+    expect(await screen.findByRole('region', { name: 'Fontes autorizadas' })).toHaveTextContent(
+      '/aws/containerinsights/loja/performance',
+    );
   });
 
   it('a autorização dos grupos desligada na pilha: o aviso antes da lista, e nenhum grupo pode ser marcado', async () => {
@@ -779,7 +828,7 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
       'Tentar de novo: Inspector desligado',
       'Tentar de novo: VPC Flow Logs fl-0a1b',
     ]);
-    expect(within(monitor).getAllByRole('button', { name: /^Revogar: / })).toHaveLength(10);
+    expect(within(monitor).getAllByRole('button', { name: /^Remover da leitura: / })).toHaveLength(10);
   });
 
   it('as fontes de bucket e os grupos de logs: o motivo que a coleta grava em cada estado, e o que cada tipo lê', async () => {
@@ -853,33 +902,73 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     );
   });
 
-  it('revogar pede a confirmação; confirmada, a fonte volta para as disponíveis com a data da retirada', async () => {
+  it('"Remover da leitura" pede a confirmação; a fonte vai para fora da leitura, e "Voltar a ler" a devolve', async () => {
     const user = userEvent.setup();
     const hub = authorizedSourceFixture('security_hub', 'collecting', { name: 'Security Hub' });
     const { fake, view } = open([hub]);
-    fake.on('revoke', () =>
-      view([
-        {
-          ...hub,
-          state: 'revoked',
-          authorization: { ...hub.authorization, revokedAt: new Date().toISOString() },
-        },
-      ]),
-    );
+    const removed: AwsSource = {
+      ...hub,
+      state: 'revoked',
+      authorization: { ...hub.authorization, revokedAt: new Date().toISOString() },
+    };
+    fake.on('revoke', () => view([removed]));
+    fake.on('authorize', () => view([authorized(removed)]));
     const monitor = await monitorRegion();
-    await user.click(within(monitor).getByRole('button', { name: 'Revogar: Security Hub Security Hub' }));
+    await user.click(
+      within(monitor).getByRole('button', { name: 'Remover da leitura: Security Hub Security Hub' }),
+    );
     const confirmation = within(monitor).getByRole('group', { name: 'Confirmação' });
-    expect(confirmation).toHaveTextContent('O Verax para de ler esta fonte.');
+    expect(confirmation).toHaveTextContent('O Verax para de ler esta fonte, e ela não volta sozinha.');
     expect(fake.calls).toEqual([]);
-    await user.click(within(confirmation).getByRole('button', { name: 'Confirmar revogação' }));
+    await user.click(within(confirmation).getByRole('button', { name: 'Confirmar a remoção' }));
     await waitFor(() => expect(fake.calls).toEqual([{ route: 'revoke', sourceId: hub.id, body: undefined }]));
     const available = group(await sourcesRegion(), /^Disponíveis para coletar \(1\)$/);
     expect(available).toHaveTextContent(
-      /Autorização retirada em \d{2}\/\d{2}\/\d{4}\. Pode ser autorizada de novo\./,
+      /Removida da leitura em \d{2}\/\d{2}\/\d{4}\. Pode voltar a ser lida\./,
     );
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Fontes autorizadas' })).not.toBeInTheDocument(),
     );
+    // "Voltar a ler", na linha dela: uma confirmação ali mesmo, e o pedido leva só esta fonte.
+    await user.click(
+      within(available).getByRole('button', { name: 'Voltar a ler: Security Hub Security Hub' }),
+    );
+    const again = within(available).getByRole('group', { name: 'Voltar a ler: Security Hub Security Hub' });
+    expect(again).toHaveTextContent('O Verax passa a ler esta fonte a partir de hoje, sem histórico.');
+    expect(again).not.toHaveTextContent('dados pessoais');
+    expect(fake.calls).toHaveLength(1);
+    await user.click(within(again).getByRole('button', { name: 'Confirmar: voltar a ler' }));
+    await waitFor(() =>
+      expect(fake.calls.at(-1)).toEqual({ route: 'authorize', body: { sourceIds: [hub.id] } }),
+    );
+    expect(await monitorRegion()).toHaveTextContent('Security Hub');
+  });
+
+  it('a fonte lida por padrão e o grupo lido de passagem dizem isso na linha, com o "Remover da leitura"', async () => {
+    const byDefault = authorizedSourceFixture('guardduty', 'collecting', {
+      name: 'GuardDuty',
+      authorization: { authorizedAt: new Date().toISOString(), authorizedBy: null, revokedAt: null },
+    });
+    const waf = authorizedSourceFixture('cloudwatch_log_group', 'authorized', {
+      name: 'aws-waf-logs-loja',
+      details: { logGroup: 'aws-waf-logs-loja', category: 'waf' },
+      authorization: { authorizedAt: new Date().toISOString(), authorizedBy: null, revokedAt: null },
+    });
+    const rds = authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
+      name: '/aws/rds/instance/loja-db/postgresql',
+      details: { logGroup: '/aws/rds/instance/loja-db/postgresql', category: 'rds' },
+    });
+    open([byDefault, waf, rds]);
+    const monitor = await monitorRegion();
+    const row = (name: RegExp) => within(monitor).getByRole('rowheader', { name });
+    expect(row(/GuardDuty/)).toHaveTextContent('Lida por padrão');
+    expect(row(/GuardDuty/)).not.toHaveTextContent('Lida de passagem');
+    expect(row(/aws-waf-logs-loja/)).toHaveTextContent('Lida por padrão');
+    expect(row(/aws-waf-logs-loja/)).toHaveTextContent('Lida de passagem');
+    // O grupo de banco, autorizado por alguém, é do Wazuh do nó: nenhuma das duas marcas.
+    expect(row(/loja-db/)).not.toHaveTextContent('Lida por padrão');
+    expect(row(/loja-db/)).not.toHaveTextContent('Lida de passagem');
+    expect(within(monitor).getAllByRole('button', { name: /^Remover da leitura: / })).toHaveLength(3);
   });
 
   it('erro de permissão numa fonte autorizada: a correção fica na linha dela, e "Tentar de novo" pede a conferência', async () => {
@@ -998,8 +1087,8 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     const { fake } = open([authorizedSourceFixture('guardduty', 'collecting', { name: 'GuardDuty' })]);
     fake.on('revoke', () => refusal(409, code));
     const monitor = await monitorRegion();
-    await user.click(within(monitor).getByRole('button', { name: /^Revogar: / }));
-    await user.click(within(monitor).getByRole('button', { name: 'Confirmar revogação' }));
+    await user.click(within(monitor).getByRole('button', { name: /^Remover da leitura: / }));
+    await user.click(within(monitor).getByRole('button', { name: 'Confirmar a remoção' }));
     expect(await within(monitor).findByRole('alert')).toHaveTextContent(text);
   });
 

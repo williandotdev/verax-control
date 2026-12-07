@@ -172,7 +172,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('fontes-abas'), inMain('tabela')],
     permission: 'cloud_accounts:read',
     title: 'Fontes',
-    body: 'Tudo o que o Verax lê, em abas: as contas cloud (AWS, GCP e Cloudflare) e os agentes dos servidores. Na AWS, "Conectar com AWS" cria um papel de leitura sem chave, e você autoriza as fontes de log que o Verax encontra. O Verax só lê.',
+    body: 'Tudo o que o Verax lê, em abas: as contas cloud (AWS, GCP e Cloudflare) e os agentes dos servidores. Na AWS, "Conectar com AWS" cria um papel de leitura sem chave, e o Verax lê as fontes de log que encontra; você tira da leitura a que quiser. O Verax só lê.',
   },
   {
     id: 'ataques-web',

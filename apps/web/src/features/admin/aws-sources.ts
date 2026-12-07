@@ -1,6 +1,7 @@
 import {
   AWS_SOURCE_KIND_INFO,
   AWS_SOURCE_KINDS,
+  awsLogGroupReader,
   type AwsOnboarding,
   type AwsOnboardingCheck,
   type AwsSource,
@@ -23,6 +24,23 @@ export function awsAuthorizedSourceAnchor(sourceId: string): string {
 /** A autorização da fonte está valendo (autorizada e não retirada)? */
 export function isAuthorizedSource(source: Pick<AwsSource, 'authorization'>): boolean {
   return source.authorization.authorizedAt !== null && source.authorization.revokedAt === null;
+}
+
+/**
+ * A fonte entrou na leitura por padrão (a descoberta a pôs lá, sem ninguém autorizar), e não pelo "Ler" de alguém? A
+ * linha do cadastro manual também não tem quem autorizou, e não conta.
+ */
+export function isReadByDefault(source: Pick<AwsSource, 'origin' | 'authorization'>): boolean {
+  return (
+    source.origin === 'discovered' &&
+    source.authorization.authorizedAt !== null &&
+    source.authorization.authorizedBy === null
+  );
+}
+
+/** O grupo do CloudWatch Logs é lido de passagem pelo worker (o pesado e o ruído), e não pelo Wazuh do nó? */
+export function isPassthroughSource(source: Pick<AwsSource, 'kind' | 'details'>): boolean {
+  return source.kind === 'cloudwatch_log_group' && awsLogGroupReader(source.details) === 'passthrough';
 }
 
 /**

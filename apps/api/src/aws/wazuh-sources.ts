@@ -4,6 +4,8 @@ import {
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_WAZUH_SOURCE_KINDS,
   type AwsSourceDetails,
+  awsSourceCollector,
+  type AwsSourceKind,
   type AwsSourceState,
   bucketNameProblem,
   isAwsRegion,
@@ -23,7 +25,10 @@ import { sourceDetails } from './onboarding/onboarding-view.js';
  * A lista sai das fontes autorizadas (`AwsSource`, com a autorização valendo) lidas de bucket ou do CloudWatch Logs,
  * das contas AWS ativas, de clientes ativos, que passaram pela verificação ao menos uma vez (`ingestFrom`). Só os tipos
  * que o Wazuh lê (`collector`): o balanceador (`elb_logs`) também é lido de bucket, mas pelo worker, e nem a lista nem a
- * saúde gravada pela tarefa `wazuh-config` sabem que ele existe (`wazuh-isolation.test.ts`).
+ * saúde gravada pela tarefa `wazuh-config` sabem que ele existe (`wazuh-isolation.test.ts`). Do grupo do CloudWatch
+ * Logs, só o `standard` (`awsSourceCollector`, decisão de 04/12/2026): o pesado (o log do WAF, os de aplicação, do ECS e
+ * da API, os VPC Flow Logs) e o ruído são lidos de passagem pelo worker, e o Wazuh nunca os recebe (um documento por
+ * evento é pesado demais para o manager).
  *
  * - **As linhas dos buckets do cadastro anterior** (`origin = legacy`, o espelho de `cloudtrailBucket` e dos outros
  *   dois; `onboarding/legacy-sources.ts`) entram sempre, como entravam: a conexão de agora não conta, e um erro
@@ -589,12 +594,14 @@ function entryOrder(entry: WazuhS3Entry): string {
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * A fonte é da coleta do Wazuh: só os tipos dele (a busca já os filtra; aqui, o plano não depende dela); a linha do cadastro
- * anterior, sempre; a descoberta, enquanto o estado é da coleta.
+ * A fonte é da coleta do Wazuh: só os tipos dele (a busca já os filtra; aqui, o plano não depende dela) e, no grupo de
+ * logs, só o `standard`; a linha do cadastro anterior, sempre; a descoberta, enquanto o estado é da coleta.
  */
 function collected(row: WazuhSourceRow): boolean {
   if (!WAZUH_KINDS.includes(row.kind)) return false;
   if (row.origin === 'legacy') return true;
+  // O grupo de logs pesado (ou o ruído) é do leitor de passagem do worker, nunca do Wazuh.
+  if (awsSourceCollector(row.kind as AwsSourceKind, sourceDetails(row.details)) !== 'wazuh') return false;
   return (WAZUH_COLLECTOR_STATES as readonly string[]).includes(row.state);
 }
 

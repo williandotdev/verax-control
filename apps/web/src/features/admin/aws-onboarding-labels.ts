@@ -82,9 +82,9 @@ export const AWS_ONBOARDING_STATE_TEXTS: Readonly<Record<AwsOnboardingState, Sta
     tone: 'progress',
   },
   awaiting_sources: {
-    label: 'Aguardando autorização de fontes',
+    label: 'Nenhuma fonte na leitura',
     description:
-      'A descoberta terminou. Nada é coletado até você escolher e autorizar as fontes, em "Fontes de log".',
+      'A descoberta terminou, e nenhuma fonte está na leitura. O que o Verax consegue ler entra sozinho; o resto fica em "Fora da leitura", com o motivo.',
     tone: 'medium',
   },
   configuring: {
@@ -850,7 +850,7 @@ export const AWS_AUTHORIZATION_TEXTS: Readonly<Record<AwsReaderAuthorization, Au
       },
       {
         label: 'Não guarda',
-        text: 'o log bruto: o Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica. O dado mascarado na AWS continua mascarado.',
+        text: 'O log bruto: o Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica. O dado mascarado na AWS continua mascarado.',
       },
       {
         label: 'Dado pessoal',

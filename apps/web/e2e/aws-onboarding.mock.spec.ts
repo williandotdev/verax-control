@@ -7,9 +7,9 @@ import { skipDemoTour } from './demo-tour';
 /**
  * O onboarding self-service da AWS no navegador, sobre a demonstração (`dev:mock`): do cadastro da conta (só o ID e a
  * região) ao "Conectar com AWS" (o arquivo preenchido baixado e o CloudFormation aberto em outra aba), a espera pela
- * pilha, a descoberta, a autorização das fontes (com a confirmação dos grupos de logs) e a coleta. A tela só anda
- * quando a API simulada anda: o teste não clica em nada para "avançar". Sem violação de acessibilidade (WCAG 2.2 AA,
- * inclusive contraste) em cada passo, nos dois temas, e sem rolagem horizontal da página no celular.
+ * pilha, a descoberta com a leitura por padrão (o "Ler", o "Remover da leitura" e o "Voltar a ler") e a coleta. A tela
+ * só anda quando a API simulada anda: o teste não clica em nada para "avançar". Sem violação de acessibilidade (WCAG
+ * 2.2 AA, inclusive contraste) em cada passo, nos dois temas, e sem rolagem horizontal da página no celular.
  */
 
 /** O template revisado, no repositório: o arquivo baixado só pode diferir dele nas linhas `Default:`. */
@@ -73,7 +73,7 @@ async function openOnPhone(page: Page, role: string, width: number): Promise<Loc
   await expect(sheet.getByRole('region', { name: 'Visão geral da conta' })).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await expectNoSidewaysScroll(page, sheet);
-  await showTab(sheet, 'Para autorizar');
+  await showTab(sheet, 'Fora da leitura');
   await expect(sheet.getByRole('region', { name: 'Fontes de log' })).toBeVisible();
   await expectNoSidewaysScroll(page, sheet);
   await showTab(sheet, 'Fontes lidas');
@@ -184,61 +184,59 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       );
       expect(await violations(page)).toEqual([]);
 
-      // Sem clique nenhum: a pilha "fica pronta", o Verax entra, descobre a conta e espera a escolha das fontes.
-      await expect(status).toContainText('Aguardando autorização de fontes', { timeout: STEP_TIMEOUT });
+      // Sem clique nenhum: a pilha "fica pronta", o Verax entra, descobre a conta e põe na leitura, a partir de hoje, o
+      // que consegue ler (decisão de 04/12/2026: nada de autorizar uma a uma). A conta passa a abrir em abas (E-04).
+      await expect(sheet.getByRole('tab', { name: 'Visão geral' })).toBeVisible({ timeout: STEP_TIMEOUT });
       await expect(waiting).toHaveCount(0);
-      await expect(sheet.getByRole('region', { name: 'Pilha na AWS' })).toContainText('versão 5 (atual)');
+      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+      expect(await violations(page)).toEqual([]);
+      await showTab(sheet, 'Conexão e pilha');
+      await expect(sheet.getByRole('region', { name: 'Pilha na AWS' })).toContainText('versão 6 (atual)');
       const found = sheet.getByRole('region', { name: 'O que encontramos' });
       await expect(found).toContainText('Última descoberta: completa');
       await expect(found).toContainText('Instâncias (EC2)');
       await expect(found).toContainText('Serviços identificados');
+      expect(await violations(page)).toEqual([]);
+
+      // O que ficou fora da leitura, com o motivo: o que pede permissão, o que não está ligado na AWS, o que ainda não é
+      // coletado e o grupo de métricas, que nasce fora (e o cliente liga, se quiser).
+      await showTab(sheet, 'Fora da leitura');
       const sources = sheet.getByRole('region', { name: 'Fontes de log' });
       await expect(sources.getByRole('region', { name: /^Precisam de permissão adicional/ })).toBeVisible();
       await expect(sources.getByRole('region', { name: /^Não habilitadas na AWS/ })).toContainText(
         'o Verax só liga, a seu pedido, o log de acesso de um balanceador, e nada mais',
       );
       await expect(sources.getByRole('region', { name: /^Ainda não coletadas/ })).toBeVisible();
-      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
-      expect(await violations(page)).toEqual([]);
-
-      // A escolha: a trilha, a API do GuardDuty (a recomendada) e um grupo de logs, achado pela busca e marcado um a um.
-      await sources.getByRole('checkbox', { name: /CloudTrail \(trilha\) · management-events/ }).check();
-      await sources.getByRole('checkbox', { name: /GuardDuty \(API\)/ }).check();
       const groups = sources.getByRole('region', { name: /^Grupos do CloudWatch Logs/ });
       await expect(groups).toContainText('Logs de aplicação podem conter dados pessoais.');
-      await groups.getByLabel('Buscar grupo de logs').fill('auditoria');
+      await groups.getByLabel('Buscar grupo de logs').fill('performance');
       await expect(groups.getByRole('status')).toContainText('Mostrando 1 de 1 grupo.');
-      await groups.getByRole('checkbox', { name: '/aplicacao/auditoria' }).check();
-      await sources.getByRole('button', { name: 'Autorizar selecionadas (3)' }).click();
-      const confirmation = sources.getByRole('group', { name: 'Confirmar a autorização de 3 fontes' });
-      await expect(confirmation).toContainText(
-        'A coleta começa hoje: o Verax não busca o histórico anterior.',
-      );
-      await expect(confirmation).toContainText('Pode aumentar o volume mensal do seu plano.');
-      // O grupo de logs pede a confirmação explícita.
-      const confirm = confirmation.getByRole('button', { name: 'Confirmar autorização' });
-      await expect(confirm).toBeDisabled();
+      await expect(groups).toContainText('fora da leitura por padrão');
+      // Nenhum comando para rodar na AWS: tudo é escolhido aqui.
+      await expect(sources).not.toContainText('aws logs tag-resource');
       expect(await violations(page)).toEqual([]);
-      await confirmation.getByRole('checkbox', { name: /^Confirmo que o Verax pode ler/ }).check();
-      await confirm.click();
+      // "Ler" o grupo de métricas: a confirmação na própria linha, e ele passa a ser lido.
+      await groups.getByRole('button', { name: /^Ler: .*\/performance$/ }).click();
+      expect(await violations(page)).toEqual([]);
+      await groups.getByRole('button', { name: 'Confirmar: ler' }).click();
+      await expect(groups.getByRole('status')).toContainText('Nenhum grupo com esse filtro.');
 
-      // Autorizadas as primeiras fontes, o passo a passo termina: a conta passa a abrir em abas (E-04), na visão
-      // geral, e o foco vai para a aba aberta (o botão confirmado saiu da tela).
-      await expect(sheet.getByRole('tab', { name: 'Visão geral' })).toBeFocused();
-      expect(await violations(page)).toEqual([]);
-      // Autorizadas: aguardando o coletor, e a conta configurando. Nada de "tudo certo" antes da hora.
-      await showTab(sheet, 'Conexão e pilha');
-      await expect(status).toContainText('Configurando coletores');
+      // As lidas: a trilha e o GuardDuty por padrão; os grupos pesados (o log do WAF), de passagem.
       await showTab(sheet, 'Fontes lidas');
       const monitor = sheet.getByRole('region', { name: 'Fontes autorizadas' });
-      await expect(monitor.getByRole('rowheader', { name: /management-events/ })).toBeVisible();
+      await expect(monitor.getByRole('rowheader', { name: /management-events/ })).toContainText(
+        'Lida por padrão',
+      );
+      await expect(monitor.getByRole('rowheader', { name: /aws-waf-logs-loja-api/ })).toContainText(
+        'Lida de passagem',
+      );
       await expect(monitor.getByRole('rowheader', { name: /\/aplicacao\/auditoria/ })).toContainText(
         'Sensível',
       );
-      await showTab(sheet, 'Para autorizar');
-      await expect(
-        sources.getByRole('checkbox', { name: /CloudTrail \(trilha\) · management-events/ }),
-      ).toHaveCount(0);
+      // O grupo ligado pelo cliente não é "lido por padrão": alguém o pôs na leitura.
+      await expect(monitor.getByRole('rowheader', { name: /\/performance/ })).not.toContainText(
+        'Lida por padrão',
+      );
       expect(await violations(page)).toEqual([]);
 
       // Os coletores da demonstração começam a ler: todas coletando, e só então o estado é "Coletando eventos".
@@ -249,18 +247,21 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
         situation.getByRole('list', { name: 'Passos da conexão' }).locator('[aria-current="step"]'),
       ).toContainText('Coletando eventos');
       expect(await violations(page)).toEqual([]);
-      await showTab(sheet, 'Fontes lidas');
-      await expect(monitor.getByText('Coletando', { exact: true })).toHaveCount(3);
 
-      // Retirar a autorização pede a confirmação, e a fonte volta para as disponíveis.
-      await monitor.getByRole('button', { name: /^Revogar: GuardDuty \(API\)/ }).click();
+      // "Remover da leitura" pede a confirmação, e a fonte vai para fora da leitura, com o "Voltar a ler".
+      await showTab(sheet, 'Fontes lidas');
+      await monitor.getByRole('button', { name: /^Remover da leitura: GuardDuty \(API\)/ }).click();
       expect(await violations(page)).toEqual([]);
-      await monitor.getByRole('button', { name: 'Confirmar revogação' }).click();
+      await monitor.getByRole('button', { name: 'Confirmar a remoção' }).click();
       await expect(monitor.getByRole('rowheader', { name: /GuardDuty \(API\)/ })).toHaveCount(0);
-      await showTab(sheet, 'Para autorizar');
-      await expect(sources.getByRole('region', { name: /^Disponíveis para coletar/ })).toContainText(
-        'Autorização retirada em',
-      );
+      await showTab(sheet, 'Fora da leitura');
+      const available = sources.getByRole('region', { name: /^Disponíveis para coletar/ });
+      await expect(available).toContainText('Removida da leitura em');
+      await available.getByRole('button', { name: /^Voltar a ler: GuardDuty \(API\)/ }).click();
+      expect(await violations(page)).toEqual([]);
+      await available.getByRole('button', { name: 'Confirmar: voltar a ler' }).click();
+      await showTab(sheet, 'Fontes lidas');
+      await expect(monitor.getByRole('rowheader', { name: /GuardDuty \(API\)/ })).toBeVisible();
     });
   }
 
@@ -287,7 +288,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     const connect = sheet.getByRole('region', { name: 'Conectar a conta 246813579135' });
     await connect
       .getByRole('group', { name: 'O que você autoriza' })
-      .getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' })
+      .getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' })
       .uncheck();
     const [download, popup] = await Promise.all([
       page.waitForEvent('download'),
@@ -297,16 +298,17 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     await popup.close();
     // O arquivo sai com a escolha: só a leitura dos grupos de logs desligada.
     const file = readFileSync(await download.path(), 'utf8');
-    expect(parameterDefault(file, 'ReadTaggedLogGroups')).toBe("'false'");
+    expect(parameterDefault(file, 'ReadLogGroups')).toBe("'false'");
     expect(parameterDefault(file, 'ReadAwsServiceLogs')).toBe("'true'");
     expect(parameterDefault(file, 'ReadSecurityFindings')).toBe("'true'");
     expect(parameterDefault(file, 'ReadRuntimeHealth')).toBe("'true'");
 
-    // A pilha "fica pronta" como o cliente escolheu: a tela mostra a autorização desligada, sem acusar diferença.
-    const status = sheet.getByRole('region', { name: 'Situação da conexão' }).getByRole('status');
-    await expect(status).toContainText('Aguardando autorização de fontes', { timeout: STEP_TIMEOUT });
+    // A pilha "fica pronta" como o cliente escolheu: o que ela deixa ler entra na leitura (a conta abre em abas), e a
+    // tela mostra a autorização desligada, sem acusar diferença.
+    await expect(sheet.getByRole('tab', { name: 'Visão geral' })).toBeVisible({ timeout: STEP_TIMEOUT });
+    await showTab(sheet, 'Conexão e pilha');
     const stack = sheet.getByRole('region', { name: 'Pilha na AWS' });
-    await expect(stack).toContainText('Grupos do CloudWatch Logs marcados: desligada');
+    await expect(stack).toContainText('Grupos do CloudWatch Logs da conta: desligada');
     await expect(stack).toContainText('Achados de segurança: ligada');
     await expect(stack).toContainText('Saúde da operação: ligada');
     await expect(stack.getByText(/não está como você escolheu aqui/)).toHaveCount(0);
@@ -315,8 +317,9 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await page.getByRole('button', { name: /246813579135/ }).click();
+    await showTab(sheet, 'Conexão e pilha');
     await expect(
-      stack.getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }),
+      stack.getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }),
     ).not.toBeChecked();
     await expect(stack.getByRole('checkbox', { name: 'Achados de segurança' })).toBeChecked();
     await expect(stack.getByRole('checkbox', { name: 'Logs de serviços da AWS no S3' })).toBeChecked();
@@ -405,7 +408,9 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     for (const tab of await sheet.getByRole('tab').all()) {
       await tab.click();
       await expect(
-        sheet.getByRole('button', { name: /Verificar|Conectar|Autorizar|Revogar|Descobrir|Tentar/ }),
+        sheet.getByRole('button', {
+          name: /Verificar|Conectar|Autorizar|Remover da leitura|Voltar a ler|Descobrir|Tentar/,
+        }),
       ).toHaveCount(0);
       expect(await violations(page)).toEqual([]);
     }

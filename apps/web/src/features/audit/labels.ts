@@ -46,8 +46,10 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'cloud_account.aws_template': 'Leu a versão do modelo e as autorizações do papel de leitura da conta AWS',
   'cloud_account.aws_discovery_request': 'Pediu a descoberta das fontes de log da conta AWS',
   'cloud_account.aws_discovery': 'Descobriu as fontes de log da conta AWS',
-  'cloud_account.aws_source_authorized': 'Autorizou a coleta de fontes de log da conta AWS',
-  'cloud_account.aws_source_revoked': 'Desautorizou a coleta de uma fonte de log da conta AWS',
+  'cloud_account.aws_source_authorized': 'Pôs fontes de log da conta AWS na leitura',
+  'cloud_account.aws_source_read_by_default':
+    'Pôs na leitura, por padrão, fontes de log descobertas na conta AWS',
+  'cloud_account.aws_source_revoked': 'Removeu uma fonte de log da conta AWS da leitura',
   'cloud_account.aws_source_retry': 'Pediu a conferência da permissão de uma fonte de log da conta AWS',
   'cloud_account.aws_source_collection': 'Mudou o estado da coleta de uma fonte da conta AWS',
   // Ataques web pelos logs do balanceador: a configuração do cliente.

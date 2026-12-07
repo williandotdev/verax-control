@@ -1011,6 +1011,83 @@ describe('sondagens de permissão', () => {
     });
   });
 
+  it('modelo 6 (a conta inteira): a tag nem é lida, todo grupo é sondado, e o ruído (métricas e build) nasce com o motivo', async () => {
+    const names = [
+      '/app/api',
+      'aws-waf-logs-loja',
+      '/ecs/loja-api',
+      'RDSOSMetrics',
+      '/aws/codebuild/projeto',
+    ];
+    const { result, calls } = await discover(
+      {
+        regions: ['sa-east-1'],
+        handlers: {
+          'logs:sa-east-1': {
+            DescribeLogGroupsCommand: () => ({
+              logGroups: names.map((logGroupName) => ({
+                logGroupName,
+                logGroupArn: `arn:aws:logs:sa-east-1:${ACCOUNT}:log-group:${logGroupName}`,
+              })),
+            }),
+            // A tag não conta mais: se fosse lida, a leitura dela seria recusada.
+            ListTagsForResourceCommand: () => {
+              throw awsError('AccessDeniedException', 403);
+            },
+            DescribeLogStreamsCommand: (input) => {
+              // Uma SCP da organização que nega a leitura de um grupo: a ação que faltou, como antes.
+              if (input['logGroupName'] === '/ecs/loja-api') throw awsError('AccessDeniedException', 403);
+              return { logStreams: [] };
+            },
+          },
+        },
+      },
+      { logGroupScope: 'account' },
+    );
+    expect(result.errors).toEqual([]);
+    const byName = Object.fromEntries(
+      find(result, 'cloudwatch_log_group').map((source) => [source.resourceId, source]),
+    );
+    expect(byName['/app/api']).toMatchObject({
+      permission: 'granted',
+      permissionDetail: null,
+      notes: [],
+      details: { category: 'other' },
+    });
+    expect(byName['aws-waf-logs-loja']).toMatchObject({
+      permission: 'granted',
+      notes: [],
+      details: { category: 'waf' },
+    });
+    expect(byName['/ecs/loja-api']).toMatchObject({
+      permission: 'missing',
+      permissionDetail: 'logs:DescribeLogStreams',
+      details: { category: 'containers' },
+    });
+    expect(byName['RDSOSMetrics']).toMatchObject({
+      permission: 'granted',
+      notes: ['not_security_events'],
+      details: { category: 'metrics' },
+    });
+    expect(byName['/aws/codebuild/projeto']).toMatchObject({
+      permission: 'granted',
+      notes: ['not_security_events'],
+      details: { category: 'codebuild' },
+    });
+    for (const source of Object.values(byName)) {
+      expect(source.details.tagged, source.resourceId).toBeUndefined();
+      expect(source.notes, source.resourceId).not.toContain('tag_required');
+    }
+    expect(calls.some((call) => call.command === 'ListTagsForResourceCommand')).toBe(false);
+    expect(
+      calls
+        .filter((call) => call.command === 'DescribeLogStreamsCommand')
+        .map((call) => call.input['logGroupName'])
+        .sort(),
+    ).toEqual([...names].sort());
+    expectWithinPolicy(calls);
+  });
+
   it('capacidade desligada no papel (ou o template v1, que só tem a descoberta): sem sondagem, com a nota de atualizar a pilha', async () => {
     const account = completeAccount();
     const { result, calls } = await discover(account, {
@@ -1363,6 +1440,18 @@ describe('a releitura de uma fonte ("Tentar de novo"): vale o que a AWS diz agor
         storedGroup({ tagged: false }),
       ),
     ).rejects.toMatchObject({ name: 'AccessDeniedException' });
+  });
+
+  it('grupo de logs no modelo 6 (a conta inteira): a tag não é lida, e o grupo sem ela é sondado e concedido', async () => {
+    const { reading, commands } = await recheck(
+      groupAccount(awsError('AccessDeniedException', 403)),
+      storedGroup({ tagged: false }),
+      { logGroupScope: 'account' },
+    );
+    const source = foundOf(reading);
+    expect(source).toMatchObject({ permission: 'granted', permissionDetail: null, notes: [] });
+    expect(source.details.tagged).toBeUndefined();
+    expect(commands('logs')).toEqual(['DescribeLogGroupsCommand', 'DescribeLogStreamsCommand']);
   });
 
   it('grupo de logs: o apagado está ausente; com a capacidade dos grupos desligada, nem a tag é lida', async () => {

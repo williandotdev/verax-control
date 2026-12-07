@@ -57,8 +57,8 @@ resumo, e sempre só leitura:
   `AWSLogs/<conta>/`. O papel também vê os nomes do primeiro nível de cada bucket, mas só lê conteúdo nessa pasta.
 - **Achados de segurança (`ReadSecurityFindings`):** os achados do GuardDuty, do Security Hub, do Inspector e do IAM
   Access Analyzer. O papel não ativa nem altera nenhum deles.
-- **Grupos do CloudWatch Logs (`ReadTaggedLogGroups`):** só os grupos que você etiquetar:
-  `aws logs tag-resource --resource-arn <arn do log group> --tags verax-control=leitura`.
+- **Grupos do CloudWatch Logs (`ReadLogGroups`):** todos os grupos desta conta, sem etiqueta (modelo 6). O que fica
+  fora da leitura você escolhe no painel, com "Remover da leitura", sem comando na AWS.
 
 Para conectar, o botão **Conectar com AWS** do painel baixa o `verax-control-reader.yaml` já preenchido com os valores
 do nó e abre o console do CloudFormation: você envia o arquivo, revisa e confirma. Para revogar, ponha a autorização

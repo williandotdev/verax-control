@@ -8699,3 +8699,32 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Definição de pronto:** o motor e o desenho ✔ · nada liga o motor (sem tarefa, tabela nem rota) ✔ · lint e tipos ✔
 - **Fica para depois:** as tabelas e a tela de configuração por regra (off e sombra), o motor ligado às detecções do ALB
   em sombra com o canário calculado, e só depois os modos de escrita.
+
+## Leitura da conta AWS inteira (modelo 6 da pilha), com "Remover da leitura" no painel ⚠️ altera IAM e `infra/` (04/12/2026)
+
+- **Por quê:** decisão do responsável de 04/12/2026 ("liberei a conta, tem que ler a conta toda, e tem um botão para
+  remover se eu quiser; tudo dentro da Verax, sem rodar comando na AWS do cliente"). Num cliente piloto, os 66 grupos do
+  CloudWatch Logs descobertos ficaram sem permissão (só eram lidos com a etiqueta `verax-control = leitura`), entre eles
+  o do log do WAF e os da API.
+- **Pilha (modelo 6):** `ReadTaggedLogGroups` vira `ReadLogGroups`; a declaração `LerGruposDeLog` lê todo grupo desta
+  conta, sem etiqueta (`DescribeLogStreams`, `FilterLogEvents`, `GetLogEvents`, `StartQuery` e `GetQueryResults`), e a
+  `PararConsulta` dá o `StopQuery` em `*` (a ação não tem recurso no IAM). O `logs:Unmask` e toda escrita nos logs
+  seguem negados (regra nova do cfn-guard, `logs_sem_unmask_nem_escrita`). A etiqueta do papel passa a `6`, e o usuário
+  de leitura da VM própria ganha as mesmas declarações. O cliente atualiza a pilha uma vez ("Atualize a pilha").
+- **Leitura por padrão:** a descoberta põe na leitura, a partir do dia, a fonte que o papel lê e que não é ruído
+  (métricas e saída de build nascem fora, com o motivo), não repete outra leitura e não é balanceador; também a
+  conhecida que ninguém decidiu ainda. A fonte que o cliente tirou não volta sozinha. Trilha
+  `cloud_account.aws_source_read_by_default` (sistema); "Remover da leitura" e "Voltar a ler" são a revogação e a
+  autorização de sempre, com a trilha de quem mudou. Tetos: 50 grupos no Wazuh, 200 de passagem, 200 de bucket.
+- **Peso e roteamento:** cada grupo tem um peso pela categoria (`standard`, `heavy`, `noise`; categorias novas
+  `containers` e `codebuild`). Só o `standard` (CloudTrail, bancos, EKS) vai para o `aws-cloudwatchlogs` do Wazuh; o
+  pesado (WAF, VPC Flow Logs, API Gateway, Route 53, Lambda, Amplify, ECS e os de nome próprio) é do leitor de passagem
+  do worker (`awsSourceCollector`), que vem no PR `feat/waf-de-passagem`: até lá, fica "Aguardando o coletor".
+- **Painel:** "Remover da leitura" no lugar de "Revogar", "Ler" e "Voltar a ler" por fonte, as marcas "Lida por padrão"
+  e "Lida de passagem", o motivo de cada grupo fora da leitura e a autorização "Grupos do CloudWatch Logs da conta".
+  Sai o comando da etiqueta: o `tag_missing` pede a pilha atualizada. A demonstração lê por padrão na descoberta.
+- **Testes:** cfn-lint, os testes da pilha (`infra/cloudformation/tests`), o `cfn-guard test` e `validate`; Vitest do
+  `packages/shared`, da API (descoberta, sondagens, gravação, autorização e lista do Wazuh) e do painel. Detalhes e o
+  que fica para o CI, no PR.
+- **Fica para depois:** o leitor de passagem e o medidor "analisado" (`feat/waf-de-passagem`), que também precisa
+  aplicar as regras dos logs das aplicações (100500 a 100504), hoje só no Wazuh.

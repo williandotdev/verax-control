@@ -22,6 +22,7 @@ import {
 } from '@/features/admin/aws-onboarding-labels';
 import {
   PermissionFix,
+  ReadSourceButton,
   RetryButton,
   RetryError,
   SensitiveTag,
@@ -288,8 +289,10 @@ interface Balancer {
 const ESTIMATE_CLOCK_MS = 30_000;
 
 /**
- * "Fontes de log": o que a descoberta achou e ainda não está autorizado, em grupos: as disponíveis para coletar (com a
- * caixa de marcar e o "Autorizar selecionadas"), os grupos do CloudWatch Logs (a lista com busca), as que precisam de
+ * "Fontes de log": o que a descoberta achou e está fora da leitura, em grupos (com a pilha do modelo 6, toda fonte que o
+ * Verax lê entra na leitura por padrão; aqui ficam as que alguém tirou, as que nascem fora e as que faltam permissão):
+ * as disponíveis para ler (cada uma com o "Ler" ou o "Voltar a ler", e a caixa de marcar do "Autorizar selecionadas"),
+ * os grupos do CloudWatch Logs (a lista com busca), as que precisam de
  * permissão adicional (com a correção exata de cada uma e o "Verificar de novo"), as não habilitadas na AWS (com o
  * aviso de custo: ligar é decisão do cliente; o log do ALB, a Verax liga só a pedido), as que gravam onde o Verax não lê e as ainda
  * não coletadas. Nada é marcado de antemão, e a autorização só vale quando a API responde com o estado novo.
@@ -333,6 +336,15 @@ export function AwsSourceGroups({
     return estimate === null ? [] : [{ source, estimate, key: estimateKey(source.id, estimate) }];
   });
 
+  // "Ler" e "Voltar a ler" de uma fonte só (o grupo de logs vai citado também na confirmação do dado pessoal).
+  const read = {
+    busy: authorize.isPending,
+    onRead: (source: AwsSource) =>
+      authorize.mutate({
+        sourceIds: [source.id],
+        ...(source.sensitive && { sensitiveSourceIds: [source.id] }),
+      }),
+  };
   const toggle = (sourceId: string) => {
     const next = new Set(picked);
     if (next.has(sourceId)) next.delete(sourceId);
@@ -404,19 +416,21 @@ export function AwsSourceGroups({
         <p className="text-sm text-muted-foreground">
           {onboarding.discovery.lastCompletedAt === null
             ? 'As fontes de log da conta aparecem aqui quando a descoberta terminar.'
-            : 'Não há fonte de log para autorizar agora: tudo o que a descoberta encontrou já está em "Fontes autorizadas".'}
+            : 'Não há fonte fora da leitura: tudo o que a descoberta encontrou e o Verax consegue ler já está em "Fontes autorizadas".'}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          O que a descoberta encontrou nesta conta e ainda não é coletado. Nada é lido até você autorizar, e a
-          coleta de cada fonte começa no dia da autorização.
+          O Verax lê por padrão toda fonte que encontra nesta conta e consegue ler (com a pilha atualizada).
+          Aqui ficam as que estão fora da leitura: as que alguém removeu, as que nascem fora (métricas e saída
+          de build) e as que ainda precisam de permissão. A leitura de cada uma começa no dia em que ela
+          entra, sem histórico.
         </p>
       )}
 
       <SourceGroup
         title="Disponíveis para coletar"
         count={groups.available.length}
-        description="Existem na conta, e o Verax conferiu que consegue ler. Marque as que quiser e autorize."
+        description="Existem na conta, e o Verax conferiu que consegue ler. Use Ler (ou Voltar a ler) em cada uma, ou marque várias e autorize."
       >
         {hasBalancers && web.isPending && (
           <p role="status" className="text-xs text-muted-foreground">
@@ -491,9 +505,13 @@ export function AwsSourceGroups({
                   )}
                   {source.authorization.revokedAt !== null && (
                     <p className="text-xs text-muted-foreground">
-                      Autorização retirada em {formatDate(source.authorization.revokedAt)}. Pode ser
-                      autorizada de novo.
+                      Removida da leitura em {formatDate(source.authorization.revokedAt)}. Pode voltar a ser
+                      lida.
                     </p>
+                  )}
+                  {/* O balanceador entra só pela caixa: ele pede a ciência da estimativa de volume. */}
+                  {selectable && !balancer && (
+                    <ReadSourceButton source={source} busy={read.busy} onRead={read.onRead} />
                   )}
                 </div>
               </li>
@@ -505,7 +523,7 @@ export function AwsSourceGroups({
       <SourceGroup
         title="Grupos do CloudWatch Logs"
         count={logGroups.length}
-        description="Todos os grupos de logs da conta, pelo nome. O Verax só lê os que você etiquetar e autorizar aqui."
+        description="Os grupos de logs da conta que estão fora da leitura. Os outros o Verax já lê, e aparecem em Fontes autorizadas."
       >
         <AwsLogGroupList
           account={account}
@@ -515,6 +533,7 @@ export function AwsSourceGroups({
           onToggle={toggle}
           canAuthorize={canAuthorize}
           retry={retry}
+          read={read}
         />
       </SourceGroup>
 
@@ -560,7 +579,9 @@ export function AwsSourceGroups({
         </div>
       )}
       {!canWrite && total > 0 && (
-        <p className="text-sm text-muted-foreground">Quem administra as contas autoriza as fontes.</p>
+        <p className="text-sm text-muted-foreground">
+          Quem administra as contas põe e tira as fontes da leitura.
+        </p>
       )}
       <RetryError retry={retry} sources={[...groups.needs_permission, ...logGroups]} />
 

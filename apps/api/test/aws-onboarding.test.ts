@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   AWS_DISCOVERY_MANUAL_INTERVAL_MS,
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_ONBOARDING_CHECK_IDS,
   AWS_READER_TEMPLATE_VERSION,
   AWS_SOURCE_RETRY_INTERVAL_MS,
@@ -761,8 +762,9 @@ describe('onboarding self-service da AWS: estado, descoberta manual e autorizaç
       expect(await sourceRow(detector.id)).toEqual(detector);
     });
 
-    it('o teto de grupos do CloudWatch Logs autorizados por conta', async () => {
+    it('o teto de grupos do CloudWatch Logs lidos pelo Wazuh do nó, por conta', async () => {
       const cloud = await discoveredAccount(tenantA);
+      // Os gravados antes das categorias (sem nenhuma) são do Wazuh, como eram.
       await prisma.awsSource.createMany({
         data: Array.from({ length: AWS_MAX_AUTHORIZED_LOG_GROUPS - 1 }, (_, index) => ({
           tenantId: tenantA,
@@ -782,7 +784,16 @@ describe('onboarding self-service da AWS: estado, descoberta manual e autorizaç
           stateCode: 'awaiting_collector',
         })),
       });
-      const [first, second] = [await logGroup(cloud), await logGroup(cloud)];
+      // Grupos de banco (`standard`): os do Wazuh do nó.
+      const rds = {
+        logGroup: '/aws/rds/instance/banco/postgresql',
+        category: 'rds',
+        destinationType: 'cloudwatch',
+      };
+      const [first, second] = [
+        await logGroup(cloud, { details: rds }),
+        await logGroup(cloud, { details: rds }),
+      ];
       // Dois de uma vez passariam do teto: nenhum entra.
       expect(
         (
@@ -802,6 +813,70 @@ describe('onboarding self-service da AWS: estado, descoberta manual e autorizaç
       const detector = await source(cloud);
       await post(adminA, `${base(cloud.id)}/sources/authorize`)
         .send({ sourceIds: [detector.id] })
+        .expect(200);
+    });
+
+    it('os grupos lidos de passagem (o pesado e o ruído) têm o teto deles, à parte do Wazuh do nó', async () => {
+      const cloud = await discoveredAccount(tenantA);
+      const groups = (count: number, prefix: string, category: string) =>
+        prisma.awsSource.createMany({
+          data: Array.from({ length: count }, (_, index) => ({
+            tenantId: tenantA,
+            cloudAccountId: cloud.id,
+            kind: 'cloudwatch_log_group',
+            region: 'sa-east-1',
+            resourceId: `/${prefix}/${index}`,
+            name: `/${prefix}/${index}`,
+            details: { logGroup: `/${prefix}/${index}`, category, destinationType: 'cloudwatch' },
+            method: 'cloudwatch',
+            availability: 'available',
+            permission: 'granted',
+            sensitive: true,
+            authorizedAt: VERIFIED,
+            collectFrom: VERIFIED,
+            state: 'authorized',
+            stateCode: 'awaiting_collector',
+          })),
+        });
+      // O Wazuh do nó cheio (grupos de banco) e um lugar só para os de passagem (logs de aplicação, lidos por padrão).
+      await groups(AWS_MAX_AUTHORIZED_LOG_GROUPS, 'banco', 'rds');
+      await groups(AWS_MAX_PASSTHROUGH_LOG_GROUPS - 1, 'aplicacao', 'other');
+      const waf = await logGroup(cloud, {
+        resourceId: 'aws-waf-logs-loja',
+        details: { logGroup: 'aws-waf-logs-loja', category: 'waf', destinationType: 'cloudwatch' },
+      });
+      const metrics = await logGroup(cloud, {
+        resourceId: 'RDSOSMetrics',
+        details: { logGroup: 'RDSOSMetrics', category: 'metrics', destinationType: 'cloudwatch' },
+        notes: ['not_security_events'],
+      });
+      const rds = await logGroup(cloud, {
+        details: {
+          logGroup: '/aws/rds/instance/outro/postgresql',
+          category: 'rds',
+          destinationType: 'cloudwatch',
+        },
+      });
+      // O Wazuh cheio não barra o grupo de passagem: o log do WAF ocupa o último lugar dos de passagem.
+      await post(adminA, `${base(cloud.id)}/sources/authorize`)
+        .send({ sourceIds: [waf.id], sensitiveSourceIds: [waf.id] })
+        .expect(200);
+      // O ruído ligado pelo cliente ("Ler") também é de passagem, e lá não cabe mais nada; o de banco, no Wazuh, também não.
+      for (const row of [metrics, rds]) {
+        expect(
+          (
+            await post(adminA, `${base(cloud.id)}/sources/authorize`)
+              .send({ sourceIds: [row.id], sensitiveSourceIds: [row.id] })
+              .expect(409)
+          ).body,
+          row.resourceId,
+        ).toMatchObject({ code: 'SOURCE_LIMIT_REACHED' });
+        expect(await sourceRow(row.id), row.resourceId).toEqual(row);
+      }
+      // Tirar um de passagem da leitura abre o lugar do ruído.
+      await post(adminA, `${base(cloud.id)}/sources/${waf.id}/revoke`).expect(200);
+      await post(adminA, `${base(cloud.id)}/sources/authorize`)
+        .send({ sourceIds: [metrics.id], sensitiveSourceIds: [metrics.id] })
         .expect(200);
     });
 

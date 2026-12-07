@@ -86,13 +86,13 @@ export function awsStackMessage(accountId: string, stack: AwsStackView): string 
     `   NodeEgressIps: ${listText(stack.egressIps)}`,
     `   Audience: ${stack.audience}`,
     `   LogBucketArns: ${stack.bucketArns.length === 0 ? '(deixe vazio)' : listText(stack.bucketArns)}`,
-    '   ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups e ReadRuntimeHealth: as quatro autorizações (os logs da AWS no S3, os achados de segurança, os grupos do CloudWatch Logs que você marcar e a saúde da operação, só métricas e estado dos serviços) já vêm ligadas; troque para false a que não quiser.',
+    '   ReadAwsServiceLogs, ReadSecurityFindings, ReadLogGroups e ReadRuntimeHealth: as quatro autorizações (os logs da AWS no S3, os achados de segurança, todos os grupos do CloudWatch Logs da conta e a saúde da operação, só métricas e estado dos serviços) já vêm ligadas; troque para false a que não quiser.',
     '5. Marque a confirmação de que a pilha cria recursos do IAM com nomes personalizados e crie a pilha.',
     '',
     'Ou, pela AWS CLI, na pasta do modelo:',
     stack.deployCommand,
     '',
-    `O papel criado (${stack.roleArn}) só lê os logs e a configuração de segurança, não tem chave e só aceita o servidor de vocês na Verax, vindo dos IPs acima. Nada é coletado até você autorizar cada fonte no painel. Quando a pilha terminar, o painel avança sozinho; se criou a pilha à mão, clique em "Já criei a pilha: conectar" (ou avise a Verax).`,
+    `O papel criado (${stack.roleArn}) só lê os logs e a configuração de segurança, não tem chave e só aceita o servidor de vocês na Verax, vindo dos IPs acima. O Verax passa a ler o que encontrar e conseguir ler, sem histórico, e você tira qualquer fonte da leitura no painel. Quando a pilha terminar, o painel avança sozinho; se criou a pilha à mão, clique em "Já criei a pilha: conectar" (ou avise a Verax).`,
   ].join('\n');
 }
 

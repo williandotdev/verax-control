@@ -502,6 +502,47 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
     ]);
   });
 
+  it('do grupo de logs, só o standard: o pesado e o ruído são do leitor de passagem, e o Wazuh nem sabe que existem', () => {
+    const standard = [
+      trail(),
+      group('/aws/rds/instance/banco/postgresql', {
+        details: { logGroup: '/aws/rds/instance/banco/postgresql', category: 'rds' },
+      }),
+      // O grupo gravado antes das categorias fica com o Wazuh, como era.
+      group('/aws/eks/loja/cluster'),
+    ];
+    const passthrough = (
+      [
+        ['aws-waf-logs-loja', 'waf'],
+        ['/ecs/loja-api', 'containers'],
+        ['API-Gateway-Execution-Logs_abc/prod', 'api_gateway'],
+        ['/aws/vpc/fluxo', 'vpc_flow_logs'],
+        ['/app/api', 'other'],
+        ['RDSOSMetrics', 'metrics'],
+        ['/aws/codebuild/projeto', 'codebuild'],
+      ] as const
+    ).map(([name, category]) => group(name, { details: { logGroup: name, category } }));
+    const plan = planOf([...standard, ...passthrough]);
+    // A lista e a geração são, byte a byte, as de sem os grupos de passagem.
+    expect(serializeWazuhSources(plan.list)).toBe(serializeWazuhSources(planOf(standard).list));
+    expect(plan.list.accounts[0]?.logGroups.flatMap((entry) => entry.names).sort()).toEqual([
+      '/aws/eks/loja/cluster',
+      '/aws/rds/instance/banco/postgresql',
+    ]);
+    // Nem de fora, com um código: a saúde gravada pela tarefa wazuh-config não os toca.
+    expect(plan.sources.map(({ row }) => row.name).sort()).toEqual(standard.map((row) => row.name).sort());
+    // A conta que só tem grupos de passagem não entra na lista.
+    expect(planOf(passthrough).list.accounts).toEqual([]);
+    expect(planOf(passthrough).accounts).toEqual([]);
+    // E não ocupam o teto do Wazuh: 50 grupos dele entram, com qualquer número de grupos de passagem.
+    const many = Array.from({ length: AWS_MAX_AUTHORIZED_LOG_GROUPS }, (_, index) =>
+      group(`/aws/rds/instance/banco-${String(index).padStart(2, '0')}/postgresql`),
+    );
+    expect(
+      planOf([...passthrough, ...many]).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
+    ).toHaveLength(AWS_MAX_AUTHORIZED_LOG_GROUPS);
+  });
+
   it('a conta sem região ou sem o início da coleta fica de fora', () => {
     expect(toWazuhSources([account([trail()], { regions: [] })]).accounts).toEqual([]);
     expect(toWazuhSources([account([trail()], { ingestFrom: null })]).accounts).toEqual([]);

@@ -119,7 +119,7 @@ usa esse estado):
 
    **Esperado:** só linhas `Default:`. Duas a mais: a do `NodeServiceAccountId` (o ID de 21 dígitos) e a do
    `NodeEgressIps` (`<nat_ip>/32`), que o template do repositório não traz. Duas trocadas: a do `Audience` (o valor
-   deste nó, agora entre aspas) e a do `ReadTaggedLogGroups` (`'false'`). Nenhuma outra linha, nenhum recurso e
+   deste nó, agora entre aspas) e a do `ReadLogGroups` (`'false'`). Nenhuma outra linha, nenhum recurso e
    nenhuma declaração de política.
 
 5. No CloudFormation da conta de teste: _Create stack_ → _Upload a template file_ → o arquivo; nome
@@ -197,7 +197,7 @@ não tem tag própria. É preciso ver as duas pontas: com a tag, a leitura passa
    ```
 
 2. Ligue a autorização dos grupos de logs: em "Pilha na AWS" → "Atualize a pilha", marque "Grupos do CloudWatch Logs
-   marcados", baixe o arquivo, atualize a pilha (**confira o parâmetro `ReadTaggedLogGroups` em `true` na tela dos
+   da conta", baixe o arquivo, atualize a pilha (**confira o parâmetro `ReadLogGroups` em `true` na tela dos
    parâmetros**) e clique em "Verificar de novo". Autorize no painel o grupo `/verax/homolog/com-tag` (para o profile
    da conta existir no manager).
 3. No nó, com o papel:

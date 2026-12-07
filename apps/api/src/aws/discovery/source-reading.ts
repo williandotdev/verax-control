@@ -16,6 +16,7 @@ import {
   flowLogSource,
   inspectorSource,
   loadBalancerSource,
+  logGroupScopeOf,
   logGroupSource,
   securityHubSource,
   trailSource,
@@ -163,15 +164,16 @@ export async function readSource(
       return analyzer === undefined ? ABSENT : found(analyzerSource(analyzer, region));
     }
     case 'cloudwatch_log_group': {
-      // Como na descoberta: com a capacidade dos grupos desligada, a tag não muda a resposta e não é lida.
-      const readTags = context.capabilities === null || context.capabilities.includes('log-groups');
-      const read = await readLogGroup(clients, region, resourceId, readTags);
+      // Como na descoberta: a tag só é lida no papel até o modelo 5 (no 6, todo grupo é lido; com a capacidade dos grupos
+      // desligada, a tag não muda a resposta).
+      const scope = logGroupScopeOf(context);
+      const read = await readLogGroup(clients, region, resourceId, scope === 'tagged');
       if (read === 'absent') return ABSENT;
       if (read === 'truncated') return UNREAD;
       const category = stored.details.category;
       const feeds =
         category !== undefined && FED_CATEGORIES.includes(category) ? (category as FedCategory) : undefined;
-      const source = logGroupSource(read.group, region, feeds);
+      const source = logGroupSource(read.group, region, feeds, scope);
       if (read.tagsRefused) source.tagsRefused = true;
       return found(source);
     }

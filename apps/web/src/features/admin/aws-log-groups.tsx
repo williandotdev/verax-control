@@ -7,7 +7,13 @@ import {
   AWS_LOG_GROUP_CATEGORY_LABELS,
   AWS_SOURCE_COLLECTION_NOTES,
 } from '@/features/admin/aws-onboarding-labels';
-import { PermissionFix, RetryButton, SourceNotes, SourceRegion } from '@/features/admin/aws-source-parts';
+import {
+  PermissionFix,
+  ReadSourceButton,
+  RetryButton,
+  SourceNotes,
+  SourceRegion,
+} from '@/features/admin/aws-source-parts';
 import { awsSourceGroup, isAuthorizableSource, matchesLogGroupSearch } from '@/features/admin/aws-sources';
 import { Notice, ToneBadge } from '@/features/admin/aws-ui';
 import { formatGb } from '@/features/plan/plan-format';
@@ -16,10 +22,14 @@ import { formatDate, plural } from '@/lib/format';
 /** Quantos grupos a lista mostra de cada vez: uma conta pode ter centenas. */
 const PAGE = 25;
 
-function tagState(source: AwsSource): { tone: 'ok' | 'idle' | 'medium'; text: string } {
-  if (source.details.tagged === true) return { tone: 'ok', text: 'com a etiqueta de leitura' };
-  if (source.details.tagged === false) return { tone: 'idle', text: 'sem a etiqueta de leitura' };
-  return { tone: 'medium', text: 'etiqueta não lida' };
+/** Por que o grupo está fora da leitura, numa marca: tirado por alguém, nascido fora (ruído), sem permissão ou livre. */
+function readingState(source: AwsSource): { tone: 'ok' | 'idle' | 'medium'; text: string } {
+  if (source.authorization.revokedAt !== null) return { tone: 'idle', text: 'removido da leitura' };
+  if (awsSourceGroup(source) === 'needs_permission')
+    return { tone: 'medium', text: 'sem permissão de leitura' };
+  if (source.notes.includes('not_security_events'))
+    return { tone: 'idle', text: 'fora da leitura por padrão' };
+  return { tone: 'ok', text: 'pode ser lido' };
 }
 
 /** O que a descoberta sabe do grupo, numa linha: a região, o tamanho guardado, a retenção e a categoria. */
@@ -44,10 +54,12 @@ function LogGroupFacts({ source }: { source: AwsSource }) {
 }
 
 /**
- * Os grupos do CloudWatch Logs ainda sem autorização. Podem ser centenas: a lista tem busca (pelo nome ou pela região)
- * e mostra uma página por vez. Cada grupo é marcado um a um (não existe "marcar todos"), porque log de aplicação pode
- * trazer dado pessoal, e só pode ser marcado o grupo que já tem a etiqueta `verax-control = leitura` e que o Verax
- * conferiu que lê. O que não pode ainda diz o que falta: a etiqueta (com o comando pronto) ou a autorização na pilha.
+ * Os grupos do CloudWatch Logs fora da leitura (decisão de 04/12/2026: com a pilha do modelo 6, todo grupo que o Verax
+ * lê entra na leitura por padrão). Aqui ficam os que alguém tirou da leitura, os que nascem fora (métricas e saída de
+ * build) e os que ainda precisam de permissão (a pilha de antes, que só lia o grupo etiquetado). Podem ser centenas: a
+ * lista tem busca (pelo nome ou pela região) e mostra uma página por vez. Cada grupo tem o "Ler" ("Voltar a ler", no
+ * que foi tirado), um a um, e ainda pode ser marcado para a autorização em lote; não existe "marcar todos", porque log
+ * de aplicação pode trazer dado pessoal. O que não pode ser lido diz o que falta.
  */
 export function AwsLogGroupList({
   account,
@@ -57,6 +69,7 @@ export function AwsLogGroupList({
   onToggle,
   canAuthorize,
   retry,
+  read,
 }: {
   account: CloudAccount;
   onboarding: AwsOnboarding;
@@ -65,12 +78,15 @@ export function AwsLogGroupList({
   onToggle: (sourceId: string) => void;
   canAuthorize: boolean;
   retry: SourceRetry;
+  /** "Ler" e "Voltar a ler" de um grupo só; o pedido em curso desliga os botões. */
+  read: { busy: boolean; onRead: (source: AwsSource) => void };
 }) {
   const [search, setSearch] = useState('');
-  const [onlyTagged, setOnlyTagged] = useState(false);
+  const [onlyRemoved, setOnlyRemoved] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const matches = logGroups.filter(
-    (source) => matchesLogGroupSearch(source, search) && (!onlyTagged || source.details.tagged === true),
+    (source) =>
+      matchesLogGroupSearch(source, search) && (!onlyRemoved || source.authorization.revokedAt !== null),
   );
   // Os que já podem ser marcados vêm primeiro; dentro de cada parte, a ordem da lista (região e nome).
   const ordered = [
@@ -86,17 +102,17 @@ export function AwsLogGroupList({
     <div className="space-y-3">
       <Notice tone="medium" title="Logs de aplicação podem conter dados pessoais.">
         <p>
-          Por isso cada grupo é escolhido um a um, e o Verax só lê o grupo em que você puser a etiqueta{' '}
-          <code className="font-mono text-xs">verax-control = leitura</code>, na AWS. Dos outros, ele vê só o
-          nome e o tamanho.
+          O Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica, nunca o log bruto.
+          Cada grupo entra e sai da leitura um a um, aqui no painel, sem comando na AWS: o que você tirar não
+          volta sozinho.
         </p>
         <p>{AWS_SOURCE_COLLECTION_NOTES.cloudwatch_log_group}</p>
       </Notice>
       {capabilityOff && (
         <Notice tone="medium" title="A leitura de grupos de logs está desligada na pilha.">
           <p>
-            Enquanto a autorização &ldquo;Grupos do CloudWatch Logs marcados&rdquo; estiver desligada, nenhum
-            grupo pode ser autorizado. Para ligar, vá em{' '}
+            Enquanto a autorização &ldquo;Grupos do CloudWatch Logs da conta&rdquo; estiver desligada, nenhum
+            grupo pode ser lido. Para ligar, vá em{' '}
             <a href="#aws-pilha" className="underline">
               {onboarding.credentialMode === 'access_key'
                 ? 'Atualize as políticas do usuário de leitura'
@@ -124,13 +140,13 @@ export function AwsLogGroupList({
           <input
             type="checkbox"
             className="size-4"
-            checked={onlyTagged}
+            checked={onlyRemoved}
             onChange={(event) => {
-              setOnlyTagged(event.target.checked);
+              setOnlyRemoved(event.target.checked);
               setLimit(PAGE);
             }}
           />
-          Só os que têm a etiqueta
+          Só os removidos da leitura
         </label>
       </div>
       <p role="status" className="text-xs text-muted-foreground">
@@ -144,7 +160,7 @@ export function AwsLogGroupList({
           {visible.map((source) => {
             const selectable = isAuthorizableSource(source);
             const fieldId = `aws-grupo-${source.id}`;
-            const tag = tagState(source);
+            const tag = readingState(source);
             const needsPermission = awsSourceGroup(source) === 'needs_permission';
             return (
               <li key={source.id} className="flex items-start gap-2 px-3 py-2">
@@ -176,8 +192,11 @@ export function AwsLogGroupList({
                   <SourceNotes source={source} omit={['tag_required', 'stack_update_required']} />
                   {source.authorization.revokedAt !== null && (
                     <p className="text-xs text-muted-foreground">
-                      Autorização retirada em {formatDate(source.authorization.revokedAt)}.
+                      Removido da leitura em {formatDate(source.authorization.revokedAt)}.
                     </p>
+                  )}
+                  {canAuthorize && selectable && (
+                    <ReadSourceButton source={source} busy={read.busy} onRead={read.onRead} />
                   )}
                   {source.missingSince !== null && (
                     <p className="text-xs text-muted-foreground">
