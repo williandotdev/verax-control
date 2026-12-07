@@ -3731,7 +3731,12 @@ maiores origens suspeitas de cada país (`WebSuspectOrigin`, em "Mapa de origens
 **Barrada pelo WAF** é a linha cuja última ação (`actions_executed`) é `waf`, e só na linha sem ambiguidade (`alb-line.ts`).
 Até 04/12/2026, a prioridade `-1` (documentada pela AWS para erro na avaliação das regras do listener) não era aceita: a
 linha caía como ambígua e perdia o bloqueio. É a explicação mais provável do país com tudo barrado pelo WAF e zero
-bloqueadas no mapa de um cliente piloto; a conferência é o contador de linhas ambíguas da tarefa `web-logs` cair.
+bloqueadas no mapa de um cliente piloto, mas não foi conferida no log dele. O resto do caminho (a soma por objeto, o banco,
+a passagem para as horas, a rota e a tela) foi conferido e soma certo. A conferência no piloto é o contador de linhas
+ambíguas da tarefa `web-logs` cair depois da atualização. Se o país continuar sem bloqueadas, as outras leituras são: o 403
+veio de uma regra do listener com resposta fixa (`fixed-response`, comum na ação padrão para quem chama o balanceador pelo
+IP), que não é o WAF; ou a regra do WAF está em contagem (`Count`). A consulta no log do cliente, na conta dele, é contar
+`actions_executed` e `matched_rule_priority` das linhas com `elb_status_code` 403.
 
 **Saúde da fonte.** `authorized` → `waiting_events` (listou, nada lido desde a autorização) → `collecting`. `stalled`
 (`web_unread`) só com arquivo à espera e nada lido há 2 h; `ingestion_error`: `web_gap` por 24 h depois de uma lacuna, o

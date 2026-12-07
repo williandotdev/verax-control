@@ -8814,8 +8814,10 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     `loginFailures` (coluna nova no tráfego por país). O que já estava gravado continua com ela dentro de `flagged` até sair.
     O volume acima do normal da 990405 e da 990407 soma as duas, e não muda.
   - **Bloqueadas pelo WAF:** a prioridade `-1` do `matched_rule_priority` (documentada pela AWS) derrubava a linha para
-    ambígua, sem o bloqueio. É a explicação mais provável do país com tudo barrado e zero bloqueadas no cliente piloto; a
-    conferir no piloto pelo contador de linhas ambíguas da tarefa `web-logs`.
+    ambígua, sem o bloqueio. É a explicação mais provável do país com tudo barrado e zero bloqueadas no cliente piloto, mas
+    não foi conferida no log dele; o resto do caminho até a tela soma certo. A conferir no piloto pelo contador de linhas
+    ambíguas da tarefa `web-logs`. Se continuar zero: o 403 de uma regra do listener com resposta fixa não é o WAF, nem a
+    regra do WAF em contagem.
 - **Migration:** `20261209100000_web_suspect_origins` (só acrescenta: a tabela nova e `loginFailures` com padrão 0; a imagem
   anterior do nó continua funcionando no esquema novo).
 - **Arquivos:** `apps/api/src/weblogs/origins.ts`, `store/suspect-origin-store.ts` e `map/origins-view.ts` (novos),
