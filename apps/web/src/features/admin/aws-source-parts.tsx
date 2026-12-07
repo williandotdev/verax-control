@@ -1,4 +1,5 @@
 import {
+  AWS_READER_ACCOUNT_LOG_GROUPS_VERSION,
   AWS_SOURCE_GLOBAL_REGION,
   AWS_SOURCE_KIND_INFO,
   AWS_SOURCE_PERMISSION_CODES,
@@ -18,10 +19,12 @@ import {
   AWS_SOURCE_KIND_TEXTS,
   AWS_SOURCE_LOGGING_STATE_LABELS,
   AWS_SOURCE_NOTE_TEXTS,
+  AWS_SOURCE_OUT_REASON_TEXTS,
   awsOnboardingErrorText,
   awsPermissionDetailText,
   awsSourceName,
 } from '@/features/admin/aws-onboarding-labels';
+import { awsSourceOutReason, isHighVolumeSource } from '@/features/admin/aws-sources';
 import { Tag } from '@/features/admin/aws-ui';
 import { CommandBlock } from '@/features/admin/command-block';
 import { AlbPrefixFix } from '@/features/web-attacks/alb-logging-steps';
@@ -83,6 +86,16 @@ export function SourceNotes({ source, omit = [] }: { source: AwsSource; omit?: r
       ))}
     </ul>
   );
+}
+
+/**
+ * Por que uma fonte disponível ficou fora da leitura sem ninguém a ter tirado (`awsSourceOutReason`), quando a nota dela
+ * ainda não diz: o volume alto, o grupo pesado à espera do leitor de passagem, o teto de leitura da conta.
+ */
+export function SourceOutReason({ source, sources }: { source: AwsSource; sources: readonly AwsSource[] }) {
+  const reason = awsSourceOutReason(source, sources);
+  const text = reason === null ? undefined : AWS_SOURCE_OUT_REASON_TEXTS[reason];
+  return text === undefined ? null : <p className="text-xs text-muted-foreground">{text}</p>;
 }
 
 /**
@@ -170,6 +183,21 @@ export function PermissionFix({
           {keyMode ? 'Atualize as políticas do usuário de leitura' : 'Atualize a pilha'}
         </a>
         . Depois de atualizar, clique em {again}: o Verax lê de novo o que foi autorizado, na hora.
+      </p>
+    );
+  } else if (
+    detail === 'tag_missing' &&
+    onboarding.template.version !== null &&
+    onboarding.template.version >= AWS_READER_ACCOUNT_LOG_GROUPS_VERSION
+  ) {
+    // A pilha já é a que lê a conta inteira, e quem pede a etiqueta é o nó, numa versão de antes (o painel é publicado
+    // antes dos nós): atualizar a pilha de novo não resolve.
+    fix = (
+      <p>
+        {keyMode ? 'As políticas do usuário de leitura já são' : 'A pilha já é'} do modelo que lê todos os
+        grupos da conta, mas o nó que lê esta conta ainda está numa versão anterior, que só lê o grupo
+        etiquetado. Não é preciso etiquetar nem rodar comando: a leitura começa quando o nó for atualizado.
+        Depois disso, clique em {again}.
       </p>
     );
   } else if (detail === 'tag_missing') {
@@ -329,6 +357,8 @@ export function ReadSourceButton({
     <div role="group" aria-label={`${label}: ${name}`} className="space-y-1.5 text-xs">
       <p id={textId}>
         O Verax passa a ler esta fonte a partir de hoje, sem histórico.
+        {isHighVolumeSource(source) &&
+          ' Pode aumentar o volume mensal do seu plano: o que for coletado conta no volume do plano.'}
         {source.sensitive &&
           ' Logs de aplicação podem conter dados pessoais: o Verax guarda só o alerta e a evidência mínima.'}
       </p>

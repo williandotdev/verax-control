@@ -1,10 +1,15 @@
 import {
+  AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_MAX_AUTHORIZED_S3_SOURCES,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_SOURCE_KIND_INFO,
   AWS_SOURCE_KINDS,
   awsLogGroupReader,
   type AwsOnboarding,
   type AwsOnboardingCheck,
   type AwsSource,
+  awsSourceDefaultOutReason,
+  type AwsSourceDefaultOutReason,
   type AwsSourceKind,
 } from '@verax/shared';
 
@@ -38,9 +43,58 @@ export function isReadByDefault(source: Pick<AwsSource, 'origin' | 'authorizatio
   );
 }
 
-/** O grupo do CloudWatch Logs é lido de passagem pelo worker (o pesado e o ruído), e não pelo Wazuh do nó? */
+/**
+ * O grupo do CloudWatch Logs é lido de passagem pelo worker, e não pelo Wazuh do nó? Só a categoria que o leitor de
+ * passagem desta versão já lê (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): o grupo pesado sem leitor continua com o Wazuh, e
+ * a tela não diz "de passagem" de um grupo que ninguém lê assim.
+ */
 export function isPassthroughSource(source: Pick<AwsSource, 'kind' | 'details'>): boolean {
   return source.kind === 'cloudwatch_log_group' && awsLogGroupReader(source.details) === 'passthrough';
+}
+
+/**
+ * O teto de leitura do leitor da fonte está cheio na conta? Os mesmos da API (`AWS_MAX_AUTHORIZED_*`): os buckets num
+ * teto só, e os grupos de logs um por leitor (o Wazuh do nó e o leitor de passagem). A fonte lida por API não tem teto.
+ */
+export function awsReadLimitReached(
+  source: Pick<AwsSource, 'kind' | 'details'>,
+  sources: readonly AwsSource[],
+): boolean {
+  const { method } = AWS_SOURCE_KIND_INFO[source.kind];
+  if (method === 'api') return false;
+  const read = sources.filter(isAuthorizedSource);
+  if (method === 's3') {
+    return (
+      read.filter((other) => AWS_SOURCE_KIND_INFO[other.kind].method === 's3').length >=
+      AWS_MAX_AUTHORIZED_S3_SOURCES
+    );
+  }
+  const reader = awsLogGroupReader(source.details);
+  const max = reader === 'wazuh' ? AWS_MAX_AUTHORIZED_LOG_GROUPS : AWS_MAX_PASSTHROUGH_LOG_GROUPS;
+  return (
+    read.filter(
+      (other) => other.kind === 'cloudwatch_log_group' && awsLogGroupReader(other.details) === reader,
+    ).length >= max
+  );
+}
+
+/** Por que uma fonte que o Verax consegue ler ficou fora da leitura sem ninguém a ter tirado. */
+export type AwsSourceOutReason = AwsSourceDefaultOutReason | 'read_limit';
+
+/**
+ * O motivo de uma fonte disponível estar fora da leitura: o da regra da leitura por padrão (`awsSourceDefaultOutReason`:
+ * ruído, repetição, volume alto, o grupo pesado sem o leitor de passagem, o balanceador) ou, quando a regra a aceita, o
+ * teto de leitura da conta cheio (`read_limit`: a descoberta pôs primeiro as de mais valor para a segurança, e esta não
+ * coube). null quando não é o caso: já lida, tirada por alguém, sem permissão, fora do ar, ou aceita com lugar no teto
+ * (entra na próxima descoberta).
+ */
+export function awsSourceOutReason(
+  source: AwsSource,
+  sources: readonly AwsSource[],
+): AwsSourceOutReason | null {
+  if (isAuthorizedSource(source) || source.authorization.revokedAt !== null) return null;
+  if (source.origin !== 'discovered' || awsSourceGroup(source) !== 'available') return null;
+  return awsSourceDefaultOutReason(source) ?? (awsReadLimitReached(source, sources) ? 'read_limit' : null);
 }
 
 /**
@@ -157,11 +211,13 @@ export function isRecommendedSource(source: AwsSource, sources: readonly AwsSour
 }
 
 /**
- * Antes de autorizar, o aviso de volume vale para as fontes de volume alto: os VPC Flow Logs, os grupos do CloudWatch
- * Logs e o que a descoberta marcou com a nota `high_volume`.
+ * Antes de ler, o aviso de volume vale para as fontes de volume alto: o log do WAF e os VPC Flow Logs (um evento por
+ * requisição ou por conexão), os grupos do CloudWatch Logs e o que a descoberta marcou com a nota `high_volume`. Vale na
+ * autorização em lote e no "Ler" de uma fonte só.
  */
 export function isHighVolumeSource(source: AwsSource): boolean {
   return (
+    source.kind === 'waf' ||
     source.kind === 'vpc_flow_logs' ||
     source.kind === 'cloudwatch_log_group' ||
     source.notes.includes('high_volume')

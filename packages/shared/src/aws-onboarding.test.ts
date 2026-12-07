@@ -13,6 +13,7 @@ import {
   AWS_ONBOARDING_CHECK_STATUSES,
   AWS_ONBOARDING_SOURCE_CHECK_IDS,
   AWS_ONBOARDING_STATES,
+  AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES,
   AWS_SOURCE_ACTIVE_STATES,
   AWS_SOURCE_AVAILABILITIES,
   AWS_SOURCE_KIND_INFO,
@@ -22,8 +23,10 @@ import {
   AWS_SOURCE_PERMISSION_CODES,
   AWS_SOURCE_PERMISSIONS,
   AWS_SOURCE_STATES,
+  type AwsLogGroupCategory,
   type AwsOnboarding,
   type AwsSource,
+  type AwsSourceNote,
   awsConnectSchema,
   awsDiscoveryRunSchema,
   awsInfrastructureSummarySchema,
@@ -31,6 +34,7 @@ import {
   awsLogGroupWeight,
   awsOnboardingSchema,
   awsSourceCollector,
+  awsSourceDefaultOutReason,
   awsSourceDetailsSchema,
   awsSourceIdleState,
   awsSourceReadByDefault,
@@ -614,7 +618,13 @@ describe('pedido de autorização', () => {
 });
 
 describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por padrão', () => {
-  it('toda categoria tem um peso; só o standard é do Wazuh, e o grupo sem categoria fica com ele', () => {
+  /** O nó com o leitor de passagem destas categorias (o que uma versão com o leitor delas terá). */
+  const withReader = (...passthroughLogGroups: AwsLogGroupCategory[]) => ({
+    webLogs: false,
+    passthroughLogGroups,
+  });
+
+  it('toda categoria tem um peso; nesta versão, nenhuma tem o leitor de passagem, e todo grupo fica com o Wazuh', () => {
     expect(Object.keys(AWS_LOG_GROUP_CATEGORY_WEIGHT).sort()).toEqual([...AWS_LOG_GROUP_CATEGORIES].sort());
     // Os pesados da decisão de 04/12/2026: o log do WAF, os de aplicação, do ECS e da API, os VPC Flow Logs.
     for (const category of [
@@ -626,58 +636,122 @@ describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por pad
       'other',
     ] as const) {
       expect(awsLogGroupWeight({ category }), category).toBe('heavy');
-      expect(awsLogGroupReader({ category }), category).toBe('passthrough');
-    }
-    for (const category of ['cloudtrail', 'rds', 'eks'] as const) {
-      expect(awsLogGroupReader({ category }), category).toBe('wazuh');
     }
     for (const category of ['metrics', 'codebuild'] as const) {
       expect(awsLogGroupWeight({ category }), category).toBe('noise');
-      expect(awsLogGroupReader({ category }), category).toBe('passthrough');
+    }
+    // Sem o leitor de passagem, nenhum grupo sai do Wazuh: a detecção que ele faz hoje não fica sem ninguém.
+    expect(AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES).toEqual([]);
+    for (const category of AWS_LOG_GROUP_CATEGORIES) {
+      expect(awsLogGroupReader({ category }), category).toBe('wazuh');
     }
     expect(awsLogGroupReader({})).toBe('wazuh');
     expect(AWS_MAX_AUTHORIZED_LOG_GROUPS).toBe(50);
     expect(AWS_MAX_PASSTHROUGH_LOG_GROUPS).toBe(200);
   });
 
-  it('quem lê a fonte: o coletor do tipo, menos o grupo pesado ou ruído, que é do worker', () => {
-    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' })).toBe('worker');
-    expect(awsSourceCollector('cloudwatch_log_group', { category: 'metrics' })).toBe('worker');
-    expect(awsSourceCollector('cloudwatch_log_group', { category: 'cloudtrail' })).toBe('wazuh');
-    expect(awsSourceCollector('cloudwatch_log_group', {})).toBe('wazuh');
-    for (const kind of AWS_SOURCE_KINDS.filter((item) => item !== 'cloudwatch_log_group')) {
-      expect(awsSourceCollector(kind, { category: 'waf' }), kind).toBe(AWS_SOURCE_KIND_INFO[kind].collector);
+  it('o leitor de passagem lê só a categoria que ele conhece, e nunca uma standard', () => {
+    const features = withReader('waf', 'containers', 'metrics', 'cloudtrail');
+    expect(awsLogGroupReader({ category: 'waf' }, features)).toBe('passthrough');
+    expect(awsLogGroupReader({ category: 'containers' }, features)).toBe('passthrough');
+    expect(awsLogGroupReader({ category: 'metrics' }, features)).toBe('passthrough');
+    // A pesada sem leitor continua com o Wazuh; a standard é sempre dele, mesmo se alguém a puser na lista.
+    expect(awsLogGroupReader({ category: 'other' }, features)).toBe('wazuh');
+    expect(awsLogGroupReader({ category: 'cloudtrail' }, features)).toBe('wazuh');
+    expect(awsLogGroupReader({}, features)).toBe('wazuh');
+    // As categorias desta versão nunca são standard.
+    for (const category of AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES) {
+      expect(AWS_LOG_GROUP_CATEGORY_WEIGHT[category], category).not.toBe('standard');
     }
   });
 
-  it('a leitura por padrão: o que existe, o papel lê e não é ruído, repetição nem balanceador', () => {
+  it('quem lê a fonte: o coletor do tipo, menos o grupo lido de passagem, que é do worker', () => {
+    const features = withReader('waf', 'metrics');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' }, features)).toBe('worker');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'metrics' }, features)).toBe('worker');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'other' }, features)).toBe('wazuh');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' })).toBe('wazuh');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'cloudtrail' }, features)).toBe('wazuh');
+    expect(awsSourceCollector('cloudwatch_log_group', {}, features)).toBe('wazuh');
+    for (const kind of AWS_SOURCE_KINDS.filter((item) => item !== 'cloudwatch_log_group')) {
+      expect(awsSourceCollector(kind, { category: 'waf' }, features), kind).toBe(
+        AWS_SOURCE_KIND_INFO[kind].collector,
+      );
+    }
+  });
+
+  describe('a leitura por padrão', () => {
     const source = (overrides: Partial<Parameters<typeof awsSourceReadByDefault>[0]> = {}) => ({
       kind: 'cloudwatch_log_group' as const,
       availability: 'available' as const,
       permission: 'granted' as const,
-      notes: [],
-      details: { category: 'waf' as const },
+      notes: [] as AwsSourceNote[],
+      details: { category: 'cloudtrail' } as { category?: AwsLogGroupCategory },
       ...overrides,
     });
-    expect(awsSourceReadByDefault(source())).toBe(true);
-    expect(awsSourceReadByDefault(source({ kind: 'cloudtrail', details: {} }))).toBe(true);
-    expect(awsSourceReadByDefault(source({ kind: 'guardduty', details: {} }))).toBe(true);
-    // Sem permissão, fora do ar, ou ainda não coletado.
-    expect(awsSourceReadByDefault(source({ permission: 'missing' }))).toBe(false);
-    expect(awsSourceReadByDefault(source({ permission: 'unknown' }))).toBe(false);
-    expect(awsSourceReadByDefault(source({ availability: 'no_destination' }))).toBe(false);
-    expect(awsSourceReadByDefault(source({ kind: 'config', details: {} }))).toBe(false);
-    // Ruído: métricas e saída de build nascem fora da leitura.
-    expect(awsSourceReadByDefault(source({ details: { category: 'metrics' } }))).toBe(false);
-    expect(awsSourceReadByDefault(source({ details: { category: 'codebuild' } }))).toBe(false);
-    // Repetiria outra leitura.
-    expect(
-      awsSourceReadByDefault(source({ kind: 'guardduty_export', details: {}, notes: ['covered_by_api'] })),
-    ).toBe(false);
-    expect(awsSourceReadByDefault(source({ kind: 'waf', details: {}, notes: ['covered_by_legacy'] }))).toBe(
-      false,
-    );
-    // O balanceador pede a ciência da estimativa, mesmo no nó com os ataques web ligados.
-    expect(awsSourceReadByDefault(source({ kind: 'elb_logs', details: {} }), { webLogs: true })).toBe(false);
+
+    it('o que existe, o papel lê e o Wazuh aguenta entra; sem permissão, fora do ar ou não coletado, não', () => {
+      expect(awsSourceReadByDefault(source())).toBe(true);
+      expect(awsSourceReadByDefault(source({ details: { category: 'rds' } }))).toBe(true);
+      expect(awsSourceReadByDefault(source({ details: {} }))).toBe(true);
+      expect(awsSourceReadByDefault(source({ kind: 'cloudtrail', details: {} }))).toBe(true);
+      expect(awsSourceReadByDefault(source({ kind: 'guardduty', details: {} }))).toBe(true);
+      expect(awsSourceReadByDefault(source({ kind: 'guardduty_export', details: {} }))).toBe(true);
+      expect(awsSourceReadByDefault(source({ permission: 'missing' }))).toBe(false);
+      expect(awsSourceReadByDefault(source({ permission: 'unknown' }))).toBe(false);
+      expect(awsSourceReadByDefault(source({ availability: 'no_destination' }))).toBe(false);
+      expect(awsSourceReadByDefault(source({ kind: 'config', details: {} }))).toBe(false);
+    });
+
+    it('fonte pesada nunca entra no Wazuh por padrão: o WAF e os flow logs de bucket, e o que tem volume alto', () => {
+      const out = (overrides: Partial<Parameters<typeof awsSourceReadByDefault>[0]>) => {
+        expect(awsSourceReadByDefault(source(overrides))).toBe(false);
+        return awsSourceDefaultOutReason(source(overrides));
+      };
+      expect(out({ kind: 'waf', details: {} })).toBe('high_volume');
+      expect(
+        out({ kind: 'vpc_flow_logs', details: {}, notes: ['high_volume', 'flow_logs_read_together'] }),
+      ).toBe('high_volume');
+      // O grupo standard grande (a auditoria do EKS, o log general do RDS) e a trilha marcada com volume alto.
+      expect(out({ details: { category: 'eks' }, notes: ['high_volume'] })).toBe('high_volume');
+      expect(out({ kind: 'cloudtrail', details: {}, notes: ['high_volume'] })).toBe('high_volume');
+    });
+
+    it('o grupo pesado só entra com o leitor de passagem da categoria; com ele, nem o volume alto o tira', () => {
+      for (const category of ['waf', 'vpc_flow_logs', 'containers', 'other', 'lambda'] as const) {
+        expect(awsSourceReadByDefault(source({ details: { category } })), category).toBe(false);
+        expect(awsSourceDefaultOutReason(source({ details: { category } })), category).toBe(
+          'no_passthrough_reader',
+        );
+      }
+      const features = withReader('waf');
+      const waf = source({ details: { category: 'waf' }, notes: ['high_volume'] });
+      expect(awsSourceReadByDefault(waf, features)).toBe(true);
+      expect(awsSourceDefaultOutReason(waf, features)).toBeNull();
+      expect(awsSourceReadByDefault(source({ details: { category: 'other' } }), features)).toBe(false);
+    });
+
+    it('ruído, repetição e balanceador ficam fora, cada um com o motivo', () => {
+      for (const category of ['metrics', 'codebuild'] as const) {
+        const noise = source({ details: { category }, notes: ['not_security_events'] });
+        expect(awsSourceReadByDefault(noise), category).toBe(false);
+        // Nem com o leitor de passagem: não são eventos de segurança.
+        expect(awsSourceDefaultOutReason(noise, withReader(category)), category).toBe('not_security_events');
+      }
+      const repeats: Partial<Parameters<typeof awsSourceReadByDefault>[0]>[] = [
+        { kind: 'guardduty_export', details: {}, notes: ['covered_by_api'] },
+        { kind: 'cloudtrail', details: {}, notes: ['covered_by_legacy'] },
+        // A cópia de uma trilha que o Verax já lê pelo bucket: os mesmos eventos, duas vezes.
+        { details: { category: 'cloudtrail' }, notes: ['covered_by_trail'] },
+      ];
+      for (const overrides of repeats) {
+        expect(awsSourceReadByDefault(source(overrides))).toBe(false);
+        expect(awsSourceDefaultOutReason(source(overrides))).toBe('repeats_other_reading');
+      }
+      // O balanceador pede a ciência da estimativa, mesmo no nó com os ataques web ligados.
+      const balancer = source({ kind: 'elb_logs', details: {}, notes: ['high_volume'] });
+      expect(awsSourceReadByDefault(balancer, { webLogs: true })).toBe(false);
+      expect(awsSourceDefaultOutReason(balancer, { webLogs: true })).toBe('volume_estimate');
+    });
   });
 });

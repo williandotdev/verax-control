@@ -55,6 +55,8 @@ const WEB_LOGS = '20261130120000_web_logs';
 /** E a dos contratos deles, com mais uma nota no CHECK da descoberta (`web-logs-contracts-migration.test.ts`). */
 const WEB_CONTRACTS = '20261201120000_web_logs_contracts';
 const WEB_CONTRACTS_NOTE = 'aws_cost_alb_logs';
+/** A nota que a migration da cópia da trilha acrescenta ao CHECK (`TRAIL_COPY_NOTE`). */
+const TRAIL_COPY_NOTE_VALUE = 'covered_by_trail';
 /** O índice dos avisos de um caso. */
 const CASE_NOTICE_INDEX = '20261202120000_notification_case_index';
 /** E a das chaves de acesso nas amostras do caso. */
@@ -78,11 +80,8 @@ const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
 /** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
-/**
- * Só dado (`cloudwatch-passthrough-handoff-migration.test.ts`): o grupo de logs pesado que o Wazuh lia volta a esperar o
- * coletor (um `UPDATE` só nos estados da coleta, com a trilha); nenhuma linha é apagada, e o schema não muda.
- */
-const PASSTHROUGH_HANDOFF = '20261209160000_cloudwatch_passthrough_handoff';
+/** A nota da cópia da trilha no CloudWatch Logs: o CHECK da descoberta sai e volta igual, com a nota a mais. */
+const TRAIL_COPY_NOTE = '20261209170000_aws_source_note_covered_by_trail';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -152,7 +151,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
-      PASSTHROUGH_HANDOFF,
+      TRAIL_COPY_NOTE,
     ]);
     const additive = [
       MIGRATION,
@@ -179,8 +178,6 @@ describe(`migration ${MIGRATION}`, () => {
       // Os buckets cadastrados continuam nas colunas da conta.
       expect(sql, name).not.toMatch(/DROP COLUMN/i);
     }
-    // A da passagem ao leitor de passagem não apaga nem reescreve o schema: só o UPDATE dos estados e a trilha.
-    expect(sqlOf(PASSTHROUGH_HANDOFF)).not.toMatch(/\bDROP\b|DELETE FROM|\bTRUNCATE\b|\bALTER\b|\bCREATE\b/i);
     // A segunda é uma coluna só, sem valor obrigatório: as fontes que já existem ficam como estão.
     const statements = sqlOf(RETRY_LIMIT)
       .split('\n')
@@ -208,6 +205,29 @@ describe(`migration ${MIGRATION}`, () => {
       ),
     ]);
     expect(AWS_SOURCE_NOTES).toContain('flow_logs_read_together');
+  });
+
+  it('a da nota da cópia da trilha só troca o CHECK da descoberta pelo mesmo, com a nota a mais, numa transação', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening = 'ALTER TABLE "AwsSource" ADD CONSTRAINT "AwsSource_discovery_check" CHECK (';
+    // O CHECK como a última migration que o tocou (a dos contratos dos ataques web) o deixou.
+    const previous = statements(WEB_CONTRACTS);
+    const from = previous.indexOf(opening);
+    const check = previous.slice(from, previous.indexOf(');', from) + 1);
+    expect(check.length).toBeGreaterThan(5);
+    // Uma constraint sai e a mesma volta: nenhuma tabela, coluna ou linha é tocada.
+    expect(statements(TRAIL_COPY_NOTE)).toEqual([
+      'BEGIN;',
+      'ALTER TABLE "AwsSource" DROP CONSTRAINT "AwsSource_discovery_check";',
+      ...check.flatMap((line) =>
+        line.endsWith("'aws_cost_alb_logs'") ? [`${line},`, "    'covered_by_trail'"] : [line],
+      ),
+      'COMMIT;',
+    ]);
+    expect(AWS_SOURCE_NOTES).toContain('covered_by_trail');
   });
 
   it('a do modelo 4 só troca os dois CHECKs da conta pelos mesmos, com a autorização runtime a mais', () => {
@@ -787,7 +807,10 @@ describe(`migration ${MIGRATION}`, () => {
       await client.query(sqlOf(FLOW_NOTE));
       expect((await sources()).rows).toEqual(before.rows);
       expect(listedAfter(await constraint(client, 'AwsSource_discovery_check'), 'notes <@').sort()).toEqual(
-        AWS_SOURCE_NOTES.filter((value) => value !== WEB_CONTRACTS_NOTE).sort(),
+        // As notas que migrations posteriores acrescentaram ainda não estão aqui.
+        AWS_SOURCE_NOTES.filter(
+          (value) => value !== WEB_CONTRACTS_NOTE && value !== TRAIL_COPY_NOTE_VALUE,
+        ).sort(),
       );
       // Depois, a nota nova cabe, e uma que não existe segue recusada.
       await note('flow_logs_read_together');

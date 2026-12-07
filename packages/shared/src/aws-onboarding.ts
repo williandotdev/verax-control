@@ -80,8 +80,16 @@ export type AwsSourceCollector = (typeof AWS_SOURCE_COLLECTORS)[number];
 export interface AwsSourceFeatures {
   /** Os ataques web pelos logs de acesso do ALB (`AWS_WEB_LOGS_ENABLED`). */
   webLogs: boolean;
+  /**
+   * As categorias de grupo do CloudWatch Logs que o leitor de passagem do worker lê. Sem informar, as desta versão
+   * (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): o leitor vem com a versão, não com uma linha de configuração. Os testes
+   * informam outras para exercitar o roteamento.
+   */
+  passthroughLogGroups?: readonly AwsLogGroupCategory[];
 }
 export const NO_AWS_SOURCE_FEATURES: Readonly<AwsSourceFeatures> = { webLogs: false };
+/** As funcionalidades do nó que ligam um tipo de fonte inteiro (`AwsSourceKindInfo.feature`). */
+export type AwsSourceFeatureFlag = 'webLogs';
 
 /** O que cada tipo é: o método, quem o lê, a capacidade do papel que o libera, se já é coletado e se é sensível. */
 export interface AwsSourceKindInfo {
@@ -89,7 +97,7 @@ export interface AwsSourceKindInfo {
   /**
    * Quem o lê; null no tipo que ninguém lê ainda. O método não basta: o `elb_logs` é de bucket, e quem o lê é o worker. Só
    * o tipo do Wazuh entra na lista do manager e na saúde que a tarefa `wazuh-config` grava; o do worker, nunca. No grupo
-   * do CloudWatch Logs, vale a fonte: o pesado e o ruído são do worker (`awsSourceCollector`).
+   * do CloudWatch Logs, vale a fonte: o lido de passagem é do worker (`awsSourceCollector`).
    */
   collector: AwsSourceCollector | null;
   capability: AwsReaderCapability;
@@ -99,7 +107,7 @@ export interface AwsSourceKindInfo {
    */
   collectable: boolean;
   /** A funcionalidade do nó que torna o tipo coletado. */
-  feature?: keyof AwsSourceFeatures;
+  feature?: AwsSourceFeatureFlag;
   /** Pode trazer dado de aplicação: só entra citada uma a uma na autorização. */
   sensitive: boolean;
 }
@@ -330,6 +338,8 @@ export type AwsSourceLoggingState = (typeof AWS_SOURCE_LOGGING_STATES)[number];
  * - `central_bucket`: trilha de organização, com o bucket em outra conta (a política do bucket precisa citar o papel);
  * - `covered_by_api`: o export do GuardDuty, quando a API do GuardDuty já é lida (o mesmo achado);
  * - `covered_by_legacy`: o mesmo bucket já é lido pelo cadastro anterior da conta;
+ * - `covered_by_trail`: o grupo de logs que recebe a cópia de uma trilha cujo bucket o Verax já lê (a mesma trilha, lida
+ *   pelo bucket com as regras do CloudTrail): ler os dois dobraria cada evento;
  * - `recommended`: a forma recomendada de ler o serviço;
  * - `not_security_events`: grupo de métricas de desempenho ou de saída de build, não de eventos de segurança: nasce fora
  *   da leitura (`awsSourceReadByDefault`), e o cliente o liga se quiser;
@@ -352,6 +362,7 @@ export const AWS_SOURCE_NOTES = [
   'central_bucket',
   'covered_by_api',
   'covered_by_legacy',
+  'covered_by_trail',
   'recommended',
   'not_security_events',
   'not_collected_yet',
@@ -399,10 +410,11 @@ export type AwsLogGroupCategory = (typeof AWS_LOG_GROUP_CATEGORIES)[number];
  *   CloudTrail, os logs dos bancos e o plano de controle do EKS);
  * - `heavy`: um documento por requisição ou por conexão, pesado demais para o Wazuh (um documento por evento): o log do
  *   WAF, os VPC Flow Logs, o API Gateway, as consultas do Route 53 e os logs de aplicação (ECS, Lambda, Amplify e os
- *   grupos de nome próprio, que na prática são de aplicação). Lidos de passagem pelo worker;
+ *   grupos de nome próprio, que na prática são de aplicação). São do leitor de passagem do worker, categoria a
+ *   categoria, quando ele existe (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`); até lá, só entram na leitura pela decisão do
+ *   cliente, e quem os lê é o Wazuh, como antes do modelo 6;
  * - `noise`: métricas em forma de log (Container Insights de desempenho, Lambda Insights, `RDSOSMetrics`) e saída de
- *   build (CodeBuild): nenhum evento de segurança. Nascem fora da leitura, e o cliente os liga se quiser (lidos, então,
- *   de passagem).
+ *   build (CodeBuild): nenhum evento de segurança. Nascem fora da leitura, e o cliente os liga se quiser.
  */
 export const AWS_LOG_GROUP_WEIGHTS = ['standard', 'heavy', 'noise'] as const;
 export type AwsLogGroupWeight = (typeof AWS_LOG_GROUP_WEIGHTS)[number];
@@ -424,6 +436,14 @@ export const AWS_LOG_GROUP_CATEGORY_WEIGHT: Readonly<Record<AwsLogGroupCategory,
 };
 
 /**
+ * As categorias de grupo do CloudWatch Logs que o leitor de passagem do worker já lê nesta versão: só elas saem do
+ * Wazuh. Nenhuma ainda: o log do WAF ganha o leitor dele numa versão própria (consultas agregadas do Logs Insights), e os
+ * de aplicação, do ECS, da API e os flow logs no CloudWatch, depois. Quem traz o leitor de uma categoria a acrescenta
+ * aqui, e com ela vêm a leitura por padrão do grupo e a saída dele do Wazuh. Só categoria que não é `standard` entra.
+ */
+export const AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES: readonly AwsLogGroupCategory[] = [];
+
+/**
  * Quem lê um grupo do CloudWatch Logs: `wazuh`, o módulo `aws-cloudwatchlogs` do manager do nó (a lista do
  * `wazuh-sources`); `passthrough`, o leitor de passagem do worker, que lê o evento, avalia e guarda só o alerta e a
  * evidência mínima (nunca o log bruto). O grupo sem categoria conhecida (gravado antes dela) é do Wazuh, como era.
@@ -435,31 +455,100 @@ export function awsLogGroupWeight(details: Pick<AwsSourceDetails, 'category'>): 
   return details.category === undefined ? 'standard' : AWS_LOG_GROUP_CATEGORY_WEIGHT[details.category];
 }
 
-export function awsLogGroupReader(details: Pick<AwsSourceDetails, 'category'>): AwsLogGroupReader {
-  return awsLogGroupWeight(details) === 'standard' ? 'wazuh' : 'passthrough';
+/**
+ * Quem lê o grupo: o leitor de passagem, quando a categoria não é `standard` e ele já a lê (`passthroughLogGroups`, por
+ * padrão as desta versão); em todo o resto, o Wazuh do nó. A categoria pesada sem leitor fica com o Wazuh, como antes do
+ * modelo 6: nenhum grupo que ele lê sai dele antes de o leitor de passagem existir (a detecção não fica sem ninguém), e
+ * a leitura por padrão não põe esse grupo na leitura (`awsSourceDefaultOutReason`).
+ */
+export function awsLogGroupReader(
+  details: Pick<AwsSourceDetails, 'category'>,
+  features?: Readonly<AwsSourceFeatures>,
+): AwsLogGroupReader {
+  const { category } = details;
+  if (category === undefined || AWS_LOG_GROUP_CATEGORY_WEIGHT[category] === 'standard') return 'wazuh';
+  const readers = features?.passthroughLogGroups ?? AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES;
+  return readers.includes(category) ? 'passthrough' : 'wazuh';
 }
 
 /**
- * Quem lê a fonte: o coletor do tipo (`AWS_SOURCE_KIND_INFO`), menos o grupo do CloudWatch Logs que não é `standard`:
- * esse é do worker (o leitor de passagem), nunca do Wazuh. É o que separa a lista do manager (`wazuh-sources`) do que o
+ * Quem lê a fonte: o coletor do tipo (`AWS_SOURCE_KIND_INFO`), menos o grupo do CloudWatch Logs lido de passagem
+ * (`awsLogGroupReader`): esse é do worker, nunca do Wazuh. É o que separa a lista do manager (`wazuh-sources`) do que o
  * leitor de passagem lê.
  */
 export function awsSourceCollector(
   kind: AwsSourceKind,
   details: Pick<AwsSourceDetails, 'category'>,
+  features?: Readonly<AwsSourceFeatures>,
 ): AwsSourceCollector | null {
-  if (kind === 'cloudwatch_log_group' && awsLogGroupReader(details) === 'passthrough') return 'worker';
+  if (kind === 'cloudwatch_log_group' && awsLogGroupReader(details, features) === 'passthrough')
+    return 'worker';
   return AWS_SOURCE_KIND_INFO[kind].collector;
 }
 
 /**
+ * Por que uma fonte fica fora da leitura por padrão (o painel diz o motivo, e o cliente a liga se quiser):
+ * - `volume_estimate`: o balanceador (`elb_logs`): o volume dele conta no plano e pede a ciência da estimativa, a cada um;
+ * - `repeats_other_reading`: repetiria outra leitura: o export do GuardDuty com a API já lida (`covered_by_api`), o bucket
+ *   que o cadastro manual já lê (`covered_by_legacy`), o grupo com a cópia de uma trilha lida pelo bucket
+ *   (`covered_by_trail`);
+ * - `not_security_events`: o grupo `noise` (métricas e saída de build);
+ * - `no_passthrough_reader`: o grupo pesado cuja categoria ainda não tem o leitor de passagem: lido agora, iria para o
+ *   Wazuh, um documento por evento, no volume do plano;
+ * - `high_volume`: o que o Wazuh leria em volume alto: o log do WAF e os VPC Flow Logs de bucket (um evento por
+ *   requisição ou por conexão) e toda fonte do Wazuh com a nota `high_volume`. Pedem o aviso de volume, no "Ler".
+ */
+export const AWS_SOURCE_DEFAULT_OUT_REASONS = [
+  'volume_estimate',
+  'repeats_other_reading',
+  'not_security_events',
+  'no_passthrough_reader',
+  'high_volume',
+] as const;
+export type AwsSourceDefaultOutReason = (typeof AWS_SOURCE_DEFAULT_OUT_REASONS)[number];
+
+/** Os tipos de bucket que, lidos pelo Wazuh, trazem um evento por requisição ou por conexão. */
+const HEAVY_BUCKET_KINDS: readonly AwsSourceKind[] = ['waf', 'vpc_flow_logs'];
+
+/**
+ * O motivo de a fonte ficar fora da leitura por padrão (`AWS_SOURCE_DEFAULT_OUT_REASONS`), pelo tipo, pelas notas e, no
+ * grupo de logs, pelo peso e pelo leitor; null quando nada a põe de fora. Não olha a permissão nem se ela existe: isso é
+ * de `awsSourceReadByDefault`.
+ */
+export function awsSourceDefaultOutReason(
+  source: {
+    kind: AwsSourceKind;
+    notes: readonly AwsSourceNote[];
+    details: Pick<AwsSourceDetails, 'category'>;
+  },
+  features?: Readonly<AwsSourceFeatures>,
+): AwsSourceDefaultOutReason | null {
+  if (AWS_SOURCE_KIND_INFO[source.kind].feature !== undefined) return 'volume_estimate';
+  if (
+    source.notes.includes('covered_by_api') ||
+    source.notes.includes('covered_by_legacy') ||
+    source.notes.includes('covered_by_trail')
+  ) {
+    return 'repeats_other_reading';
+  }
+  if (source.kind === 'cloudwatch_log_group') {
+    const weight = awsLogGroupWeight(source.details);
+    if (weight === 'noise') return 'not_security_events';
+    // O pesado lido de passagem não pesa no Wazuh nem no plano: o volume alto não o tira da leitura.
+    if (weight === 'heavy') {
+      return awsLogGroupReader(source.details, features) === 'passthrough' ? null : 'no_passthrough_reader';
+    }
+  }
+  if (HEAVY_BUCKET_KINDS.includes(source.kind) || source.notes.includes('high_volume')) return 'high_volume';
+  return null;
+}
+
+/**
  * A fonte descoberta numa conta conectada é lida por padrão, sem o cliente autorizar uma a uma (decisão de 04/12/2026)?
- * Sim, quando o nó a coleta, ela existe, o papel a lê (`granted`) e nada a põe de fora:
- * - o grupo de logs `noise` (métricas e saída de build: a nota `not_security_events`);
- * - o export do GuardDuty com a API dele já lida (`covered_by_api`: os mesmos achados) e o bucket que o cadastro manual
- *   já lê (`covered_by_legacy`: duplicaria a coleta);
- * - o balanceador (`elb_logs`): o volume dele conta no plano e pede a ciência da estimativa, a cada um.
- * A fonte que o cliente tirou da leitura (revogada) fica de fora: quem decide isso é a descoberta, que conhece a linha.
+ * Sim, quando o nó a coleta, ela existe, o papel a lê (`granted`) e nada a põe de fora (`awsSourceDefaultOutReason`).
+ * Fonte pesada nunca entra no Wazuh por padrão: ou o leitor de passagem a lê, ou ela espera a decisão do cliente, com o
+ * aviso de volume. A fonte que o cliente tirou da leitura (revogada) fica de fora: quem decide isso é a descoberta, que
+ * conhece a linha.
  */
 export function awsSourceReadByDefault(
   source: {
@@ -473,9 +562,7 @@ export function awsSourceReadByDefault(
 ): boolean {
   if (source.availability !== 'available' || source.permission !== 'granted') return false;
   if (!isAwsSourceCollectable(source.kind, features)) return false;
-  if (AWS_SOURCE_KIND_INFO[source.kind].feature !== undefined) return false;
-  if (source.notes.includes('covered_by_api') || source.notes.includes('covered_by_legacy')) return false;
-  return source.kind !== 'cloudwatch_log_group' || awsLogGroupWeight(source.details) !== 'noise';
+  return awsSourceDefaultOutReason(source, features) === null;
 }
 
 const bucketNameSchema = z

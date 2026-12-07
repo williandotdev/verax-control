@@ -49,7 +49,8 @@ import { rethrowFatal } from './probes.js';
  * o estado do serviço são lidos de novo, e a sondagem (`probes.ts`) roda sobre o que foi lido.
  *
  * O que a releitura usa do que está gravado é só a identidade da fonte (tipo, região e identificador) e, no grupo de
- * logs, quem a descoberta viu gravando nele (a trilha, o flow log ou a Web ACL), que só a descoberta inteira sabe.
+ * logs, quem a descoberta viu gravando nele (a trilha, o flow log ou a Web ACL) e se ele é a cópia de uma trilha lida
+ * pelo bucket (`covered_by_trail`), que só a descoberta inteira sabe.
  *
  * As chamadas, por tipo (as mesmas ações do IAM da descoberta):
  * - trilha: `DescribeTrails` na região dela, `GetTrailStatus` e `GetEventSelectors`;
@@ -61,12 +62,16 @@ import { rethrowFatal } from './probes.js';
  * - Config e load balancer (ainda não coletados): as leituras deles na região.
  */
 
-/** A identidade da fonte gravada e os detalhes dela (dos quais só a categoria do grupo de logs é aproveitada). */
+/**
+ * A identidade da fonte gravada, os detalhes dela (dos quais só a categoria do grupo de logs é aproveitada) e as notas
+ * (das quais só a `covered_by_trail` do grupo de logs).
+ */
 export interface StoredSource {
   kind: AwsSourceKind;
   region: string;
   resourceId: string;
   details: AwsSourceDetails;
+  notes?: readonly string[];
 }
 
 export type SourceReading =
@@ -175,6 +180,9 @@ export async function readSource(
         category !== undefined && FED_CATEGORIES.includes(category) ? (category as FedCategory) : undefined;
       const source = logGroupSource(read.group, region, feeds, scope);
       if (read.tagsRefused) source.tagsRefused = true;
+      // A cópia da trilha continua cópia: a releitura do grupo não relê as trilhas, e sem a nota ele entraria na leitura
+      // por padrão (`applySourceReading`), dobrando os eventos da trilha.
+      if (stored.notes?.includes('covered_by_trail') === true) source.notes.push('covered_by_trail');
       return found(source);
     }
     case 'config': {

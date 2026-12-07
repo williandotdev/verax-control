@@ -6,15 +6,23 @@ import type { SourceRetry } from '@/features/admin/aws-hooks';
 import {
   AWS_LOG_GROUP_CATEGORY_LABELS,
   AWS_SOURCE_COLLECTION_NOTES,
+  AWS_SOURCE_OUT_REASON_BADGES,
 } from '@/features/admin/aws-onboarding-labels';
 import {
   PermissionFix,
   ReadSourceButton,
   RetryButton,
   SourceNotes,
+  SourceOutReason,
   SourceRegion,
 } from '@/features/admin/aws-source-parts';
-import { awsSourceGroup, isAuthorizableSource, matchesLogGroupSearch } from '@/features/admin/aws-sources';
+import {
+  awsSourceGroup,
+  awsSourceOutReason,
+  type AwsSourceOutReason,
+  isAuthorizableSource,
+  matchesLogGroupSearch,
+} from '@/features/admin/aws-sources';
 import { Notice, ToneBadge } from '@/features/admin/aws-ui';
 import { formatGb } from '@/features/plan/plan-format';
 import { formatDate, plural } from '@/lib/format';
@@ -22,13 +30,26 @@ import { formatDate, plural } from '@/lib/format';
 /** Quantos grupos a lista mostra de cada vez: uma conta pode ter centenas. */
 const PAGE = 25;
 
-/** Por que o grupo está fora da leitura, numa marca: tirado por alguém, nascido fora (ruído), sem permissão ou livre. */
-function readingState(source: AwsSource): { tone: 'ok' | 'idle' | 'medium'; text: string } {
+/**
+ * Por que o grupo está fora da leitura, numa marca: tirado por alguém, sem permissão, fora da leitura por padrão (com o
+ * motivo: ruído, cópia da trilha, volume alto à espera do leitor de passagem), fora pelo teto de leitura da conta, ou
+ * livre para ler.
+ */
+function readingState(
+  source: AwsSource,
+  sources: readonly AwsSource[],
+): { tone: 'ok' | 'idle' | 'medium'; text: string; reason?: AwsSourceOutReason } {
   if (source.authorization.revokedAt !== null) return { tone: 'idle', text: 'removido da leitura' };
   if (awsSourceGroup(source) === 'needs_permission')
     return { tone: 'medium', text: 'sem permissão de leitura' };
-  if (source.notes.includes('not_security_events'))
-    return { tone: 'idle', text: 'fora da leitura por padrão' };
+  const reason = awsSourceOutReason(source, sources);
+  if (reason !== null) {
+    return {
+      tone: reason === 'read_limit' ? 'medium' : 'idle',
+      text: AWS_SOURCE_OUT_REASON_BADGES[reason],
+      reason,
+    };
+  }
   return { tone: 'ok', text: 'pode ser lido' };
 }
 
@@ -56,7 +77,9 @@ function LogGroupFacts({ source }: { source: AwsSource }) {
 /**
  * Os grupos do CloudWatch Logs fora da leitura (decisão de 04/12/2026: com a pilha do modelo 6, todo grupo que o Verax
  * lê entra na leitura por padrão). Aqui ficam os que alguém tirou da leitura, os que nascem fora (métricas e saída de
- * build) e os que ainda precisam de permissão (a pilha de antes, que só lia o grupo etiquetado). Podem ser centenas: a
+ * build, a cópia de uma trilha já lida pelo bucket, os de volume alto enquanto o leitor de passagem deles não existe),
+ * os que não couberam no teto de leitura da conta e os que ainda precisam de permissão (a pilha de antes, que só lia o
+ * grupo etiquetado). Cada um diz o motivo. Podem ser centenas: a
  * lista tem busca (pelo nome ou pela região) e mostra uma página por vez. Cada grupo tem o "Ler" ("Voltar a ler", no
  * que foi tirado), um a um, e ainda pode ser marcado para a autorização em lote; não existe "marcar todos", porque log
  * de aplicação pode trazer dado pessoal. O que não pode ser lido diz o que falta.
@@ -160,7 +183,7 @@ export function AwsLogGroupList({
           {visible.map((source) => {
             const selectable = isAuthorizableSource(source);
             const fieldId = `aws-grupo-${source.id}`;
-            const tag = readingState(source);
+            const tag = readingState(source, onboarding.sources);
             const needsPermission = awsSourceGroup(source) === 'needs_permission';
             return (
               <li key={source.id} className="flex items-start gap-2 px-3 py-2">
@@ -189,7 +212,18 @@ export function AwsLogGroupList({
                     </ToneBadge>
                   </p>
                   <LogGroupFacts source={source} />
-                  <SourceNotes source={source} omit={['tag_required', 'stack_update_required']} />
+                  <SourceNotes
+                    source={source}
+                    omit={[
+                      'tag_required',
+                      'stack_update_required',
+                      // O motivo de ficar fora (logo abaixo) já fala do volume.
+                      ...(tag.reason === 'high_volume' || tag.reason === 'no_passthrough_reader'
+                        ? (['high_volume'] as const)
+                        : []),
+                    ]}
+                  />
+                  <SourceOutReason source={source} sources={onboarding.sources} />
                   {source.authorization.revokedAt !== null && (
                     <p className="text-xs text-muted-foreground">
                       Removido da leitura em {formatDate(source.authorization.revokedAt)}.

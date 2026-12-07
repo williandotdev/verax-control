@@ -1088,6 +1088,52 @@ describe('sondagens de permissão', () => {
     expectWithinPolicy(calls);
   });
 
+  it('a cópia da trilha no CloudWatch Logs: com o bucket da trilha lido, o grupo leva covered_by_trail; sem ele, não', async () => {
+    const trailCopy = (s3: Handlers) => ({
+      regions: ['sa-east-1'],
+      handlers: {
+        'cloudtrail:*': trailHandlers({
+          CloudWatchLogsLogGroupArn: `arn:aws:logs:sa-east-1:${ACCOUNT}:log-group:trilha/principal:*`,
+        }),
+        's3:*': s3,
+        'logs:sa-east-1': {
+          DescribeLogGroupsCommand: () => ({
+            logGroups: [
+              {
+                logGroupName: 'trilha/principal',
+                logGroupArn: `arn:aws:logs:sa-east-1:${ACCOUNT}:log-group:trilha/principal`,
+              },
+            ],
+          }),
+          DescribeLogStreamsCommand: () => ({ logStreams: [] }),
+        },
+      },
+    });
+    const group = (result: DiscoveryResult) =>
+      one(result, 'cloudwatch_log_group', (source) => source.resourceId === 'trilha/principal');
+
+    // O caso do CIS: a trilha grava no bucket e no CloudWatch Logs. O bucket é lido: o grupo repete os mesmos eventos.
+    const read = await discover(trailCopy(s3WithObjects()), { logGroupScope: 'account' });
+    expect(one(read.result, 'cloudtrail')).toMatchObject({ permission: 'granted' });
+    expect(group(read.result)).toMatchObject({
+      permission: 'granted',
+      notes: ['covered_by_trail'],
+      details: { category: 'cloudtrail' },
+    });
+
+    // O bucket da trilha sem leitura (a política do bucket central, a chave KMS): o grupo é o caminho, sem a nota.
+    const denied = await discover(
+      trailCopy({
+        ListObjectsV2Command: () => {
+          throw awsError('AccessDenied', 403);
+        },
+      }),
+      { logGroupScope: 'account' },
+    );
+    expect(one(denied.result, 'cloudtrail')).toMatchObject({ permission: 'missing' });
+    expect(group(denied.result)).toMatchObject({ permission: 'granted', notes: [] });
+  });
+
   it('capacidade desligada no papel (ou o template v1, que só tem a descoberta): sem sondagem, com a nota de atualizar a pilha', async () => {
     const account = completeAccount();
     const { result, calls } = await discover(account, {
@@ -1348,12 +1394,13 @@ describe('a releitura de uma fonte ("Tentar de novo"): vale o que a AWS diz agor
     ]);
     for (const source of result.sources) {
       const label = `${source.kind} ${source.resourceId}`;
-      // Do que está gravado, só a identidade (e a categoria do grupo de logs) é aproveitada.
+      // Do que está gravado, só a identidade (e, do grupo de logs, a categoria e a nota da cópia da trilha) é aproveitada.
       const { reading, calls } = await recheck(completeAccount(), {
         kind: source.kind,
         region: source.region,
         resourceId: source.resourceId,
         details: source.kind === 'cloudwatch_log_group' ? { category: source.details.category } : {},
+        ...(source.kind === 'cloudwatch_log_group' && { notes: source.notes }),
       });
       expect(foundOf(reading), label).toEqual(source);
       expect(calls.length, label).toBeGreaterThan(0);
@@ -1440,6 +1487,22 @@ describe('a releitura de uma fonte ("Tentar de novo"): vale o que a AWS diz agor
         storedGroup({ tagged: false }),
       ),
     ).rejects.toMatchObject({ name: 'AccessDeniedException' });
+  });
+
+  it('grupo de logs com a cópia de uma trilha: a releitura não relê as trilhas, e a nota covered_by_trail fica', async () => {
+    const copy = await recheck(
+      groupAccount({}),
+      { ...storedGroup({ category: 'cloudtrail' }), notes: ['covered_by_trail'] },
+      { logGroupScope: 'account' },
+    );
+    expect(foundOf(copy.reading)).toMatchObject({
+      permission: 'granted',
+      notes: ['covered_by_trail'],
+      details: { category: 'cloudtrail' },
+    });
+    // Sem a nota gravada, a releitura não a inventa.
+    const plain = await recheck(groupAccount({}), storedGroup(), { logGroupScope: 'account' });
+    expect(foundOf(plain.reading).notes).toEqual([]);
   });
 
   it('grupo de logs no modelo 6 (a conta inteira): a tag não é lida, e o grupo sem ela é sondado e concedido', async () => {

@@ -381,11 +381,16 @@ export async function discoverAccount(
     if (isAwsRegion(region)) feeds.set(`${region}|${name}`, category);
   };
 
+  /** A trilha (lida de bucket) de cada grupo que recebe a cópia dela no CloudWatch Logs, por região e nome do grupo. */
+  const trailCopies = new Map<string, DiscoveredSource>();
   for (const trail of trails.values()) {
     const source = trailSource(trail, context);
     if (source !== null) sources.push(source);
     const group = parseLogGroupArn(trail.logGroupArn);
-    if (group !== null) feed(group.region, group.name, 'cloudtrail');
+    if (group !== null) {
+      feed(group.region, group.name, 'cloudtrail');
+      if (source !== null) trailCopies.set(`${group.region}|${group.name}`, source);
+    }
   }
   for (const region of facts) {
     const name = region.region;
@@ -469,8 +474,14 @@ export async function discoverAccount(
       group: { name, arn: null, storedBytes: null, retentionDays: null, kmsKeyId: null, tagged: null },
     });
   }
-  for (const [key, { region, group }] of groups)
-    sources.push(logGroupSource(group, region, feeds.get(key), scope));
+  /** Os grupos com a cópia de uma trilha que também grava num bucket, cada um com a fonte de bucket da trilha. */
+  const copies: (readonly [DiscoveredSource, DiscoveredSource])[] = [];
+  for (const [key, { region, group }] of groups) {
+    const source = logGroupSource(group, region, feeds.get(key), scope);
+    sources.push(source);
+    const trail = trailCopies.get(key);
+    if (trail !== undefined) copies.push([source, trail]);
+  }
 
   // O serviço desligado na conta inteira: uma linha por tipo, só quando toda região respondeu e nenhuma tem o serviço.
   const readOf: Record<(typeof NOT_ENABLED_KINDS)[number], (region: RegionFacts) => unknown> = {
@@ -505,6 +516,15 @@ export async function discoverAccount(
       templateOutdated: target.templateOutdated,
     });
   });
+
+  // A cópia da trilha no CloudWatch Logs, quando o bucket da mesma trilha é lido: os mesmos eventos (e o dobro do volume),
+  // e a do bucket chega com as regras do CloudTrail. O grupo fica fora da leitura por padrão (`covered_by_trail`); com o
+  // bucket sem leitura (a trilha de organização sem a política, a chave KMS), o grupo é o caminho, e entra.
+  for (const [group, trail] of copies) {
+    if (trail.permission === 'granted' && !group.notes.includes('covered_by_trail')) {
+      group.notes.push('covered_by_trail');
+    }
+  }
 
   // 7. O retrato e as regiões com recurso ou fonte.
   const publicBuckets =

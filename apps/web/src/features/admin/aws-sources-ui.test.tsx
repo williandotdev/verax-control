@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_ONBOARDING_ERROR_CODES,
+  AWS_READER_CAPABILITIES,
   type AwsOnboarding,
   type AwsSource,
   type CloudAccount,
@@ -337,13 +339,29 @@ describe('autorizar fontes', () => {
     expect(await within(region).findByRole('alert')).toHaveTextContent(AWS_ONBOARDING_ERROR_TEXTS[code]);
   });
 
-  it('fontes de volume alto: o aviso de que podem aumentar o volume do plano, antes de autorizar', async () => {
+  it('fontes de volume alto: fora da leitura por padrão, com o motivo e o aviso antes de ler', async () => {
     const user = userEvent.setup();
-    open([sourceFixture('vpc_flow_logs', { name: 'fl-0a1b', notes: ['high_volume'] })]);
+    open([
+      sourceFixture('vpc_flow_logs', { name: 'fl-0a1b', notes: ['high_volume'] }),
+      sourceFixture('waf', { name: 'loja-acl' }),
+    ]);
     const region = await sourcesRegion();
-    expect(group(region, /^Disponíveis para coletar/)).toHaveTextContent(
-      'Volume alto: pode aumentar o volume mensal do seu plano.',
+    const available = group(region, /^Disponíveis para coletar/);
+    // O motivo de ficar fora substitui a nota de volume: uma frase só, em cada uma (o WAF de bucket não tem a nota).
+    const reason = 'Volume alto (um evento por requisição ou por conexão): fica fora da leitura por padrão.';
+    for (const name of [/VPC Flow Logs/, /WAF/]) {
+      const row = within(available)
+        .getAllByRole('listitem')
+        .find((item) => name.test(item.textContent ?? ''));
+      expect(row, String(name)).toHaveTextContent(reason);
+      expect(row, String(name)).not.toHaveTextContent('Volume alto: pode aumentar');
+    }
+    // O "Ler" de uma só também avisa do volume.
+    await user.click(within(available).getByRole('button', { name: /^Ler: WAF/ }));
+    expect(within(available).getByRole('group', { name: /^Ler: WAF/ })).toHaveTextContent(
+      'Pode aumentar o volume mensal do seu plano',
     );
+    await user.click(within(available).getByRole('button', { name: 'Cancelar' }));
     await user.click(within(region).getByRole('checkbox', { name: /VPC Flow Logs/ }));
     await user.click(within(region).getByRole('button', { name: 'Autorizar selecionadas (1)' }));
     const confirmation = within(region).getByRole('group', { name: /Confirmar a autorização/ });
@@ -485,7 +503,9 @@ describe('grupos do CloudWatch Logs', () => {
     // Os que já podem ser marcados vêm primeiro, cada um com a própria caixa; não há caixa para todos.
     const first = within(list).getAllByRole('listitem')[0];
     expect(first).toHaveTextContent('/aplicacao/auditoria');
-    expect(first).toHaveTextContent('pode ser lido');
+    // Grupo pesado sem o leitor de passagem nesta versão: fora da leitura por padrão, com o motivo; o cliente lê se quiser.
+    expect(first).toHaveTextContent('fora da leitura por padrão: volume alto');
+    expect(first).toHaveTextContent('até o Verax ter o leitor de passagem deste tipo de grupo');
     expect(first).toHaveTextContent('sa-east-1 · 2,5 GB guardados · retenção de 30 dias · Lambda');
     expect(within(list).getAllByRole('checkbox')).toHaveLength(2);
     expect(within(groups).queryByRole('checkbox', { name: /todos/i })).not.toBeInTheDocument();
@@ -507,6 +527,37 @@ describe('grupos do CloudWatch Logs', () => {
     expect(list).toHaveTextContent(/Removido da leitura em \d{2}\/\d{2}\/\d{4}\./);
     await user.type(within(groups).getByLabelText('Buscar grupo de logs'), 'nada-disso');
     expect(within(groups).getByRole('status')).toHaveTextContent('Nenhum grupo com esse filtro.');
+  });
+
+  it('cada grupo fora da leitura diz o motivo: a cópia da trilha, o teto de leitura da conta, e o que pode ser lido', async () => {
+    const rds = (name: string, overrides: Partial<AwsSource> = {}) =>
+      logGroup(name, { ...overrides, details: { logGroup: name, category: 'rds', tagged: true } });
+    // O teto do Wazuh cheio: os 50 grupos lidos pelo nó.
+    const full = Array.from({ length: AWS_MAX_AUTHORIZED_LOG_GROUPS }, (_, index) =>
+      authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
+        name: `/aws/rds/instance/banco-${index}/postgresql`,
+        details: { logGroup: `/aws/rds/instance/banco-${index}/postgresql`, category: 'rds' },
+      }),
+    );
+    const copy = logGroup('/trilha/copia', {
+      notes: ['covered_by_trail'],
+      details: { logGroup: '/trilha/copia', category: 'cloudtrail', tagged: true },
+    });
+    open([rds('/aws/rds/instance/fora/postgresql'), copy, ...full]);
+    const region = await sourcesRegion();
+    const groups = group(region, /^Grupos do CloudWatch Logs \(2\)$/);
+    const row = (name: string) =>
+      within(groups)
+        .getAllByRole('listitem')
+        .find((item) => item.textContent?.includes(name) === true);
+    expect(row('/trilha/copia')).toHaveTextContent('fora da leitura por padrão: repete outra leitura');
+    expect(row('/trilha/copia')).toHaveTextContent(AWS_SOURCE_NOTE_TEXTS.covered_by_trail);
+    expect(row('/aws/rds/instance/fora/postgresql')).toHaveTextContent('fora pelo teto de leitura');
+    expect(row('/aws/rds/instance/fora/postgresql')).toHaveTextContent(
+      `A conta chegou ao teto de leitura (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos de logs pelo nó`,
+    );
+    // A seção avisa antes das listas.
+    expect(region).toHaveTextContent('1 fonte ficou fora da leitura pelo teto da conta.');
   });
 
   it('grupo sem a etiqueta numa pilha de antes do modelo 6: atualizar a pilha, sem comando na AWS, e o "Verificar de novo"', async () => {
@@ -540,6 +591,25 @@ describe('grupos do CloudWatch Logs', () => {
     expect(checking).toHaveTextContent('Conferindo…');
     expect(checking).toBeDisabled();
     expect(within(groups).queryByRole('button', { name: /^Verificar de novo/ })).not.toBeInTheDocument();
+  });
+
+  it('grupo sem a etiqueta com a pilha já no modelo 6: o nó é de antes, e atualizar a pilha de novo não resolve', async () => {
+    const source = untagged('/aws/lambda/loja-checkout');
+    open([source], {
+      onboarding: {
+        template: {
+          version: 6,
+          capabilities: [...AWS_READER_CAPABILITIES],
+          outdated: false,
+          checkedAt: new Date().toISOString(),
+        },
+      },
+    });
+    const groups = group(await sourcesRegion(), /^Grupos do CloudWatch Logs \(1\)$/);
+    expect(groups).toHaveTextContent('A pilha já é do modelo que lê todos os grupos da conta');
+    expect(groups).toHaveTextContent('a leitura começa quando o nó for atualizado');
+    expect(groups).not.toHaveTextContent('A pilha é de um modelo anterior');
+    expect(groups).not.toHaveTextContent('aws logs tag-resource');
   });
 
   it('o grupo de métricas nasce fora da leitura, com o motivo; "Ler" o liga, citado como sensível, depois da confirmação', async () => {
@@ -944,15 +1014,15 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     expect(await monitorRegion()).toHaveTextContent('Security Hub');
   });
 
-  it('a fonte lida por padrão e o grupo lido de passagem dizem isso na linha, com o "Remover da leitura"', async () => {
+  it('a fonte lida por padrão diz isso na linha, com o "Remover da leitura"; o grupo pesado sem leitor de passagem não se diz "de passagem"', async () => {
     const byDefault = authorizedSourceFixture('guardduty', 'collecting', {
       name: 'GuardDuty',
       authorization: { authorizedAt: new Date().toISOString(), authorizedBy: null, revokedAt: null },
     });
-    const waf = authorizedSourceFixture('cloudwatch_log_group', 'authorized', {
+    // O log do WAF no CloudWatch, lido porque alguém escolheu (o leitor de passagem dele ainda não existe nesta versão).
+    const waf = authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
       name: 'aws-waf-logs-loja',
       details: { logGroup: 'aws-waf-logs-loja', category: 'waf' },
-      authorization: { authorizedAt: new Date().toISOString(), authorizedBy: null, revokedAt: null },
     });
     const rds = authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
       name: '/aws/rds/instance/loja-db/postgresql',
@@ -963,8 +1033,8 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     const row = (name: RegExp) => within(monitor).getByRole('rowheader', { name });
     expect(row(/GuardDuty/)).toHaveTextContent('Lida por padrão');
     expect(row(/GuardDuty/)).not.toHaveTextContent('Lida de passagem');
-    expect(row(/aws-waf-logs-loja/)).toHaveTextContent('Lida por padrão');
-    expect(row(/aws-waf-logs-loja/)).toHaveTextContent('Lida de passagem');
+    expect(row(/aws-waf-logs-loja/)).not.toHaveTextContent('Lida por padrão');
+    expect(row(/aws-waf-logs-loja/)).not.toHaveTextContent('Lida de passagem');
     // O grupo de banco, autorizado por alguém, é do Wazuh do nó: nenhuma das duas marcas.
     expect(row(/loja-db/)).not.toHaveTextContent('Lida por padrão');
     expect(row(/loja-db/)).not.toHaveTextContent('Lida de passagem');

@@ -2,6 +2,7 @@ import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_MAX_AUTHORIZED_WEB_SOURCES,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_ONBOARDING_CHECK_CODES,
   AWS_SOURCE_PERMISSION_CODES,
   AWS_SOURCE_STATE_CODES,
@@ -34,7 +35,7 @@ import {
 import type { Tone as StatusTone } from '@/components/ui/status';
 import { ApiRequestError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
-import { isFindingSource } from './aws-sources';
+import { type AwsSourceOutReason, isFindingSource } from './aws-sources';
 import { awsCollectionErrorHint, awsConnectionErrorHint } from './labels';
 
 /**
@@ -748,10 +749,37 @@ export const AWS_SOURCE_NOTE_TEXTS: Readonly<Record<AwsSourceNote, string>> = {
     'Trilha de organização: o bucket fica em outra conta, e a política dele precisa citar o papel de leitura.',
   covered_by_api: 'Coberto pela API: os mesmos achados já chegam pela API do GuardDuty.',
   covered_by_legacy: 'Já é lido pelo bucket cadastrado manualmente.',
+  covered_by_trail:
+    'Cópia de uma trilha que o Verax já lê pelo bucket: fica fora da leitura para não ler os mesmos eventos duas vezes.',
   recommended: 'Recomendada',
   not_security_events:
     'Métricas de desempenho ou saída de build, não eventos de segurança: fica fora da leitura, e você liga se quiser.',
   not_collected_yet: 'Encontrada, ainda não coletada nesta versão.',
+};
+
+/**
+ * A marca curta de uma fonte disponível que ficou fora da leitura sem ninguém a ter tirado, pelo motivo
+ * (`awsSourceOutReason`).
+ */
+export const AWS_SOURCE_OUT_REASON_BADGES: Readonly<Record<AwsSourceOutReason, string>> = {
+  volume_estimate: 'fora da leitura por padrão: pede a estimativa de volume',
+  repeats_other_reading: 'fora da leitura por padrão: repete outra leitura',
+  not_security_events: 'fora da leitura por padrão',
+  no_passthrough_reader: 'fora da leitura por padrão: volume alto',
+  high_volume: 'fora da leitura por padrão: volume alto',
+  read_limit: 'fora pelo teto de leitura',
+};
+
+/**
+ * A explicação do motivo, quando a nota da fonte ainda não o diz (o ruído, a repetição e o balanceador já têm a nota ou
+ * o passo deles).
+ */
+export const AWS_SOURCE_OUT_REASON_TEXTS: Readonly<Partial<Record<AwsSourceOutReason, string>>> = {
+  high_volume:
+    'Volume alto (um evento por requisição ou por conexão): fica fora da leitura por padrão. Se você ler, o que for coletado conta no volume mensal do plano.',
+  no_passthrough_reader:
+    'Grupo de volume alto (log do WAF, de aplicação, do ECS, da API ou flow logs): fica fora da leitura por padrão até o Verax ter o leitor de passagem deste tipo de grupo. Se você ler agora, o que for coletado conta no volume mensal do plano.',
+  read_limit: `A conta chegou ao teto de leitura (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos de logs pelo nó, ${AWS_MAX_PASSTHROUGH_LOG_GROUPS} de passagem e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes de bucket). A descoberta pôs primeiro as de mais valor para a segurança; para ler esta, tire outra da leitura.`,
 };
 
 /** As notas de custo: ligar o serviço é decisão do cliente (o log do ALB, a Verax só liga a pedido no painel). */
@@ -952,7 +980,7 @@ export const AWS_ONBOARDING_ERROR_TEXTS: Readonly<Record<AwsOnboardingErrorCode,
   SOURCE_NOT_AUTHORIZED: 'Esta fonte não está autorizada: a autorização já tinha sido retirada.',
   SENSITIVE_CONFIRMATION_REQUIRED:
     'Os grupos do CloudWatch Logs precisam ser confirmados um a um. Marque a confirmação e autorize de novo.',
-  SOURCE_LIMIT_REACHED: `Esta conta chegou ao limite de fontes autorizadas (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos do CloudWatch Logs e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes do S3, das quais até ${AWS_MAX_AUTHORIZED_WEB_SOURCES} balanceadores). Retire a autorização de uma fonte para autorizar outra.`,
+  SOURCE_LIMIT_REACHED: `Esta conta chegou ao limite de fontes lidas (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos do CloudWatch Logs lidos pelo nó, ${AWS_MAX_PASSTHROUGH_LOG_GROUPS} lidos de passagem e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes do S3, das quais até ${AWS_MAX_AUTHORIZED_WEB_SOURCES} balanceadores). Tire uma fonte da leitura para ler outra.`,
   WEB_LOGS_ESTIMATE_REQUIRED:
     'Um dos balanceadores escolhidos ainda não tem a estimativa de volume, ou ela tem mais de 7 dias. Peça a estimativa e autorize de novo.',
   WEB_LOGS_ESTIMATE_CHANGED:

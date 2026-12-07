@@ -555,7 +555,7 @@ export class AwsOnboardingService {
    */
   private async assertWithinLimits(cloudAccountId: string, adding: readonly SourceRow[]): Promise<void> {
     const isWazuhGroup = (row: Pick<SourceRow, 'details'>) =>
-      awsLogGroupReader(sourceDetails(row.details)) === 'wazuh';
+      awsLogGroupReader(sourceDetails(row.details), this.features) === 'wazuh';
     const groups = adding.filter((row) => row.method === 'cloudwatch');
     const wazuhGroups = groups.filter(isWazuhGroup).length;
     const passthroughGroups = groups.length - wazuhGroups;

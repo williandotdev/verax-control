@@ -453,10 +453,12 @@ ACL com o log no Firehose aparece como "destino não lido"; sem log, "sem destin
 ### H-15. Grupo do CloudWatch Logs: com e sem a tag, o atraso de 10 min e a fila sem dono
 
 > **Do modelo 6:** o passo 1 não existe mais (nenhum grupo pede etiqueta, e a descoberta já põe os grupos na leitura,
-> "Lida por padrão"). Só o grupo de peso `standard` (CloudTrail, bancos, EKS) entra no `ossec.conf`: para os passos 2 a
-> 7, use um grupo com nome de banco, por exemplo `/aws/rds/instance/verax-homolog/postgresql`. Um grupo de nome próprio
-> (`/verax/homolog/...`) é de aplicação, pesado, e fica com o leitor de passagem do worker ("Lida de passagem"), fora do
-> manager.
+> "Lida por padrão"). Só o grupo de peso `standard` (CloudTrail, bancos, EKS) entra na leitura por padrão e no
+> `ossec.conf`: para os passos 2 a 7, use um grupo com nome de banco, por exemplo
+> `/aws/rds/instance/verax-homolog/postgresql`. Um grupo de nome próprio (`/verax/homolog/...`) é de aplicação, pesado:
+> fica em "Fora da leitura" com "fora da leitura por padrão: volume alto" enquanto o leitor de passagem da categoria
+> não existe; com "Ler" (e o aviso de volume), ele entra no `ossec.conf`, como antes do modelo 6. Confira também que um
+> grupo que recebe a cópia de uma trilha já lida pelo bucket fica fora, com "repete outra leitura".
 
 Com os grupos da H-03 e a autorização ligada:
 

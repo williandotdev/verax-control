@@ -674,6 +674,10 @@ export class AwsDiscovery {
               runId: run.id,
               count: applied.readByDefault,
               sources: readByDefaultSources,
+              // A lista cabe no registro: as que passaram dela só contam.
+              ...(readByDefaultSources.length < applied.readByDefault && {
+                unlisted: applied.readByDefault - readByDefaultSources.length,
+              }),
               collectFrom: now.toISOString().slice(0, 10),
               ...(applied.readLimit > 0 && { outsideLimits: applied.readLimit }),
             },
@@ -725,6 +729,7 @@ export class AwsDiscovery {
                 region: row.region,
                 resourceId: row.resourceId,
                 details: sourceDetails(row.details),
+                notes: row.notes,
               },
               session.context,
               session.clients,
@@ -803,6 +808,11 @@ export class AwsDiscovery {
         known = { ...account, awsCapabilitiesCheckedAt: null };
       }
       const target = targetOf(known, this.features);
+      // Sem as etiquetas do papel lidas agora (o iam:GetRole recusado ou fora do ar), os grupos que o papel lê saem do
+      // que a conta tem gravado: uma falha passageira não faz o grupo sem etiqueta de uma conta no modelo 6 parecer sem
+      // permissão (`tag_missing`).
+      const logGroupScope =
+        tags.status === 'read' ? target.logGroupScope : targetOf(account, this.features).logGroupScope;
       return {
         clients,
         templateOutdated: target.templateOutdated,
@@ -811,7 +821,7 @@ export class AwsDiscovery {
           legacyBuckets: target.legacyBuckets,
           capabilities: target.capabilities,
           features: target.features,
-          logGroupScope: target.logGroupScope ?? null,
+          logGroupScope: logGroupScope ?? null,
         },
       };
     } catch (error) {

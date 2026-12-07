@@ -149,11 +149,14 @@ painel não monta o arquivo da pilha (a tela diz "peça à Verax") e o worker n�
    sozinha: a autenticação, a descoberta (segundos a poucos minutos) e a lista das fontes.
 5. **Não precisa autorizar uma a uma** (pilha do modelo 6, decisão de 04/12/2026): a descoberta já põe na leitura
    toda fonte que o Verax consegue ler, inclusive todos os grupos do CloudWatch Logs da conta, sem etiqueta nem
-   comando na AWS. Ficam fora, em "Fontes de log", os grupos de métricas e de build (com o motivo; "Ler" os liga), o
-   balanceador (pede a estimativa de volume) e o que ainda falta permissão. A leitura de cada fonte começa no dia em
-   que ela entra, sem histórico.
+   comando na AWS. Ficam fora, em "Fontes de log", cada uma com o motivo e o "Ler": os grupos de métricas e de build,
+   o que repetiria outra leitura (a cópia da trilha no CloudWatch Logs), o balanceador (pede a estimativa de volume),
+   as fontes de volume alto (o log do WAF e os flow logs no S3, os grupos de aplicação, do ECS e da API enquanto o
+   leitor de passagem deles não existe), o que não coube no teto de leitura da conta e o que ainda falta permissão. A
+   leitura de cada fonte começa no dia em que ela entra, sem histórico.
 6. **Acompanha**, em "Fontes autorizadas": o estado, o último evento, a última leitura, o atraso e o volume de cada
-   fonte ("Lida por padrão" e "Lida de passagem" dizem como ela entrou e quem a lê). "Remover da leitura" tira uma
+   fonte ("Lida por padrão" diz que a descoberta a pôs na leitura; "Lida de passagem", que o leitor de passagem do
+   worker a lê, e não o Wazuh do nó). "Remover da leitura" tira uma
    fonte a qualquer momento, e ela não volta sozinha; "Voltar a ler", em "Fontes de log", desfaz.
 
 O que avisar ao cliente antes: a Verax nunca liga nada na conta dele (GuardDuty, Security Hub, Inspector, uma trilha,
