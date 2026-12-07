@@ -1,7 +1,7 @@
 {
   "id": "SC-0029",
   "title": "Indicador visto em outro cliente da Verax",
-  "goal": "Detectar a chegada de um atacante já confirmado num incidente de outro cliente da Verax (a proteção compartilhada, lista gerenciada pela Verax e assinada, sem dizer de qual cliente veio): no tráfego do balanceador e como origem de um alerta de qualquer outra fonte.",
+  "goal": "Detectar a chegada de um atacante já confirmado em incidentes de outros clientes da Verax (a proteção compartilhada, lista gerenciada pela Verax e assinada, sem dizer de qual cliente veio; o alerta só sai do indicador confirmado em pelo menos dois outros clientes, e com um só ele apenas eleva a severidade): no tráfego do balanceador e como origem de um alerta de qualquer outra fonte.",
   "logSources": [
     "alb",
     "cloudtrail",

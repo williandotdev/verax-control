@@ -17,7 +17,7 @@ arquivo muda junto. O desenho do expurgo está em [`ARQUITETURA.md`](ARQUITETURA
 | Objetos do log do ALB já lidos e o resumo do dia                          | banco do nó             | 10 dias (o hash do objeto, nunca o nome); o resumo, com os endereços IP de quem varreu (e as contagens da observação), até 3 dias parado                                               | expurgo diário (`WebLogObject`, `WebEngineState`)                                                                    |
 | Configuração dos ataques web (faixas confiáveis, rotas, modo, estimativa) | banco do nó             | enquanto o balanceador existir no nó (a fonte confiável de todos os balanceadores, até o cliente removê-la); a vencida fica na lista, sem valer                                        | o próprio cliente, ou a exclusão da conta (`WebTrustedSource`, `WebRoute`, `WebSourceSettings`, `WebSourceEstimate`) |
 | Histórico do cliente ("novo para este cliente")                           | banco do nó             | 90 dias da última vez que cada valor foi visto; só o país e a rede (ASN) dos logins no console e resumos SHA-256 do usuário e do User-Agent                                            | expurgo diário (`TenantBaseline`)                                                                                    |
-| Inteligência compartilhada (a lista de indicadores da Verax)              | banco do nó             | a última lista aceita (uma linha): cada indicador vale até 30 dias da última confirmação, a lista inteira 7 dias; sem nenhum dado de cliente                                           | a sincronização com o plano de controle (`ControlPlaneSync.sharedIntel`)                                             |
+| Inteligência compartilhada (a lista de indicadores da Verax)              | banco do nó             | a última lista aceita (uma linha): cada indicador vale até 30 dias da última confirmação, a lista inteira 7 dias; apagada quando a Verax desliga; sem dado de cliente                  | a sincronização com o plano de controle (`ControlPlaneSync.sharedIntel`)                                             |
 | Sessões, links de acesso e tentativas de login                            | banco do nó             | um dia depois de vencidos                                                                                                                                                              | expurgo diário                                                                                                       |
 | Backups do banco                                                          | bucket de backups do nó | 90 dias, mais 7 de exclusão reversível e o assíncrono do ciclo de vida (até cerca de 99 dias; seção abaixo)                                                                            | `infra/gcp/modules/node/backups.tf`                                                                                  |
 | Snapshots do disco                                                        | projeto do nó           | 7 dias                                                                                                                                                                                 | perfil `standard` em `infra/gcp/modules/node/node.tf`                                                                |
@@ -28,11 +28,12 @@ plano (12 meses no Profissional), e o detalhe do achado avisa "Evento bruto do l
 
 ## Inteligência compartilhada no plano de controle
 
-Os indicadores que o nó de um cliente manda (o IP de origem do atacante confirmado num incidente, as famílias de
-ferramenta e os dias) ficam no plano de controle sob o cliente (`tenants/{id}/nodeSync/sharedIntel`), trocados a cada
-sincronização, apagados quando a inteligência compartilhada é desligada e com o cliente na exclusão (`deletion.node_sync`).
-A lista publicada (`sharedIntel/current`) não tem cliente nenhum: quantos clientes confirmaram cada indicador e os dias,
-trocada de hora em hora; cada indicador sai 30 dias depois da última confirmação. O texto proposto para os Termos e o DPA
+Os indicadores que o nó gerenciado de um cliente manda (o IP de origem dos alertas encerrados como ataque confirmado
+num incidente, as famílias de ferramenta e os dias) ficam no plano de controle sob o cliente
+(`tenants/{id}/nodeSync/sharedIntel`), trocados a cada sincronização, apagados quando a inteligência compartilhada é
+desligada e com o cliente na exclusão (`deletion.node_sync`). A lista publicada (`sharedIntel/current`) não tem cliente
+nenhum: quantos clientes confirmaram cada indicador e os dias, trocada de hora em hora e apagada quando a inteligência
+compartilhada é desligada; cada indicador sai 30 dias depois da última confirmação. O texto proposto para os Termos e o DPA
 está em `docs/rascunhos/inteligencia-compartilhada-termos-dpa.md` (rascunho, não publicado).
 
 ## Eliminação nos backups: o prazo real e a frase do site
