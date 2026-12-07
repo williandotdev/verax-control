@@ -677,6 +677,9 @@ check "a root altera a trilha: a específica vale sobre a da root no empate (vem
   "$(WHO=root ct cloudtrail.amazonaws.com UpdateTrail '{"name": "trilha"}')"
 check "seletor que continua gravando tudo: nível 10" '100325 10 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": true, "dataResources": {}, "excludeManagementEventSources": {}}}')"
+check "seletor básico com a resposta trazendo advancedEventSelectors vazio: nível 10, não 12" '100325 10 T1562.008' \
+  "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": true}}' \
+    '{"trailARN": "arn:aws:cloudtrail:sa-east-1:'"$ACCOUNT_A"':trail/trilha", "eventSelectors": {"readWriteType": "All", "includeManagementEvents": true}, "advancedEventSelectors": null}')"
 check "seletor que só grava escrita (WriteOnly): nível 10" '100325 10 T1562.008' \
   "$(ct cloudtrail.amazonaws.com PutEventSelectors '{"trailName": "trilha", "eventSelectors": {"readWriteType": "WriteOnly", "includeManagementEvents": true}}')"
 check "seletor sem eventos de gerenciamento: nível 12" '100326 12 T1562.008' \

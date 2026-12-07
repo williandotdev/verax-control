@@ -29,7 +29,7 @@ fonte.
 
 **Um evento, um alerta.** No Wazuh, o evento que completa a contagem sai com o ID da correlação, e não com o da base: o
 6º login com falha chega como 80255, e o 5º bloqueio de injeção chega como 100512 (`scripts/test-rules.sh:196-199` e
-`:1073-1074`). Quem tira uma correlação do motor tem de reemitir esse evento como a regra de base, senão ele some da
+`:1076-1077`). Quem tira uma correlação do motor tem de reemitir esse evento como a regra de base, senão ele some da
 contagem e do achado de base.
 
 | Regra  | Onde                                     | Construção                                                                                                                                | O que faz                                                                                                                                         | Para onde vai no produto                                                                                                                                                                                            |

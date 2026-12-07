@@ -429,7 +429,7 @@
   <rule id="100326" level="12">
     <if_sid>100325</if_sid>
     <field name="aws.eventName" type="pcre2">^PutEventSelectors$</field>
-    <regex type="pcre2">(?i)"includeManagementEvents"\s*:\s*false|"readWriteType"\s*:\s*"ReadOnly"|"advancedEventSelectors"\s*:(?!.*"Management")</regex>
+    <regex type="pcre2">(?i)"includeManagementEvents"\s*:\s*false|"readWriteType"\s*:\s*"ReadOnly"|"advancedEventSelectors"\s*:\s*(?:\[\s*)?\{(?!.*"Management")</regex>
     <options>no_full_log</options>
     <description>Verax Control: CloudTrail deixou de gravar eventos de gerenciamento ou de escrita (seletores de eventos).</description>
     <mitre>
