@@ -25,7 +25,10 @@ process.env['E2E_MAILBOX_DIR'] ??= mkdtempSync(join(tmpdir(), 'verax-e2e-mailbox
 process.env['E2E_API_URL'] = apiUrl;
 
 const testDatabaseUrl = process.env['TEST_DATABASE_URL'];
-if (!testDatabaseUrl) throw new Error('Defina TEST_DATABASE_URL (pnpm setup:env e docker compose up).');
+if (!testDatabaseUrl)
+  throw new Error(
+    'Defina TEST_DATABASE_URL: este conjunto precisa de um Postgres e roda no CI (o modo mock não precisa).',
+  );
 
 const apiEnv: Record<string, string> = {
   NODE_ENV: 'test',

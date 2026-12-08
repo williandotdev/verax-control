@@ -9,7 +9,7 @@ apps/api         API NestJS (auth, RBAC, isolamento por cliente)
 apps/web         Front React + Vite
 packages/shared  Tipos e schemas compartilhados
 infra/           Terraform, CloudFormation e Wazuh
-docs/            PLANO.md (backlog) e STATUS.md (execução)
+docs/            PLANO.md (backlog), status/ (execução, um arquivo por entrada) e STATUS.md (histórico)
 ```
 
 ## Requisitos
