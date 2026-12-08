@@ -14,7 +14,6 @@ on:
     paths:
       - 'apps/web/**'
       - 'packages/shared/**'
-      # A base visual (tokens, fonte e utilidades) do painel e do console.
       - 'packages/ui-theme/**'
       - 'infra/cloudformation/verax-control-reader.yaml'
       - 'pnpm-lock.yaml'
