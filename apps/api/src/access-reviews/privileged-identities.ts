@@ -5,6 +5,7 @@ import {
   ACCESS_IDENTITY_KINDS,
   ACCESS_REASONS,
   assetSchemas,
+  awsAccountIdSchema,
   findingChangeSchema,
   inventoryRootSchema,
   MAX_ACCESS_REVIEW_ITEMS,
@@ -82,7 +83,6 @@ export const ADMIN_GRANT_EVENTS = [
 
 const ADMIN_POLICY = /^arn:aws[a-z-]*:iam::aws:policy\/AdministratorAccess$/;
 const IAM_FULL_POLICY = /^arn:aws[a-z-]*:iam::aws:policy\/IAMFullAccess$/;
-const ACCOUNT_12 = /^\d{12}$/;
 const MAX_TEXT = 256;
 
 const KIND_ORDER = new Map(ACCESS_IDENTITY_KINDS.map((kind, index) => [kind, index]));
@@ -116,8 +116,13 @@ export function adminGrantOf(
 
 const ARN_TYPE = { iam_user: 'user', iam_role: 'role', iam_group: 'group' } as const;
 
+/** A conta tem o formato da AWS (12 dígitos): só então o ARN é montado. */
+function isAwsAccount(accountId: string): boolean {
+  return awsAccountIdSchema.safeParse(accountId).success;
+}
+
 function iamArn(accountId: string, kind: keyof typeof ARN_TYPE, name: string): string {
-  return ACCOUNT_12.test(accountId)
+  return isAwsAccount(accountId)
     ? `arn:aws:iam::${accountId}:${ARN_TYPE[kind]}/${name}`
     : `${ARN_TYPE[kind]}/${name}`;
 }
@@ -196,7 +201,7 @@ export function privilegedIdentities(sources: PrivilegedSources): {
     add({
       kind: 'aws_root',
       accountId,
-      identifier: ACCOUNT_12.test(accountId) ? `arn:aws:iam::${accountId}:root` : `root:${accountId}`,
+      identifier: isAwsAccount(accountId) ? `arn:aws:iam::${accountId}:root` : `root:${accountId}`,
       label: `Root da conta ${accountId}`,
       reasons: rootReasons,
     });
