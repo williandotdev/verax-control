@@ -17,9 +17,9 @@ import { SourcesTabs } from './sources-tabs';
 import { TenantSwitcher } from './tenant-switcher';
 
 /**
- * Estrutura das páginas internas: menu lateral por permissão e cabeçalho com cliente e usuário. No computador o menu
- * pode ser recolhido aos ícones. Em telas estreitas (celular), vira uma gaveta aberta pelo botão "Menu" e fecha ao
- * navegar, ao tocar fora ou com Esc.
+ * Estrutura das páginas internas: o trilho do menu (grafite, flutuante, por permissão) e o cabeçalho em vidro com o
+ * cliente e o usuário. No computador o trilho mostra só os ícones e pode ser aberto com os nomes. Em telas estreitas
+ * (celular), o menu vira uma gaveta aberta pelo botão "Menu" e fecha ao navegar, ao tocar fora ou com Esc.
  */
 export function AppLayout() {
   const { data: me } = useMe();
@@ -89,14 +89,14 @@ export function AppLayout() {
       <div
         className={cn(
           'min-h-screen md:grid',
-          collapsed ? 'md:grid-cols-[4.5rem_1fr]' : 'md:grid-cols-[15rem_1fr]',
+          collapsed ? 'md:grid-cols-[5.5rem_1fr]' : 'md:grid-cols-[16.5rem_1fr]',
         )}
       >
         {menuOpen && (
           <button
             type="button"
             aria-label="Fechar menu"
-            className="fixed inset-0 z-30 bg-foreground/30 md:hidden"
+            className="overlay fixed inset-0 z-30 md:hidden"
             onClick={() => setMenuOpen(false)}
           />
         )}
@@ -105,10 +105,10 @@ export function AppLayout() {
           data-open={menuOpen}
           data-collapsed={collapsed}
           className={cn(
-            // No navy da marca nos dois temas, como o cabeçalho do site (tokens do modo escuro, no index.css). No
-            // computador fica preso à altura da tela, e o menu rola por dentro quando não cabe.
-            'brand-surface flex-col border-r md:sticky md:top-0 md:flex md:h-screen',
-            menuOpen ? 'fixed inset-y-0 left-0 z-40 flex w-64 shadow-lg' : 'hidden',
+            // Grafite fosco nos dois temas (tokens do modo escuro, em packages/ui-theme), flutuando com cantos
+            // arredondados. No computador fica preso à altura da tela, e o menu rola por dentro quando não cabe.
+            'brand-surface matte flex-col rounded-[1.75rem] md:sticky md:top-3 md:m-3 md:flex md:h-[calc(100vh-1.5rem)]',
+            menuOpen ? 'fixed inset-y-2 left-2 z-40 flex w-64' : 'hidden',
           )}
         >
           <Sidebar
@@ -134,8 +134,8 @@ export function AppLayout() {
 
         <div className="flex min-w-0 flex-col">
           {narrow ? (
-            // E-02: no celular, uma barra só, na cor da marca: "Menu", a marca e a conta. O tema e "Sair" ficam no menu.
-            <div className="brand-surface flex items-center justify-between gap-2 px-2 py-1.5">
+            // E-02: no celular, uma barra só, em vidro: "Menu", a marca e a conta. O tema e "Sair" ficam no menu.
+            <div className="glass mx-3 mt-3 flex items-center justify-between gap-2 rounded-full px-1.5 py-1">
               <Button
                 variant="ghost"
                 size="sm"
@@ -158,7 +158,7 @@ export function AppLayout() {
             </div>
           ) : null}
           {(!narrow || canSwitch) && (
-            <header className="flex flex-wrap items-end justify-between gap-3 border-b bg-surface px-4 py-3 md:px-6">
+            <header className="glass mx-3 mt-3 rounded-panel flex flex-wrap items-end justify-between gap-3 px-4 py-2.5 md:mr-6 md:ml-3 md:px-5">
               <div className="flex items-end gap-2">{canSwitch && <TenantSwitcher me={me} />}</div>
               {!narrow && (
                 <div className="flex items-center gap-3">
@@ -177,7 +177,11 @@ export function AppLayout() {
               )}
             </header>
           )}
-          <main id="conteudo" tabIndex={-1} className="flex-1 p-4 focus:outline-none md:p-6">
+          <main
+            id="conteudo"
+            tabIndex={-1}
+            className="flex-1 px-3 py-5 focus:outline-none md:py-6 md:pr-6 md:pl-3"
+          >
             {/* Trocar de cliente remonta a página: nenhuma tela segura na mão (como dado provisório) o que era do outro. */}
             <SourcesTabs permissions={me.permissions} />
             <Outlet key={me.scopeTenantId ?? 'nenhum'} />

@@ -257,7 +257,7 @@ export function TenantActionButtons({
               <input
                 id={`${ids}-cancelar-em`}
                 type="date"
-                className="h-9 rounded-md border border-border-strong bg-surface-raised px-3 text-sm"
+                className="h-9 rounded-field border border-border-strong bg-surface-raised px-3 text-sm"
                 value={cancelDay}
                 onChange={(event) => setCancelDay(event.target.value)}
                 aria-describedby={`${ids}-cancelar-em-dica`}
@@ -277,7 +277,7 @@ export function TenantActionButtons({
                 type="text"
                 autoComplete="off"
                 spellCheck={false}
-                className="h-9 rounded-md border border-border-strong bg-surface-raised px-3 font-mono text-sm"
+                className="h-9 rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm"
                 placeholder="postgres/verax-AAAAMMDDTHHMMSSZ.dump"
                 value={object}
                 onChange={(event) => setObject(event.target.value)}

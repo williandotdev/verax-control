@@ -123,10 +123,10 @@ export function useKeepInside<T extends HTMLElement>(
  * resolvido). É a mesma escolha do gráfico do MITRE: azul passaria por "baixo" ao lado dos selos de severidade.
  * Mais tinta, mais atenção pendente. Validada com o script da skill de visualização (`--ordinal`) sobre a superfície
  * dos cartões, nos dois temas: um tom só, claridade monotônica, passo de claridade >= 0,06 e a ponta mais clara
- * >= 2:1 contra a superfície (claro: #13233c, #5a6577, #89919e, #acb2bb sobre #ffffff, a ponta a 2,13:1; escuro:
- * #f5f7fb, #b0b6c1, #838b9b, #606b7e sobre #101f3b, a ponta a 3,05:1).
+ * >= 2:1 contra a superfície (claro: #16171a, #595a5d, #868789, #a7a8aa sobre #f5f6f8, a ponta a 2,2:1; escuro:
+ * #f2f3f5, #b2b3b5, #87888b, #67686b sobre #1c1d20, a ponta a 3,03:1; refeita com a base "vidro" de 07/12/2026).
  * `ink` é a cor do número escrito dentro da fatia, >= 4,5:1 sobre o tom nos dois temas (no terceiro passo, a tinta
- * certa muda com o tema). Para valer, o gráfico fica sobre `bg-surface`.
+ * certa muda com o tema: 4,99:1 no claro e 4,76:1 no escuro). Para valer, o gráfico fica sobre `bg-surface`.
  */
 export const INK_RAMP = [
   { fill: 'fill-foreground', swatch: 'bg-foreground', ink: 'fill-surface' },

@@ -19,7 +19,7 @@ export function AccountPage() {
   return (
     <section className="space-y-4">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Minha conta</h1>
+        <h1 className="text-page">Minha conta</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
           Quem está nesta sessão e os avisos que chegam a você por e-mail.
         </p>

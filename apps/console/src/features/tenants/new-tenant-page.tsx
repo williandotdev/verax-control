@@ -205,7 +205,7 @@ export function NewTenantPage() {
             Clientes
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">Novo cliente (contrato direto)</h1>
+        <h1 className="text-page">Novo cliente (contrato direto)</h1>
         <p className="text-sm text-muted-foreground">
           Para um contrato negociado direto com a Verax, sem checkout e sem cobrança pela Stripe (a cobrança é
           a do contrato). Você escolhe onde o ambiente roda: na infraestrutura da Verax, ele sobe pelos mesmos
