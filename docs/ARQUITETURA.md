@@ -5563,8 +5563,12 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   visual (`@verax/ui-theme`); a mono, JetBrains Mono (`@fontsource/jetbrains-mono`, OFL), carregada pela API FontFace com
   nome próprio (`Verax Doc Mono`): não muda a fonte do painel. O "Exportar PDF" troca o título da página pelo nome do arquivo (`Relatorio-Verax-2026-11` ou
   `Relatorio-Verax-2026-S48`, semana ISO 8601) e chama `window.print()`. Página sem dado não entra.
-- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, prazo dos críticos, maturidade e mapa
-  de riscos, revisão de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
+- **Seções de outras rotas:** cada uma tem o seu gancho (`undefined` carregando, `null` sem a rota ou com erro: a seção
+  some), a seção da tela e as páginas do PDF (`DocumentPage`, em `document-parts.tsx`), na ordem de
+  `EXTRA_PAGE_ORDER`. O "Exportar PDF" espera todas responderem. **Prazo dos críticos** (`critical-guidance*.ts(x)`):
+  `GET /v1/incidents/guidance-summary` com a janela do relatório; sem crítico no período, a página não entra.
+- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, maturidade e mapa de riscos, revisão
+  de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
 
 ## Torre: semáforo, saúde da coleta e pulso da operação
 
