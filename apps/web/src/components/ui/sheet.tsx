@@ -33,7 +33,7 @@ export function Sheet({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <div aria-hidden className="pointer-events-auto fixed inset-0 z-40 bg-foreground/30" />
+        <div aria-hidden className="overlay pointer-events-auto fixed inset-0 z-40" />
         <Dialog.Content
           data-sheet=""
           {...(description ? {} : { 'aria-describedby': undefined })}
@@ -46,13 +46,14 @@ export function Sheet({
             opener.current = null;
           }}
           className={cn(
-            'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-surface shadow-lg focus:outline-none',
+            'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-surface shadow-float focus:outline-none',
+            'md:inset-y-3 md:right-3 md:w-[calc(100%-1.5rem)] md:rounded-panel md:border',
             size === 'wide' ? 'max-w-4xl' : 'max-w-xl',
           )}
         >
-          <header className="flex items-start justify-between gap-3 border-b px-5 py-4">
+          <header className="flex items-start justify-between gap-3 border-b px-6 py-5">
             <div className="min-w-0 space-y-1">
-              <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold tracking-tight">{title}</Dialog.Title>
               {description && (
                 <Dialog.Description className="text-sm text-muted-foreground">
                   {description}
@@ -65,7 +66,7 @@ export function Sheet({
               </Button>
             </Dialog.Close>
           </header>
-          <div className="flex-1 space-y-6 overflow-y-auto px-5 py-4">{children}</div>
+          <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

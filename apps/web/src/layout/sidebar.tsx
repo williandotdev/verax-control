@@ -18,16 +18,19 @@ interface SidebarProps {
   footer?: ReactNode;
 }
 
-/** Classe de um item: ícone e nome; o da página atual em negrito, sobre um fundo claro discreto. */
+/**
+ * Classe de um item: ícone e nome, em pílula; o da página atual na pílula clara (a ação principal sobre o grafite). No
+ * trilho recolhido, cada item é um círculo só com o ícone.
+ */
 function itemClass(collapsed: boolean, active: boolean, hasBadge: boolean) {
   return cn(
-    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors max-md:min-h-11',
+    'flex items-center gap-3 rounded-full px-3 py-2 text-sm transition-colors max-md:min-h-11',
     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
     active
-      ? 'bg-foreground/[0.08] font-semibold text-foreground'
-      : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+      ? 'bg-primary font-semibold text-primary-foreground'
+      : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
     hasBadge && 'pr-16',
-    collapsed && 'md:justify-center md:px-0',
+    collapsed && 'md:mx-auto md:size-11 md:justify-center md:p-0',
   );
 }
 
@@ -42,7 +45,7 @@ function ItemContent({
 }) {
   return (
     <>
-      <Icon aria-hidden strokeWidth={1.75} className="size-[18px] shrink-0" />
+      <Icon aria-hidden strokeWidth={1.6} className="size-[18px] shrink-0" />
       <span className={cn('truncate', collapsed && 'md:sr-only')}>{label}</span>
     </>
   );
@@ -50,16 +53,18 @@ function ItemContent({
 
 /**
  * Etiqueta ao lado do nome ("Novo"). Fica fora do link e escondida do leitor de tela: o nome do link continua só o da
- * página, e quem navega pelo teclado ou leitor de tela não ouve a etiqueta a cada item.
+ * página, e quem navega pelo teclado ou leitor de tela não ouve a etiqueta a cada item. No trilho recolhido, vira um
+ * ponto no canto do ícone.
  */
 function Badge({ text, collapsed }: { text: string; collapsed: boolean }) {
   return (
     <span
       aria-hidden
       className={cn(
-        'pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full bg-primary px-2 py-0.5',
-        'text-[10px] font-bold uppercase leading-none tracking-wider text-primary-foreground',
-        collapsed && 'md:hidden',
+        'pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full border border-foreground/30 px-2 py-0.5',
+        'text-[10px] font-semibold leading-none tracking-wider text-foreground uppercase',
+        collapsed &&
+          'md:top-1 md:right-3 md:size-2.5 md:translate-y-0 md:overflow-hidden md:border-0 md:bg-foreground md:p-0 md:text-[0px]',
       )}
     >
       {text}
@@ -71,7 +76,7 @@ function GroupLabel({ children, collapsed }: { children: string; collapsed: bool
   return (
     <p
       className={cn(
-        'px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-subtle-foreground',
+        'px-3 pb-1.5 text-[11px] font-medium tracking-[0.08em] text-subtle-foreground uppercase',
         collapsed && 'md:sr-only',
       )}
     >
@@ -81,8 +86,8 @@ function GroupLabel({ children, collapsed }: { children: string; collapsed: bool
 }
 
 /**
- * Menu lateral no navy da marca: seções com o título pequeno em caixa alta, itens com ícone de traço fino e, no topo,
- * a marca com o botão de recolher.
+ * O trilho do menu, em grafite fosco: seções com o título pequeno (só com o trilho aberto), itens com ícone de traço
+ * fino e, no topo, a marca com o botão de abrir ou recolher.
  */
 export function Sidebar({
   groups,
@@ -134,8 +139,8 @@ export function Sidebar({
     <>
       <div
         className={cn(
-          'flex items-center justify-between gap-2 px-5 pb-6 pt-6',
-          collapsed && 'md:flex-col md:justify-start md:gap-4 md:px-0',
+          'flex items-center justify-between gap-2 px-5 pt-5 pb-5',
+          collapsed && 'md:flex-col md:justify-start md:gap-3 md:px-0',
         )}
       >
         <BrandLockup className={cn(collapsed && 'md:hidden')} />
@@ -143,7 +148,7 @@ export function Sidebar({
         <Button
           variant="ghost"
           size="icon"
-          className="hidden size-8 text-subtle-foreground hover:text-foreground md:inline-flex"
+          className="hidden size-8 text-muted-foreground hover:text-foreground md:inline-flex"
           aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
           aria-controls="menu-principal"
           aria-expanded={!collapsed}
@@ -164,12 +169,14 @@ export function Sidebar({
       </div>
       <nav
         aria-label="Menu principal"
-        className={cn('flex-1 space-y-6 overflow-y-auto px-3 pb-6', collapsed && 'md:space-y-0 md:px-2')}
+        className={cn('flex-1 space-y-5 overflow-y-auto px-3 pb-5', collapsed && 'md:space-y-0 md:px-1.5')}
       >
         {sections.map((section, index) => (
           <div
             key={section.label}
-            className={cn(collapsed && index > 0 && 'md:mt-3 md:border-t md:border-foreground/10 md:pt-3')}
+            className={cn(
+              collapsed && index > 0 && 'md:mt-2.5 md:border-t md:border-foreground/10 md:pt-2.5',
+            )}
           >
             <GroupLabel collapsed={collapsed}>{section.label}</GroupLabel>
             <ul className="space-y-1">{section.content}</ul>

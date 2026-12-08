@@ -1,4 +1,10 @@
-import { agentIdOfRef, type DetectionRow, type Finding, type Incident } from '@verax/shared';
+import {
+  agentIdOfRef,
+  type DetectionRow,
+  type Finding,
+  type Incident,
+  type IncidentGuidance,
+} from '@verax/shared';
 import { ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Pagination } from '@/components/data-table';
@@ -7,8 +13,10 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { type RowSelect, SelectCell, SelectHeader } from '@/features/cases/select-cells';
 import { FindingStatusBadge } from '@/features/findings/finding-status-badge';
 import { FINDING_SOURCE_LABELS, findingOriginId, findingOriginLabel } from '@/features/findings/labels';
+import { GuidanceBadge } from '@/features/incidents/guidance';
+import { useMinuteClock } from '@/features/incidents/guidance-format';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
-import { useIncident } from '@/features/incidents/incidents-api';
+import { useIncident, useIncidentGuidance } from '@/features/incidents/incidents-api';
 import { incidentTitle } from '@/features/incidents/narrative';
 import { cn } from '@/lib/cn';
 import { formatRelative, formatTimestamp, plural } from '@/lib/format';
@@ -220,6 +228,10 @@ export function IncidentsList({
   /** Há filtro de conteúdo: o incidente diz quantos dos alertas dele batem. */
   filtered: boolean;
 }) {
+  // O prazo de orientação dos incidentes da página (rota própria): num nó de antes, a lista só fica sem o selo.
+  const guidance = useIncidentGuidance(
+    (page.rows ?? []).flatMap((row) => (row.kind === 'incident' ? [row.incident.id] : [])),
+  );
   return (
     <Frame
       page={page}
@@ -257,6 +269,7 @@ export function IncidentsList({
             <IncidentRows
               key={row.incident.id}
               incident={row.incident}
+              guidance={guidance.data?.get(row.incident.id) ?? null}
               matched={filtered ? row.matchedFindings : null}
               dense={page.dense === true}
               compact={page.compact === true}
@@ -320,6 +333,7 @@ export function IncidentsList({
 
 function IncidentRows({
   incident,
+  guidance: deadline,
   matched,
   dense,
   compact,
@@ -327,6 +341,8 @@ function IncidentRows({
   onOpen,
 }: {
   incident: Incident;
+  /** O prazo de orientação, se o incidente ficou crítico. */
+  guidance: IncidentGuidance | null;
   matched: number | null;
   dense: boolean;
   /** Sem as colunas do responsável e dos ativos: eles vão na linha embaixo do título. */
@@ -337,6 +353,9 @@ function IncidentRows({
   const [expanded, setExpanded] = useState(false);
   const childrenId = useId();
   const title = incidentTitle(incident);
+  const now = useMinuteClock();
+  // O prazo de orientação do incidente crítico, ao lado do status.
+  const guidance = deadline && <GuidanceBadge guidance={deadline} now={now} />;
   return (
     <>
       <tr className={cn('border-t', selection?.id === incident.id && 'bg-primary/5')}>
@@ -382,6 +401,7 @@ function IncidentRows({
           <MobileMeta>
             <SeverityBadge severity={incident.severity} />
             <IncidentStatusBadge status={incident.status} />
+            {guidance}
             <span>{incident.assignee?.name ?? 'sem responsável'}</span>
             <When at={incident.lastSeenAt} />
           </MobileMeta>
@@ -390,7 +410,10 @@ function IncidentRows({
           <SeverityBadge severity={incident.severity} />
         </td>
         <td className={cn(CELL, WIDE)}>
-          <IncidentStatusBadge status={incident.status} />
+          <span className="flex flex-col items-start gap-1">
+            <IncidentStatusBadge status={incident.status} />
+            {guidance}
+          </span>
         </td>
         <td className={cn(CELL, WIDE, OPTIONAL)}>
           {incident.assignee?.name ?? <span className="text-muted-foreground">Ninguém</span>}

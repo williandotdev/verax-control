@@ -36,7 +36,7 @@ export function ConfirmBySlug({
         </label>
         <input
           id={`${ids}-confirmar`}
-          className="h-9 w-full rounded-md border border-border-strong bg-surface-raised px-3 font-mono text-sm"
+          className="h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm"
           type="text"
           autoComplete="off"
           spellCheck={false}

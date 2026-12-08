@@ -1,3 +1,4 @@
+import { guidanceDueAt } from '@verax/shared';
 import { scopeToTenant } from '../common/prisma/tenant-scope.js';
 import type { FindingSeverity, Prisma } from '../generated/prisma/client.js';
 import { type CorrelationKey, incidentRiskScore } from './correlation.js';
@@ -12,6 +13,28 @@ import {
 
 /** Até aqui, os alertas do incidente são resumidos em memória; além disso, no banco. */
 export const SUMMARY_IN_MEMORY_MAX = 500;
+
+/**
+ * O começo do relógio da orientação (`incident-guidance.ts`) no incidente que acabou de ficar crítico: grava quando e o
+ * prazo de 4 horas úteis. Só na primeira vez (o `where` exige o relógio parado); a severidade que baixa depois não o
+ * apaga. Quem abre o incidente já crítico grava o mesmo pelos dados (`guidanceClockData`).
+ */
+export function guidanceClockData(now: Date): { criticalSince: Date; guidanceDueAt: Date } {
+  return { criticalSince: now, guidanceDueAt: guidanceDueAt(now) };
+}
+
+export async function startGuidanceClock(
+  db: Prisma.TransactionClient,
+  incidentId: string,
+  severity: FindingSeverity,
+  now: Date = new Date(),
+): Promise<void> {
+  if (severity !== 'critical') return;
+  await db.incident.updateMany({
+    where: { id: incidentId, criticalSince: null },
+    data: guidanceClockData(now),
+  });
+}
 
 interface SummaryRow {
   total: number;
@@ -120,6 +143,7 @@ export async function resummarizeIncident(
       : incidentSummaryData(findings, protectedItems);
   if (data === null) throw new RangeError('incidente sem achados');
   await db.incident.update({ where: { id: incidentId }, data, select: { id: true } });
+  await startGuidanceClock(db, incidentId, data.severity);
   return data;
 }
 
@@ -164,6 +188,7 @@ export async function addToIncidentSummary(
   const merged = mergeIncidentSummary(current, incidentSummaryData(added, await loadProtectedItems(db)));
   if (merged === null) return resummarizeIncident(tx, tenantId, incidentId, inMemoryMax);
   await db.incident.update({ where: { id: incidentId }, data: merged, select: { id: true } });
+  await startGuidanceClock(db, incidentId, merged.severity);
   return merged;
 }
 

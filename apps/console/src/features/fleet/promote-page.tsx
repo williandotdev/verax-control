@@ -9,7 +9,7 @@ import { EXCLUSION_LABELS, WAVE_LABELS } from './labels';
 import { useInvalidateFleet, usePlan } from './queries';
 
 const WINDOW_PATTERN = /^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$/;
-const INPUT = 'h-9 rounded-md border border-border-strong bg-surface-raised px-3 text-sm';
+const INPUT = 'h-9 rounded-field border border-border-strong bg-surface-raised px-3 text-sm';
 
 /**
  * A revisão de "Promover para a frota": a versão conferida, as ondas e os nós de cada uma, os sites do painel que andam
@@ -52,7 +52,7 @@ export function PromotePage() {
             Versões
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">
+        <h1 className="text-page">
           Promover <span className="font-mono">{release}</span> para a frota
         </h1>
         <p className="text-sm text-muted-foreground">

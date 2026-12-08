@@ -1,6 +1,7 @@
 import {
   type DetectionFilters,
   FINDING_PERIODS,
+  GUIDANCE_PERMISSION,
   hasContentFilter,
   OCSF_EXPORT_MAX_RECORDS,
   OCSF_VERSION,
@@ -26,6 +27,7 @@ import { MitreCoverage } from '@/features/detection-coverage/mitre-coverage';
 import { DetectionDetailModal } from '@/features/detections/detail-modal';
 import { type DetectionItem, useDetailNeighbors } from '@/features/detections/detail-neighbors';
 import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list';
+import { AwaitingGuidancePanel } from '@/features/incidents/guidance-queue';
 import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
 import { FilterBar } from '@/features/detections/filter-bar';
@@ -127,6 +129,7 @@ export function DetectionsPage() {
         canIncidents={can('incidents:read') && can('findings:read')}
         canFindings={can('findings:read')}
         canAnalysis={can('reports:read')}
+        canGuide={can(GUIDANCE_PERMISSION)}
       />
     </CasesProvider>
   );
@@ -183,6 +186,7 @@ function DetectionsContent({
   canIncidents,
   canFindings,
   canAnalysis,
+  canGuide,
 }: {
   cases: CaseModeState;
   scope: string;
@@ -191,6 +195,8 @@ function DetectionsContent({
   canIncidents: boolean;
   canFindings: boolean;
   canAnalysis: boolean;
+  /** A equipe da Verax: a fila dos críticos aguardando orientação, na visão Incidentes. */
+  canGuide: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const state = readDetectionState(params, cases.mode);
@@ -570,6 +576,9 @@ function DetectionsContent({
   );
 
   const operations = listing && cases.mode !== 'off' && view !== 'incidents' && <OperationsPanel />;
+  const guidanceQueue = listing && canGuide && view === 'incidents' && (
+    <AwaitingGuidancePanel selection={selection} onOpen={open} />
+  );
   return (
     <Shell casesOn={cases.mode !== 'off'} actions={exportButton}>
       {originBand}
@@ -604,6 +613,7 @@ function DetectionsContent({
             </div>
             {analysis !== 'alb' && filterBar}
             {operations}
+            {guidanceQueue}
             <Tabs.Content value="list" className={cn('focus:outline-none', FILL_COLUMN)}>
               <div className={cn('grid gap-4', besideRadar && 'grow grid-rows-[minmax(0,1fr)]')}>
                 <div className={cn('min-w-0', besideRadar && 'flex flex-col')}>

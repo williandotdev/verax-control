@@ -63,6 +63,11 @@ const CLASS_OF: Readonly<Record<WebRuleId, WebClass>> = {
   '990405': 'credential',
   '990406': 'credential',
   '990407': 'credential',
+  '990408': 'credential',
+  '990409': 'exploit',
+  '990410': 'recon',
+  '990411': 'recon',
+  '990412': 'exploit',
 };
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -92,9 +97,12 @@ export function webFindingKey(
   return `aws/${source.accountId}/alb:${digest}`;
 }
 
-/** O que separa um achado do outro: o host só na 990403 e na 990407 (nas outras, trocar de host não faz outro achado). */
+/**
+ * O que separa um achado do outro: o host só na 990403, na 990407 e na 990410 (nas outras, trocar de host não faz outro
+ * achado; nas de abuso de API por rota mascarada, o host já está na rota).
+ */
 export function hitIdentity(hit: WebHit, level: number): Parameters<typeof webFindingKey>[1] {
-  const byHost = hit.rule === '990403' || hit.rule === '990407';
+  const byHost = hit.rule === '990403' || hit.rule === '990407' || hit.rule === '990410';
   return {
     rule: hit.rule,
     client: hit.client?.key ?? (hit.clientClass === null ? null : `!${hit.clientClass}`),
@@ -156,6 +164,7 @@ export function evidenceOf(hit: WebHit): WebEvidence {
   if (hit.truncated) hit.notes.add('counts_are_floor');
   const routes = new Map<string, number>();
   const raw = [...hit.samples];
+  for (const { path, count } of hit.routes ?? []) routes.set(path, (routes.get(path) ?? 0) + count);
   for (const { entry } of hit.entries) {
     for (const [path, count] of entry.detail?.routes ?? []) routes.set(path, (routes.get(path) ?? 0) + count);
     raw.push(...(entry.detail?.samples ?? []));
@@ -197,7 +206,7 @@ export function evidenceOf(hit: WebHit): WebEvidence {
       .filter(({ client }) => client.cls === 'direct')
       .slice(0, MAX_EVIDENCE_CLIENTS)
       .map(({ client, requests: total, count }) => ({ client: client.key, requests: total, count })),
-    userAgents: agentsOf(hit.entries),
+    userAgents: hit.agents ?? agentsOf(hit.entries),
     samples: chosen.slice(0, MAX_EVIDENCE_SAMPLES).map((sample) => ({
       at: iso(sample.atMs),
       method: sample.method,

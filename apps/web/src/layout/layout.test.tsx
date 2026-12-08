@@ -13,7 +13,6 @@ import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
 import { NARROW_QUERY } from '@/lib/use-media-query';
-import { MENU_ICONS_QUERY } from './menu-collapsed';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -59,7 +58,14 @@ describe('menu e cabeçalho por papel', () => {
   // Contas cloud, Agentes, Lista de proteção e Exceções: leitura liberada para todos (matriz de permissões).
   // "Fontes" (26/11/2026) junta Contas cloud e Agentes numa entrada só.
   const shared = ['Fontes', 'Lista de proteção', 'Exceções'];
-  const operation = ['Detecções', 'Bloqueios', 'Postura cloud', 'Ativos e identidades'];
+  // O grupo Gestão (08/12/2026) vem logo depois: o relatório executivo vale para todos os papéis.
+  const operation = [
+    'Detecções',
+    'Bloqueios',
+    'Postura cloud',
+    'Ativos e identidades',
+    'Relatório executivo',
+  ];
   // Os casos de uso (as regras de detecção do cliente): só quem administra (o filtro de papel da entrada).
   const rules = 'Casos de uso';
   const expectedMenu: Record<Role, string[]> = {
@@ -244,47 +250,28 @@ describe('"Pular para o conteúdo" (R-12)', () => {
 describe('menu recolhido (computador)', () => {
   afterEach(() => window.localStorage.removeItem('verax:menu'));
 
-  it('recolhe aos ícones sem tirar o nome do link e lembra a escolha', async () => {
+  it('começa no trilho de ícones sem tirar o nome do link, abre com os nomes e lembra a escolha', async () => {
     renderApp('/', demoMe('analista_cliente'));
-    const collapse = await screen.findByRole('button', { name: 'Recolher menu' });
+    const expand = await screen.findByRole('button', { name: 'Expandir menu' });
     const drawer = document.getElementById('menu-principal');
-    expect(drawer).toHaveAttribute('data-collapsed', 'false');
-
-    await userEvent.click(collapse);
     expect(drawer).toHaveAttribute('data-collapsed', 'true');
-    expect(window.localStorage.getItem('verax:menu')).toBe('recolhido');
-    // Recolhido, o nome continua no link (para o leitor de tela) e vira dica ao passar o mouse.
+    // No trilho, o nome continua no link (para o leitor de tela) e vira dica ao passar o mouse.
     const link = within(await menu()).getByRole('link', { name: 'Postura cloud' });
     expect(link).toHaveAttribute('title', 'Postura cloud');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Expandir menu' }));
+    await userEvent.click(expand);
     expect(drawer).toHaveAttribute('data-collapsed', 'false');
     expect(window.localStorage.getItem('verax:menu')).toBe('aberto');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    expect(drawer).toHaveAttribute('data-collapsed', 'true');
+    expect(window.localStorage.getItem('verax:menu')).toBe('recolhido');
   });
 
-  it('de 768 a 1023 px começa nos ícones (R-07); a escolha guardada vale sobre o padrão', async () => {
-    const original = window.matchMedia.bind(window);
-    window.matchMedia = vi.fn((query: string) => ({
-      matches: query === MENU_ICONS_QUERY,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    try {
-      const first = renderApp('/', demoMe('analista_cliente'));
-      expect(await screen.findByRole('button', { name: 'Expandir menu' })).toBeInTheDocument();
-      cleanup();
-      first.router.dispose();
-      window.localStorage.setItem('verax:menu', 'aberto');
-      renderApp('/', demoMe('analista_cliente'));
-      expect(await screen.findByRole('button', { name: 'Recolher menu' })).toBeInTheDocument();
-    } finally {
-      window.matchMedia = original;
-    }
+  it('abre com os nomes quando foi a última escolha', async () => {
+    window.localStorage.setItem('verax:menu', 'aberto');
+    renderApp('/', demoMe('analista_cliente'));
+    expect(await screen.findByRole('button', { name: 'Recolher menu' })).toBeInTheDocument();
   });
 
   it('abre recolhido quando foi a última escolha', async () => {

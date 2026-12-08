@@ -21,7 +21,7 @@ export function TenantSwitcher({ me }: { me: Me }) {
       </label>
       <select
         id={id}
-        className="h-9 min-w-56 rounded-md border bg-surface-raised px-2 text-sm"
+        className="h-9 min-w-56 rounded-full border border-border-strong bg-surface-raised px-3 text-sm"
         value={me.activeTenantId ?? NO_TENANT}
         disabled={tenants.isPending || switchTenant.isPending}
         onChange={(event) =>

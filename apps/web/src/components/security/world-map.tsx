@@ -176,7 +176,7 @@ export function WorldMap({
         className={cn(
           'grid gap-4',
           showList &&
-            '@4xl:grid-cols-[minmax(0,1fr)_17rem] @4xl:grid-rows-[auto_1fr] @4xl:gap-x-6 @7xl:grid-cols-[minmax(0,1fr)_20rem]',
+            '@4xl:grid-cols-[minmax(0,1fr)_16rem] @4xl:grid-rows-[auto_1fr] @4xl:gap-x-6 @7xl:grid-cols-[minmax(0,1fr)_20rem]',
         )}
       >
         <div className="min-w-0 overflow-hidden rounded-panel border bg-map-ocean">

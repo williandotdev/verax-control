@@ -8,8 +8,19 @@ import { normalizePath } from './path.js';
  * da PR-2 e a tela, da PR-8.
  *
  * `ignore` só diz que a rota **não é de login**. Não cala sonda, enumeração nem o 990403.
+ *
+ * `sensitive` é a rota de dinheiro ou de gestão (saldo, saque, conciliação, estorno, relatórios): também não é de login (os
+ * códigos não valem nela), e o acesso fora do padrão dela vira o 990412 (`api-rules.ts`). Como o `ignore`, não cala nada.
  */
-export const WEB_ROUTE_KINDS = ['login', 'mfa', 'reset', 'signup', 'api_token', 'ignore'] as const;
+export const WEB_ROUTE_KINDS = [
+  'login',
+  'mfa',
+  'reset',
+  'signup',
+  'api_token',
+  'ignore',
+  'sensitive',
+] as const;
 export type WebRouteKind = (typeof WEB_ROUTE_KINDS)[number];
 
 export const MAX_ROUTES = 50;
@@ -105,6 +116,21 @@ export class RouteTable {
     for (const entry of this.byLength.get(segments.length) ?? []) {
       const { route } = entry;
       if (route.host !== null && route.host !== host) continue;
+      if (route.method !== 'ANY' && route.method !== method) continue;
+      if (entry.segments.every((segment, i) => segment === '*' || segment === segments[i])) return entry;
+    }
+    return null;
+  }
+
+  /**
+   * A rota de um tipo que casa com o caminho em qualquer host. O host da linha é o SNI do TLS, que quem pede escolhe ou
+   * omite (o balanceador encaminha pelo cabeçalho Host, que o log não traz): a rota sensível não deixa de casar só porque
+   * o SNI veio vazio ou trocado.
+   */
+  matchKindAnyHost(kind: WebRouteKind, method: string, segments: readonly string[]): CompiledRoute | null {
+    for (const entry of this.byLength.get(segments.length) ?? []) {
+      const { route } = entry;
+      if (route.kind !== kind) continue;
       if (route.method !== 'ANY' && route.method !== method) continue;
       if (entry.segments.every((segment, i) => segment === '*' || segment === segments[i])) return entry;
     }

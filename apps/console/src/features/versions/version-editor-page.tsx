@@ -141,7 +141,7 @@ export function VersionEditorPage({
       <header className="space-y-3">
         <BackLink config={config} />
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold">
+          <h1 className="text-page">
             <span className="sr-only">{config.title}: </span>
             <span className="font-mono">{data.version}</span>
           </h1>

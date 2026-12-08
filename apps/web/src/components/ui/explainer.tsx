@@ -21,7 +21,7 @@ export function Explainer({
 }) {
   return (
     <details className={cn('group', className)} data-explainer>
-      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded py-0.5 text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-11 [&::-webkit-details-marker]:hidden">
+      <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1 rounded-full py-0.5 pr-2.5 pl-1.5 text-sm font-medium text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
         {label}
         {about && <span className="sr-only">: {about}</span>}

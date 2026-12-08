@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  awaitingGuidanceSchema,
   incidentAssigneesSchema,
+  incidentGuidanceItemSchema,
+  incidentGuidanceListSchema,
+  type IncidentGuidanceItem,
   type IncidentCreate,
   type IncidentDetail,
   incidentDetailSchema,
@@ -42,6 +46,38 @@ export function useUpdateIncident(id: string) {
       void queryClient.invalidateQueries({ queryKey: ['detections'] });
       // O resumo da tela Detecções conta os incidentes abertos e os sem responsável.
       void queryClient.invalidateQueries({ queryKey: ['tower'] });
+    },
+  });
+}
+
+/**
+ * Os prazos de orientação dos incidentes dados (rota própria, 08/12/2026), por incidente. Num nó de antes a rota não
+ * existe: a recusa só deixa o prazo de fora (sem nova tentativa e sem erro na tela).
+ */
+export function useIncidentGuidance(ids: readonly string[]) {
+  const sorted = [...ids].sort();
+  return useQuery({
+    queryKey: ['incidents', 'guidance', sorted.join(',')],
+    queryFn: () =>
+      api.get(
+        `/v1/incidents/guidance?ids=${sorted.map(encodeURIComponent).join(',')}`,
+        incidentGuidanceListSchema,
+      ),
+    enabled: sorted.length > 0,
+    retry: false,
+    select: (response) => new Map(response.items.map((item) => [item.incidentId, item])),
+  });
+}
+
+/** "Registrar orientação" no incidente crítico (só a equipe da Verax); a API audita. O relógio do prazo para. */
+export function useRegisterGuidance(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (note: string): Promise<IncidentGuidanceItem> =>
+      api.post(`/v1/incidents/${encodeURIComponent(id)}/guidance`, { note }, incidentGuidanceItemSchema),
+    onSuccess: () => {
+      // Os prazos da lista e do detalhe, e a fila da Verax.
+      void queryClient.invalidateQueries({ queryKey: ['incidents'] });
     },
   });
 }
@@ -111,5 +147,16 @@ export function useOpenIncidents(enabled: boolean) {
         .sort((a, b) => b.riskScore - a.riskScore || b.lastSeenAt.localeCompare(a.lastSeenAt));
     },
     enabled,
+  });
+}
+
+/** Os críticos aguardando a orientação da Verax, do prazo mais próximo ao mais distante (até 100). */
+export function useAwaitingGuidance(enabled: boolean) {
+  return useQuery({
+    queryKey: ['incidents', 'guidance-awaiting'],
+    queryFn: () => api.get('/v1/incidents/guidance/awaiting', awaitingGuidanceSchema),
+    enabled,
+    retry: false,
+    refetchInterval: 60_000,
   });
 }

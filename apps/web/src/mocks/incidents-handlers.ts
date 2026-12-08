@@ -1,6 +1,10 @@
 import {
+  addBusinessHours,
   type Author,
   compareDetections,
+  criticalGuidanceSummaryQuerySchema,
+  GUIDANCE_PERMISSION,
+  incidentGuidanceListQuerySchema,
   detectionListQuerySchema,
   type DetectionRow,
   detectionSortKey,
@@ -20,11 +24,15 @@ import {
   incidentAttachSchema,
   incidentCreateSchema,
   incidentUpdateSchema,
+  guidanceDueAt,
+  incidentGuidanceCreateSchema,
+  type IncidentGuidanceItem,
+  summarizeCriticalGuidance,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
 import { keyOf } from './case-store';
-import { DEMO_INCIDENTS } from './findings-fixtures';
+import { DEMO_GUIDANCE_MINUTES_AGO, DEMO_INCIDENTS } from './findings-fixtures';
 import type { MockState } from './handlers';
 import { demoPeriodRefusal, demoRangeRefusal } from './plan-handlers';
 
@@ -46,18 +54,61 @@ export interface IncidentState {
   assignee: Author | null;
   /** Quem confirmou o incidente (promoveu os alertas). */
   createdBy: Author | null;
+  /** O prazo de orientação do incidente que ficou crítico (`incident-guidance.ts`). */
+  guidance?: IncidentGuidanceState | null;
+}
+
+const MINUTE = 60_000;
+
+/** O prazo guardado no estado da demonstração: o da API, sem o id do incidente (é a chave do mapa). */
+type IncidentGuidanceState = Omit<IncidentGuidanceItem, 'incidentId'>;
+
+/** O relógio da orientação começando em `startedAt`, ainda sem orientação. */
+function clockFrom(startedAt: Date): IncidentGuidanceState {
+  return {
+    startedAt: startedAt.toISOString(),
+    dueAt: guidanceDueAt(startedAt).toISOString(),
+    doneAt: null,
+    note: null,
+    by: null,
+  };
 }
 
 /**
  * Os incidentes fictícios, todos confirmados por uma pessoa (decisão de 17/11/2026: o sync não abre incidente): dois
  * em análise e um aberto sem responsável no Alfa, e um resolvido no Beta. Os outros alertas do Alfa e do Beta esperam
  * validação na lista de alertas.
+ *
+ * O prazo de orientação (08/12/2026) nos três críticos do Alfa: a chave comprometida dentro do prazo (confirmada há 20
+ * minutos), o do root resolvido sem orientação (atrasado) e o do GuardDuty orientado no prazo.
  */
-export function initialIncidents(): Map<string, IncidentState> {
+export function initialIncidents(now: Date = new Date()): Map<string, IncidentState> {
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * MINUTE);
+  const late = clockFrom(ago(DEMO_GUIDANCE_MINUTES_AGO.atrasado - 10));
+  const metStart = ago(DEMO_GUIDANCE_MINUTES_AGO.cumprido - 5);
+  const met: IncidentGuidanceState = {
+    ...clockFrom(metStart),
+    doneAt: addBusinessHours(metStart, 1.5).toISOString(),
+    note: 'Apaguem a chave do usuário ops-temporario, recriem o detector do GuardDuty e revisem quem tem guardduty:DeleteDetector.',
+    by: VERAX ?? null,
+  };
   return new Map<string, IncidentState>([
     [
       DEMO_INCIDENTS.chaveComprometida,
-      { status: 'investigating', assignee: VERAX ?? null, createdBy: VERAX ?? null },
+      {
+        status: 'investigating',
+        assignee: VERAX ?? null,
+        createdBy: VERAX ?? null,
+        guidance: clockFrom(ago(20)),
+      },
+    ],
+    [
+      DEMO_INCIDENTS.rootSemOrientacao,
+      { status: 'resolved', assignee: JOAO ?? null, createdBy: JOAO ?? null, guidance: late },
+    ],
+    [
+      DEMO_INCIDENTS.guardDutyOrientado,
+      { status: 'resolved', assignee: VERAX ?? null, createdBy: ANA ?? null, guidance: met },
     ],
     [
       DEMO_INCIDENTS.forcaBrutaSsh,
@@ -198,6 +249,15 @@ export function createIncidentHandlers(
     if ('error' in after) return after.error;
     return HttpResponse.json(after.list.find((candidate) => candidate.id === id));
   };
+  /** O incidente que acabou de ficar crítico (confirmado ou com alerta anexado) começa o relógio da orientação. */
+  const startClock = (id: string) => {
+    const after = scoped();
+    if ('error' in after) return;
+    const current = incidents.get(id);
+    const summary = after.list.find((candidate) => candidate.id === id);
+    if (current && summary?.severity === 'critical' && !current.guidance)
+      current.guidance = clockFrom(new Date());
+  };
   const resolvedRefusal = () =>
     problem(409, 'Incidente resolvido não muda de alertas. Reabra o incidente antes.', 'INCIDENT_RESOLVED');
 
@@ -220,6 +280,7 @@ export function createIncidentHandlers(
         createdBy: { id: scope.me.userId, name: scope.me.email },
       });
       for (const finding of free.rows) finding.incidentId = id;
+      startClock(id);
       const after = scoped();
       if ('error' in after) return after.error;
       return HttpResponse.json(
@@ -242,7 +303,89 @@ export function createIncidentHandlers(
       const free = freeFindings(scope.me.scopeTenantId ?? '', body.data.findingIds);
       if ('error' in free) return free.error;
       for (const finding of free.rows) finding.incidentId = id;
+      startClock(id);
       return detailOf(id);
+    }),
+
+    // "Registrar orientação": só a equipe da Verax, uma vez, no incidente com prazo.
+    http.post(url('/v1/incidents/:id/guidance'), async ({ params, request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      if (!scope.me.permissions.includes(GUIDANCE_PERMISSION)) return problem(403, 'Sem permissão');
+      if (request.headers.get('X-CSRF-Token') === null) return problem(403, 'CSRF', 'CSRF_INVALID');
+      const id = String(params['id']);
+      const current = incidents.get(id);
+      if (!current || !scope.list.some((candidate) => candidate.id === id)) {
+        return problem(404, 'Incidente não encontrado');
+      }
+      const body = incidentGuidanceCreateSchema.safeParse(await request.json());
+      if (!body.success) return problem(400, 'Dados inválidos');
+      if (!current.guidance) {
+        return problem(
+          409,
+          'Só o incidente crítico tem prazo de orientação.',
+          'INCIDENT_NO_GUIDANCE_DEADLINE',
+        );
+      }
+      if (current.guidance.doneAt !== null) {
+        return problem(409, 'A orientação deste incidente já foi registrada.', 'INCIDENT_GUIDANCE_DONE');
+      }
+      current.guidance = {
+        ...current.guidance,
+        doneAt: new Date().toISOString(),
+        note: body.data.note,
+        by: { id: scope.me.userId, name: scope.me.email },
+      };
+      return HttpResponse.json({ incidentId: id, ...current.guidance });
+    }),
+
+    // Os prazos dos incidentes dados (a lista e o detalhe), só os do cliente e com prazo.
+    http.get(url('/v1/incidents/guidance'), ({ request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const query = incidentGuidanceListQuerySchema.safeParse(
+        Object.fromEntries(new URL(request.url).searchParams),
+      );
+      if (!query.success) return problem(400, 'Dados inválidos');
+      const own = new Set(scope.list.map((incident) => incident.id));
+      const items = query.data.ids.flatMap((id) => {
+        const guidance = own.has(id) ? incidents.get(id)?.guidance : null;
+        return guidance ? [{ incidentId: id, ...guidance }] : [];
+      });
+      return HttpResponse.json({ items });
+    }),
+
+    // A fila da Verax: com prazo, sem orientação e não resolvidos, pelo prazo.
+    http.get(url('/v1/incidents/guidance/awaiting'), () => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const items = scope.list.flatMap((incident) => {
+        const guidance = incidents.get(incident.id)?.guidance;
+        return guidance && guidance.doneAt === null && incident.status !== 'resolved'
+          ? [{ incident: toSummary(incident), guidance: { incidentId: incident.id, ...guidance } }]
+          : [];
+      });
+      items.sort((a, b) => a.guidance.dueAt.localeCompare(b.guidance.dueAt));
+      return HttpResponse.json({ items: items.slice(0, 100), total: items.length });
+    }),
+
+    // Prazo dos críticos no período (o relatório executivo), com a mesma conta da API.
+    http.get(url('/v1/incidents/guidance-summary'), ({ request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const query = criticalGuidanceSummaryQuerySchema.safeParse(
+        Object.fromEntries(new URL(request.url).searchParams),
+      );
+      if (!query.success) return problem(400, 'Período inválido');
+      const from = Date.parse(query.data.from);
+      const to = Date.parse(query.data.to);
+      const rows = scope.list.flatMap(({ id }) => {
+        const guidance = incidents.get(id)?.guidance;
+        return guidance && Date.parse(guidance.startedAt) >= from && Date.parse(guidance.startedAt) < to
+          ? [guidance]
+          : [];
+      });
+      return HttpResponse.json(summarizeCriticalGuidance(rows, query.data, new Date()));
     }),
 
     http.delete(url('/v1/incidents/:id/findings/:findingId'), ({ params, request }) => {
