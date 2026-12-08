@@ -5016,6 +5016,35 @@ Postgres, a tabela `Notification`, e o worker entrega. Nenhum e-mail sai de dent
   `node.conf`. Sem o e-mail, o `worker.env` não muda, e o worker sobe com `none`. Nos nós de clientes, o SMTP é o da
   Verax (decisão D-16, sem SES).
 
+## Prazo de orientação do incidente crítico (`packages/shared/src/incident-guidance.ts`, 08/12/2026)
+
+O playbook comercial promete orientação de um especialista em até 4 horas úteis no incidente crítico. O produto conta o
+prazo e mostra o cumprimento ao cliente e à Verax.
+
+- **Horas úteis** (`business-hours.ts`, função pura): de segunda a sexta, das 9h às 18h no horário de Brasília (UTC-3
+  fixo), fora os feriados nacionais oficiais (a Sexta-feira Santa pela Páscoa; carnaval e Corpus Christi contam como dia
+  útil). Nenhum texto legal do repositório define o termo; se o contrato vier a definir, a regra muda só aqui.
+- **Começo:** a primeira vez que o incidente fica crítico, ao ser confirmado ou ao subir com alertas anexados (à mão ou
+  pela triagem em massa). Todo caminho que regrava o resumo do incidente passa por `startGuidanceClock`
+  (`incident-summary-store.ts`), que grava `criticalSince` e o prazo calculado (`guidanceDueAt`) só se o relógio ainda
+  não começou. O prazo não volta atrás se a severidade baixar nem se o incidente for resolvido.
+- **Fim:** "Registrar orientação" (`POST /v1/incidents/:id/guidance`, só a equipe da Verax com o cliente escolhido): o
+  texto (até 1000 caracteres) fica no incidente para o cliente ler (`guidanceNote`, `guidanceAt`, `guidanceById`) e vai
+  para a trilha do cliente (`incident.guidance`). Uma vez só. O CHECK `Incident_guidance_check` garante que o prazo anda
+  com o começo e que a orientação só existe com prazo e com o texto.
+- **Diferença de versão:** o incidente da lista e o detalhe não ganharam campo, e a matriz de permissões não ganhou
+  permissão (o painel de antes recusaria a resposta inteira). O prazo tem rotas próprias, todas no escopo do cliente da
+  sessão: `GET /v1/incidents/guidance?ids=` (até 100, os prazos de uma página ou do detalhe, com o texto e quem
+  registrou), `GET /v1/incidents/guidance/awaiting` (a fila da Verax: com prazo, sem orientação, não resolvidos, pelo
+  prazo) e `GET /v1/incidents/guidance-summary`. Quem registra é quem tem `tenants:write` (`GUIDANCE_PERMISSION`), que
+  só a Verax tem. O painel novo com um nó de antes recebe a recusa dessas rotas e só não mostra o prazo.
+- **Estado na tela** (`guidanceStatusOf`, com o relógio da tela): aguardando, vence em breve (1 hora útil ou menos),
+  atrasado, cumprido ou cumprido com atraso.
+- **Período:** `GET /v1/incidents/guidance-summary?from=&to=` devolve total, cumpridos, atrasados, em andamento e o tempo
+  útil médio até a orientação dos incidentes cujo relógio começou no período (a base do relatório executivo mensal).
+- **Fora, por ora:** o aviso por e-mail à equipe da Verax (a fila de avisos entrega às pessoas do cliente) e a fila
+  consolidada de todos os clientes no console (o nó não manda incidentes ao plano de controle).
+
 ## Exportação em OCSF (`packages/shared/src/ocsf/` e `apps/api/src/export/`, 04/12/2026)
 
 Decisão do responsável (04/12/2026): o [OCSF](https://schema.ocsf.io) é **vocabulário e formato de saída**, não modelo de

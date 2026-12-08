@@ -225,6 +225,8 @@ model User {
   assignedIncidents          Incident[]              @relation("IncidentAssignee")
   /// Incidentes que a pessoa confirmou (promoveu a partir de alertas).
   createdIncidents           Incident[]              @relation("IncidentCreator")
+  /// Incidentes críticos em que a pessoa (equipe da Verax) registrou a orientação ao cliente.
+  guidedIncidents            Incident[]              @relation("IncidentGuidanceBy")
   /// Preferência de aviso por e-mail (fase 2, PR-17'); sem linha, vale o padrão.
   notificationPreference     NotificationPreference?
   noticeDigests              NotificationDigest[]
@@ -1306,6 +1308,16 @@ model Incident {
   createdBy       User?           @relation("IncidentCreator", fields: [createdById], references: [id], onDelete: SetNull)
   /// Quando foi resolvido (relatório de tempo até a resolução); limpo se reaberto.
   resolvedAt      DateTime?       @db.Timestamptz(3)
+  /// Prazo de orientação do incidente crítico (08/12/2026, `packages/shared/src/incident-guidance.ts`): quando ficou
+  /// crítico pela primeira vez (o relógio começa) e o prazo de 4 horas úteis, gravado. Nulos no que nunca ficou crítico
+  /// desde então; não voltam a nulo se a severidade baixar.
+  criticalSince   DateTime?       @db.Timestamptz(3)
+  guidanceDueAt   DateTime?       @db.Timestamptz(3)
+  /// A orientação da Verax ao cliente (o relógio para): quando, o texto que o cliente vê e quem registrou.
+  guidanceAt      DateTime?       @db.Timestamptz(3)
+  guidanceNote    String?         @db.VarChar(1000)
+  guidanceById    String?
+  guidanceBy      User?           @relation("IncidentGuidanceBy", fields: [guidanceById], references: [id], onDelete: SetNull)
   createdAt       DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime        @updatedAt @db.Timestamptz(3)
   findings        Finding[]
@@ -1317,6 +1329,10 @@ model Incident {
   /// Expurgo diário: incidentes sem atividade antes do corte.
   @@index([tenantId, lastSeenAt])
   @@index([createdById])
+  /// A fila "aguardando orientação" (pelo prazo) e o resumo do período (pelo começo do relógio).
+  @@index([tenantId, guidanceDueAt])
+  @@index([tenantId, criticalSince])
+  @@index([guidanceById])
 }
 
 /// Uma varredura de postura (T5.8) de uma conta: a nota e as contagens. As checagens reprovadas ficam em
