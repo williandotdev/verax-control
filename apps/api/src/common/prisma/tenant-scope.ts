@@ -88,6 +88,11 @@ export const TENANT_SCOPED_MODELS = [
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
+  // Plano de correções e aceite de risco: a Verax cria e planeja as ações, o cliente define o responsável, atualiza o
+  // status e aceita riscos, tudo pelo escopo da sessão.
+  'remediationAction',
+  'remediationEvent',
+  'riskAcceptance',
   // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'analyzedUsageDay',
   // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
