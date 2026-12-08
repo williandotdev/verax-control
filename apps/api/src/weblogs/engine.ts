@@ -1,5 +1,8 @@
 import type { EngineDetections } from '../detection-rules/compile.js';
 import { matchesExpectation, parseAlbKey } from './alb/alb-key.js';
+import { ApiHistory, type ApiHistoryState } from './api-history.js';
+import { API_RULE_IDS, loginBaselines } from './api-rules.js';
+import { ApiWatch } from './api-watch.js';
 import { ClientClassifier } from './client-class.js';
 import { type DetectionDraft, DetectionTally, type DetectionView, toDetectionDraft } from './detections.js';
 import type { ProviderRanges } from './data/proxy-ranges.js';
@@ -30,7 +33,14 @@ import {
   type WebRuleId,
   type WindowView,
 } from './rules.js';
-import { type ClientRef, type LineOutcome, type Slot, type TallyCounters, WebTally } from './tally.js';
+import {
+  type ClientRef,
+  combineObservers,
+  type LineOutcome,
+  type Slot,
+  type TallyCounters,
+  WebTally,
+} from './tally.js';
 import type { CountryLookup, ObjectTraffic } from './traffic.js';
 import { TrustedSources, type WebTrustedSource } from './trusted-sources.js';
 
@@ -60,8 +70,11 @@ import { TrustedSources, type WebTrustedSource } from './trusted-sources.js';
  * **Limites que ficam** (dizer ao cliente, não esconder):
  *
  * 1. **Lento ou espalhado:** 19 falhas ou 9 sondas a cada 15 min, ou um /64 (IPv6) por tentativa, não passam de nenhum
- *    limite. A regra por /24 e /48 em 24 h é a 990408 (fase 2). A 990407 só vê o que passa de 500 falhas em 15 min por
- *    host e rota: com certificado curinga, até 50 subdomínios por slot somam à parte, e a linha sem SNI (ou ambígua) também.
+ *    limite por endereço. A 990408 soma todos os endereços de uma rota de login em 1 h, em 6 h e em 24 h, contra o normal
+ *    da mesma hora (`api-rules.ts`), e a evidência agrupa os maiores por /24 e /48; ela só alerta depois de 7 dias de
+ *    história da rota. A 990407 só vê o que passa de 500 falhas em 15 min por host e rota (200, e 5 vezes o normal, com
+ *    a história): com certificado curinga, até 50 subdomínios por slot somam à parte, e a linha sem SNI (ou ambígua)
+ *    também.
  * 2. **Atrás de CDN ou proxy**, ou sem a lista de faixas (`data/proxy-ranges.ts`): as regras por IP ficam desligadas. Só a
  *    990403 e a 990407 seguem, sem IP.
  * 3. **Login que responde sempre 200**, por GraphQL, por GET (Basic) ou com nome fora da lista: só volume, ou nada, até o
@@ -116,7 +129,10 @@ export interface EvaluateInput {
   now: number;
   /** A fonte do WAF da conta está `collecting`. */
   wafCollecting?: boolean;
-  /** Mediana de falhas por 15 min nos 7 dias anteriores, por `baselineKey` (PR-9). */
+  /**
+   * Mediana de falhas por 15 min na mesma hora dos 7 dias anteriores, por `baselineKey`. Sem ela, a da linha de base do
+   * motor (`api-history.ts`), das rotas que já têm os 7 dias.
+   */
   baselines?: ReadonlyMap<string, number>;
   /**
    * O multiplicador do cliente (`WebSourceSettings.thresholdMultiplier`, de 0,5 a 10): vale para os mesmos limites de
@@ -132,6 +148,10 @@ export const ENGINE_NOTES = [
   'proxy_ranges_unavailable',
   'trusted_rejected',
   'truncated',
+  /** A contagem por rota do abuso de API chegou ao orçamento de memória: as rotas movimentadas param de ser medidas. */
+  'api_truncated',
+  /** A linha de base do abuso de API está no teto: alguma rota nova ficou de fora (`api-history.ts`), nas últimas 24 h. */
+  'api_baseline_full',
 ] as const;
 export type EngineNote = (typeof ENGINE_NOTES)[number];
 
@@ -154,6 +174,11 @@ export interface EvaluateResult {
    * regra (a observação dela) e do balanceador. Nunca entram na observação do balanceador nem no resumo do dia.
    */
   detections: DetectionDraft[];
+  /**
+   * As de abuso de API (990408 a 990412) de rota que ainda aprende o normal (`api-history.ts`): só contam na observação
+   * do balanceador, em qualquer modo. Nunca são gravadas como achado.
+   */
+  learning: WebFindingDraft[];
 }
 
 export type OpenResult =
@@ -179,24 +204,33 @@ export class WebLogEngine {
   private closedThrough: number | null = null;
   private readonly peaks = new Map<string, { level: number; lastMs: number; client: string | null }>();
   private readonly detections: DetectionTally;
+  private readonly api: ApiWatch;
+  private readonly history: ApiHistory;
+  private readonly countries: CountryLookup | null;
 
   constructor(options: EngineOptions) {
     const limits = options.limits ?? DEFAULT_LIMITS;
     this.source = options.source;
     this.prefix = options.prefix ?? '';
     this.ranges = options.ranges;
+    this.countries = options.countries ?? null;
     this.trusted = new TrustedSources(options.trusted ?? [], options.now);
     this.classifier = this.classifierFor(options.now);
     this.detections = new DetectionTally(limits.maxDetectionCells);
     if (options.detections !== undefined) this.detections.configure(options.detections);
+    const hash = new KeyedHash(options.hashKey);
+    const routes = new RouteTable(options.routes ?? []);
+    this.api = new ApiWatch({ hash, limits, tagOf: (ref) => this.tally.tagOf(ref) });
+    this.api.configure(routes, this.trustedPredicate());
+    this.history = new ApiHistory(options.now, this.countries);
     this.tally = new WebTally({
       loadBalancer: options.source.loadBalancer,
-      hash: new KeyedHash(options.hashKey),
+      hash,
       limits,
-      routes: new RouteTable(options.routes ?? []),
+      routes,
       classifier: this.classifier,
-      countries: options.countries ?? null,
-      observer: this.detections,
+      countries: this.countries,
+      observer: combineObservers([this.detections, this.api]),
     });
     this.digest = new NoiseDigest(limits.maxDayClients);
   }
@@ -225,7 +259,9 @@ export class WebLogEngine {
     this.trusted = new TrustedSources(config.trusted, config.now);
     this.classifier = this.classifierFor(config.now);
     if (config.detections !== undefined) this.detections.configure(config.detections);
-    if (!this.tally.configure(new RouteTable(config.routes), this.classifier)) return;
+    const routes = new RouteTable(config.routes);
+    this.api.configure(routes, this.trustedPredicate());
+    if (!this.tally.configure(routes, this.classifier)) return;
     this.digest.forget((key) => this.isDirect(key));
     for (const [key, { client }] of this.peaks) {
       if (client !== null && !this.isDirect(client)) this.peaks.delete(key);
@@ -237,8 +273,8 @@ export class WebLogEngine {
     return ip !== null && this.classifier.classify(ip) === 'direct';
   }
 
-  get usage(): WebTally['usage'] {
-    return this.tally.usage;
+  get usage(): WebTally['usage'] & { apiHashCells: number } {
+    return { ...this.tally.usage, apiHashCells: this.api.usage.hashCells };
   }
 
   /**
@@ -308,9 +344,14 @@ export class WebLogEngine {
     const { now } = input;
     const context = {
       wafCollecting: input.wafCollecting ?? false,
-      baselines: input.baselines ?? new Map<string, number>(),
+      baselines: input.baselines ?? loginBaselines(this.history, now),
       multiplier: input.multiplier ?? 1,
       tagOf: (client: ClientRef): number => this.tally.tagOf(client),
+      api: {
+        history: this.history,
+        slots: () => this.tally.slots.values(),
+        countryCode: (index: number): string | null => this.countries?.code(index) ?? null,
+      },
     };
     const open = [...this.tally.slots.keys()]
       .filter((index) => this.closedThrough === null || index > this.closedThrough)
@@ -345,18 +386,21 @@ export class WebLogEngine {
       }
     }
 
-    // As sérias marcam o cliente antes de a barra do resumo ser olhada.
+    // As de abuso de API de rota que ainda aprende o normal só vão para a observação.
+    const learning = hits.filter((hit) => hit.learning === true);
+    const active = hits.filter((hit) => hit.learning !== true);
+    // As sérias marcam o cliente antes de a barra do resumo ser olhada. As de abuso de API são por rota: não marcam ninguém.
     let marked = 0;
-    for (const hit of hits) {
+    for (const hit of active) {
       if (NOISE_RULES.has(hit.rule)) this.digest.markNoise(hit);
-      else this.digest.markSerious(hit);
+      else if (!API_RULE_IDS.has(hit.rule)) this.digest.markSerious(hit);
       marked += 1;
       if (marked % STEP_ITEMS === 0) yield;
     }
     yield;
     const live = this.digest.live([...this.tally.slots.values(), ...this.tally.late.values()]);
     yield;
-    const own = hits.filter((hit) => !NOISE_RULES.has(hit.rule) || this.digest.isTargeted(hit, live));
+    const own = active.filter((hit) => !NOISE_RULES.has(hit.rule) || this.digest.isTargeted(hit, live));
     const chosen = this.fold(this.strongest(own));
     yield;
     const drafts: WebFindingDraft[] = [];
@@ -367,6 +411,8 @@ export class WebLogEngine {
     }
     yield;
     drafts.push(...this.digest.drafts(this.source, live, now));
+    yield;
+    const learned = this.fold(this.strongest(learning)).map((hit) => toWebFindingDraft(this.source, hit));
     yield;
     // As regras por cliente, nas mesmas janelas (o objeto atrasado, sozinho). A fonte confiável cala a regra por endereço.
     const detectionViews: DetectionView[] = [
@@ -386,7 +432,7 @@ export class WebLogEngine {
 
     const result: EvaluateResult = {
       drafts,
-      notes: this.notes(),
+      notes: this.notes(now),
       counters: { ...this.tally.counters },
       suppressed: [...suppressed]
         .map(([label, clients]) => {
@@ -402,6 +448,7 @@ export class WebLogEngine {
       unkeyed: this.unkeyed(),
       closedThrough: this.closedThrough,
       detections,
+      learning: learned,
     };
     yield;
     yield* this.roll(now);
@@ -483,17 +530,19 @@ export class WebLogEngine {
     return out;
   }
 
-  private notes(): EngineNote[] {
+  private notes(now: number): EngineNote[] {
     const notes: EngineNote[] = [];
     let lines = 0;
     let direct = 0;
     let unverified = 0;
     let truncated = false;
+    let squeezed = false;
     for (const slot of this.tally.slots.values()) {
       lines += slot.lines;
       direct += slot.direct;
       unverified += slot.unverified;
       truncated ||= slot.truncated;
+      squeezed ||= slot.api?.squeezed ?? false;
     }
     const known = lines - unverified;
     if (known > 0 && known - direct >= 0.5 * known) notes.push('behind_proxy');
@@ -501,6 +550,8 @@ export class WebLogEngine {
     if (this.classifier.status === 'unavailable') notes.push('proxy_ranges_unavailable');
     if (this.trusted.rejected.length > 0) notes.push('trusted_rejected');
     if (truncated) notes.push('truncated');
+    if (squeezed) notes.push('api_truncated');
+    if (this.history.fullSince(now)) notes.push('api_baseline_full');
     return notes;
   }
 
@@ -525,12 +576,14 @@ export class WebLogEngine {
     const oldest = Math.ceil(now / SLOT_MS) - KEEP_SLOTS;
     for (const slot of [...this.tally.late.values()]) {
       this.digest.settle(slot, now);
+      this.history.settle(slot, now);
       this.tally.drop(slot);
     }
     for (const slot of [...this.tally.slots.values()].sort((a, b) => a.index - b.index)) {
       yield;
       if (slot.index <= oldest) {
         this.digest.settle(slot, now);
+        this.history.settle(slot, now);
         this.tally.drop(slot);
         continue;
       }
@@ -550,6 +603,22 @@ export class WebLogEngine {
   restore(state: unknown): void {
     this.digest.restore(state);
     this.digest.forget((key) => this.isDirect(key));
+  }
+
+  /** Quem é fonte confiável, para a contagem por rota; null sem nenhuma em vigor (nada a conferir por linha). */
+  private trustedPredicate(): ((ip: string) => boolean) | null {
+    const trusted = this.trusted;
+    return trusted.empty ? null : (ip) => trusted.sourceOf(ip) !== null;
+  }
+
+  /** A linha de base do abuso de API (`api-history.ts`), para a tarefa guardar entre reinícios. */
+  historySnapshot(): ApiHistoryState {
+    return this.history.snapshot();
+  }
+
+  /** Vem do banco: o que não serve lança, e a linha de base recomeça (com o aprendizado de 7 dias). */
+  restoreHistory(state: unknown, now: number): void {
+    this.history.restore(state, now);
   }
 }
 
