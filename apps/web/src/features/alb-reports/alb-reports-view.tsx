@@ -17,7 +17,12 @@ import { Notice } from '@/components/ui/status';
 import { SEVERITY_MARKS, SEVERITY_STYLES } from '@/design/severity';
 import { SelectInput } from '@/features/admin/admin-ui';
 import { ReportContext } from '@/features/reports/report-context';
-import { type ReportColumn, ReportSection, ReportTable } from '@/features/reports/report-table';
+import {
+  type CsvColumn,
+  type ReportColumn,
+  ReportSection,
+  ReportTable,
+} from '@/features/reports/report-table';
 import { cn } from '@/lib/cn';
 import { formatCount, formatMinute, plural } from '@/lib/format';
 import { AddressDetailSheet, AnalysisBadge } from './address-detail-sheet';
@@ -253,38 +258,35 @@ function TopAddresses({ data, onPick }: { data: WebAddresses; onPick: (address: 
     },
   ];
   // As colunas a mais do CSV: o que a tela mostra no detalhe.
-  const extra: ReportColumn<WebAddress>[] = [
-    { header: 'Nota', cell: () => null, csv: (row) => row.analysis.score },
-    {
-      header: 'Motivos',
-      cell: () => null,
-      csv: (row) => row.analysis.reasons.map((reason) => reason.text).join(' | '),
-    },
-    { header: 'Classe', cell: () => null, csv: (row) => ADDRESS_CLASS_LABELS[row.clientClass] },
-    { header: '2xx', cell: () => null, csv: (row) => row.status.s2xx },
-    { header: '3xx', cell: () => null, csv: (row) => row.status.s3xx },
-    { header: '404', cell: () => null, csv: (row) => row.status.s404 },
-    { header: 'Falhas de login', cell: () => null, csv: (row) => row.loginFailures },
-    { header: 'Sondas', cell: () => null, csv: (row) => row.probes },
-    { header: 'Ferramenta', cell: () => null, csv: (row) => row.tools },
-    { header: 'Rotas distintas', cell: () => null, csv: (row) => row.routesDistinct },
-    { header: 'Horas ativas', cell: () => null, csv: (row) => row.activeHours },
-    { header: 'Alertas', cell: () => null, csv: (row) => row.alerts },
-    { header: 'Primeira vez', cell: () => null, csv: (row) => row.firstSeenAt },
-    { header: 'Última vez', cell: () => null, csv: (row) => row.lastSeenAt },
+  const extra: CsvColumn<WebAddress>[] = [
+    { header: 'Nota', csv: (row) => row.analysis.score },
+    { header: 'Motivos', csv: (row) => row.analysis.reasons.map((reason) => reason.text).join(' | ') },
+    { header: 'Classe', csv: (row) => ADDRESS_CLASS_LABELS[row.clientClass] },
+    { header: '2xx', csv: (row) => row.status.s2xx },
+    { header: '3xx', csv: (row) => row.status.s3xx },
+    { header: '404', csv: (row) => row.status.s404 },
+    { header: 'Falhas de login', csv: (row) => row.loginFailures },
+    { header: 'Sondas', csv: (row) => row.probes },
+    { header: 'Ferramenta', csv: (row) => row.tools },
+    { header: 'Rotas distintas', csv: (row) => row.routesDistinct },
+    { header: 'Horas ativas', csv: (row) => row.activeHours },
+    { header: 'Alertas', csv: (row) => row.alerts },
+    { header: 'Primeira vez', csv: (row) => row.firstSeenAt },
+    { header: 'Última vez', csv: (row) => row.lastSeenAt },
   ];
   return (
     <div className="space-y-2">
-      <ReportSection
+      <ReportTable
         caption="Principais IPs"
         file="balanceador-ips"
         rows={data.addresses}
-        csv={[...columns, ...extra].flatMap((column) =>
-          column.csv === undefined ? [] : [{ header: column.header, csv: column.csv }],
-        )}
-      >
-        <AddressTable rows={data.addresses} columns={columns} />
-      </ReportSection>
+        rowKey={(row) => row.address}
+        rowProps={(row) => ({ 'data-address-row': row.address })}
+        columns={columns}
+        csvExtra={extra}
+        resetKey={`${data.window}:${data.source ?? ALL}`}
+        empty="Nenhum endereço no período."
+      />
       {data.throughProxy !== null && data.throughProxy.requests > 0 && (
         <p className="rounded-field border p-3 text-sm">
           <span className="font-medium">{WEB_ADDRESS_PROXY_LABEL}:</span>{' '}
@@ -299,63 +301,6 @@ function TopAddresses({ data, onPick }: { data: WebAddresses; onPick: (address: 
         Os {formatCount(data.addresses.length)} endereços com mais requisições{' '}
         {ALB_WINDOW_LABELS[data.window].text}.
       </p>
-    </div>
-  );
-}
-
-/** A tabela dos principais IPs (rola por dentro no celular). */
-function AddressTable({
-  rows,
-  columns,
-}: {
-  rows: readonly WebAddress[];
-  columns: readonly ReportColumn<WebAddress>[];
-}) {
-  if (rows.length === 0) {
-    return (
-      <p className="rounded-field border p-3 text-sm text-muted-foreground">Nenhum endereço no período.</p>
-    );
-  }
-  return (
-    <div
-      role="region"
-      aria-label="Tabela: Principais IPs"
-      tabIndex={0}
-      className="overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <table className="w-full text-sm">
-        <caption className="sr-only">Principais IPs</caption>
-        <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
-          <tr>
-            {columns.map((column) => (
-              <th
-                key={column.header}
-                scope="col"
-                className={cn(
-                  'px-3 py-2 font-medium whitespace-nowrap',
-                  column.align === 'right' && 'text-right',
-                )}
-              >
-                {column.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.address} data-address-row={row.address} className="border-t">
-              {columns.map((column) => (
-                <td
-                  key={column.header}
-                  className={cn('px-3 py-2 align-top', column.align === 'right' && 'text-right tabular-nums')}
-                >
-                  {column.cell(row)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -428,6 +373,8 @@ const agentColumns: ReportColumn<WebReportAgent>[] = [
 
 function ReportBody({ data }: { data: WebReport }) {
   const hourly = data.bucketHours < 24;
+  // Trocou o período ou o balanceador, as tabelas voltam à primeira página.
+  const resetKey = `${data.window}:${data.source ?? ALL}`;
   const rows = data.timeline.map((bucket) => ({
     date: hourly ? bucket.at : bucket.at.slice(0, 10),
     ok: Math.max(0, bucket.requests - bucket.clientErrors - bucket.serverErrors),
@@ -486,6 +433,7 @@ function ReportBody({ data }: { data: WebReport }) {
         <ReportTable
           caption="Principais rotas"
           file="balanceador-rotas"
+          resetKey={resetKey}
           rows={data.routes}
           rowKey={(row) => row.path}
           columns={routeColumns}
@@ -494,6 +442,7 @@ function ReportBody({ data }: { data: WebReport }) {
         <ReportTable
           caption="Erros 5xx por rota"
           file="balanceador-5xx"
+          resetKey={resetKey}
           rows={data.serverErrorRoutes}
           rowKey={(row) => row.path}
           columns={routeColumns}
@@ -503,6 +452,7 @@ function ReportBody({ data }: { data: WebReport }) {
       <ReportTable
         caption="User agents"
         file="balanceador-user-agents"
+        resetKey={resetKey}
         rows={data.agents}
         rowKey={(row) => row.family}
         columns={agentColumns}

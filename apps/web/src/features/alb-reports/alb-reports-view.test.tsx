@@ -94,6 +94,13 @@ const rowOf = (address: string) => {
   return row;
 };
 
+/** A paginação da tabela dos principais IPs (ao lado do quadro). */
+const addressPages = () => {
+  const block = screen.getByRole('region', { name: 'Tabela: Principais IPs' }).parentElement;
+  if (block === null) throw new Error('sem bloco');
+  return within(block).getByRole('navigation', { name: 'Paginação' });
+};
+
 describe('relatórios do balanceador', () => {
   it('os principais IPs, com a marca e o motivo, a fonte confiável e a CDN à parte', async () => {
     answer();
@@ -109,6 +116,38 @@ describe('relatórios do balanceador', () => {
     expect(await screen.findByRole('region', { name: 'Tabela: Principais rotas' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Tabela: Erros 5xx por rota' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Tabela: User agents' })).toBeVisible();
+  });
+
+  it('os principais IPs rolam por dentro do quadro e vêm em páginas', async () => {
+    answer();
+    renderView();
+    const frame = await screen.findByRole('region', { name: 'Tabela: Principais IPs' });
+    // O quadro de tabela: altura que encaixa na janela, rolagem por dentro e foco pelo teclado.
+    expect(frame).toHaveClass('table-frame');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    const nav = addressPages();
+    const total = demoAlbAddresses('24h', undefined, [], NOW).addresses.length;
+    expect(total).toBeGreaterThan(25);
+    expect(nav).toHaveTextContent(`1–25 de ${total}`);
+    expect(nav).toHaveTextContent('Página 1 de 2');
+    expect(within(frame).getAllByRole('row')).toHaveLength(26);
+    await userEvent.click(within(nav).getByRole('button', { name: 'Próxima página' }));
+    expect(nav).toHaveTextContent(`26–${total} de ${total}`);
+    expect(within(frame).getAllByRole('row')).toHaveLength(total - 25 + 1);
+    // O tamanho da página: tudo numa página só, de volta à primeira.
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    expect(nav).toHaveTextContent(`1–${total} de ${total}`);
+    expect(within(frame).getAllByRole('row')).toHaveLength(total + 1);
+  });
+
+  it('trocar o balanceador volta a tabela à primeira página', async () => {
+    answer();
+    renderView();
+    await screen.findByRole('region', { name: 'Tabela: Principais IPs' });
+    await userEvent.click(within(addressPages()).getByRole('button', { name: 'Próxima página' }));
+    expect(addressPages()).toHaveTextContent('Página 2 de 2');
+    await userEvent.selectOptions(screen.getByLabelText('Balanceador'), DEMO_ALB_SOURCES[0].id);
+    await waitFor(() => expect(addressPages()).toHaveTextContent('Página 1 de 2'));
   });
 
   it('o balanceador escolhido vai no pedido', async () => {

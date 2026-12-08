@@ -89,7 +89,7 @@ test.describe('exceções a partir de um caso (modo mock): acessibilidade', () =
         await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().click();
 
         await goInside(page, '/cadastros/excecoes');
-        const section = page.getByRole('region', { name: 'Exceções amplas' });
+        const section = page.getByRole('region', { name: 'Exceções amplas', exact: true });
         // No celular, a tabela vira uma lista de cartões com o mesmo nome (E-05).
         await expect(
           section.getByRole(width < 768 ? 'list' : 'table', { name: 'Exceções amplas do cliente' }),
@@ -142,7 +142,7 @@ test.describe('exceções a partir de um caso (modo mock): os fluxos', () => {
     await dialog.getByRole('button', { name: 'Fechar', exact: true }).last().click();
 
     await goInside(page, '/cadastros/excecoes');
-    const section = page.getByRole('region', { name: 'Exceções amplas' });
+    const section = page.getByRole('region', { name: 'Exceções amplas', exact: true });
     const row = section.getByRole('row', { name: /Robô de inventário/ });
     await expect(row).toContainText('Até alta');
     await row.getByRole('button', { name: 'Revogar a exceção ampla da regra 80202' }).click();
@@ -167,7 +167,7 @@ test.describe('exceções a partir de um caso (modo mock): os fluxos', () => {
     await page.goto('/cadastros/excecoes');
     await expect(page.getByRole('heading', { level: 1, name: 'Exceções' })).toBeVisible();
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Exceções amplas' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Exceções amplas', exact: true })).toHaveCount(0);
     expect(asked).toEqual([]);
   });
 });
