@@ -514,7 +514,7 @@ function AssetsShell({ children, updatedAt }: { children: ReactNode; updatedAt?:
   return (
     <section className="space-y-4">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Ativos e identidades</h1>
+        <h1 className="text-page">Ativos e identidades</h1>
         <p className="text-sm text-muted-foreground">
           O que existe em cada conta AWS do cliente, lido pelo papel somente leitura uma vez por dia, com o
           risco de cada item.

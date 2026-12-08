@@ -79,13 +79,13 @@ export function DataTable<T>({
     );
   else
     body = (
-      <div data-tour="tabela" className="overflow-x-auto rounded-lg border">
+      <div data-tour="tabela" className="glass overflow-x-auto rounded-panel">
         <table className="w-full text-sm">
           <caption className="sr-only">{caption}</caption>
-          <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+          <thead className="text-left text-xs text-muted-foreground">
             <tr>
               {columns.map((column) => (
-                <th key={column.key} scope="col" className={cn('px-3 py-2 font-medium', column.className)}>
+                <th key={column.key} scope="col" className={cn('px-4 py-3 font-medium', column.className)}>
                   {column.header}
                 </th>
               ))}
@@ -95,11 +95,11 @@ export function DataTable<T>({
             {rows.map((row) => (
               <tr
                 key={rowKey(row)}
-                className={cn('border-t', onRowClick && 'cursor-pointer hover:bg-foreground/[0.03]')}
+                className={cn('border-t', onRowClick && 'cursor-pointer hover:bg-foreground/[0.04]')}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
               >
                 {columns.map((column) => (
-                  <td key={column.key} className={cn('px-3 py-2 align-top', column.className)}>
+                  <td key={column.key} className={cn('px-4 py-2.5 align-top', column.className)}>
                     {column.cell(row)}
                   </td>
                 ))}
@@ -150,7 +150,7 @@ function CardList<T>({
   const status = columns.find((column) => column.card === 'status');
   const rest = columns.filter((column) => column.card === undefined);
   return (
-    <ul data-tour="tabela" aria-label={caption} className="divide-y rounded-lg border">
+    <ul data-tour="tabela" aria-label={caption} className="glass divide-y overflow-hidden rounded-panel">
       {rows.map((row) => (
         <li
           key={rowKey(row)}

@@ -13,7 +13,9 @@
 #    (init-api-users.sh) → smoke test;
 # 2. rotação das cinco senhas, agora com duas contas AWS de exemplo → smoke test, e as senhas antigas recusadas;
 # 3. filebeat do manager gravando no indexer com TLS verificado e com o usuário wazuh_filebeat (só escrita): um alerta
-#    posto no alerts.json chega ao índice do dia pelo pipeline do módulo, com o template do Wazuh instalado por ele;
+#    posto no alerts.json chega ao índice do dia pelo pipeline do módulo, com o template do Wazuh instalado por ele, e
+#    sem o previous_output (os eventos de base de uma contagem): o invólucro do configure-indexer.sh continua no lugar
+#    depois de o filebeat conectar;
 # 4. contas AWS sem chave (fase 2, PR-V4'): módulo aws-s3 aceito pelo manager, um bucket por fonte com o profile da
 #    conta, só leitura (remove_from_bucket no), profiles de web identity (papel derivado, token do Google do host, sem
 #    chave nem credential_process) só para o root (no diretório em memória do host, só leitura no manager), o boto3 do
@@ -235,9 +237,10 @@ match_count() { grep -oE "$1" <<<"$response_body" | head -n 1 || true; }
 # Um alerta de nível 5 posto no alerts.json (o que o analysisd grava) tem de aparecer no índice do dia: o caminho
 # inteiro do filebeat com o usuário só de escrita (bulk, criação do índice e pipeline). O filebeat só abre a conexão
 # com o indexer quando tem o que enviar (um manager sem agentes e com corte no nível 5 pode ficar minutos sem alerta):
-# é este alerta que força a conexão, e só depois dele o template e o pipeline existem.
+# é este alerta que força a conexão, e só depois dele o template existe. O alerta vem como um de contagem (frequency),
+# com o previous_output que o analysisd grava (o log dos eventos de base), e tem de chegar ao índice sem ele.
 alert_marker="verax-ci-$(date -u +%s)"
-alert=$(printf '{"timestamp":"%s","rule":{"level":5,"description":"Verax CI: alerta de teste","id":"999999","firedtimes":1,"mail":false,"groups":["verax-ci"]},"agent":{"id":"000","name":"wazuh.manager"},"manager":{"name":"wazuh.manager"},"id":"%s.1","decoder":{"name":"json"},"data":{"verax_ci":"%s"},"location":"verax-ci"}' \
+alert=$(printf '{"timestamp":"%s","rule":{"level":5,"description":"Verax CI: alerta de teste","id":"999999","frequency":10,"firedtimes":1,"mail":false,"groups":["verax-ci"]},"agent":{"id":"000","name":"wazuh.manager"},"manager":{"name":"wazuh.manager"},"id":"%s.1","decoder":{"name":"json"},"data":{"verax_ci":"%s"},"previous_output":"evento de base verax-ci 1\\nevento de base verax-ci 2","location":"verax-ci"}' \
   "$(date -u +%Y-%m-%dT%H:%M:%S.000+0000)" "$(date -u +%s)" "$alert_marker")
 docker exec "$manager" sh -c "printf '%s\n' '$alert' >>/var/ossec/logs/alerts/alerts.json"
 for _ in {1..36}; do
@@ -246,12 +249,21 @@ for _ in {1..36}; do
   sleep 5
 done
 expect "alerta do alerts.json indexado pelo filebeat no índice do dia" '"count":1' "$(match_count '"count":[0-9]+')"
-# O que o filebeat instalou ao conectar, com as permissões do wazuh_filebeat: o template legado do Wazuh e o pipeline
-# de ingestão do módulo (o índice do dia vem do `date_index_name` dele).
+indexer_admin GET "/wazuh-alerts-4.x-*/_search?q=data.verax_ci:$alert_marker&filter_path=hits.hits._source" </dev/null
+expect "o alerta indexado é o do teste" 1 "$(grep -c "$alert_marker" <<<"$response_body" || true)"
+expect "alerta de contagem indexado sem o previous_output (os eventos de base não são guardados)" 0 \
+  "$(grep -c -e previous_output -e 'evento de base verax-ci' <<<"$response_body" || true)"
+# O que o filebeat instalou ao conectar, com as permissões do wazuh_filebeat: o template legado do Wazuh. O pipeline de
+# ingestão do módulo (o índice do dia vem do `date_index_name` dele) já existia, posto pelo configure-indexer.sh como
+# invólucro que tira o previous_output, e o filebeat não o sobrescreve.
 indexer_admin GET /_template/wazuh </dev/null
 expect "template wazuh instalado pelo filebeat" 200 "$response_code"
 indexer_admin GET /_ingest/pipeline/filebeat-7.10.2-wazuh-alerts-pipeline </dev/null
-expect "pipeline do módulo wazuh instalado pelo filebeat" 200 "$response_code"
+expect "pipeline dos alertas que o filebeat usa existe" 200 "$response_code"
+expect "o filebeat manteve o invólucro (cópia do módulo, depois a remoção do previous_output)" 2 \
+  "$(grep -oE '"name":"verax-wazuh-alerts-modulo"|"field":"previous_output"' <<<"$response_body" | sort -u | grep -c . || true)"
+indexer_admin GET /_ingest/pipeline/verax-wazuh-alerts-modulo </dev/null
+expect "cópia do pipeline do módulo wazuh no indexer" 1 "$(grep -c '"date_index_name"' <<<"$response_body" || true)"
 # O harvester de inventário do manager (4.14.9) sobe mesmo com o bloco <indexer> desligado e tenta criar um template
 # wazuh-states-inventory-* por tipo com a credencial do keystore, a do filebeat: tem de falhar (um aviso por índice a
 # cada partida, nada indexado). Se um dia conseguir, o usuário do filebeat ganhou permissão demais.

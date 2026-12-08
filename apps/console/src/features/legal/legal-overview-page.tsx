@@ -140,7 +140,7 @@ export function LegalOverviewPage() {
   return (
     <div className="space-y-4">
       <header className="max-w-3xl space-y-1">
-        <h1 className="text-2xl font-semibold">Textos legais</h1>
+        <h1 className="text-page">Textos legais</h1>
         <p className="text-sm text-muted-foreground">
           Termos de uso, Política de privacidade e DPA, em Markdown. O site mostra a versão vigente de cada
           um, e o checkout exige o aceite das três vigentes. Publicar uma versão nova vale na hora: quem

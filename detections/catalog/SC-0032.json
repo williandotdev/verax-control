@@ -1,0 +1,18 @@
+{
+  "id": "SC-0032",
+  "title": "Permissões postas direto em usuários e grupos IAM",
+  "goal": "Detectar política inline posta direto num usuário ou num grupo IAM (a de administrador fica no cenário de privilégio de administrador). Permissão fora das políticas gerenciadas é difícil de auditar e é um jeito comum de ampliar o acesso de uma identidade comprometida.",
+  "logSources": ["cloudtrail"],
+  "rules": ["100333"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": ["T1098.003"]
+  },
+  "severity": "medium",
+  "expectedResponse": "Ler a política posta e confirmar com o dono da conta se ela era esperada. Se não era: removê-la, revisar o que a identidade fez com a permissão nova e tratar quem a pôs como possivelmente comprometido.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": false,
+  "evidence": []
+}

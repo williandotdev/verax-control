@@ -16,7 +16,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
 | `scripts/init-certs.sh`            | Emite os certificados TLS com uma CA própria, uma vez.                                              |
 | `scripts/init-security.sh`         | Gera os usuários internos do indexer com o hash das senhas.                                         |
 | `scripts/security-admin.sh`        | Aplica a configuração de segurança no indexer (securityadmin).                                      |
-| `scripts/configure-indexer.sh`     | Retenção (7 dias), 1 shard por índice de alertas e nenhum snapshot.                                 |
+| `scripts/configure-indexer.sh`     | Retenção (7 dias), 1 shard por índice de alertas, alertas sem `previous_output` e nenhum snapshot.  |
 | `scripts/render-manager-config.py` | Gera o `ossec.conf` do manager e os arquivos da AWS a partir das contas.                            |
 | `scripts/lib-passwords.sh`         | Formato, geração e conferência das senhas.                                                          |
 | `scripts/smoke-test.sh`            | Verificações de segurança, no fim de toda subida.                                                   |
