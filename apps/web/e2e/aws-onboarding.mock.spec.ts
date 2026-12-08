@@ -41,6 +41,7 @@ const AXE_SCROLL_TOLERANCE_PX = 13;
 const TABLE_FRAMES = [
   { name: 'Tabela: O que a descoberta não conseguiu ler', tab: 'Conexão e pilha' },
   { name: 'Tabela: Saúde da coleta de cada fonte autorizada', tab: 'Fontes lidas' },
+  { name: 'Tabela: Regiões da conta e a leitura de cada uma', tab: 'Regiões' },
 ] as const;
 
 /** Troca a aba do detalhe da conta já conectada pelo nome dela (sem a contagem). */
@@ -345,7 +346,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
   }) => {
     // Quem administra o cliente não tem, no cabeçalho, o seletor de cliente da Verax (que a 320 px passa da tela).
     const sheet = await openOnPhone(page, 'admin_cliente', 320);
-    // Nesta largura os dois quadros rolam de lado em qualquer sistema, bem além da folga que o axe dá antes de tratar
+    // Nesta largura os quadros rolam de lado em qualquer sistema, bem além da folga que o axe dá antes de tratar
     // um quadro como rolável (a 360 px, o das leituras que ficaram de fora só passa dela com a fonte do Linux). É o
     // que faz a regra `scrollable-region-focusable` valer aqui, e não só na integração contínua.
     // Cada quadro é uma região com o nome da tabela dele, alcançável pelo teclado (sem mouse, é o foco no quadro que
@@ -363,6 +364,8 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     }
     // Com o foco no quadro, as setas rolam a tabela.
     const monitor = sheet.getByRole('region', { name: TABLE_FRAMES[1].name, exact: true });
+    await showTab(sheet, TABLE_FRAMES[1].tab);
+    await monitor.focus();
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => monitor.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   });
