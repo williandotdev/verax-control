@@ -3,14 +3,20 @@ import { expect, type Page, test } from '@playwright/test';
 import { skipDemoTour } from './demo-tour';
 
 /**
- * Gráfico de radar do MITRE ATT&CK (aba MITRE ATT&CK da tela Detecções) no navegador, sobre a demonstração
+ * Gráfico de radar do MITRE ATT&CK (a terceira faixa da tela Detecções; até 08/12/2026, uma aba) no navegador, sobre a demonstração
  * (`dev:mock`): nos dois temas, a 360, 768 e 1280 px, sem violação de acessibilidade (WCAG 2.2 AA) com a dica aberta
  * pelo teclado, com o contraste da linha, dos pontos e dos nomes medido (o axe não mede texto de SVG), sem nome cortado
  * nem encostado em outro e sem rolagem horizontal da página; o clique, o Enter e o toque que levam à lista filtrada.
  */
 
 const open = async (page: Page, period = '30d') => {
-  await page.goto(`/?analise=mitre&periodo=${period}`);
+  await page.goto(`/?periodo=${period}`);
+  // Abaixo de 1280 px, a faixa começa recolhida (como as outras duas): abre.
+  const toggle = page
+    .getByRole('region', { name: 'MITRE ATT&CK' })
+    .getByRole('button', { name: /o MITRE ATT&CK$/ });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
   const chart = page.getByRole('group', { name: /^Gráfico de radar das táticas do MITRE ATT&CK/ });
   await expect(chart).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
@@ -173,8 +179,8 @@ test.describe('gráfico do MITRE ATT&CK (modo mock)', () => {
       360: false,
       390: false,
       768: false,
-      // Desde a E-07, a análise fica na coluna ao lado do radar: em 1280 px, a lista vai para baixo do gráfico.
-      1280: false,
+      // Desde 08/12/2026, o MITRE é uma faixa na largura toda, depois do radar e da lista: em 1280 px, a lista cabe ao lado.
+      1280: true,
       1920: true,
     });
   });
@@ -191,7 +197,7 @@ test.describe('gráfico do MITRE ATT&CK (modo mock)', () => {
       .first()
       .click();
     await expect(page).toHaveURL(/tatica=Defense\+Evasion/);
-    // Desde a E-07, a tática volta para a aba "Lista", já filtrada. O ponto leva ao mesmo lugar que o nome.
+    // A tática leva à lista, já filtrada (sem análise aberta). O ponto leva ao mesmo lugar que o nome.
     await expect(page).not.toHaveURL(/analise=/);
     await expect(page.getByRole('table', { name: 'Alertas do cliente' })).toBeVisible();
     await page.goBack();
@@ -240,7 +246,7 @@ test.describe('gráfico do MITRE ATT&CK (modo mock)', () => {
       const tip = page.locator('[data-spider-tip]');
       await axis.tap();
       await expect(tip).toContainText('Toque de novo para ver os alertas.');
-      await expect(page).toHaveURL(/analise=mitre/);
+      await expect(page).not.toHaveURL(/tatica=/);
       await page.getByRole('heading', { name: 'Alertas por tática' }).tap();
       await expect(tip).toHaveCount(0);
 

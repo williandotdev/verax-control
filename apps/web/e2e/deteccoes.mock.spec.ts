@@ -146,15 +146,23 @@ test.describe('tela Detecções (modo mock)', () => {
         await noHorizontalScroll(page);
       });
 
-      test(`as análises: MITRE ATT&CK e cobertura das fontes (${label})`, async ({ page }) => {
+      test(`a faixa do MITRE ATT&CK e as análises (${label})`, async ({ page }) => {
+        // Três varreduras de acessibilidade com o radar, a lista e a faixa abertos: o mesmo prazo do teste acima.
+        test.setTimeout(60_000);
         await page.setViewportSize({ width, height: 900 });
         await page.addInitScript((value) => window.localStorage.setItem('verax.theme', value), theme);
-        await open(page, '/?analise=mitre&periodo=7d');
-        await expect(page.getByRole('tab', { name: 'MITRE ATT&CK' })).toHaveAttribute(
-          'aria-selected',
-          'true',
-        );
-        await expect(page.getByRole('group', { name: /^Gráfico de radar das táticas/ })).toBeVisible();
+        await open(page, '/?periodo=7d');
+        // A terceira faixa (08/12/2026): aberta no computador; no celular, começa recolhida, como as outras.
+        const mitre = page.getByRole('region', { name: 'MITRE ATT&CK' });
+        const toggle = mitre.getByRole('button', { name: /o MITRE ATT&CK$/ });
+        if (width < 1280) {
+          await expect(toggle).toHaveAccessibleName('Mostrar o MITRE ATT&CK');
+          await expect(mitre).toContainText(/\d+ de 14 táticas com alertas · mais vista: /);
+          expect(await violations(page)).toEqual([]);
+          await toggle.click();
+        }
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(mitre.getByRole('group', { name: /^Gráfico de radar das táticas/ })).toBeVisible();
         // R-11: a tabela completa fica atrás de "Ver tabela completa"; aberta, também sem violação.
         await expect(page.getByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' })).toBeHidden();
         await page.getByText(/^Ver tabela completa \(14 táticas/).click();
@@ -195,13 +203,18 @@ test.describe('tela Detecções (modo mock)', () => {
       const radar = await page.getByRole('region', { name: 'Radar das últimas 24 horas' }).boundingBox();
       const list = await page.getByRole('region', { name: 'Lista de alertas' }).boundingBox();
       await expect(page.getByRole('tab', { name: 'Lista' })).toHaveAttribute('aria-selected', 'true');
-      const tab = await page.getByRole('tab', { name: 'Resumo' }).boundingBox();
-      if (!radar || !list || !tab) throw new Error('sem o radar, a lista ou as análises na tela');
+      const tab = await page.getByRole('tab', { name: 'Regras' }).boundingBox();
+      const mitre = await page.getByRole('region', { name: 'MITRE ATT&CK' }).boundingBox();
+      if (!radar || !list || !tab || !mitre)
+        throw new Error('sem o radar, a lista, as análises ou o MITRE na tela');
       expect(list.x).toBeGreaterThanOrEqual(radar.x + radar.width);
       expect(list.y).toBeLessThan(radar.y + radar.height);
       // As abas ficam acima da lista, na mesma coluna.
       expect(tab.y).toBeLessThan(list.y);
       expect(tab.x).toBeGreaterThanOrEqual(radar.x + radar.width);
+      // A faixa do MITRE (a terceira) vem depois do radar e da lista, na largura toda.
+      expect(mitre.y).toBeGreaterThanOrEqual(Math.max(radar.y + radar.height, list.y + list.height));
+      expect(mitre.x).toBeLessThanOrEqual(radar.x + 1);
       await noHorizontalScroll(page);
       // Os alertas cabem na coluna ao lado do radar, sem rolar por dentro, nas duas visões.
       for (const [view, name] of [
@@ -354,9 +367,11 @@ test.describe('tela Detecções (modo mock)', () => {
       page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' }),
     ).toBeVisible();
 
+    // O MITRE virou a terceira faixa da tela (08/12/2026): o endereço leva à lista, com a faixa.
     await page.goto('/relatorios?aba=mitre');
-    await expect(page).toHaveURL(/\/\?analise=mitre$/);
-    await expect(page.getByRole('tab', { name: 'MITRE ATT&CK' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('tab', { name: 'Lista' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('region', { name: 'MITRE ATT&CK' })).toBeVisible();
   });
 
   test('exporta em CSV a lista filtrada', async ({ page }) => {

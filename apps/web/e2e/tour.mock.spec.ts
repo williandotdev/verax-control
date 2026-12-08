@@ -228,9 +228,9 @@ test.describe('tour guiado (modo mock)', () => {
       await spotlit('[data-tour="alerta-validacao"]');
       await expect(card(page)).toContainText('Na janela do alerta');
 
-      // O passo seguinte é uma análise: a janela do detalhe fecha, e o tour segue.
+      // O passo seguinte é a faixa do MITRE, na tela: a janela do detalhe fecha, e o tour segue.
       await card(page).getByRole('button', { name: 'Próximo' }).click();
-      await expect(card(page).getByRole('heading', { name: 'Análise: MITRE ATT&CK' })).toBeVisible();
+      await expect(card(page).getByRole('heading', { name: 'MITRE ATT&CK' })).toBeVisible();
       await expect(detail).toHaveCount(0);
       await currentStep(page);
       expect(errors).toEqual([]);

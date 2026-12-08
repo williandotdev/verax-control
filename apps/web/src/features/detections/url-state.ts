@@ -74,16 +74,17 @@ export const VULNERABILITIES_VIEW = 'vulnerabilidades';
  * os confirmados; "Vulnerabilidades": os casos dessa fila, por pacote, recurso ou conta. Sem os casos, só as do meio.
  */
 export type DetectionView = 'cases' | 'alerts' | 'incidents' | 'vulnerabilities';
-/** A lista (o padrão) ou uma das análises que vieram dos Relatórios. */
-export type DetectionAnalysis = 'list' | 'summary' | 'mitre' | 'rules' | 'entities' | 'response' | 'alb';
+/**
+ * A lista (o padrão) ou uma das análises que vieram dos Relatórios. Desde 08/12/2026 (pedido do responsável), o Resumo e a
+ * Resposta a incidentes compõem o relatório executivo, e o MITRE ATT&CK é a terceira faixa da tela (`mitre-band.tsx`): os
+ * endereços antigos (`analise=resumo`, `analise=resposta`, `analise=mitre`) caem na lista, sem erro.
+ */
+export type DetectionAnalysis = 'list' | 'rules' | 'entities' | 'alb';
 
 export const ANALYSIS_SLUGS: Readonly<Record<DetectionAnalysis, string | null>> = {
   list: null,
-  summary: 'resumo',
-  mitre: 'mitre',
   rules: 'regras',
   entities: 'entidades',
-  response: 'resposta',
   // Os relatórios padrão do balanceador (07/12/2026): os principais IPs e a análise de cada um.
   alb: 'balanceador',
 };

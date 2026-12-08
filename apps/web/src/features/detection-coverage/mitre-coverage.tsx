@@ -10,10 +10,10 @@ const TACTIC_IDS: ReadonlyMap<string, string> = new Map(
 );
 
 /**
- * A cobertura por tática na aba MITRE de Detecções: o que as regras disponíveis sabem detectar neste cliente (os casos de
- * uso do padrão da Verax ativos e as regras exclusivas ligadas), à parte dos alertas que ocorreram no período. O caso que
- * precisa de fonte aparece numa coluna à parte e não conta como cobertura. Não depende do período. No nó de uma versão sem
- * a cobertura (404), a seção não aparece.
+ * A cobertura por tática na faixa do MITRE de Detecções (08/12/2026; antes, a aba MITRE): o que as regras disponíveis
+ * sabem detectar neste cliente (os casos de uso do padrão da Verax ativos e as regras exclusivas ligadas), à parte dos
+ * alertas que ocorreram no período. O caso que precisa de fonte aparece numa coluna à parte e não conta como cobertura.
+ * Não depende do período. No nó de uma versão sem a cobertura (404), a seção não aparece.
  */
 export function MitreCoverage() {
   const coverage = useDetectionCoverage(true);
@@ -21,9 +21,10 @@ export function MitreCoverage() {
   return (
     <section aria-labelledby="mitre-cobertura" className="space-y-2">
       <div className="space-y-1">
-        <h2 id="mitre-cobertura" className="text-base font-semibold">
-          Cobertura: o que as regras sabem detectar neste cliente
-        </h2>
+        {/* Dentro da faixa (o título dela é o h2), um nível abaixo. */}
+        <h3 id="mitre-cobertura" className="text-sm font-semibold">
+          Cobertura: o que as regras sabem detectar
+        </h3>
         <p className="max-w-3xl text-sm text-muted-foreground">
           Não são os alertas que ocorreram (acima): são os casos de uso do padrão da Verax com fonte ligada e
           as regras exclusivas deste cliente que rodam nos dados dele, por tática. Os que precisam de fonte

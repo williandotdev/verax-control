@@ -74,9 +74,14 @@ test.describe('histórico de 12 meses (modo mock)', () => {
           window.localStorage.setItem('verax.mock.role', 'analista_cliente');
           window.localStorage.setItem('verax.theme', value);
         }, theme);
-        await page.goto('/?analise=mitre&periodo=12m');
+        await page.goto('/?periodo=12m');
         await ready(page, 'Detecções');
         await expect(page.getByRole('combobox', { name: 'Período' })).toHaveValue('12m');
+        // O MITRE é a terceira faixa da tela (08/12/2026); na tela estreita, começa recolhida.
+        const toggle = page
+          .getByRole('region', { name: 'MITRE ATT&CK' })
+          .getByRole('button', { name: /o MITRE ATT&CK$/ });
+        if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
         await expect(page.getByRole('group', { name: /^Gráfico de radar das táticas/ })).toBeVisible();
         // As 14 táticas, mais o cabeçalho, atrás de "Ver tabela completa" (R-11).
         await page.getByText(/^Ver tabela completa \(14 táticas/).click();

@@ -119,12 +119,12 @@ export const TOUR_STEPS: readonly TourStep[] = [
     body: 'Na janela do alerta, "O que você decide?": "É uma ameaça real" abre um incidente, com os relacionados já marcados; "É esperado" marca como legítimo e oferece uma exceção para alertas iguais; "Ainda não sei" deixa em análise. Anexar a um incidente aberto e resolver ficam em "Mais opções".',
   },
   {
-    id: 'deteccoes-analise',
-    path: '/?analise=mitre',
-    target: [inMain('deteccoes-analise')],
+    id: 'deteccoes-mitre',
+    path: '/',
+    target: [inMain('deteccoes-mitre'), inMain('deteccoes-analise')],
     permission: 'reports:read',
-    title: 'Análise: MITRE ATT&CK',
-    body: 'Ao lado de "Lista", as análises do período: Resumo, MITRE ATT&CK, Regras, Entidades e Resposta a incidentes. No MITRE, as 14 táticas, com os casos, os alertas e os incidentes de cada uma; clique numa tática para filtrar a lista. As tabelas exportam em CSV.',
+    title: 'MITRE ATT&CK',
+    body: 'A terceira faixa, depois do mapa e do radar: as 14 táticas no período da lista, com os casos, os alertas e os incidentes de cada uma. Clique numa tática para filtrar a lista. Ao lado de "Lista", as análises Regras e Entidades.',
   },
   {
     id: 'postura',

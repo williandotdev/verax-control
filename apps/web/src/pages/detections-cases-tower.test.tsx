@@ -111,15 +111,16 @@ async function demoSummary(query = '?cases=true'): Promise<TowerSummary> {
 }
 
 describe('o pedido dos casos', () => {
-  it('desligados: a Torre e as análises de sempre, sem pedir nada dos casos', async () => {
-    renderAt('/?analise=resumo', stateOf('analista_cliente', { cases: 'off' }));
+  it('desligados: a Torre e o MITRE de sempre, sem pedir nada dos casos', async () => {
+    renderAt('/', stateOf('analista_cliente', { cases: 'off' }));
     await headline();
-    await screen.findByText('Alertas no período', undefined, SLOW);
+    // A faixa do MITRE (a terceira da tela, 08/12/2026), aberta por padrão no computador e na tela sem `matchMedia`.
+    await screen.findByRole('heading', { name: 'Alertas por tática' }, SLOW);
     expect(asked('/v1/tower')).toEqual(['GET /v1/tower']);
-    expect(asked('/v1/reports')).toEqual(['GET /v1/reports/summary?period=30d']);
+    expect(asked('/v1/reports')).toEqual(['GET /v1/reports/mitre?period=30d']);
     expect(screen.queryByRole('group', { name: /^Radar de casos/ })).toBeNull();
     expect(screen.getByRole('group', { name: /^Radar de detecções/ })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Casos abertos no período' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Casos por tática' })).toBeNull();
     expect(within(await strip()).queryByText(/casos? pendentes?|Nenhum caso/)).toBeNull();
   });
 
@@ -130,7 +131,7 @@ describe('o pedido dos casos', () => {
   });
 
   it('ligados: um pedido só, já com os casos', async () => {
-    renderAt('/?analise=mitre');
+    renderAt('/');
     await headline();
     await screen.findByRole('heading', { name: 'Casos por tática' }, SLOW);
     expect(asked('/v1/tower')).toEqual(['GET /v1/tower?cases=true']);
@@ -152,23 +153,18 @@ describe('versões diferentes do nó', () => {
         : undefined,
     );
 
-  it('o nó que tem casos e recusa o pedido: a Torre e as análises de sempre', async () => {
-    renderAt(
-      '/?analise=resumo',
-      stateOf('analista_cliente'),
-      refuse('/v1/tower'),
-      refuse('/v1/reports/:kind'),
-    );
+  it('o nó que tem casos e recusa o pedido: a Torre e o MITRE de sempre', async () => {
+    renderAt('/', stateOf('analista_cliente'), refuse('/v1/tower'), refuse('/v1/reports/:kind'));
     expect(await headline()).toHaveAccessibleName(/ \d+ alertas altos ou críticos para validar\.$/);
     expect(screen.getByRole('group', { name: /^Radar de detecções/ })).toBeInTheDocument();
-    await screen.findByText('Alertas no período', undefined, SLOW);
-    expect(screen.queryByRole('heading', { name: 'Casos abertos no período' })).toBeNull();
+    await screen.findByRole('heading', { name: 'Alertas por tática' }, SLOW);
+    expect(screen.queryByRole('heading', { name: 'Casos por tática' })).toBeNull();
     // Com a máquina carregada, a Torre pode ser pedida de novo (a atualização periódica): vale a ordem dos pedidos
     // diferentes, primeiro com os casos e depois sem eles, e nunca outro.
     expect([...new Set(asked('/v1/tower'))]).toEqual(['GET /v1/tower?cases=true', 'GET /v1/tower']);
-    expect(asked('/v1/reports/summary')).toEqual([
-      'GET /v1/reports/summary?period=30d&cases=true',
-      'GET /v1/reports/summary?period=30d',
+    expect(asked('/v1/reports/mitre')).toEqual([
+      'GET /v1/reports/mitre?period=30d&cases=true',
+      'GET /v1/reports/mitre?period=30d',
     ]);
   });
 
@@ -313,42 +309,8 @@ describe('o radar de casos', () => {
 });
 
 describe('as análises com os casos', () => {
-  it('o resumo: abertos, tratados, pendentes e a mediana, e o CSV com os números crus', async () => {
-    const blobs: Blob[] = [];
-    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-      blobs.push(blob as Blob);
-      return 'blob:x';
-    });
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    renderAt('/?analise=resumo');
-    const heading = await screen.findByRole('heading', { name: 'Casos abertos no período' }, SLOW);
-    const section = heading.closest('section') as HTMLElement;
-    const body = (await (await fetch(`${API_URL}/v1/reports/summary?period=30d&cases=true`)).json()) as {
-      cases: { opened: number; treated: number; pending: number; medianMinutesToTreat: number };
-    };
-    expect(body.cases.opened).toBe(body.cases.treated + body.cases.pending);
-    for (const [label, value] of [
-      ['Casos abertos', body.cases.opened],
-      ['Já tratados', body.cases.treated],
-      ['Ainda pendentes', body.cases.pending],
-    ] as const) {
-      expect(within(section).getByText(label).parentElement).toHaveTextContent(`${label}${value}`);
-    }
-    expect(within(section).getByText('Tempo mediano até tratar')).toBeInTheDocument();
-    await userEvent.click(
-      within(section).getByRole('button', { name: 'Exportar Casos abertos no período em CSV' }),
-    );
-    const lines = (await (blobs[0] as Blob).text()).split('\r\n');
-    expect(lines[0]).toContain('"Casos abertos";"Tratados";"Pendentes";"Mediana até tratar (minutos)"');
-    const { opened, treated, pending, medianMinutesToTreat } = body.cases;
-    expect(lines[1]).toBe(
-      [opened, treated, pending, medianMinutesToTreat].map((value) => `"${value}"`).join(';'),
-    );
-  });
-
   it('o MITRE: a coluna dos casos na tabela e no CSV, só com eles', async () => {
-    renderAt('/?analise=mitre');
+    renderAt('/');
     const table = await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     expect(
       within(table)
@@ -366,7 +328,7 @@ describe('as análises com os casos', () => {
   });
 
   it('desligados, a tabela do MITRE é a de sempre', async () => {
-    renderAt('/?analise=mitre', stateOf('analista_cliente', { cases: 'off' }));
+    renderAt('/', stateOf('analista_cliente', { cases: 'off' }));
     const table = await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     expect(
       within(table)

@@ -23,7 +23,6 @@ import { CasesProvider } from '@/features/cases/cases-provider';
 import { CasesView } from '@/features/cases/cases-view';
 import { OperationsPanel } from '@/features/cases/operations-panel';
 import { VIEW_LABELS, viewsOf } from '@/features/cases/views';
-import { MitreCoverage } from '@/features/detection-coverage/mitre-coverage';
 import { DetectionDetailModal } from '@/features/detections/detail-modal';
 import { type DetectionItem, useDetailNeighbors } from '@/features/detections/detail-neighbors';
 import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list';
@@ -31,12 +30,13 @@ import { AwaitingGuidancePanel } from '@/features/incidents/guidance-queue';
 import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
 import { FilterBar } from '@/features/detections/filter-bar';
+import { MitreBand } from '@/features/detections/mitre-band';
 import { downloadJsonLines, exportOcsf, type OcsfExportRange } from '@/features/detections/ocsf-export';
 import { AlbReportsView } from '@/features/alb-reports/alb-reports-view';
 import { OriginBand } from '@/features/detections/origin-band';
 import { useOriginTraffic } from '@/features/detections/origin-traffic';
 import { SituationStrip } from '@/features/detections/situation-strip';
-import { useStripPreference } from '@/features/detections/strip-preference';
+import { useMitreBandPreference, useStripPreference } from '@/features/detections/strip-preference';
 import {
   ANALYSIS_SLUGS,
   DETECTION_PARAMS,
@@ -53,13 +53,7 @@ import {
 import { useFindings } from '@/features/findings/findings-api';
 import { usePeriodFilter } from '@/features/plan/plan-history';
 import { downloadCsv } from '@/features/reports/csv';
-import {
-  EntitiesReportView,
-  IncidentsReportView,
-  MitreReportView,
-  RulesReportView,
-  SummaryReportView,
-} from '@/features/reports/report-views';
+import { EntitiesReportView, RulesReportView } from '@/features/reports/report-views';
 import type { ReportRange } from '@/features/reports/reports-api';
 import { useMe } from '@/features/session/session';
 import { SIDE_PANEL_QUERY, useMediaQuery, WIDE_LIST_QUERY } from '@/lib/use-media-query';
@@ -79,11 +73,8 @@ const EXPORT_FILES: Readonly<Record<DetectionView, string>> = {
 
 const ANALYSIS_TABS: readonly { value: DetectionAnalysis; label: string }[] = [
   { value: 'list', label: 'Lista' },
-  { value: 'summary', label: 'Resumo' },
-  { value: 'mitre', label: 'MITRE ATT&CK' },
   { value: 'rules', label: 'Regras' },
   { value: 'entities', label: 'Entidades' },
-  { value: 'response', label: 'Resposta a incidentes' },
   { value: 'alb', label: 'Balanceador' },
 ];
 
@@ -94,8 +85,10 @@ const ANALYSIS_TABS: readonly { value: DetectionAnalysis; label: string }[] = [
  * detalhe (o caso, o alerta ou o incidente) abre numa janela por cima da tela (04/12/2026), sem tirar o radar do lugar; no
  * celular, a janela ocupa a tela. Desde 17/11/2026 (taxonomia de SOC), o evento vira alerta, a
  * pessoa valida o alerta, e só a confirmação dela (promover) abre um incidente. Acima de tudo, para quem tem balanceador com
- * a leitura autorizada, o mapa de origens das requisições (24/11/2026, `origin-band.tsx`). As análises que vieram dos Relatórios (MITRE e
- * cobertura) usam o mesmo período. Cada parte aparece para quem tem a permissão dela (a API decide de qualquer forma).
+ * a leitura autorizada, o mapa de origens das requisições (24/11/2026, `origin-band.tsx`). Desde 08/12/2026, a tela tem três
+ * faixas, nesta ordem: 1 o mapa, 2 o radar (a situação) e 3 o MITRE ATT&CK (`mitre-band.tsx`, que era uma aba); o Resumo e a
+ * Resposta a incidentes foram para o relatório executivo. As análises (Regras, Entidades) e o MITRE usam o período da lista.
+ * Cada parte aparece para quem tem a permissão dela (a API decide de qualquer forma).
  */
 export function DetectionsPage() {
   const { data: me } = useMe();
@@ -270,18 +263,23 @@ function DetectionsContent({
   const [caseOrder, setCaseOrder] = useState<readonly string[]>([]);
 
   const listRef = useRef<HTMLDivElement>(null);
-  // Quem chega por um link direto vem pelo que ele abre: o mapa do topo começa recolhido, só desta vez. Um link para uma
-  // análise abre nela, na aba ao lado de "Lista", perto do topo: não precisa rolar (R-05, resolvido pela E-07).
+  // Quem chega por um link direto vem pelo que ele abre: o mapa do topo e a faixa do MITRE começam recolhidos, só desta
+  // vez. Um link para uma análise abre nela, na aba ao lado de "Lista", perto do topo: não precisa rolar (R-05, resolvido
+  // pela E-07).
   const [deepLink] = useState(selection !== null || (canAnalysis && state.analysis !== 'list'));
-  // A tática escolhida na análise filtra a lista, que pode estar fora da tela, acima.
+  // A faixa do MITRE muda de lugar com o radar ao lado da lista: a escolha fica aqui, para não se perder na troca.
+  const [mitreExpanded, setMitreExpanded] = useMitreBandPreference(userId, deepLink);
+  // A tática escolhida na faixa do MITRE filtra a lista, que pode estar fora da tela: acima (no computador, a faixa vem
+  // depois do radar e da lista) ou abaixo (com a tela empilhada, a faixa vem antes da lista).
   const tactic = useRef(state.filters.tactic);
   useEffect(() => {
     if (tactic.current === state.filters.tactic) return;
     tactic.current = state.filters.tactic;
     const element = listRef.current;
-    if (side && element && element.getBoundingClientRect().top < 0)
-      element.scrollIntoView({ block: 'start' });
-  }, [side, state.filters.tactic]);
+    if (!element) return;
+    const { top } = element.getBoundingClientRect();
+    if (top < 0 || top > window.innerHeight) element.scrollIntoView({ block: 'start' });
+  }, [state.filters.tactic]);
 
   const update = (changes: Parameters<typeof withChanges>[1], options?: { keepPage?: boolean }) =>
     setParams((current) => withChanges(current, changes, options));
@@ -525,40 +523,11 @@ function DetectionsContent({
   );
   const analyses = (
     <>
-      <Tabs.Content value="summary" className="focus:outline-none">
-        {periods.waiting ? null : <SummaryReportView range={range} />}
-      </Tabs.Content>
-      <Tabs.Content value="mitre" className="space-y-6 focus:outline-none">
-        {periods.waiting ? null : (
-          <MitreReportView
-            range={range}
-            tacticHref={(tactic) =>
-              `?${withChanges(params, {
-                // A tática volta para a lista, já filtrada.
-                analysis: null,
-                tactic: tactic.name,
-                incident: null,
-                finding: null,
-                case: null,
-                // A análise conta alertas, e o atalho diz isso: dos casos, ele vai para a lista de alertas.
-                ...(casesShown && { view: viewParam('alerts', cases.mode) }),
-                // A lista sem período mostra todo o histórico: o atalho leva a janela que a análise contou.
-                ...('period' in range ? { period: range.period } : {}),
-              }).toString()}`
-            }
-          />
-        )}
-        {/* A cobertura (o que as regras sabem detectar), à parte dos alertas que ocorreram no período. */}
-        <MitreCoverage />
-      </Tabs.Content>
       <Tabs.Content value="rules" className="focus:outline-none">
         {periods.waiting ? null : <RulesReportView range={range} />}
       </Tabs.Content>
       <Tabs.Content value="entities" className="focus:outline-none">
         {periods.waiting ? null : <EntitiesReportView range={range} />}
-      </Tabs.Content>
-      <Tabs.Content value="response" className="focus:outline-none">
-        {periods.waiting ? null : <IncidentsReportView range={range} />}
       </Tabs.Content>
       {canFindings && (
         <Tabs.Content value="alb" className="focus:outline-none">
@@ -566,6 +535,31 @@ function DetectionsContent({
         </Tabs.Content>
       )}
     </>
+  );
+
+  // A terceira faixa (08/12/2026): 1 o mapa, 2 o radar, 3 o MITRE. Com o radar ao lado da lista, ela vem depois dos dois,
+  // na largura toda; com a tela empilhada, entre o radar e a lista. A ordem do foco é a da tela nos dois arranjos.
+  const mitreBand = canAnalysis && (
+    <MitreBand
+      expanded={mitreExpanded}
+      onExpandedChange={setMitreExpanded}
+      range={range}
+      waiting={periods.waiting}
+      tacticHref={(tactic) =>
+        `?${withChanges(params, {
+          // A tática leva à lista, já filtrada.
+          analysis: null,
+          tactic: tactic.name,
+          incident: null,
+          finding: null,
+          case: null,
+          // O MITRE conta alertas, e o atalho diz isso: dos casos, ele vai para a lista de alertas.
+          ...(casesShown && { view: viewParam('alerts', cases.mode) }),
+          // A lista sem período mostra todo o histórico: o atalho leva a janela que a faixa contou.
+          ...('period' in range ? { period: range.period } : {}),
+        }).toString()}`
+      }
+    />
   );
 
   const operations = listing && cases.mode !== 'off' && view !== 'incidents' && <OperationsPanel />;
@@ -583,6 +577,7 @@ function DetectionsContent({
         )}
       >
         {strip}
+        {!besideRadar && mitreBand}
         {/* Ao lado do radar, a lista ocupa a altura dele (`data-fill`); uma análise cresce com o próprio conteúdo. */}
         <div
           ref={listRef}
@@ -625,6 +620,7 @@ function DetectionsContent({
           </Tabs.Root>
         </div>
       </div>
+      {besideRadar && mitreBand}
       {/* O detalhe numa janela por cima da tela (04/12/2026): o radar, a situação e a lista ficam onde estão. */}
       <DetectionDetailModal
         selection={selection}

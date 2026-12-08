@@ -93,10 +93,12 @@ test.describe('Reputação do IP de origem (modo mock)', () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/?alerta=${NO_IP_ALERT}`);
     // Dentro do diálogo: o radar da página também tem um link com esse título, escondido, e pegá-lo antes deixava o teste instável.
-    await expect(
-      page.getByRole('dialog', { name: 'Instância consultando domínio de mineração de criptomoeda' }),
-    ).toBeVisible();
-    await expect(page.getByRole('region', { name: 'MITRE ATT&CK' })).toBeVisible();
+    const dialog = page.getByRole('dialog', {
+      name: 'Instância consultando domínio de mineração de criptomoeda',
+    });
+    await expect(dialog).toBeVisible();
+    // A seção do alerta (a faixa do MITRE da tela, 08/12/2026, fica por trás da janela).
+    await expect(dialog.getByRole('region', { name: 'MITRE ATT&CK' })).toBeVisible();
     await expect(reputationOf(page)).toHaveCount(0);
   });
 });
