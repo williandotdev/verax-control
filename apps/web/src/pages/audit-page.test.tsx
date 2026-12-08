@@ -125,6 +125,24 @@ describe('Auditoria', () => {
     },
   );
 
+  it('o tamanho da página vai para a API e fica na URL; a troca volta à primeira página', async () => {
+    const router = renderAt('/auditoria?pagina=2&por_pagina=10');
+    const asked: (string | null)[] = [];
+    server.use(
+      http.get(`${API_URL}/v1/audit`, ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push(`${params.get('page')}/${params.get('pageSize')}`);
+      }),
+    );
+    await waitFor(() => expect(asked).toContain('2/10'));
+    const frame = await screen.findByRole('region', { name: 'Tabela: Trilha de auditoria' });
+    const nav = within(frame.parentElement ?? document.body).getByRole('navigation', { name: 'Paginação' });
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    await waitFor(() => expect(router.state.location.search).toContain('por_pagina=50'));
+    expect(router.state.location.search).not.toContain('pagina=2');
+    await waitFor(() => expect(asked).toContain('1/50'));
+  });
+
   it('as ações da triagem em massa têm nome em português', () => {
     for (const action of ['request', 'finish', 'undo', 'undo_all', 'cancel', 'continue', 'replay']) {
       expect(actionLabel(`triage.bulk.${action}`)).not.toContain('triage.bulk');

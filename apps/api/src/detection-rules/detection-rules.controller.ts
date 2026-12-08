@@ -41,9 +41,10 @@ const idSchema = z.uuid();
 
 /**
  * As regras de detecção por cliente (`@verax/shared`, `detection-rules.ts`), no cliente da sessão. Ler: a permissão das
- * contas cloud passa todos os papéis, e o service recusa com 403 quem não administra (`canReadDetectionRules`). Escrever:
- * só a equipe da Verax (`tenants:write`), com o cliente escolhido. Não há permissão nova no `/v1/me`, cuja lista é um
- * enum fechado no painel de antes.
+ * contas cloud passa todos os papéis, e o service recusa com 403 quem não administra (`canReadDetectionRules`). Escrever
+ * (implementar uma sugestão, mudar, desligar): os administradores do cliente e a equipe da Verax, com o cliente escolhido
+ * (`cloud_accounts:write`, e o service confere o papel por `canWriteDetectionRules`). Até 08/12/2026 só a Verax escrevia.
+ * Não há permissão nova no `/v1/me`, cuja lista é um enum fechado no painel de antes.
  */
 @Controller('detection-rules')
 export class DetectionRulesController {
@@ -56,7 +57,7 @@ export class DetectionRulesController {
   }
 
   @Post()
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   create(
     @Req() request: Request,
     @Body({ schema: detectionRuleCreateSchema }) body: DetectionRuleCreate,
@@ -65,7 +66,7 @@ export class DetectionRulesController {
   }
 
   @Patch(':id')
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   update(
     @Req() request: Request,
     @Param('id', { schema: idSchema }) id: string,
@@ -76,9 +77,9 @@ export class DetectionRulesController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @RequirePermission('tenants:write')
-  remove(@Param('id', { schema: idSchema }) id: string): Promise<void> {
-    return this.rules.removeRule(id);
+  @RequirePermission('cloud_accounts:write')
+  remove(@Req() request: Request, @Param('id', { schema: idSchema }) id: string): Promise<void> {
+    return this.rules.removeRule(request.auth as RequestAuth, id);
   }
 }
 
@@ -94,7 +95,7 @@ export class DetectionListsController {
   }
 
   @Post()
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   create(
     @Req() request: Request,
     @Body({ schema: detectionListCreateSchema }) body: DetectionListCreate,
@@ -103,7 +104,7 @@ export class DetectionListsController {
   }
 
   @Patch(':id')
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   update(
     @Req() request: Request,
     @Param('id', { schema: idSchema }) id: string,
@@ -114,9 +115,9 @@ export class DetectionListsController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @RequirePermission('tenants:write')
-  remove(@Param('id', { schema: idSchema }) id: string): Promise<void> {
-    return this.rules.removeList(id);
+  @RequirePermission('cloud_accounts:write')
+  remove(@Req() request: Request, @Param('id', { schema: idSchema }) id: string): Promise<void> {
+    return this.rules.removeList(request.auth as RequestAuth, id);
   }
 
   @Get(':id/entries')
@@ -132,7 +133,7 @@ export class DetectionListsController {
   /** Inclui valores de uma vez (até 500); o que já está na lista fica como estava. */
   @Post(':id/entries')
   @HttpCode(HttpStatus.OK)
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   addEntries(
     @Req() request: Request,
     @Param('id', { schema: idSchema }) id: string,
@@ -143,7 +144,7 @@ export class DetectionListsController {
 
   @Delete(':id/entries/:entryId')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @RequirePermission('tenants:write')
+  @RequirePermission('cloud_accounts:write')
   removeEntry(
     @Req() request: Request,
     @Param('id', { schema: idSchema }) id: string,

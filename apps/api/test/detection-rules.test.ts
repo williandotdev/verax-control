@@ -37,8 +37,9 @@ const routeSpec = (overrides: Record<string, unknown> = {}) => ({
 });
 
 /**
- * As regras de detecção por cliente (`/v1/detection-rules` e `/v1/detection-lists`): só a equipe da Verax cadastra, com
- * o cliente escolhido; os administradores do cliente leem; ninguém alcança o que é de outro cliente.
+ * As regras de detecção por cliente (`/v1/detection-rules` e `/v1/detection-lists`): os administradores (do cliente e da
+ * Verax, com o cliente escolhido) leem e cadastram (o "Implementar" de uma sugestão); ninguém alcança o que é de outro
+ * cliente.
  */
 describe('regras de detecção por cliente: o cadastro', () => {
   let app: NestExpressApplication;
@@ -347,16 +348,14 @@ describe('regras de detecção por cliente: o cadastro', () => {
           ? write(as, call.method, call.path)
           : write(as, call.method, call.path).send(call.body);
 
-    it.each(ROLES)('%s: os administradores leem, só a equipe da Verax cadastra', async (role) => {
-      const reader = role === 'admin_cliente' || role === 'admin_verax';
+    it.each(ROLES)('%s: os administradores leem e cadastram, os outros papéis não', async (role) => {
+      const admin = role === 'admin_cliente' || role === 'admin_verax';
       for (const call of await calls(verax)) {
         const response = await run(sessions.get(role) as TestSession, call);
-        const expected =
-          call.method === 'get' ? (reader ? call.ok : 403) : role === 'admin_verax' ? call.ok : 403;
-        expect(response.status, call.name).toBe(expected);
+        expect(response.status, call.name).toBe(admin ? call.ok : 403);
         if (call.method === 'get') continue;
         expect(await entryOf(response), call.name).toMatchObject({
-          outcome: role === 'admin_verax' ? 'success' : 'denied',
+          outcome: admin ? 'success' : 'denied',
           tenantId: tenantA,
         });
       }
@@ -385,7 +384,7 @@ describe('regras de detecção por cliente: o cadastro', () => {
             continue;
           }
           const response = await run(as, call);
-          expect(response.status, call.name).toBe(as === adminA && call.method !== 'get' ? 403 : 404);
+          expect(response.status, call.name).toBe(404);
         }
       }
       expect(await snapshot()).toBe(before);

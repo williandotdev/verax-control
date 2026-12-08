@@ -10,7 +10,9 @@ import { parseEntryLines, ruleState, ruleSummary } from '@/features/detection-ru
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
-import { demoMe } from '@/mocks/fixtures';
+import { demoCoverage } from '@/mocks/detection-coverage-handlers';
+import { demoDetectionStore } from '@/mocks/detection-rules-handlers';
+import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
 
@@ -88,6 +90,11 @@ function renderAs(
         { status: 201 },
       );
     }),
+    http.patch(`${API_URL}/v1/detection-rules/:id`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      posted.push(body);
+      return HttpResponse.json({ ...RULE, ...body });
+    }),
     ...createHandlers({ me }),
   );
   const router = createMemoryRouter(routes, { initialEntries: ['/cadastros/regras'] });
@@ -121,7 +128,7 @@ describe('regras de detecção do cliente (painel)', () => {
     expect(parseEntryLines(Array.from({ length: 501 }, (_, i) => `v${i}`).join('\n')).overflow).toBe(true);
   });
 
-  it('o administrador do cliente vê as regras e as listas, sem cadastrar', async () => {
+  it('o administrador do cliente vê as regras e as listas e cadastra (desde 08/12/2026)', async () => {
     renderAs('admin_cliente');
     expect(await screen.findByRole('heading', { level: 1, name: 'Casos de uso' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Exclusivos deste cliente' })).toBeInTheDocument();
@@ -129,7 +136,46 @@ describe('regras de detecção do cliente (painel)', () => {
     expect(within(table).getByText('Consulta pública')).toBeInTheDocument();
     expect(within(table).getByText('10 (alta)')).toBeInTheDocument();
     expect(await screen.findByText('IOCs do incidente')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Nova regra' })).toBeInTheDocument();
+    // O texto antigo das sugestões saiu.
+    expect(screen.queryByText(/Pedir à Verax/)).not.toBeInTheDocument();
+  });
+
+  it('num servidor de antes (os parâmetros respondem 404), o administrador do cliente só lê, com o aviso', async () => {
+    renderAs(
+      'admin_cliente',
+      [],
+      [
+        http.get(`${API_URL}/v1/detection-tunings`, () =>
+          HttpResponse.json({ statusCode: 404, message: 'Not Found' }, { status: 404 }),
+        ),
+      ],
+    );
+    const section = await screen.findByRole('region', { name: 'Sugestões' });
+    expect(
+      await within(section).findByText(/Implementar pelo painel chega com a atualização do servidor/),
+    ).toBeInTheDocument();
+    expect(await within(section).findByText('Ligar Inspector')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: 'Implementar' })).not.toBeInTheDocument();
+    expect(within(section).queryByRole('link', { name: 'Implementar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Nova regra' })).not.toBeInTheDocument();
+    // Sem erro na tela: o 404 é só um servidor de antes.
+    expect(screen.queryByText('Not Found')).not.toBeInTheDocument();
+  });
+
+  it('num servidor de antes, a equipe da Verax segue cadastrando (como antes)', async () => {
+    renderAs(
+      'admin_verax',
+      [],
+      [
+        http.get(`${API_URL}/v1/detection-tunings`, () =>
+          HttpResponse.json({ statusCode: 404, message: 'Not Found' }, { status: 404 }),
+        ),
+      ],
+    );
+    expect(await screen.findByRole('button', { name: 'Nova regra' })).toBeInTheDocument();
+    const section = await screen.findByRole('region', { name: 'Sugestões' });
+    expect(within(section).queryByText(/chega com a atualização/)).not.toBeInTheDocument();
   });
 
   it('o padrão da Verax: cada caso de uso com a situação neste cliente, e o detalhe diz o que fazer', async () => {
@@ -156,21 +202,163 @@ describe('regras de detecção do cliente (painel)', () => {
     expect(within(sheet).getByText(/Ligue o Inspector na conta AWS/)).toBeInTheDocument();
   });
 
-  it('as sugestões: o cliente pede à Verax, e o pedido aparece', async () => {
-    const user = userEvent.setup();
-    renderAs('admin_cliente');
+  it('as sugestões: "Implementar" em cada uma; a fonte leva a Contas de nuvem, e o pedido antigo aparece', async () => {
+    const alfa = DEMO_TENANTS[0]?.id ?? '';
+    renderAs(
+      'admin_cliente',
+      [],
+      [
+        // Um pedido feito pelo painel de antes ("Pedir à Verax") segue aparecendo, como informação.
+        http.get(`${API_URL}/v1/detection-coverage`, () =>
+          HttpResponse.json(
+            demoCoverage(
+              alfa,
+              'admin_cliente',
+              demoDetectionStore(alfa),
+              new Map([['source:inspector', new Date(Date.now() - 2 * 3_600_000).toISOString()]]),
+            ),
+          ),
+        ),
+      ],
+    );
     const section = await screen.findByRole('region', { name: 'Sugestões' });
     const item = (await within(section).findByText('Ligar Inspector')).closest('li');
     if (item === null) throw new Error('sugestão sem item');
     // O cliente não vê o trabalho de homologar (é da Verax).
     expect(within(section).queryByText(/Homologar/)).not.toBeInTheDocument();
-    await user.click(within(item).getByRole('button', { name: 'Pedir à Verax' }));
-    expect(await within(item).findByText(/Pedido à Verax/)).toBeInTheDocument();
-    expect(within(item).getByRole('button', { name: 'Pedir de novo' })).toBeInTheDocument();
+    expect(within(item).getByRole('link', { name: 'Implementar' })).toHaveAttribute(
+      'href',
+      '/cadastros/contas',
+    );
+    expect(within(item).getByText(/Pedido à Verax há 2 horas/)).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: /Pedir/ })).not.toBeInTheDocument();
   });
 
   it(
-    'a Verax cria a regra sugerida para a rota de login, já preenchida',
+    'o administrador do cliente implementa os parâmetros do login: o padrão preenchido, a frase do efeito e o PUT',
+    async () => {
+      const put: unknown[] = [];
+      const user = userEvent.setup();
+      renderAs(
+        'admin_cliente',
+        [],
+        [
+          http.put(`${API_URL}/v1/detection-tunings/:scenarioId`, async ({ request, params }) => {
+            put.push({ scenarioId: params['scenarioId'], body: await request.clone().json() });
+            return undefined;
+          }),
+        ],
+      );
+      const section = await screen.findByRole('region', { name: 'Sugestões' });
+      const item = (
+        await within(section).findByText('Ajustar “Força bruta e adivinhação de senha” a este cliente')
+      ).closest('li');
+      if (item === null) throw new Error('sugestão sem item');
+      expect(
+        within(item).getByText(/Hoje vale o padrão da Verax: .*erra o login 10 vezes/),
+      ).toBeInTheDocument();
+      await user.click(within(item).getByRole('button', { name: 'Implementar' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Força bruta e adivinhação de senha' });
+      const success = within(sheet).getByRole('group', { name: 'Falhas de login seguidas de sucesso' });
+      const failures = within(success).getByLabelText('Falhas antes do sucesso', { exact: false });
+      const window = within(success).getByLabelText('Janela das falhas (minutos)', { exact: false });
+      expect(failures).toHaveValue(10);
+      expect(window).toHaveValue(60);
+      await user.clear(failures);
+      await user.type(failures, '5');
+      await user.clear(window);
+      await user.type(window, '30');
+      expect(
+        within(success).getByText(
+          'Dispara quando o mesmo endereço erra o login 5 vezes na mesma rota em até 30 min e depois entra. Falhas de endereços diferentes não se somam. Com 25 falhas ou mais, crítica.',
+        ),
+      ).toBeInTheDocument();
+      // Fora do passo, o formulário não grava e diz o porquê.
+      await user.clear(window);
+      await user.type(window, '12');
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
+      expect(await within(success).findByText('Use um múltiplo de 5.')).toBeInTheDocument();
+      expect(put).toHaveLength(0);
+      await user.clear(window);
+      await user.type(window, '30');
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
+      await waitFor(() => expect(put).toHaveLength(1));
+      expect(put[0]).toEqual({
+        scenarioId: 'SC-0002',
+        body: {
+          values: {
+            failuresThenSuccess: { failures: 5, windowMinutes: 30 },
+            bruteForce: { failures: 20, windowMinutes: 15 },
+            distributed: { failures: 500, clients: 30 },
+          },
+          enabled: true,
+        },
+      });
+      // Implementado, sai das sugestões e vai para os ajustados, editável e com o desligar.
+      const tuned = await screen.findByRole('list', { name: 'Casos de uso ajustados' });
+      expect(within(tuned).getByText('Ajustado neste cliente')).toBeInTheDocument();
+      expect(within(tuned).getByText(/erra o login 5 vezes na mesma rota em até 30 min/)).toBeInTheDocument();
+      expect(within(section).queryByText(/Ajustar “Força bruta/)).not.toBeInTheDocument();
+      await user.click(within(tuned).getByRole('button', { name: 'Editar' }));
+      const again = await screen.findByRole('dialog', { name: 'Força bruta e adivinhação de senha' });
+      expect(within(again).getByLabelText('Falhas antes do sucesso', { exact: false })).toHaveValue(5);
+      await user.click(within(again).getByRole('button', { name: 'Desligar ajuste' }));
+      await waitFor(() => expect(put).toHaveLength(2));
+      expect(put[1]).toMatchObject({ body: { enabled: false } });
+      expect(await within(tuned).findByText('Ajuste desligado: vale o padrão')).toBeInTheDocument();
+      expect(within(tuned).getByText(/erra o login 10 vezes/)).toBeInTheDocument();
+    },
+    FORM_TIMEOUT * 2,
+  );
+
+  it('o detalhe do caso de uso mostra os parâmetros que valem e o "Implementar"', async () => {
+    const user = userEvent.setup();
+    renderAs('admin_cliente');
+    const table = await screen.findByRole('table', { name: 'Casos de uso do padrão Verax' });
+    await user.click(within(table).getByRole('button', { name: /Força bruta e adivinhação de senha/ }));
+    const sheet = await screen.findByRole('dialog', { name: /Força bruta e adivinhação de senha/ });
+    expect(await within(sheet).findByText('Parâmetros neste cliente')).toBeInTheDocument();
+    expect(within(sheet).getByText('Padrão da Verax')).toBeInTheDocument();
+    expect(within(sheet).getByText(/Com 50 falhas ou mais, crítica/)).toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Implementar' })).toBeInTheDocument();
+  });
+
+  it(
+    'a regra exclusiva é editável: "Editar" abre o formulário preenchido, e salvar manda só o que muda',
+    async () => {
+      const sent: unknown[] = [];
+      const user = userEvent.setup();
+      renderAs('admin_cliente', sent);
+      const table = await screen.findByRole('table', { name: 'Regras de detecção do cliente' });
+      await user.click(within(table).getByRole('button', { name: 'Consulta pública' }));
+      const detail = await screen.findByRole('dialog', { name: 'Consulta pública' });
+      await user.click(within(detail).getByRole('button', { name: 'Editar' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Editar: Consulta pública' });
+      expect(within(sheet).queryByLabelText('Tipo')).not.toBeInTheDocument();
+      expect(within(sheet).queryByLabelText('Horas de observação')).not.toBeInTheDocument();
+      expect(within(sheet).getByLabelText('Rota', { exact: false })).toHaveValue('/api/v2/lookup');
+      const threshold = within(sheet).getByLabelText('Limite (requisições)');
+      await user.clear(threshold);
+      await user.type(threshold, '500');
+      expect(
+        within(sheet).getByText(
+          'Dispara quando o mesmo endereço faz 500 requisições que casam com a regra em 1 min.',
+        ),
+      ).toBeInTheDocument();
+      await user.click(within(sheet).getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toEqual({
+        name: 'Consulta pública',
+        level: 10,
+        mitre: 'T1499.002',
+        spec: { ...RULE.spec, threshold: 500 },
+      });
+    },
+    FORM_TIMEOUT,
+  );
+
+  it(
+    'a Verax implementa a regra sugerida para a rota de login, já preenchida',
     async () => {
       const posted: unknown[] = [];
       const user = userEvent.setup();
@@ -181,10 +369,10 @@ describe('regras de detecção do cliente (painel)', () => {
         await within(section).findByText('Limite próprio na rota de login /minha-conta/entrar')
       ).closest('li');
       if (item === null) throw new Error('sugestão sem item');
-      await user.click(within(item).getByRole('button', { name: 'Criar regra' }));
+      await user.click(within(item).getByRole('button', { name: 'Implementar' }));
       const sheet = await screen.findByRole('dialog', { name: 'Nova regra' });
       expect(within(sheet).getByLabelText('Rota', { exact: false })).toHaveValue('/minha-conta/entrar');
-      await user.click(within(sheet).getByRole('button', { name: 'Criar regra' }));
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
       await waitFor(() => expect(posted).toHaveLength(1));
       expect(posted[0]).toMatchObject({
         kind: 'route_rate',
@@ -223,7 +411,7 @@ describe('regras de detecção do cliente (painel)', () => {
         await within(section).findByText('Limite próprio na rota de login /api/v2/lojas/{num}/entrar')
       ).closest('li');
       if (item === null) throw new Error('sugestão sem item');
-      await user.click(within(item).getByRole('button', { name: 'Criar regra' }));
+      await user.click(within(item).getByRole('button', { name: 'Implementar' }));
       const sheet = await screen.findByRole('dialog', { name: 'Nova regra' });
       expect(within(sheet).getByLabelText('Rota', { exact: false })).toHaveValue('/api/v2/lojas/*/entrar');
     },

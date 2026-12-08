@@ -2,6 +2,7 @@ import { CircleCheck, CircleDashed, CircleX, LoaderCircle } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { ErrorState, LoadingState } from '@/components/states';
+import { TableFrame } from '@/components/table-frame';
 import type { DirectTenantCreated, TimelineStep, TimelineStepStatus } from '@/lib/api-types';
 import { cn } from '@/lib/cn';
 import { configurationSummary, formatDateTime, gbDayLabel } from '@/lib/format';
@@ -411,7 +412,7 @@ export function TenantDetailPage() {
       )}
 
       <Panel title="Histórico de estados" id="historico">
-        <div className="overflow-x-auto">
+        <TableFrame label="Tabela: Mudanças de estado" className="rounded-none border-0 bg-transparent">
           <table className="w-full text-sm">
             <caption className="sr-only">
               Mudanças de estado do cliente, da mais antiga para a mais nova
@@ -445,7 +446,7 @@ export function TenantDetailPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableFrame>
       </Panel>
     </div>
   );

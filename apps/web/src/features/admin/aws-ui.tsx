@@ -1,5 +1,6 @@
 import { ExternalLink } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { TableFrame } from '@/components/data-table';
 import { cn } from '@/lib/cn';
 
 /**
@@ -35,11 +36,12 @@ export function Section({
 }
 
 /**
- * Uma tabela dentro do quadro que rola de lado quando ela não cabe (no celular, ou com um texto mais largo). Toda
- * tabela desta seção passa por aqui, para nenhuma ficar sem o que o quadro precisa: ele é uma região com o nome da
- * tabela e recebe o foco do teclado, com o contorno de foco à vista. Sem mouse, é o foco no quadro que deixa rolar
- * até as colunas da direita (uma tabela só de texto não tem outro ponto de foco). O mesmo padrão das outras tabelas do
- * painel (`report-table.tsx`, `chart-table.tsx`).
+ * Uma tabela dentro do quadro de tabela do painel (`TableFrame`): altura que encaixa na janela, rolagem por dentro nos
+ * dois sentidos (de lado no celular, ou com um texto mais largo) e cabeçalho fixo. Toda tabela desta seção passa por
+ * aqui, para nenhuma ficar sem o que o quadro precisa: ele é uma região com o nome da tabela e recebe o foco do
+ * teclado, com o contorno de foco à vista. Sem mouse, é o foco no quadro que deixa rolar até as colunas da direita
+ * (uma tabela só de texto não tem outro ponto de foco). Sem paginação: as conferências da conexão apontam para a linha
+ * de uma fonte (`#aws-fonte-…`), e a linha apontada precisa estar na tela; o salto rola o quadro até ela.
  */
 export function ScrollTable({
   caption,
@@ -55,20 +57,12 @@ export function ScrollTable({
   children: ReactNode;
 }) {
   return (
-    <div
-      role="region"
-      aria-label={`Tabela: ${caption}`}
-      tabIndex={0}
-      className={cn(
-        'overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring',
-        className,
-      )}
-    >
+    <TableFrame label={`Tabela: ${caption}`} className={cn('rounded-field border', className)}>
       <table className={cn('w-full', tableClassName)}>
         <caption className="sr-only">{caption}</caption>
         {children}
       </table>
-    </div>
+    </TableFrame>
   );
 }
 

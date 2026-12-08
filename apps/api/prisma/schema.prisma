@@ -182,6 +182,8 @@ model Tenant {
   detectionRules           DetectionRule[]
   detectionLists           DetectionList[]
   detectionListEntries     DetectionListEntry[]
+  /// Os parâmetros dos casos de uso do padrão ajustados ao cliente.
+  detectionTunings         DetectionTuning[]
   /// Bloqueios do WAF (só leitura): a leitura de cada conta, as listas e os valores delas.
   wafReads                 WafRead[]
   wafLists                 WafList[]
@@ -2597,6 +2599,27 @@ model DetectionListEntry {
 
   @@unique([tenantId, listId, value])
   @@index([listId, tenantId])
+}
+
+/// Os parâmetros de um caso de uso do padrão da Verax neste cliente (os "multiplicadores", 08/12/2026; `@verax/shared`
+/// `detection-tuning.ts`): o motor do produto usa os valores no lugar dos padrões enquanto o ajuste está ligado. Um por
+/// cliente e caso de uso; desligado, vale o padrão. Quem implementou e quem mudou ficam aqui e, com o antes e o depois, na
+/// trilha do cliente.
+model DetectionTuning {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @db.Uuid
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// O caso de uso do catálogo (`SC-0002`, CHECK).
+  scenarioId String   @db.VarChar(16)
+  /// Os valores, conferidos pelo schema do caso de uso na API e no worker (o fora do formato vale como o padrão).
+  values     Json
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  createdBy  String?  @db.VarChar(64)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy  String?  @db.VarChar(64)
+
+  @@unique([tenantId, scenarioId])
 }
 
 /// Bloqueios do WAF (só leitura; tarefa `waf-blocks`): a última leitura de cada conta AWS. As Web ACLs vão inteiras em

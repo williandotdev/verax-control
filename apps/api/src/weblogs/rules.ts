@@ -1,3 +1,4 @@
+import { LOGIN_TUNING_HIGH_FACTOR, type LoginTuning } from '@verax/shared';
 import { markPointed } from './api-history.js';
 import { type ApiContext, apiHits, API_RULES } from './api-rules.js';
 import type { ClientClass } from './client-class.js';
@@ -83,6 +84,12 @@ export const UNFOLDED_RULES: ReadonlySet<WebRuleId> = new Set(['990403', '990406
 
 export const FLAG_OF: Readonly<Record<string, number>> = { '990401': 1, '990402': 2, '990404': 4 };
 
+/**
+ * Os limites fixos. Os das regras de login que o cliente ajusta (as falhas e a janela da 990405 e da 990406, as falhas e
+ * os endereços da 990407, e o teto de cada endereço na 990407, que é o limite da 990405) vêm do caso de uso
+ * (`RuleContext.login`); o padrão deles, `DEFAULT_LOGIN_TUNING` de `@verax/shared`, é o de sempre: 20 falhas em 15 min
+ * (alta com 100), 10 falhas antes do sucesso em 60 min (crítica com 50), 500 falhas de 30 endereços com até 20 cada um.
+ */
 export const THRESHOLDS = {
   toolRequests: 5,
   probes: 10,
@@ -91,18 +98,9 @@ export const THRESHOLDS = {
   enumPaths: 40,
   enumErrorRatio: 0.6,
   enumHighPaths: 500,
-  failures: 20,
   failureRatio: 0.7,
-  failuresHigh: 100,
-  volumePosts: 60,
-  successFailures: 10,
-  successFailuresCritical: 50,
   successesCritical: 3,
   successGapSteps: 60,
-  distributedFailures: 500,
-  distributedClients: 30,
-  distributedPerClient: 20,
-  distributedBaselineFailures: 200,
   distributedBaselineFactor: 5,
   natAgents: 25,
   natSuccesses: 5,
@@ -111,6 +109,11 @@ export const THRESHOLDS = {
   /** Recusas de credencial que provam que uma rota não declarada distingue falha de sucesso. */
   observedHard: 5,
 } as const;
+
+/** A rota que não distingue falha de sucesso: a 990405 olha o volume, três vezes o limite de falhas (60 no padrão). */
+const VOLUME_FACTOR = 3;
+/** Com a linha de base da rota, a 990407 vale com 40% das falhas somadas (200 no padrão) e cinco vezes a mediana. */
+const BASELINE_SHARE = 0.4;
 
 /** Itens entre um passo e outro da avaliação (`evaluateSteps`). */
 export const STEP_ITEMS = 2_000;
@@ -132,6 +135,11 @@ export interface RuleContext {
   tagOf: (client: ClientRef) => number;
   /** O multiplicador do cliente para o balanceador. */
   multiplier: number;
+  /**
+   * Os parâmetros do caso de uso de login ajustados ao cliente (`@verax/shared` `detection-tuning.ts`): os limites e as
+   * janelas da 990405, da 990406 e da 990407. Sem ajuste, `DEFAULT_LOGIN_TUNING`, o de sempre.
+   */
+  login: LoginTuning;
   /** A linha de base e os slots vivos das regras de abuso de API (`api-rules.ts`); null as desliga. */
   api: ApiContext | null;
 }
@@ -206,9 +214,18 @@ const scaled = (base: number, ...factors: number[]): number =>
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-function windowOf(view: WindowView, slots: readonly Slot[]): { fromMs: number; toMs: number } {
-  const span = view.late ? 1 : slots === view.long ? LONG_SLOTS : SHORT_SLOTS;
-  return { fromMs: (view.endIndex - span) * SLOT_MS, toMs: view.endIndex * SLOT_MS };
+function windowOf(view: WindowView, slots: readonly Slot[], span?: number): { fromMs: number; toMs: number } {
+  const size = view.late ? 1 : (span ?? (slots === view.long ? LONG_SLOTS : SHORT_SLOTS));
+  return { fromMs: (view.endIndex - size) * SLOT_MS, toMs: view.endIndex * SLOT_MS };
+}
+
+/** Os slots da janela de `minutes` que termina no slot avaliado (de 5 em 5 min, até a de 60): os da longa que cabem nela. */
+function slotsWithin(view: WindowView, minutes: number): { slots: readonly Slot[]; span: number } {
+  const span = Math.min(LONG_SLOTS, Math.max(1, Math.round((minutes * 60_000) / SLOT_MS)));
+  if (view.late) return { slots: view.long, span };
+  if (span === LONG_SLOTS) return { slots: view.long, span };
+  if (span === SHORT_SLOTS) return { slots: view.short, span };
+  return { slots: view.long.filter((slot) => slot.index > view.endIndex - span), span };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -578,7 +595,7 @@ function natKeysOf(groups: Map<string, LoginGroup>, short: readonly Slot[]): Set
 
 function loginHit(
   view: WindowView,
-  slots: readonly Slot[],
+  { slots, span }: { slots: readonly Slot[]; span: number },
   rule: WebRuleId,
   group: LoginGroup,
   semantics: Semantics,
@@ -622,7 +639,7 @@ function loginHit(
     samples: [],
     notes,
     truncated: group.truncated,
-    ...windowOf(view, slots),
+    ...windowOf(view, slots, span),
     load: (hit) => {
       const client = totalsOf(pair.client, slots);
       hit.entries = client.entries;
@@ -633,14 +650,23 @@ function loginHit(
   };
 }
 
+/**
+ * Força bruta por um mesmo endereço numa rota de login. O limite de falhas e a janela vêm do caso de uso
+ * (`RuleContext.login.bruteForce`, 20 em 15 min no padrão); o nível alto e o volume da rota que não distingue falha de
+ * sucesso acompanham o limite (5 e 3 vezes ele: 100 e 60 no padrão).
+ */
 function bruteForceHits(
   view: WindowView,
-  multiplier: number,
-  groups: Map<string, LoginGroup>,
+  context: RuleContext,
+  short: Map<string, LoginGroup>,
   semantics: ReadonlyMap<string, Semantics>,
   natKeys: ReadonlySet<string>,
   hits: WebHit[],
 ): void {
+  const { multiplier } = context;
+  const { failures: base, windowMinutes } = context.login.bruteForce;
+  const window = slotsWithin(view, windowMinutes);
+  const groups = window.slots === view.short ? short : loginGroups(window.slots);
   for (const group of groups.values()) {
     const { route } = group;
     const meaning = semantics.get(route.routeId) ?? 'unknown';
@@ -653,25 +679,22 @@ function bruteForceHits(
       const limit = (base: number): number =>
         scaled(base, multiplier, route.multiplier, nat ? THRESHOLDS.natFactor : 1);
       // A razão olha só falha e sucesso: um 415 ou um 500 provocado de propósito não dilui.
-      if (
-        failures >= limit(THRESHOLDS.failures) &&
-        failures >= THRESHOLDS.failureRatio * (failures + successes)
-      ) {
+      if (failures >= limit(base) && failures >= THRESHOLDS.failureRatio * (failures + successes)) {
         markPointed(pair.cells);
         hits.push(
-          loginHit(view, view.short, '990405', group, meaning, pair, nat, {
-            level: failures >= limit(THRESHOLDS.failuresHigh) ? 10 : 7,
-            eventName: `${plural(failures, 'falha', 'falhas')} em ${plural(attempts, 'tentativa', 'tentativas')} de login em 15 min`,
+          loginHit(view, window, '990405', group, meaning, pair, nat, {
+            level: failures >= limit(base * LOGIN_TUNING_HIGH_FACTOR) ? 10 : 7,
+            eventName: `${plural(failures, 'falha', 'falhas')} em ${plural(attempts, 'tentativa', 'tentativas')} de login em ${windowMinutes} min`,
             weight: failures,
             techniques,
           }),
         );
-      } else if (meaning === 'unknown' && attempts >= limit(THRESHOLDS.volumePosts)) {
+      } else if (meaning === 'unknown' && attempts >= limit(base * VOLUME_FACTOR)) {
         markPointed(pair.cells);
         hits.push(
-          loginHit(view, view.short, '990405', group, meaning, pair, nat, {
+          loginHit(view, window, '990405', group, meaning, pair, nat, {
             level: 7,
-            eventName: `muitas tentativas numa rota de login: ${attempts} em 15 min (a rota não distingue falha de sucesso)`,
+            eventName: `muitas tentativas numa rota de login: ${attempts} em ${windowMinutes} min (a rota não distingue falha de sucesso)`,
             weight: attempts,
             techniques,
             notes: ['volume_only'],
@@ -754,7 +777,7 @@ interface FailuresBefore {
 }
 
 /**
- * Falhas anteriores ao sucesso (na janela, que tem 60 min), se a última foi até 10 min antes; 0 se não. As falhas do mesmo passo de 10 s do
+ * Falhas anteriores ao sucesso (na janela do caso de uso, 60 min no padrão), se a última foi até 10 min antes; 0 se não. As falhas do mesmo passo de 10 s do
  * sucesso contam como anteriores: ninguém erra dez vezes em 10 s e acerta à mão.
  */
 function failuresBefore(timeline: Timeline, resets: readonly number[], limit: number): FailuresBefore {
@@ -789,8 +812,9 @@ function probedOrTooled(client: ClientRef, slots: readonly Slot[]): boolean {
 }
 
 /**
- * Falhas de login e depois sucesso, do mesmo cliente na mesma rota (60 min). Alta; crítica com 50 falhas ou mais e até 3
- * sucessos.
+ * Falhas de login e depois sucesso, do mesmo cliente na mesma rota. Alta; crítica com cinco vezes o limite e até 3
+ * sucessos. O limite e a janela vêm do caso de uso (`RuleContext.login.failuresThenSuccess`): 10 falhas em 60 min no
+ * padrão (crítica com 50). As falhas de endereços diferentes não se somam: o log do balanceador não traz a conta.
  *
  * **Senha redefinida:** quem errou, passou pela recuperação de senha (`Slot.resets`) e entrou esqueceu a senha, e não a
  * adivinhou: o achado desce dois degraus (crítica para média, alta para baixa) e leva a nota `password_reset`, em vez de
@@ -803,12 +827,16 @@ function probedOrTooled(client: ClientRef, slots: readonly Slot[]): boolean {
  */
 function failuresThenSuccessHits(
   view: WindowView,
-  multiplier: number,
-  groups: Map<string, LoginGroup>,
+  context: RuleContext,
+  long: Map<string, LoginGroup>,
   semantics: ReadonlyMap<string, Semantics>,
   natKeys: ReadonlySet<string>,
   hits: WebHit[],
 ): void {
+  const { multiplier } = context;
+  const { failures: base, windowMinutes } = context.login.failuresThenSuccess;
+  const window = slotsWithin(view, windowMinutes);
+  const groups = window.slots === view.long ? long : loginGroups(window.slots);
   for (const group of groups.values()) {
     const { route } = group;
     const meaning = semantics.get(route.routeId) ?? 'unknown';
@@ -820,19 +848,19 @@ function failuresThenSuccessHits(
       const nat = natKeys.has(key);
       const limit = (base: number): number =>
         scaled(base, multiplier, route.multiplier, nat ? THRESHOLDS.natFactor : 1);
-      const threshold = limit(THRESHOLDS.successFailures);
+      const threshold = limit(base);
       if (successes === 0 || open < threshold) continue;
-      const resets = route.reset ? [] : resetStepsOf(pair.client, view.long);
+      const resets = route.reset ? [] : resetStepsOf(pair.client, window.slots);
       const { failures, unexplained } = failuresBefore(timelineOf(pair), resets, threshold);
       if (failures < threshold) continue;
       const critical =
-        failures >= limit(THRESHOLDS.successFailuresCritical) && successes <= THRESHOLDS.successesCritical;
+        failures >= limit(base * LOGIN_TUNING_HIGH_FACTOR) && successes <= THRESHOLDS.successesCritical;
       const reset = unexplained < threshold && !probedOrTooled(pair.client, view.long);
       // Dois degraus abaixo: crítica para média, alta para baixa.
       const level = reset ? (critical ? 7 : 4) : critical ? 12 : 10;
-      const counted = `${plural(failures, 'falha', 'falhas')} de login e depois ${plural(successes, 'sucesso', 'sucessos')} na mesma rota, em 60 min`;
+      const counted = `${plural(failures, 'falha', 'falhas')} de login e depois ${plural(successes, 'sucesso', 'sucessos')} na mesma rota, em ${windowMinutes} min`;
       hits.push(
-        loginHit(view, view.long, '990406', group, meaning, pair, nat, {
+        loginHit(view, window, '990406', group, meaning, pair, nat, {
           level,
           eventName: reset ? `${counted}, com a recuperação de senha entre as falhas e o sucesso` : counted,
           weight: failures,
@@ -871,6 +899,7 @@ interface Distribution {
  * quem está na amostra: aí a soma de cada um é completa (`evicted.ts`).
  */
 function distributionOf(group: DistributedGroup, context: RuleContext): Distribution {
+  const cap = context.login.bruteForce.failures;
   const ledgers = group.parts.flatMap(({ route }) => (route.evicted === null ? [] : [route.evicted]));
   const shift = ledgers.reduce((max, ledger) => Math.max(max, ledger.shift), 0);
   const totals = new Map<string | number, Participant>();
@@ -906,14 +935,16 @@ function distributionOf(group: DistributedGroup, context: RuleContext): Distribu
       }
     }
   }
-  const low = [...totals.values()].filter(({ failures }) => failures <= THRESHOLDS.distributedPerClient);
+  const low = [...totals.values()].filter(({ failures }) => failures <= cap);
   return { low, scale: 2 ** shift, firstMs, lastMs };
 }
 
 /**
  * Força bruta distribuída: só os clientes com até 20 falhas contam, e os outros ficam de fora da soma (o desenho pede
  * "cada um até 20"). Se bastasse um cliente barulhento para a regra não valer, o atacante mandaria um. Os 30 clientes são
- * sempre distintos e contados um a um, mesmo na amostra; as falhas é que podem ser estimadas dela.
+ * sempre distintos e contados um a um, mesmo na amostra; as falhas é que podem ser estimadas dela. Os números são os do
+ * padrão: as falhas e os endereços vêm do caso de uso (`RuleContext.login.distributed`), e o teto de cada um é o limite da
+ * força bruta por endereço (quem passa dele cai na 990405).
  */
 function distributedHits(
   view: WindowView,
@@ -930,19 +961,21 @@ function distributedHits(
       else group.parts.push({ slot, route });
     }
   }
+  const tuned = context.login.distributed;
+  const cap = context.login.bruteForce.failures;
   for (const [key, group] of groups) {
     const { route } = group;
     const { low, scale, firstMs, lastMs } = distributionOf(group, context);
-    if (low.length < THRESHOLDS.distributedClients) continue;
+    if (low.length < tuned.clients) continue;
     const clients = low.length * scale;
     const failures = low.reduce((sum, item) => sum + item.failures, 0) * scale;
     const limit = (base: number): number => scaled(base, context.multiplier, route.multiplier);
     const median = context.baselines.get(key);
     const spike =
       median !== undefined &&
-      failures >= limit(THRESHOLDS.distributedBaselineFailures) &&
+      failures >= limit(Math.ceil(tuned.failures * BASELINE_SHARE)) &&
       failures >= THRESHOLDS.distributedBaselineFactor * median;
-    if (failures < limit(THRESHOLDS.distributedFailures) && !spike) continue;
+    if (failures < limit(tuned.failures) && !spike) continue;
     const known = low.flatMap(({ client, ...item }) => (client === null ? [] : [{ client, ...item }]));
     known.sort((a, b) => b.failures - a.failures || (a.client.key < b.client.key ? -1 : 1));
     const notes = new Set<EvidenceNote>();
@@ -961,7 +994,7 @@ function distributedHits(
         semantics: semantics.get(route.routeId) ?? 'unknown',
       },
       techniques: WEB_RULES['990407'].techniques,
-      eventName: `${scale > 1 ? 'cerca de ' : ''}${failures} falhas de login de ${clients} endereços, até 20 cada um, em 15 min`,
+      eventName: `${scale > 1 ? 'cerca de ' : ''}${failures} falhas de login de ${clients} endereços, até ${cap} cada um, em 15 min`,
       weight: failures,
       firstMs,
       lastMs,
@@ -1094,10 +1127,10 @@ export function* evaluateWindow(view: WindowView, context: RuleContext): Generat
   const hits: WebHit[] = [];
   const catchAllSuppressed = answeredHits(view, hits);
   yield;
-  failuresThenSuccessHits(view, context.multiplier, long, semantics, natKeys, hits);
+  failuresThenSuccessHits(view, context, long, semantics, natKeys, hits);
   yield;
   distributedHits(view, context, semantics, hits);
-  bruteForceHits(view, context.multiplier, short, semantics, natKeys, hits);
+  bruteForceHits(view, context, short, semantics, natKeys, hits);
   yield;
   yield* clientHits(view, context, natKeys, hits);
   yield;

@@ -12,7 +12,7 @@ import {
 import { CircleCheck, CircleHelp, CircleMinus, CircleX, ExternalLink, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { type Column, DataTable } from '@/components/data-table';
+import { type Column, DataTable, Pagination, TableFrame } from '@/components/data-table';
 import { ScoreMeter } from '@/components/security/score-meter';
 import { ScoreTrend } from '@/components/security/score-trend';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
@@ -37,6 +37,7 @@ import { AcceptedBadge, RiskAcceptPanel } from '@/features/remediation/risk-acce
 import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { formatList, formatRelative, plural } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom, useClientPage } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 20;
 
@@ -70,7 +71,8 @@ export function PosturePage() {
   const severity = POSTURE_SEVERITIES.find((value) => value === params.get('severidade'));
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
   const overview = usePostureOverview(scope !== null);
-  const checks = usePostureChecks({ accountId, severity, page, pageSize: PAGE_SIZE }, scope !== null);
+  const pageSize = pageSizeFrom(params, PAGE_SIZE);
+  const checks = usePostureChecks({ accountId, severity, page, pageSize }, scope !== null);
   const openCheck = checks.data?.items.find((item) => item.id === params.get('checagem')) ?? null;
   // Os aceites de risco da última varredura (o nó de antes responde 404: nada aceito).
   const acceptances = usePostureAcceptances(scope !== null);
@@ -217,9 +219,10 @@ export function PosturePage() {
           rows={checks.data?.items}
           rowKey={(row) => row.id}
           page={page}
-          pageSize={PAGE_SIZE}
+          pageSize={pageSize}
           total={checks.data?.total ?? 0}
           onPageChange={(next) => update({ pagina: String(next) }, { keepPage: true })}
+          onPageSizeChange={(size) => update({ [PAGE_SIZE_PARAM]: String(size) })}
           loading={checks.isPending}
           error={checks.error}
           onRetry={() => void checks.refetch()}
@@ -396,6 +399,8 @@ function PartialScan({ accounts }: { accounts: PostureAccount[] }) {
 
 /** O catálogo nativo: cada checagem com a situação na última varredura (de uma conta ou somada de todas). */
 function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scope: string }) {
+  // Até 50 checagens, todas vindas na postura: a página é cortada aqui. Trocar de conta volta à primeira.
+  const paged = useClientPage(checks, { resetKey: scope });
   if (checks.length === 0) return null;
   return (
     <section aria-labelledby="postura-catalogo" className="space-y-3">
@@ -408,16 +413,14 @@ function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scop
           varredura. Cada recurso conferido conta uma vez; as não lidas ficam fora da nota.
         </p>
       </header>
-      {/* Rola por dentro no celular: a região tem nome e recebe o foco do teclado (não há outro foco na tabela). */}
-      <div
-        role="region"
-        aria-label="Tabela: checagens do catálogo"
-        tabIndex={0}
-        className="overflow-x-auto rounded-field border"
+      <TableFrame
+        label="Tabela: checagens do catálogo"
+        scrollKey={paged.page}
+        className="rounded-field border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">Checagens do catálogo na última varredura</caption>
-          <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+          <thead className="text-left text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="min-w-64 px-3 py-2 font-medium">
                 Checagem
@@ -434,7 +437,7 @@ function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scop
             </tr>
           </thead>
           <tbody className="tabular-nums">
-            {checks.map((check) => {
+            {(paged.rows ?? []).map((check) => {
               const { icon: Icon, tone } = STATUS_STYLES[check.status];
               return (
                 <tr key={check.checkId} className="border-t">
@@ -457,7 +460,8 @@ function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scop
             })}
           </tbody>
         </table>
-      </div>
+      </TableFrame>
+      {checks.length > 10 && <Pagination {...paged} />}
     </section>
   );
 }

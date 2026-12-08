@@ -1,4 +1,5 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import type { LoginTuning } from '@verax/shared';
 import { type ActiveException, matchingException } from '../../alerts/exception-match.js';
 import type { FindingStore } from '../../alerts/finding-store.js';
 import { lockAwsOnboarding } from '../../aws/discovery/discovery-runs.js';
@@ -147,6 +148,8 @@ export interface ReaderSource {
   bucket: AlbBucket;
   mode: 'observe' | 'alert';
   multiplier: number;
+  /** Os parâmetros do caso de uso de login (`SourceConfig.login`); sem eles, o padrão. */
+  login?: LoginTuning;
   wafCollecting: boolean;
   exceptions: readonly ActiveException[];
   memory: SourceMemory;
@@ -490,10 +493,10 @@ export class SourceReader {
 
   /** Avalia o motor, grava (ou só conta, observando) os achados e, só depois, registra os objetos do lote. */
   async flush(context: EngineContext, evaluateAt: number, isLive: boolean): Promise<EvaluateResult> {
-    const { memory, mode, multiplier, wafCollecting } = this.source;
+    const { memory, mode, multiplier, login, wafCollecting } = this.source;
     const result = await evaluateEngine(
       context.engine,
-      { now: evaluateAt, wafCollecting, multiplier },
+      { now: evaluateAt, wafCollecting, multiplier, ...(login !== undefined && { login }) },
       this.signal,
     );
     if (isLive) {

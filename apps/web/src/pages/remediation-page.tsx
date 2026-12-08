@@ -7,7 +7,7 @@ import {
   type RiskAcceptance,
 } from '@verax/shared';
 import { Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type Column, DataTable } from '@/components/data-table';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
@@ -37,6 +37,7 @@ import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/errors';
 import { plural } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 20;
 
@@ -143,12 +144,13 @@ function ListView({
   const overdue = params.get('prazo') === 'atrasadas';
   const mine = params.get('responsavel') === 'minhas';
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
+  const pageSize = pageSizeFrom(params, PAGE_SIZE);
   const actions = useRemediationActions({
     status,
     overdue: overdue ? 'true' : undefined,
     mine: mine ? 'true' : undefined,
     page,
-    pageSize: PAGE_SIZE,
+    pageSize,
   });
   const isClient = me.role !== 'admin_verax';
   const columns: Column<RemediationAction>[] = [
@@ -192,9 +194,10 @@ function ListView({
       rows={actions.data?.items}
       rowKey={(row) => row.id}
       page={page}
-      pageSize={PAGE_SIZE}
+      pageSize={pageSize}
       total={actions.data?.total ?? 0}
       onPageChange={(next) => update({ pagina: String(next) })}
+      onPageSizeChange={(size) => update({ [PAGE_SIZE_PARAM]: String(size), pagina: null })}
       loading={actions.isPending}
       error={actions.error}
       onRetry={() => void actions.refetch()}
@@ -328,7 +331,11 @@ function MonthCard({
 function AcceptancesSection({ me }: { me: Me }) {
   const [params, setParams] = useSearchParams();
   const state = params.get('aceites') === 'todos' ? undefined : 'active';
-  const acceptances = useRiskAcceptances({ state, pageSize: 50 });
+  // Paginada na API (a rota sempre aceitou `page` e `pageSize`): antes vinham só os 50 primeiros. Trocar a situação
+  // volta à primeira página.
+  const [paging, setPaging] = useState({ state, page: 1, pageSize: 25 });
+  const page = paging.state === state ? paging.page : 1;
+  const acceptances = useRiskAcceptances({ state, page, pageSize: paging.pageSize });
   const revoke = useRevokeRiskAcceptance();
   const canRevoke = canRemediation(me.role, 'acceptRisk');
   if (acceptances.data === null) return null;
@@ -396,10 +403,11 @@ function AcceptancesSection({ me }: { me: Me }) {
         columns={columns}
         rows={acceptances.data?.items}
         rowKey={(row) => row.id}
-        page={1}
-        pageSize={50}
+        page={page}
+        pageSize={paging.pageSize}
         total={acceptances.data?.total ?? 0}
-        onPageChange={() => undefined}
+        onPageChange={(next) => setPaging({ state, page: next, pageSize: paging.pageSize })}
+        onPageSizeChange={(size) => setPaging({ state, page: 1, pageSize: size })}
         loading={acceptances.isPending}
         error={acceptances.error}
         onRetry={() => void acceptances.refetch()}

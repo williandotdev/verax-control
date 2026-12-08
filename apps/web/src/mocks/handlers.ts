@@ -13,6 +13,7 @@ import { keyOf } from './case-store';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
 import { createDetectionCoverageHandlers } from './detection-coverage-handlers';
 import { createDetectionRulesHandlers, type DetectionStore } from './detection-rules-handlers';
+import { createDetectionTuningHandlers } from './detection-tunings-handlers';
 import { demoTower } from './fixtures';
 import { demoFindings } from './findings-fixtures';
 import { createFindingHandlers } from './findings-handlers';
@@ -170,6 +171,7 @@ export function createHandlers(state: MockState) {
     ...createAlbAddressHandlers(state, findings),
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
+    ...createDetectionTuningHandlers(state),
     ...createWafBlocksHandlers(state, findings),
     ...createAccessReviewHandlers(state),
     http.get(url('/v1/me'), () =>

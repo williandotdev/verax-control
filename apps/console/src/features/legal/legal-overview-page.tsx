@@ -2,6 +2,7 @@ import { FilePlus2, History, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { CurrentBadge, StatusBadge } from '@/components/badges';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Explainer } from '@/components/ui/explainer';
@@ -12,61 +13,63 @@ import { useLegalOverview } from './queries';
 
 function VersionsTable({ config, versions }: { config: LegalKindConfig; versions: LegalVersionSummary[] }) {
   return (
-    <div className="overflow-x-auto rounded-field border">
-      <table className="w-full text-sm">
-        <caption className="sr-only">{`Versões: ${config.title}`}</caption>
-        <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
-          <tr>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Versão
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Situação
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Publicada
-            </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Última edição
-            </th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">
-              Tamanho
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {versions.map((entry) => (
-            <tr key={entry.version} className="border-t">
-              <th scope="row" className="px-3 py-2 text-left font-medium">
-                <Link
-                  to={`${config.basePath}/${encodeURIComponent(entry.version)}`}
-                  className="font-mono text-primary underline-offset-2 hover:underline"
-                >
-                  {entry.version}
-                </Link>
+    <PagedTable label={`Tabela: versões de ${config.title}`} rows={versions}>
+      {(rows) => (
+        <table className="w-full text-sm">
+          <caption className="sr-only">{`Versões: ${config.title}`}</caption>
+          <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Versão
               </th>
-              <td className="px-3 py-2">
-                <span className="flex flex-wrap gap-1">
-                  <StatusBadge status={entry.status} />
-                  {entry.current && <CurrentBadge />}
-                </span>
-              </td>
-              <td className="px-3 py-2 tabular-nums">
-                {entry.publishedAt === undefined ? '—' : formatDateTime(entry.publishedAt)}
-                {entry.publishedBy !== undefined && (
-                  <span className="block text-xs text-muted-foreground">{entry.publishedBy}</span>
-                )}
-              </td>
-              <td className="px-3 py-2 tabular-nums">
-                {formatDateTime(entry.updatedAt)}
-                <span className="block text-xs text-muted-foreground">{entry.updatedBy}</span>
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatBytes(entry.bytes)}</td>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Situação
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Publicada
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Última edição
+              </th>
+              <th scope="col" className="px-3 py-2 text-right font-medium">
+                Tamanho
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((entry) => (
+              <tr key={entry.version} className="border-t">
+                <th scope="row" className="px-3 py-2 text-left font-medium">
+                  <Link
+                    to={`${config.basePath}/${encodeURIComponent(entry.version)}`}
+                    className="font-mono text-primary underline-offset-2 hover:underline"
+                  >
+                    {entry.version}
+                  </Link>
+                </th>
+                <td className="px-3 py-2">
+                  <span className="flex flex-wrap gap-1">
+                    <StatusBadge status={entry.status} />
+                    {entry.current && <CurrentBadge />}
+                  </span>
+                </td>
+                <td className="px-3 py-2 tabular-nums">
+                  {entry.publishedAt === undefined ? '—' : formatDateTime(entry.publishedAt)}
+                  {entry.publishedBy !== undefined && (
+                    <span className="block text-xs text-muted-foreground">{entry.publishedBy}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 tabular-nums">
+                  {formatDateTime(entry.updatedAt)}
+                  <span className="block text-xs text-muted-foreground">{entry.updatedBy}</span>
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatBytes(entry.bytes)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </PagedTable>
   );
 }
 

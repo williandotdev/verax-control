@@ -6,7 +6,7 @@ import { ScrollTable } from './aws-ui';
 /** O código das telas da conta AWS (`aws-*.tsx`), como texto: para conferir que toda tabela passa pelo quadro. */
 const SOURCES = import.meta.glob<string>('./aws-*.tsx', { query: '?raw', import: 'default', eager: true });
 
-describe('quadro de tabela que rola de lado', () => {
+describe('quadro de tabela que rola por dentro', () => {
   const table = (caption: string) => (
     <ScrollTable caption={caption} className="bg-surface" tableClassName="min-w-[64rem] text-sm">
       <thead>
@@ -27,7 +27,8 @@ describe('quadro de tabela que rola de lado', () => {
     render(table('Saúde da coleta de cada fonte autorizada'));
     const frame = screen.getByRole('region', { name: 'Tabela: Saúde da coleta de cada fonte autorizada' });
     expect(frame).toHaveAttribute('tabindex', '0');
-    expect(frame).toHaveClass('overflow-x-auto', 'focus-visible:outline-2', 'focus-visible:outline-ring');
+    // O quadro de tabela do painel: altura que encaixa na janela, rolagem por dentro e cabeçalho fixo.
+    expect(frame).toHaveClass('table-frame', 'focus-visible:outline-2', 'focus-visible:outline-ring');
     // As classes de quem usa entram junto das do quadro.
     expect(frame).toHaveClass('bg-surface', 'border');
     // A tabela fica dentro do quadro, com o mesmo nome na legenda (só para o leitor de tela).

@@ -264,10 +264,10 @@ test.describe('tela Detecções (modo mock)', () => {
           return Math.abs((left?.y ?? 0) + (left?.height ?? 0) - (right?.y ?? 0) - (right?.height ?? 0));
         };
         await expect.poll(bottoms, `${view} em ${width} px`).toBeLessThanOrEqual(1);
-        // O cabeçalho fica à vista quando a tabela rola.
+        // O cabeçalho fica à vista quando a tabela rola (o quadro de tabela prende as células do cabeçalho).
         const shift = await region.evaluate((element) => {
           element.scrollTop = element.scrollHeight;
-          const head = element.querySelector('thead');
+          const head = element.querySelector('thead th');
           return (head?.getBoundingClientRect().top ?? -1) - element.getBoundingClientRect().top;
         });
         expect(Math.abs(shift)).toBeLessThanOrEqual(1);

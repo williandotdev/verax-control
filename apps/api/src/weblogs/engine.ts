@@ -1,3 +1,4 @@
+import { DEFAULT_LOGIN_TUNING, type LoginTuning } from '@verax/shared';
 import type { EngineDetections } from '../detection-rules/compile.js';
 import { matchesExpectation, parseAlbKey } from './alb/alb-key.js';
 import { ApiHistory, type ApiHistoryState } from './api-history.js';
@@ -140,6 +141,12 @@ export interface EvaluateInput {
    * mudam, e a 990403 não tem limite.
    */
   multiplier?: number;
+  /**
+   * Os parâmetros do caso de uso de login ajustados ao cliente (`DetectionTuning`, `@verax/shared` `detection-tuning.ts`):
+   * os limites e as janelas da 990405, da 990406 e da 990407. Os multiplicadores valem por cima deles. Sem ajuste, o
+   * padrão.
+   */
+  login?: LoginTuning;
 }
 
 export const ENGINE_NOTES = [
@@ -346,6 +353,7 @@ export class WebLogEngine {
       wafCollecting: input.wafCollecting ?? false,
       baselines: input.baselines ?? loginBaselines(this.history, now),
       multiplier: input.multiplier ?? 1,
+      login: input.login ?? DEFAULT_LOGIN_TUNING,
       tagOf: (client: ClientRef): number => this.tally.tagOf(client),
       api: {
         history: this.history,

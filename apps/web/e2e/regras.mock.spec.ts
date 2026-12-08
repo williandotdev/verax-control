@@ -3,8 +3,9 @@ import { skipDemoTour } from './demo-tour';
 
 /**
  * Casos de uso na demonstração (`dev:mock`): o padrão Verax (o catálogo do repositório, com a situação na Alfa), as regras
- * e as listas fictícias da Alfa (`src/mocks/detection-rules-handlers.ts`) e as sugestões. A equipe da Verax cadastra; o
- * administrador do cliente lê e pede à Verax.
+ * e as listas fictícias da Alfa (`src/mocks/detection-rules-handlers.ts`), os parâmetros do caso de uso de login
+ * (`src/mocks/detection-tunings-handlers.ts`) e as sugestões. Desde 08/12/2026, a equipe da Verax e o administrador do
+ * cliente implementam (o "Implementar" no lugar do "Pedir à Verax"), e tudo fica editável.
  */
 
 test.describe('casos de uso (modo mock)', () => {
@@ -41,25 +42,70 @@ test.describe('casos de uso (modo mock)', () => {
     await suggestions
       .getByRole('listitem')
       .filter({ hasText: '/api/v2/lojas/{num}/entrar' })
-      .getByRole('button', { name: 'Criar regra' })
+      .getByRole('button', { name: 'Implementar' })
       .click();
     await expect(
       page.getByRole('dialog', { name: 'Nova regra' }).getByLabel('Rota', { exact: false }),
     ).toHaveValue('/api/v2/lojas/*/entrar');
   });
 
-  test('o administrador do cliente só lê as regras e pede à Verax o que falta', async ({ page }) => {
+  test('o administrador do cliente implementa os parâmetros do login, edita e desliga', async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_cliente'));
     await page.goto('/cadastros/regras');
     const rules = page.getByRole('table', { name: 'Regras de detecção do cliente' });
     await expect(rules.getByText('Endereços do incidente de novembro')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Nova regra' })).toHaveCount(0);
-    const suggestion = page
-      .getByRole('region', { name: 'Sugestões' })
+    await expect(page.getByRole('button', { name: 'Nova regra' })).toBeVisible();
+    const suggestions = page.getByRole('region', { name: 'Sugestões' });
+    await expect(suggestions.getByText(/Pedir à Verax/)).toHaveCount(0);
+    await expect(
+      suggestions
+        .getByRole('listitem')
+        .filter({ hasText: 'Ligar Inspector' })
+        .getByRole('link', { name: 'Implementar' }),
+    ).toHaveAttribute('href', '/cadastros/contas');
+    await suggestions
       .getByRole('listitem')
-      .filter({ hasText: 'Ligar Inspector' });
-    await suggestion.getByRole('button', { name: 'Pedir à Verax' }).click();
-    await expect(suggestion.getByText(/Pedido à Verax/)).toBeVisible();
+      .filter({ hasText: 'Ajustar “Força bruta e adivinhação de senha” a este cliente' })
+      .getByRole('button', { name: 'Implementar' })
+      .click();
+    const sheet = page.getByRole('dialog', { name: 'Força bruta e adivinhação de senha' });
+    const success = sheet.getByRole('group', { name: 'Falhas de login seguidas de sucesso' });
+    await expect(success.getByLabel('Falhas antes do sucesso', { exact: false })).toHaveValue('10');
+    await success.getByLabel('Falhas antes do sucesso', { exact: false }).fill('5');
+    await success.getByLabel('Janela das falhas (minutos)', { exact: false }).fill('30');
+    await expect(
+      success.getByText(/erra o login 5 vezes na mesma rota em até 30 min e depois entra/),
+    ).toBeVisible();
+    await sheet.getByRole('button', { name: 'Implementar' }).click();
+    await expect(sheet).toBeHidden();
+    const tuned = page.getByRole('list', { name: 'Casos de uso ajustados' });
+    await expect(tuned.getByText('Ajustado neste cliente')).toBeVisible();
+    await expect(tuned.getByText(/erra o login 5 vezes/)).toBeVisible();
+    await tuned.getByRole('button', { name: 'Editar' }).click();
+    await page
+      .getByRole('dialog', { name: 'Força bruta e adivinhação de senha' })
+      .getByRole('button', { name: 'Desligar ajuste' })
+      .click();
+    await expect(tuned.getByText('Ajuste desligado: vale o padrão')).toBeVisible();
+    await expect(tuned.getByText(/erra o login 10 vezes/)).toBeVisible();
+  });
+
+  test('a regra exclusiva se edita pelo detalhe', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_cliente'));
+    await page.goto('/cadastros/regras');
+    const rules = page.getByRole('table', { name: 'Regras de detecção do cliente' });
+    await rules.getByRole('button', { name: 'Checkout em excesso' }).click();
+    await page
+      .getByRole('dialog', { name: 'Checkout em excesso' })
+      .getByRole('button', { name: 'Editar' })
+      .click();
+    const sheet = page.getByRole('dialog', { name: 'Editar: Checkout em excesso' });
+    await sheet.getByLabel('Nome').fill('Checkout em excesso (ajustada)');
+    await sheet.getByRole('button', { name: 'Salvar' }).click();
+    // Salvo, volta ao detalhe da regra, já com o nome novo.
+    await expect(page.getByRole('dialog', { name: 'Checkout em excesso (ajustada)' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(rules.getByRole('button', { name: 'Checkout em excesso (ajustada)' })).toBeVisible();
   });
 
   test('a faixa do MITRE de Detecções mostra a cobertura das regras, à parte dos alertas', async ({

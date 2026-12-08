@@ -41,6 +41,42 @@ describe('clientes', () => {
     );
   });
 
+  it('a lista longa fica no quadro que rola por dentro, em páginas de 25, com o tamanho à escolha', async () => {
+    const state = createFakeState();
+    const base = state.tenants.tenants.get(CUSTOMER_ID);
+    if (base === undefined) throw new Error('cliente de exemplo ausente');
+    for (let index = 1; index <= 30; index += 1) {
+      const id = `01JC00000000000000000Z${String(index).padStart(4, '0')}`;
+      state.tenants.tenants.set(id, {
+        ...base,
+        id,
+        company: { ...base.company, legalName: `Cliente Demo Lote ${index}` },
+        slug: `cliente-demo-lote-${index}`,
+      });
+    }
+    const total = state.tenants.tenants.size;
+    const { user } = renderConsole('/clientes', state);
+    const frame = await screen.findByRole('region', { name: 'Tabela: Clientes' });
+    expect(frame).toHaveClass('table-frame');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    const nav = screen.getByRole('navigation', { name: 'Paginação' });
+    expect(nav).toHaveTextContent(`1–25 de ${total}`);
+    expect(nav).toHaveTextContent('Página 1 de 2');
+    expect(within(frame).getAllByRole('row')).toHaveLength(26);
+    await user.click(within(nav).getByRole('button', { name: 'Próxima página' }));
+    expect(nav).toHaveTextContent(`26–${total} de ${total}`);
+    expect(within(frame).getAllByRole('row')).toHaveLength(total - 25 + 1);
+    await user.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    expect(nav).toHaveTextContent(`1–${total} de ${total}`);
+    expect(within(frame).getAllByRole('row')).toHaveLength(total + 1);
+  });
+
+  it('a lista curta não mostra a paginação', async () => {
+    renderConsole('/clientes');
+    await screen.findByRole('region', { name: 'Tabela: Clientes' });
+    expect(screen.queryByRole('navigation', { name: 'Paginação' })).toBeNull();
+  });
+
   it('cadastro: cotação de referência, confirmação digitando o subdomínio e o cliente criado em provisionamento', async () => {
     const state = createFakeState();
     const { user, router } = renderConsole('/clientes/novo', state);

@@ -2,6 +2,7 @@ import { FilePlus2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { CurrentBadge, LegacyBadge, StatusBadge } from '@/components/badges';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Explainer } from '@/components/ui/explainer';
 import { formatDateTime } from '@/lib/format';
@@ -53,69 +54,71 @@ export function VersionListPage({ config }: { config: KindConfig }) {
         />
       )}
       {versions.data !== undefined && versions.data.length > 0 && (
-        <div className="overflow-x-auto rounded-field border bg-surface">
-          <table className="w-full text-sm">
-            <caption className="sr-only">{`Versões: ${config.title.toLowerCase()}`}</caption>
-            <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Versão
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Situação
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Vigência
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Publicada por
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Última edição
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {versions.data.map((entry) => (
-                <tr key={entry.version} className="border-t">
-                  <th scope="row" className="px-3 py-2 text-left font-medium">
-                    {entry.legacy === true ? (
-                      <span className="font-mono">{entry.version}</span>
-                    ) : (
-                      <Link
-                        to={`${config.basePath}/${entry.version}`}
-                        className="font-mono text-primary underline-offset-2 hover:underline"
-                      >
-                        {entry.version}
-                      </Link>
-                    )}
+        <PagedTable label={`Tabela: ${config.title}`} rows={versions.data}>
+          {(rows) => (
+            <table className="w-full text-sm">
+              <caption className="sr-only">{`Versões: ${config.title.toLowerCase()}`}</caption>
+              <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+                <tr>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Versão
                   </th>
-                  <td className="px-3 py-2">
-                    <span className="flex flex-wrap gap-1">
-                      <StatusBadge status={entry.status} />
-                      {entry.current && <CurrentBadge />}
-                      {entry.legacy === true && <LegacyBadge />}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {entry.effectiveFrom === undefined ? '—' : formatDateTime(entry.effectiveFrom)}
-                    {entry.retiredAt !== undefined && (
-                      <span className="block text-xs text-muted-foreground">
-                        até {formatDateTime(entry.retiredAt)}
-                        {entry.supersededBy !== undefined && ` (substituída por ${entry.supersededBy})`}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">{entry.publishedBy ?? '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {formatDateTime(entry.updatedAt)}
-                    <span className="block text-xs text-muted-foreground">{entry.updatedBy}</span>
-                  </td>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Situação
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Vigência
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Publicada por
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Última edição
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((entry) => (
+                  <tr key={entry.version} className="border-t">
+                    <th scope="row" className="px-3 py-2 text-left font-medium">
+                      {entry.legacy === true ? (
+                        <span className="font-mono">{entry.version}</span>
+                      ) : (
+                        <Link
+                          to={`${config.basePath}/${entry.version}`}
+                          className="font-mono text-primary underline-offset-2 hover:underline"
+                        >
+                          {entry.version}
+                        </Link>
+                      )}
+                    </th>
+                    <td className="px-3 py-2">
+                      <span className="flex flex-wrap gap-1">
+                        <StatusBadge status={entry.status} />
+                        {entry.current && <CurrentBadge />}
+                        {entry.legacy === true && <LegacyBadge />}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {entry.effectiveFrom === undefined ? '—' : formatDateTime(entry.effectiveFrom)}
+                      {entry.retiredAt !== undefined && (
+                        <span className="block text-xs text-muted-foreground">
+                          até {formatDateTime(entry.retiredAt)}
+                          {entry.supersededBy !== undefined && ` (substituída por ${entry.supersededBy})`}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">{entry.publishedBy ?? '—'}</td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {formatDateTime(entry.updatedAt)}
+                      <span className="block text-xs text-muted-foreground">{entry.updatedBy}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </PagedTable>
       )}
     </div>
   );
