@@ -92,8 +92,9 @@ test.describe('Reputação do IP de origem (modo mock)', () => {
   test('sem IP de origem, a seção não aparece', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/?alerta=${NO_IP_ALERT}`);
+    // Dentro do diálogo: o radar da página também tem um link com esse título, escondido, e pegá-lo antes deixava o teste instável.
     await expect(
-      page.getByText('Instância consultando domínio de mineração de criptomoeda').first(),
+      page.getByRole('dialog', { name: 'Instância consultando domínio de mineração de criptomoeda' }),
     ).toBeVisible();
     await expect(page.getByRole('region', { name: 'MITRE ATT&CK' })).toBeVisible();
     await expect(reputationOf(page)).toHaveCount(0);
