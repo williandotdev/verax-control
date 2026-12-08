@@ -151,6 +151,14 @@ export interface AgentsSyncReport {
   removed?: number;
 }
 
+export interface WazuhAgentsSyncOptions {
+  /**
+   * Só os testes, que dividem o banco: os outros clientes cujos agentes a tarefa pode tirar. Sem isso, a limpeza de
+   * sistema apagava os agentes que um teste de outro arquivo acabara de gravar (o pulso da Torre falhava de vez em quando).
+   */
+  tenantIds?: readonly string[];
+}
+
 /**
  * Tarefa `wazuh-agents` do worker (WAZUH_AGENTS=true no node.conf): grava no banco, no cliente do nó, a lista dos
  * agentes que o host exporta da API do manager a cada minuto (/run/verax/wazuh-agents/agents.json, só leitura no
@@ -163,6 +171,7 @@ export class WazuhAgentsSync {
     private readonly prisma: PrismaService,
     private readonly feed: WazuhAgentsFeed,
     private readonly read: (path: string) => Promise<AgentsFeedFile | null> = readAgentsFeed,
+    private readonly options: WazuhAgentsSyncOptions = {},
   ) {}
 
   async runOnce(): Promise<AgentsSyncReport> {
@@ -194,7 +203,10 @@ export class WazuhAgentsSync {
           return { status: 'tenant_unavailable' } as const;
         }
         // Sistema: agentes gravados para outro cliente saem (o node.conf trocou de cliente).
-        const foreign = await tx.wazuhAgent.deleteMany({ where: { tenantId: { not: tenantId } } });
+        const others = this.options.tenantIds;
+        const foreign = await tx.wazuhAgent.deleteMany({
+          where: { tenantId: others === undefined ? { not: tenantId } : { not: tenantId, in: [...others] } },
+        });
         const scoped = scopeToTenant(tx, tenantId);
         const ids = parsed.agents.map((agent) => agent.agentId);
         const gone = await scoped.wazuhAgent.deleteMany({ where: { agentId: { notIn: ids } } });

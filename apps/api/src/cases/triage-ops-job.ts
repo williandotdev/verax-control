@@ -47,8 +47,16 @@ export interface TriageOpsOptions {
   rowLockTimeoutMs?: number;
   /** Só os testes, que dividem o banco: restringe a tarefa a estes clientes. */
   tenantIds?: readonly string[];
-  /** Cada lote confirmado (a medição de carga e os testes de queda). */
-  onBatch?: (batch: { tenantId: string; operationId: string; seen: number; lockMs: number }) => void;
+  /**
+   * Cada lote confirmado (a medição de carga e os testes de queda). Se devolver uma promessa, o lote seguinte espera por
+   * ela: o teste que cancela no meio sabe em que lote o pedido entrou.
+   */
+  onBatch?: (batch: {
+    tenantId: string;
+    operationId: string;
+    seen: number;
+    lockMs: number;
+  }) => void | Promise<void>;
 }
 
 /** Contagens de uma passagem (vão para o log do agendador; nenhum dado de cliente). */
@@ -259,7 +267,7 @@ export class TriageOpsJob {
       report.finished += 1;
       this.forget(operationId);
     }
-    this.options.onBatch?.({ tenantId, operationId, seen: outcome.seen, lockMs });
+    await this.options.onBatch?.({ tenantId, operationId, seen: outcome.seen, lockMs });
     return outcome;
   }
 

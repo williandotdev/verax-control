@@ -217,7 +217,8 @@ describe('Detecções: a lista', () => {
     expect(await screen.findByRole('table', { name: 'Alertas do cliente' })).toBeInTheDocument();
   });
 
-  it('a linha dos filtros: a busca com a lupa, o período e "Mais filtros", que só vale no "Aplicar"; e "Limpar filtros"', async () => {
+  // A linha dos filtros em três testes: num só, a tela inteira com tanta digitação passava dos 15 s no runner da CI.
+  it('a linha dos filtros: a busca com a lupa, o período e "Mais filtros", cuja janela só vale no "Aplicar"', async () => {
     const router = renderAt('/?visao=achados');
     await rows();
     const bar = screen.getByRole('search').parentElement as HTMLElement;
@@ -242,7 +243,11 @@ describe('Detecções: a lista', () => {
     await userEvent.selectOptions(within(dialog).getByLabelText('Severidade'), 'critical');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     expect(search(router).get('severidade')).toBeNull();
+  });
 
+  it('a linha dos filtros: o filtro aplicado aparece no botão, e a busca vale no Enter', async () => {
+    const router = renderAt('/?visao=achados');
+    await rows();
     await filterBy({ Severidade: 'critical' });
     await waitFor(() => expect(search(router).get('severidade')).toBe('critical'));
     await waitFor(async () => {
@@ -259,9 +264,13 @@ describe('Detecções: a lista', () => {
       for (const row of await rows()) expect(row.textContent?.toLowerCase()).toContain('cloudtrail');
     });
     expect(within(screen.getByRole('search')).getByRole('button', { name: 'Buscar' })).toBeInTheDocument();
+  });
 
+  it('a linha dos filtros: técnica fora do padrão segura o "Aplicar", e "Limpar filtros" tira tudo', async () => {
+    const router = renderAt('/?visao=achados&severidade=critical');
+    await rows();
     // Técnica fora do padrão segura o "Aplicar": o campo diz o que falta e nada muda.
-    dialog = await openMoreFilters();
+    const dialog = await openMoreFilters();
     expect(within(dialog).getByLabelText('Severidade')).toHaveValue('critical');
     await userEvent.selectOptions(within(dialog).getByLabelText('Tática do MITRE'), 'Defense Evasion');
     await userEvent.type(within(dialog).getByLabelText('Técnica do MITRE'), 'xyz');
