@@ -3,6 +3,7 @@ import {
   ALERTS_INDEX,
   alertById,
   alertsAfter,
+  alertsByIds,
   assertStructuredQuery,
   type AlertFilter,
 } from '../../src/indexer/alert-queries.js';
@@ -117,6 +118,19 @@ describe('consultas aos alertas (T5.1)', () => {
       track_total_hits: false,
       query: { bool: { filter: [{ term: { id: '1793500000.4242' } }] } },
     });
+  });
+
+  it('busca vários alertas pelos ids com terms, de 1 a 100, cada um no formato', () => {
+    expect(alertsByIds(['1793500000.4242', '1793500000.4243']).body).toEqual({
+      size: 2,
+      track_total_hits: false,
+      query: { bool: { filter: [{ terms: { id: ['1793500000.4242', '1793500000.4243'] } }] } },
+    });
+    expect(() => alertsByIds([])).toThrow(RangeError);
+    expect(() => alertsByIds(Array.from({ length: 101 }, (_, index) => `1793500000.${index}`))).toThrow(
+      RangeError,
+    );
+    expect(() => alertsByIds(['1793500000.1', '" OR 1=1'])).toThrow(/id/);
   });
 
   it('a guarda recusa construções interpretáveis em qualquer nível', () => {

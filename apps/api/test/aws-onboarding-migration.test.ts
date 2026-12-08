@@ -84,6 +84,8 @@ const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
 const WEB_SUSPECT_ORIGINS = '20261209100000_web_suspect_origins';
 /** O ponto de retomada da leitura pelo Wazuh do nó: uma coluna `DATE` que aceita nulo, nada mais. */
 const AWS_SOURCE_RESUME_FROM = '20261209120000_aws_source_resume_from';
+/** O evento do alerta guardado com o achado (sem cópia de log bruto): uma coluna que aceita nulo e um CHECK `NOT VALID`. */
+const FINDING_ALERT_EVENT = '20261209120000_finding_alert_event';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -156,6 +158,7 @@ describe(`migration ${MIGRATION}`, () => {
       SESSION_CONSOLE_MFA,
       WEB_SUSPECT_ORIGINS,
       AWS_SOURCE_RESUME_FROM,
+      FINDING_ALERT_EVENT,
     ]);
     const additive = [
       MIGRATION,

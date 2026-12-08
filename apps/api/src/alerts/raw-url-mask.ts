@@ -110,9 +110,10 @@ const PERSONAL_PARTS = words('celular cnpj email firstname fullname lastname tel
 
 /**
  * As palavras do nome, em minúsculas e sem acento: separadas pelo que não é letra, pela troca de minúscula para
- * maiúscula (`accessToken`) e pelos números (`senha2`), e o nome colado.
+ * maiúscula (`accessToken`) e pelos números (`senha2`), e o nome colado. Também a usa o evento do alerta guardado com o
+ * achado (`alert-event.ts`), que decide pelo nome do campo o que sai.
  */
-function nameWords(name: string): { words: string[]; compact: string } {
+export function nameWords(name: string): { words: string[]; compact: string } {
   const text = name.slice(-MAX_NAME_LENGTH).normalize('NFD');
   const found: string[] = [];
   let word = '';
@@ -648,6 +649,25 @@ function markTokens(text: string, inPath: boolean, mark: Mark): void {
   markRandom(text, pieces, mark);
 }
 
+/**
+ * Só os documentos de um texto solto: o número formatado (CPF, CNPJ), o pedaço só de números que parece documento, cartão
+ * ou celular (`isPersonalNumber`), o CNPJ com letras e os dígitos colados em letras (`cpf12345678909`). Um pedaço
+ * hexadecimal (um hash, o id de um recurso da AWS) não é visto por dentro: os dígitos dele não são documento.
+ */
+function markDocuments(text: string, mark: Mark): void {
+  const pieces = piecesOf(text);
+  for (const [index, piece] of pieces.entries()) {
+    const value = text.slice(piece.start, piece.end);
+    const formatted = formattedNumberEnd(text, pieces, index);
+    if (formatted > 0) mark(piece.start, formatted, Mask.Value);
+    if ((piece.digits && isPersonalNumber(value)) || isAlphanumericCnpj(value)) {
+      mark(piece.start, piece.end, Mask.Value);
+    } else if (!piece.digits && !piece.hex) {
+      markDigitRuns(text, piece, mark);
+    }
+  }
+}
+
 function markDigitRuns(text: string, piece: Piece, mark: Mark): void {
   for (let i = piece.start; i < piece.end;) {
     if (!isDigit(text.charCodeAt(i))) {
@@ -887,6 +907,18 @@ export function maskUrl(value: string): string {
   const pathEnd = question < 0 ? text.length : question;
   masker.scan(0, pathEnd, true);
   if (question >= 0) masker.query(question + 1, text.length);
+  return masker.result() + suffix;
+}
+
+/**
+ * Um texto do evento do alerta guardado com o achado (`alert-event.ts`): saem só os documentos (CPF, CNPJ, cartão,
+ * celular com o 55), e o resto, inclusive ids, hashes, ARNs e e-mails, fica como está. A URL e os nomes de segredo já
+ * passaram pelas outras máscaras.
+ */
+export function maskDocuments(value: string): string {
+  const { text, suffix } = bounded(value);
+  const masker = new Masker(text);
+  markDocuments(text, (start, end, mask) => masker.mark(start, end, mask));
   return masker.result() + suffix;
 }
 

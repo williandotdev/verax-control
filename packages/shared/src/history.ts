@@ -47,8 +47,11 @@ export function periodBeyondHistoryMessage(historyDays: number): string {
 }
 
 /**
- * Por quanto tempo o evento bruto do log fica no índice do Wazuh (a política ISM do indexer, `ALERT_RETENTION_DAYS`,
- * decisão D-6). Depois disso, o detalhe do achado mostra só os campos guardados nele, que seguem o histórico do plano.
+ * Por quanto tempo ficam as amostras mascaradas e as indicações dos arquivos na evidência dos ataques web
+ * (`FindingEvidence`, o expurgo diário); as contagens seguem o histórico do plano. O nome é de antes de 04/12/2026, quando
+ * o detalhe do achado relia o evento no índice do Wazuh por 30 dias: desde então, a Verax nunca guarda o log bruto, o
+ * evento do alerta fica reduzido e mascarado no próprio achado (`Finding.alertEvent`), e o índice é só a fila de passagem
+ * da sincronização (7 dias, `infra/wazuh/scripts/configure-indexer.sh`).
  */
 export const RAW_EVENT_RETENTION_DAYS = 30;
 

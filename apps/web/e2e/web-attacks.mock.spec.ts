@@ -434,7 +434,7 @@ test.describe('ataques web pelos logs do ALB (modo mock)', () => {
     await expect(evidence).toContainText('Abra no seu S3');
     await expect(evidence.getByRole('button', { name: /^Copiar a chave do arquivo/ })).toHaveCount(2);
     await expect(evidence.getByRole('link')).toHaveCount(0);
-    await expect(page.getByText('Evento bruto', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Evento do alerta', { exact: true })).toHaveCount(0);
     await page.goto(`/?alerta=${FINDINGS.distributed}`);
     await expect(evidence.getByRole('note')).toContainText(
       'As amostras e as indicações dos arquivos expiraram em',
