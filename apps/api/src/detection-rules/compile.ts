@@ -91,6 +91,8 @@ export function sharedIoc(index: IpIndex): CompiledIoc {
     technique: null,
     alerting: true,
     index,
+    // A lista da Verax só tem endereços: nenhuma impressão JA4 (fora desta fase).
+    ja4s: new Set(),
     albTraffic: true,
     findings: true,
     shared: true,
