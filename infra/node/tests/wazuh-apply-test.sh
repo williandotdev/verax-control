@@ -6,8 +6,11 @@
 # o papel de /etc/verax e /run/verax. Os comandos que mexem na máquina ou na nuvem são simulados e anotam cada chamada:
 # o curl faz o papel do servidor de metadados (responde o token do arquivo do cenário, ou falha); o docker, o do
 # Compose (o CLI wazuh-sources imprime a lista do cenário, o gerador lê a entrada e imprime o hash do cenário, o manager
-# está ou não no ar e fica ou não saudável depois do reinício); o chown só anota; o install tira o dono (-o/-g), que
-# pede root; o sleep espera um décimo de segundo. O resto (sha256sum, mktemp, mv, flock, date) é o de verdade.
+# está ou não no ar e fica ou não saudável depois de cada partida, e o que ele lê só muda como nas imagens 4.14.9 e
+# 4.14.11, que têm o mesmo init: num contêiner novo, ou pela cópia de dentro dele, e nunca no reinício do mesmo
+# contêiner); o chown só anota; o install
+# tira o dono (-o/-g), que pede root; o sleep espera um décimo de segundo. O resto (sha256sum, mktemp, mv, flock, date)
+# é o de verdade.
 #
 # aws-token.sh: o token do metadata vai para a pasta do manager por troca atômica, 0600, nunca para a saída; o sinal
 # sem segredo para o worker só com a hora; o audience do node.conf (ou o padrão da pilha); sem a pasta, nada; com o
@@ -16,15 +19,22 @@
 # linha (uma linha fora do formato ou o job com erro mantêm as anteriores), sem chamar o metadata.
 #
 # wazuh-apply.sh: a lista do CLI vai inteira para o gerador, com o IP de saída do node.conf; a geração é o SHA-256
-# dela; o manager só reinicia quando o hash muda e está no ar; sem o healthcheck, a configuração anterior volta e o
-# manager reinicia com ela, e a mesma configuração não é tentada outra vez; um erro do CLI nunca vira "nenhuma conta";
-# o sinal `applied` diz ok ou error com a geração. Num cenário, o gerador é o de verdade (python3): a volta traz os
-# profiles da AWS junto com a configuração, e o token do Google fica como o host o deixou.
+# dela; o manager só sobe de novo quando o hash muda e está no ar, e sempre num contêiner novo; sem o healthcheck, a
+# configuração anterior volta e o manager sobe com ela, e a mesma configuração não é tentada outra vez; um erro do CLI
+# nunca vira "nenhuma conta"; o sinal `applied` diz ok ou error com a geração. Ok só com a conferência e com o manager
+# saudável: o que o manager lê é o que o gerador escreveu (com ele parado, a configuração fica pronta e o sinal fica como
+# estava). A configuração nova depois da primeira partida (o defeito de 04/12/2026: o reinício do mesmo contêiner, com o
+# multigroups vazio, deixava o manager com a configuração da instalação e o sinal ok), o manager que sobe de novo por
+# fora com o volume de antes, o init que não copia nem no contêiner novo (a recuperação, e sem ela o erro, sem reiniciar
+# em laço), o manager que lê a gerada sem estar saudável e a conferência que não roda. Nos cenários com o gerador de verdade (python3), a conferência também é a de verdade, e o
+# manager lê os arquivos byte a byte; a volta traz os profiles da AWS junto com a configuração, e o token do Google fica
+# como o host o deixou.
 #
 # O número de sequência do sinal `applied` (seq): começa na hora do host, fica no disco do nó (fora do /run), só cresce
-# e conta cada troca da configuração do manager (o reinício com a nova, o da volta à anterior e a deixada para a
-# próxima partida dele), antes de trocá-la. Sem troca (a mesma configuração, o CLI ou o gerador com erro, a que já
-# derrubou o manager), o número fica; depois de um reboot (o /run vazio), ele continua de onde estava.
+# e conta cada troca da configuração do manager (o contêiner novo com a nova, o da volta à anterior, o reinício da
+# recuperação, a deixada para a próxima partida dele e a que a conferência acha feita por fora), antes de trocá-la. Sem
+# troca (a mesma configuração, o CLI ou o gerador com erro, a que já derrubou o manager), o número fica; depois de um
+# reboot (o /run vazio), ele continua de onde estava.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,9 +76,26 @@ printf '%s\n' "$*" >>"$state/curl.log"
 [[ -f $state/metadata ]] || { echo 'curl: (7) Failed to connect to metadata.google.internal' >&2; exit 7; }
 cat "$state/metadata"
 EOF
-# O Compose e o Docker do nó.
+# O Compose e o Docker do nó. O que o manager lê (o /var/ossec/etc dele) é simulado como as imagens 4.14.9 e 4.14.11
+# se comportam (o init é o mesmo): ele só copia a configuração gerada (/wazuh-config-mount) quando roda inteiro, num contêiner novo; no reinício do
+# mesmo contêiner, num nó sem grupos de agentes, ele para antes da cópia (o defeito de 04/12/2026). Com o hash do
+# cenário, o que o manager lê é $state/effective; com o gerador de verdade, a pasta $state/manager/etc.
 stub docker <<'EOF'
 printf '%s\n' "$*" >>"$state/docker.log"
+# A cópia do init (ou a da recuperação, de dentro do manager): `cp -r /wazuh-config-mount/etc /var/ossec/`.
+copy_config() {
+  if [[ -x $state/generator ]]; then
+    mkdir -p "$state/manager"
+    cp -R "$state/volume/etc" "$state/manager/"
+  else
+    cp "$state/volume.hash" "$state/effective"
+  fi
+}
+# A saúde depois de cada partida: a próxima linha de $state/health.seq.
+started() {
+  head -n 1 "$state/health.seq" >"$state/health"
+  sed -i 1d "$state/health.seq"
+}
 case " $* " in
   # As sessões da chave de leitura (VM própria): o arquivo do cenário, ou o erro do job.
   *' run --rm -T aws-sessions '*)
@@ -88,8 +115,9 @@ case " $* " in
     echo rollback >>"$state/events"
     if [[ -x $state/generator ]]; then
       VERAX_MANAGER_CONFIG_ROLLBACK=1 "$state/generator" </dev/null
-    else
-      cat "$state/previous" 2>/dev/null || true
+    elif [[ -f $state/previous ]]; then
+      cp "$state/previous" "$state/volume.hash"
+      cat "$state/previous"
     fi ;;
   *' run --rm -T -e VERAX_NODE_EGRESS_IPS='*' manager-config '*)
     cat >"$state/render.in"
@@ -98,19 +126,39 @@ case " $* " in
     if [[ -x $state/generator ]]; then
       VERAX_NODE_EGRESS_IPS=$(cut -d= -f2- "$state/render.egress") "$state/generator" <"$state/render.in"
     else
+      cp "$state/hash" "$state/volume.hash"
       cat "$state/hash"
+    fi ;;
+  # A conferência (job manager-config-check): o hash do que o manager lê, ou o erro do job.
+  *' run --rm -T manager-config-check '*)
+    echo check >>"$state/checks"
+    [[ ! -f $state/check.fail ]] || { echo 'Error (simulado)' >&2; exit 1; }
+    if [[ -x $state/generator ]]; then
+      "$state/checker"
+    else
+      cat "$state/effective" 2>/dev/null || printf '%064d\n' 0
     fi ;;
   *' ps --status running --quiet wazuh.manager '*)
     if [[ -f $state/running ]]; then echo manager-id; fi ;;
   *' ps --quiet wazuh.manager '*)
     echo manager-id ;;
+  # Um contêiner novo do manager: o init roda do começo e copia a configuração (menos no cenário do init quebrado). O
+  # Docker que recusa ($state/docker.fail) é o cenário do script que para no meio da troca.
+  *' up --detach --force-recreate --no-deps wazuh.manager '*)
+    [[ ! -f $state/docker.fail ]] || { echo 'Error response from daemon (simulado)' >&2; exit 1; }
+    echo recreate >>"$state/events"
+    touch "$state/running"
+    [[ -f $state/init.broken ]] || copy_config
+    started ;;
+  # O reinício do mesmo contêiner: o init para antes da cópia, e o manager segue com o /var/ossec/etc que tinha.
   *' restart wazuh.manager '*)
-    # O Docker que recusa o reinício (o cenário do script interrompido no meio).
-    [[ ! -f $state/restart.fail ]] || { echo 'Error response from daemon (simulado)' >&2; exit 1; }
+    [[ ! -f $state/docker.fail ]] || { echo 'Error response from daemon (simulado)' >&2; exit 1; }
     echo restart >>"$state/events"
-    # A saúde depois de cada reinício: a próxima linha de $state/health.seq.
-    head -n 1 "$state/health.seq" >"$state/health"
-    sed -i 1d "$state/health.seq" ;;
+    started ;;
+  # A recuperação: a cópia do init, de dentro do manager no ar (menos no cenário em que nem ela chega).
+  *' exec -T wazuh.manager cp -r /wazuh-config-mount/etc /var/ossec/ '*)
+    echo copy >>"$state/events"
+    [[ -f $state/copy.broken ]] || copy_config ;;
   ' inspect '*)
     cat "$state/health" 2>/dev/null || true ;;
   *) echo "docker simulado: chamada inesperada: $*" >&2; exit 64 ;;
@@ -175,8 +223,9 @@ events() { tr '\n' ' ' <"$state/events" | sed 's/ $//'; }
 # O número de sequência: o do sinal `applied` e o do contador no disco (vazio sem o arquivo ou sem o campo).
 applied_seq() { applied | grep -oE '"seq":[0-9]+' | cut -d: -f2 || true; }
 counter() { cat "$seq_dir/seq" 2>/dev/null || true; }
-# Quanto o número de sequência do sinal andou desde <antes>.
+# Quanto o número de sequência do sinal andou desde <antes>; e o do contador (com o manager parado, não há sinal).
 seq_step() { echo $(($(applied_seq) - $1)); }
+counter_step() { echo $(($(counter) - $1)); }
 
 # Um token no formato do Google (três partes em base64 da URL), montado aqui: nenhum token fica no repositório.
 segment() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
@@ -314,8 +363,25 @@ scenario() { # <CHAVE=valor...>: o nó com o Wazuh no ar desde o wazuh-up (a pas
   mkdir -p "$run/wazuh-aws"
   printf '%s\n' "$SOURCES" >"$state/sources"
   printf '%s\n' "$HASH_A" >"$state/hash"
+  # A configuração que está no volume (a de uma execução anterior do gerador).
+  printf '%s\n' "$HASH_A" >"$state/volume.hash"
   : >"$state/health.seq"
 }
+# O manager no ar num contêiner novo, como o `start.sh wazuh-up` o sobe (o `compose up --wait`): lê a configuração que
+# está no volume e está saudável.
+manager_up() {
+  touch "$state/running"
+  echo healthy >"$state/health"
+  if [[ -x $state/generator ]]; then
+    mkdir -p "$state/manager"
+    cp -R "$state/volume/etc" "$state/manager/"
+  else
+    cp "$state/volume.hash" "$state/effective"
+  fi
+}
+status_of_applied() { applied | grep -oE '"status":"[a-z]+"' | cut -d'"' -f4; }
+checks() { if [[ -f $state/checks ]]; then wc -l <"$state/checks" | tr -d ' '; else echo 0; fi; }
+present() { [[ -e $1 ]] && echo presente || echo ausente; }
 
 new_root NODE_PROFILE=lean
 expect "no lean, recusa" 2 "$(code_of wazuh-apply)"
@@ -329,32 +395,40 @@ expect "a lista inteira do CLI na entrada do gerador" igual "$(same "$SOURCES" "
 expect "o IP de saída do node.conf para as regras do papel" 'VERAX_NODE_EGRESS_IPS=203.0.113.10/32' \
   "$(cat "$state/render.egress")"
 expect "o hash fica como o da configuração do manager" "$HASH_A" "$(cat "$run/wazuh-apply/running")"
+expect "  sem sinal e sem conferência: ok só com o manager no ar, lendo a gerada" 'ausente 0' "$(applied) $(checks)"
+
+manager_up
+expect "manager no ar com a mesma configuração: nada reinicia" '0 ' "$(code_of wazuh-apply) $(events)"
+expect "  e a conferência (o job só leitura) confirma que ele lê a gerada" '1 1' \
+  "$(checks) $(grep -c ' --profile setup run --rm -T manager-config-check$' "$state/docker.log")"
 expect "applied: ok com a geração (o SHA-256 da lista), a hora e o número de sequência" \
   "\\{\"generation\":\"$GENERATION\",\"status\":\"ok\",\"at\":\"$ISO\",\"seq\":[1-9][0-9]{9,14}\\}" "$(applied)"
 expect "applied 0440 na pasta 1770; o estado do host 0700" '440 1770 700' \
   "$(mode "$run/wazuh-signal/applied") $(mode "$run/wazuh-signal") $(mode "$run/wazuh-apply")"
 expect "nenhum arquivo temporário na pasta dos sinais" 'applied' "$(listing "$run/wazuh-signal")"
 
-touch "$state/running"
-expect "manager no ar com a mesma configuração: nada reinicia" '0 ' "$(code_of wazuh-apply) $(events)"
-
 printf '%s\n' "$HASH_B" >"$state/hash"
 echo healthy >"$state/health.seq"
-expect "configuração nova: só o manager reinicia, uma vez, e fica saudável" '0 restart' "$(code_of wazuh-apply) $(events)"
-expect "o hash novo vira o da configuração do manager; applied ok" "$HASH_B ok" \
-  "$(cat "$run/wazuh-apply/running") $(applied | grep -oE '"status":"[a-z]+"' | cut -d'"' -f4)"
-expect "o reinício é só do manager" 1 "$(grep -c ' restart wazuh.manager$' "$state/docker.log")"
+expect "configuração nova: só o manager sobe de novo, num contêiner novo, e fica saudável" '0 recreate' \
+  "$(code_of wazuh-apply) $(events)"
+expect "o hash novo vira o da configuração do manager, que lê a nova; applied ok" "$HASH_B $HASH_B ok" \
+  "$(cat "$run/wazuh-apply/running") $(cat "$state/effective") $(status_of_applied)"
+expect "um contêiner novo só do manager (o indexer fica), e nunca o reinício do mesmo contêiner" '1 0' \
+  "$(grep -c ' up --detach --force-recreate --no-deps wazuh.manager$' "$state/docker.log") $(
+    grep -c ' restart wazuh.manager$' "$state/docker.log" || true)"
+expect "  conferida depois da partida" 2 "$(checks)"
 
 echo "== wazuh-apply.sh: o manager não fica saudável com a configuração nova"
 scenario
-touch "$state/running"
+manager_up
 mkdir -p "$run/wazuh-apply"
 printf '%s\n' "$HASH_A" >"$run/wazuh-apply/running"
 printf '%s\n' "$HASH_B" >"$state/hash"
 printf '%s\n' "$HASH_A" >"$state/previous"
 printf 'unhealthy\nhealthy\n' >"$state/health.seq"
-expect "erro: a anterior volta ao lugar e o manager reinicia com ela" '1 restart rollback restart' \
+expect "erro: a anterior volta ao lugar e o manager sobe com ela, num contêiner novo" '1 recreate rollback recreate' \
   "$(code_of wazuh-apply) $(events)"
+expect "  e ele lê a anterior (conferida)" "$HASH_A" "$(cat "$state/effective")"
 expect "a configuração que derrubou o manager fica marcada; a que roda é a anterior" "$HASH_B $HASH_A" \
   "$(cat "$run/wazuh-apply/failed") $(cat "$run/wazuh-apply/running")"
 expect "applied: error com a geração" \
@@ -365,23 +439,25 @@ expect "  e o applied continua error" error "$(applied | grep -oE '"status":"[a-
 printf '%s\n' "$(printf 'c%.0s' {1..64})" >"$state/hash"
 echo healthy >"$state/health.seq"
 : >"$state/events"
-expect "uma configuração diferente é tentada, e a marca da que falhou sai" '0 restart ausente' \
+expect "uma configuração diferente é tentada, e a marca da que falhou sai" '0 recreate ausente' \
   "$(code_of wazuh-apply) $(events) $([[ -f $run/wazuh-apply/failed ]] && echo marcada || echo ausente)"
 
 echo "== wazuh-apply.sh: o número de sequência do sinal applied conta cada troca da configuração do manager"
 scenario
 before=$(date -u +%s)
-expect "a primeira execução (manager parado, configuração para a próxima partida): aplicada" 0 "$(code_of wazuh-apply)"
-first=$(applied_seq)
+expect "a primeira execução (manager parado, configuração para a próxima partida): pronta, sem sinal" '0 ausente' \
+  "$(code_of wazuh-apply) $(applied)"
+first=$(counter)
 expect "  o contador nasce da hora do host e já conta essa troca" sim \
   "$( ((first > before && first <= $(date -u +%s) + 1)) && echo sim || echo "não: $first")"
-expect "  o número do sinal é o do contador, guardado no disco do nó, fora do /run" "$first sim" \
-  "$(counter) $([[ $seq_dir != "$run"/* && -f $seq_dir/seq ]] && echo sim || echo não)"
+expect "  guardado no disco do nó, fora do /run" sim \
+  "$([[ $seq_dir != "$run"/* && -f $seq_dir/seq ]] && echo sim || echo não)"
 expect "  contador 0600 numa pasta 0700, sem arquivo temporário" '600 700 seq' \
   "$(mode "$seq_dir/seq") $(mode "$seq_dir") $(listing "$seq_dir")"
-expect "manager parado e a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(seq_step "$first")"
-touch "$state/running"
-expect "manager no ar com a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(seq_step "$first")"
+expect "manager parado e a mesma configuração: nenhuma troca" '0 0' "$(code_of wazuh-apply) $(counter_step "$first")"
+manager_up
+expect "manager no ar com a mesma configuração: nenhuma troca, e o primeiro sinal leva o número do contador" \
+  "0 0 $first" "$(code_of wazuh-apply) $(seq_step "$first") $(counter)"
 printf '%s\n' "$HASH_B" >"$state/hash"
 echo healthy >"$state/health.seq"
 expect "configuração nova, manager saudável: uma troca" '0 1' "$(code_of wazuh-apply) $(seq_step "$first")"
@@ -389,7 +465,7 @@ printf '%s\n' "$(printf 'c%.0s' {1..64})" >"$state/hash"
 printf '%s\n' "$HASH_B" >"$state/previous"
 printf 'unhealthy\nhealthy\n' >"$state/health.seq"
 expect "configuração nova que derruba o manager: a ida e a volta são duas trocas" '1 3 error' \
-  "$(code_of wazuh-apply) $(seq_step "$first") $(applied | grep -oE '"status":"[a-z]+"' | cut -d'"' -f4)"
+  "$(code_of wazuh-apply) $(seq_step "$first") $(status_of_applied)"
 expect "a mesma que já derrubou o manager (não é tentada de novo): nenhuma troca" '1 3' \
   "$(code_of wazuh-apply) $(seq_step "$first")"
 touch "$state/sources.fail"
@@ -405,23 +481,23 @@ expect "o contador no disco acompanha o sinal" "$(applied_seq)" "$(counter)"
 rm -rf "$run/wazuh-apply" "$run/wazuh-signal"
 rm -f "$state/running"
 printf '%s\n' "$HASH_B" >"$state/hash"
-expect "depois do reboot (o /run vazio): o contador continua de onde estava, e a partida conta uma troca" '0 4' \
-  "$(code_of wazuh-apply) $(seq_step "$first")"
+expect "depois do reboot (o /run vazio): o contador continua de onde estava, e a partida conta uma troca" '0 4 ausente' \
+  "$(code_of wazuh-apply) $(counter_step "$first") $(applied)"
 
-# O script interrompido entre o reinício e o sinal: o número já andou no disco, o sinal fica o de antes, e a execução
-# seguinte não confia no que o manager roda: reinicia de novo e conta outra troca.
-touch "$state/running"
+# A troca que para no meio (o Docker recusa o contêiner novo): o número já andou no disco, o sinal diz error com ele, e
+# a execução seguinte não confia no que o manager roda: troca de novo e conta outra troca.
+manager_up
 printf '%s\n' "$HASH_A" >"$state/hash"
-touch "$state/restart.fail"
-signal_before=$(applied)
-expect "o reinício interrompido: erro, sem sinal novo" '1 igual' \
-  "$(code_of wazuh-apply) $(same "$signal_before" "$(applied)")"
+touch "$state/docker.fail"
+expect "o Docker recusa o contêiner novo: erro, e o sinal de erro já leva a troca contada" '1 error 5' \
+  "$(code_of wazuh-apply) $(status_of_applied) $(seq_step "$first")"
 expect "  o contador já contou a troca, e o hash do que o manager rodava foi esquecido" "$((first + 5)) ausente" \
-  "$(counter) $([[ -f $run/wazuh-apply/running ]] && echo presente || echo ausente)"
-rm -f "$state/restart.fail"
+  "$(counter) $(present "$run/wazuh-apply/running")"
+expect "  sem marcar a configuração como a que derruba o manager" ausente "$(present "$run/wazuh-apply/failed")"
+rm -f "$state/docker.fail"
 echo healthy >"$state/health.seq"
 : >"$state/events"
-expect "a execução seguinte reinicia de novo e conta outra troca: o worker vê um salto de dois" '0 restart 6' \
+expect "a execução seguinte troca de novo e conta outra troca: o worker vê um salto de dois" '0 recreate 6' \
   "$(code_of wazuh-apply) $(events) $(seq_step "$first")"
 
 # O contador perdido ou estragado recomeça da hora do host. No nó, as trocas são muito menos que uma por segundo: a hora
@@ -452,17 +528,29 @@ command -v python3 >/dev/null || { echo 'falta python3 (o gerador de verdade)' >
 SHARED='"guarddutyBucket":"guardduty-da-organizacao"'
 SOURCES_A='{"accountId":"111122223333","region":"sa-east-1","onlyLogsAfter":"2026-NOV-01",'$SHARED'}'
 SOURCES_B='{"accountId":"444455556666","region":"us-east-1","onlyLogsAfter":"2026-OCT-15",'$SHARED'}'
-scenario
-cat >"$state/generator" <<EOF
+# O gerador e a conferência de verdade: o volume da configuração em $state/volume e o /var/ossec/etc do manager em
+# $state/manager/etc.
+real_generator() {
+  cat >"$state/generator" <<EOF
 #!/bin/bash
 exec python3 "$here/../wazuh/scripts/render-manager-config.py" "$here/../wazuh/config/manager/ossec.conf" \\
   "$state/volume" "$run/wazuh-aws" "$here/../wazuh/config/manager/rules"
 EOF
-chmod +x "$state/generator"
+  cat >"$state/checker" <<EOF
+#!/bin/bash
+exec python3 "$here/../wazuh/scripts/render-manager-config.py" --effective "$state/volume" "$state/manager"
+EOF
+  chmod +x "$state/generator" "$state/checker"
+}
+# O que o manager lê é, byte a byte, o que o gerador escreveu (o ossec.conf e as regras)?
+reads_generated() { diff -r "$state/volume/etc" "$state/manager/etc" >/dev/null 2>&1 && echo igual || echo diferente; }
+scenario
+real_generator
 touch "$state/running"
 printf '[%s,%s]\n' "$SOURCES_A" "$SOURCES_B" >"$state/sources"
 echo healthy >"$state/health.seq"
-expect "A e B: aplicada com o gerador de verdade" '0 restart' "$(code_of wazuh-apply) $(events)"
+expect "A e B: aplicada com o gerador de verdade" '0 recreate' "$(code_of wazuh-apply) $(events)"
+expect "  e o manager lê o que o gerador escreveu" igual "$(reads_generated)"
 profiles_ab=$(cat "$run/wazuh-aws/config")
 running_ab=$(cat "$run/wazuh-apply/running")
 expect "  os profiles da A e da B" '2' "$(grep -c '^\[profile verax-' "$run/wazuh-aws/config")"
@@ -471,10 +559,11 @@ printf '[%s]\n' "$SOURCES_B" >"$state/sources"
 printf 'unhealthy\nhealthy\n' >"$state/health.seq"
 : >"$state/events"
 printf 'token.renovado\n' >"$run/wazuh-aws/google-id-token"
-expect "só a B, e o manager não fica saudável: a anterior volta" '1 restart rollback restart' \
+expect "só a B, e o manager não fica saudável: a anterior volta" '1 recreate rollback recreate' \
   "$(code_of wazuh-apply) $(events)"
 expect "  com os profiles dela (os da A e da B), e o hash dela roda" 'igual igual' \
   "$(same "$profiles_ab" "$(cat "$run/wazuh-aws/config")") $(same "$running_ab" "$(cat "$run/wazuh-apply/running")")"
+expect "  e o manager lê de novo a anterior (conferida)" igual "$(reads_generated)"
 expect "  o bucket compartilhado volta ao profile da A, que existe" 'verax-111122223333 1' \
   "$(grep -oE '<aws_profile>verax-111122223333</aws_profile>' "$state/volume/etc/ossec.conf" | sed 's/<[^>]*>//g') $(
     grep -c '^\[profile verax-111122223333\]$' "$run/wazuh-aws/config")"
@@ -483,6 +572,128 @@ expect "  o token que o host renovou fica" 'token.renovado' "$(cat "$run/wazuh-a
 expect "a mesma lista de novo: a anterior volta sem reiniciar, de novo com os profiles dela" '1 rollback igual' \
   "$(code_of wazuh-apply) $(events) $(same "$profiles_ab" "$(cat "$run/wazuh-aws/config")")"
 expect "  e o token segue o do host" 'token.renovado' "$(cat "$run/wazuh-aws/google-id-token")"
+
+echo "== wazuh-apply.sh: configuração nova depois da primeira partida, com o multigroups vazio (o defeito de 04/12/2026)"
+# O nó sem agentes, como em produção: a instalação (o manager parado, a configuração pronta, e o wazuh-up o sobe num
+# contêiner novo), e depois uma fonte autorizada no painel. Antes desta correção, o script reiniciava o mesmo contêiner:
+# o init da imagem parava antes da cópia, o manager seguia com a configuração da instalação e o sinal dizia ok. O
+# simulado do Docker faz o mesmo no reinício, então o script antigo falha aqui.
+scenario
+real_generator
+printf '[%s]\n' "$SOURCES_A" >"$state/sources"
+expect "a instalação: com o manager parado, a configuração fica pronta para a partida dele, sem sinal" '0  ausente' \
+  "$(code_of wazuh-apply) $(events) $(applied)"
+manager_up
+expect "o wazuh-up confere com o manager no ar: ele lê a da instalação, e nada reinicia" '0  ok' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+installed=$(cat "$run/wazuh-apply/running")
+SOURCES_NEW='{"accountId":"222222222222","region":"us-east-1","onlyLogsAfter":"2026-DEC-04","cloudtrailBucket":"trilha-222222222222"}'
+printf '[%s,%s]\n' "$SOURCES_A" "$SOURCES_NEW" >"$state/sources"
+echo healthy >"$state/health.seq"
+before=$(applied_seq)
+expect "a fonte nova depois da instalação: o manager sobe num contêiner novo (nenhum reinício do mesmo)" '0 recreate 0' \
+  "$(code_of wazuh-apply) $(events) $(grep -c ' restart wazuh.manager$' "$state/docker.log" || true)"
+expect "  o ossec.conf e as regras que o manager lê são os gerados, byte a byte" igual "$(reads_generated)"
+expect "  com a trilha da conta nova no ossec.conf que ele lê" 1 \
+  "$(grep -c '<aws_profile>verax-222222222222</aws_profile>' "$state/manager/etc/ossec.conf")"
+expect "  applied ok com a configuração nova, numa troca só" "ok diferente 1" \
+  "$(status_of_applied) $(same "$installed" "$(cat "$run/wazuh-apply/running")" | cut -d: -f1) $(seq_step "$before")"
+
+echo "== wazuh-apply.sh: o manager que sobe de novo por fora com o volume de antes"
+# A lista muda com o manager parado (a configuração fica pronta para a partida dele), e ele volta pelo reinício do mesmo
+# contêiner (um `docker start`, ou o wazuh-up de antes desta versão): o init para antes da cópia, e ele lê a de antes.
+rm -f "$state/running"
+printf '[%s]\n' "$SOURCES_NEW" >"$state/sources"
+: >"$state/events"
+signal_before=$(applied)
+expect "manager parado: a configuração pronta para a próxima partida dele" '0 ' "$(code_of wazuh-apply) $(events)"
+expect "  o sinal fica como estava: nenhum ok sem a conferência" igual "$(same "$signal_before" "$(applied)")"
+touch "$state/running"
+expect "  ele volta no mesmo contêiner, lendo a de antes" diferente "$(reads_generated)"
+echo healthy >"$state/health.seq"
+before=$(counter)
+expect "a conferência vê que ele não lê a gerada e aplica de novo, num contêiner novo" '0 recreate ok' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+expect "  agora ele lê a gerada" igual "$(reads_generated)"
+expect "  a troca que ninguém contou e a de agora: um salto de dois (a prova do dono dos alertas recomeça)" 2 \
+  "$(seq_step "$before")"
+
+echo "== wazuh-apply.sh: o init não copia nem no contêiner novo (a recuperação, e sem ela o erro, sem reiniciar em laço)"
+HASH_C=$(printf 'c%.0s' {1..64})
+scenario
+manager_up
+mkdir -p "$run/wazuh-apply"
+printf '%s\n' "$HASH_A" >"$run/wazuh-apply/running"
+expect "a conferência de sempre: ele lê a que roda" '0  ok' "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+before=$(applied_seq)
+touch "$state/init.broken"
+printf '%s\n' "$HASH_B" >"$state/hash"
+printf 'healthy\nhealthy\n' >"$state/health.seq"
+expect "saudável sem a configuração nova: a cópia de dentro do manager e o reinício" '0 recreate copy restart' \
+  "$(code_of wazuh-apply) $(events)"
+expect "  ele lê a nova, applied ok, e o hash dela roda" "$HASH_B ok $HASH_B" \
+  "$(cat "$state/effective") $(status_of_applied) $(cat "$run/wazuh-apply/running")"
+expect "  o contêiner novo e o reinício da recuperação: duas trocas" 2 "$(seq_step "$before")"
+expect "  o aviso no journal" 1 "$(grep -c 'AVISO: o manager subiu sem a configuração gerada' "$state/out")"
+touch "$state/copy.broken"
+printf '%s\n' "$HASH_C" >"$state/hash"
+printf 'healthy\nhealthy\n' >"$state/health.seq"
+: >"$state/events"
+expect "nem a cópia chega: erro, depois de uma tentativa só" '1 recreate copy restart error' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+expect "  marcada como não aplicada, e nada diz o que o manager roda" "$HASH_C ausente ausente" \
+  "$(cat "$run/wazuh-apply/unapplied") $(present "$run/wazuh-apply/running") $(present "$run/wazuh-apply/failed")"
+: >"$state/events"
+before=$(applied_seq)
+expect "a mesma configuração de novo: só a conferência, sem reiniciar, e o erro continua" '1  error 0' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied) $(seq_step "$before")"
+expect "  com o caminho para tentar de novo no journal" 1 "$(grep -c 'sudo systemctl restart verax-wazuh' "$state/out")"
+# Ela chega ao manager por fora (o `systemctl restart verax-wazuh`, que o sobe num contêiner novo).
+printf '%s\n' "$HASH_C" >"$state/effective"
+expect "quando ele passa a lê-la: ok, sem reiniciar, e a troca de fora contada" '0  ok 1' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied) $(seq_step "$before")"
+expect "  a marca sai e o hash dela roda" "ausente $HASH_C" \
+  "$(present "$run/wazuh-apply/unapplied") $(cat "$run/wazuh-apply/running")"
+
+echo "== wazuh-apply.sh: o manager lê a gerada, mas não está saudável (nenhum ok sem o healthcheck)"
+# A configuração nova fica pronta com o manager parado (a primeira chamada do wazuh-up), e o contêiner novo do wazuh-up
+# não fica saudável (o `compose up --wait` falha, e esse caminho não tem a volta à anterior): o init copiou, e a
+# conferência dá igual. Antes, o timer gravava ok a cada 15 min com o manager fora do ar.
+scenario
+mkdir -p "$run/wazuh-apply"
+printf '%s\n' "$HASH_A" >"$run/wazuh-apply/running"
+printf '%s\n' "$HASH_B" >"$state/hash"
+expect "manager parado: a configuração nova fica pronta, sem sinal" '0  ausente' \
+  "$(code_of wazuh-apply) $(events) $(applied)"
+manager_up
+echo unhealthy >"$state/health"
+before=$(counter)
+expect "no ar, lendo a gerada, mas sem o healthcheck: erro, sem reiniciar nada" '1  error' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+expect "  conferida, com o motivo no journal, e nenhuma troca contada" '1 1 0' \
+  "$(checks) $(grep -c 'ERRO: o manager lê a configuração gerada, mas não está saudável' "$state/out") $(
+    counter_step "$before")"
+expect "  o hash do que ele roda fica (nada a desfazer: a execução seguinte confere de novo)" "$HASH_B" \
+  "$(cat "$run/wazuh-apply/running")"
+: >"$state/health"
+expect "o contêiner sem estado de saúde: erro também" '1  error' "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+echo healthy >"$state/health"
+expect "saudável de novo: ok, sem reiniciar" '0  ok' "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+
+echo "== wazuh-apply.sh: a conferência que não roda nunca vira ok nem reinício"
+scenario
+manager_up
+mkdir -p "$run/wazuh-apply"
+printf '%s\n' "$HASH_A" >"$run/wazuh-apply/running"
+touch "$state/check.fail"
+expect "com a configuração que ele roda: erro, sem reiniciar nada" '1  error' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
+expect "  e o hash do que ele roda fica (a execução seguinte confere de novo)" "$HASH_A" \
+  "$(cat "$run/wazuh-apply/running")"
+printf '%s\n' "$HASH_B" >"$state/hash"
+echo healthy >"$state/health.seq"
+expect "depois de uma troca: erro, sem a recuperação" '1 recreate error' \
+  "$(code_of wazuh-apply) $(events) $(status_of_applied)"
 
 echo "== wazuh-apply.sh: o CLI ou o gerador falham, e a configuração fica como está"
 scenario
@@ -529,6 +740,11 @@ scenario WAZUH_AGENTS=true CREDENTIALS_VAULT=true
 code_of wazuh-apply >/dev/null
 expect "com os agentes e o cofre, os arquivos do projeto do start.sh" \
   '-f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml -f /opt/verax/compose.wazuh-agents.yaml -f /opt/verax/compose.vault.yaml' \
+  "$(head -n 1 "$state/docker.log" | grep -oE '(-f [^ ]+ ?)+' | sed 's/ $//')"
+scenario NODE_MODE=cell CREDENTIALS_VAULT=true
+code_of wazuh-apply >/dev/null
+expect "na célula, com o cofre, os arquivos do projeto do start.sh (o manager sobe aqui com a definição do wazuh-up)" \
+  '-f /opt/verax/compose.yaml -f /opt/verax/compose.wazuh.yaml -f /opt/verax/compose.vault.yaml -f /opt/verax/compose.cell.yaml' \
   "$(head -n 1 "$state/docker.log" | grep -oE '(-f [^ ]+ ?)+' | sed 's/ $//')"
 
 if ((failures > 0)); then

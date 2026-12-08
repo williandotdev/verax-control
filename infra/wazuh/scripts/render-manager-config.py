@@ -6,7 +6,8 @@ cliente, quem o chama é o infra/node/bin/wazuh-apply.sh. Entrada (stdin): a lis
 `wazuh-sources` da API imprime. Nenhum valor dela é segredo: o nó entra no papel de cada conta com o token que o Google
 assina para a conta de serviço dele, e não existe chave. Variável opcional VERAX_NODE_EGRESS_IPS: o IP de saída do nó
 (o NODE_EGRESS_IPS do node.conf), para as regras locais do papel. Saídas, em volumes separados (o primeiro é copiado
-inteiro para /var/ossec pelo init da imagem):
+inteiro para /var/ossec pelo init da imagem, quando ele roda inteiro: num contêiner novo do manager; a conferência do
+que chegou lá fica no fim deste texto):
 
 - <config>/etc/ossec.conf: o ossec.conf base do bundle mais o módulo aws-s3, com um bucket por fonte de cada conta e um
   serviço `cloudwatchlogs` por conta e região. Tudo só é lido: `remove_from_bucket` e `remove_log_streams` ficam em
@@ -69,6 +70,18 @@ variáveis do compose.wazuh-agents.yaml, VERAX_AGENTS_CONFIG (a pasta config/man
   central dos agentes), que o init da imagem copia para /var/ossec.
 Sem as variáveis, o ossec.conf sai como sempre e os dois arquivos saem do volume, se uma partida anterior os deixou.
 A senha nunca entra numa mensagem de erro nem no hash.
+
+A conferência (`--effective <config> <efetiva>`, o job `manager-config-check` do nó, que só lê): imprime o hash dos
+arquivos que o manager tem em <efetiva>/etc (o volume do /var/ossec/etc dele), nos mesmos caminhos da configuração
+gerada e com a mesma conta do hash dela. Só é igual ao hash que o gerador imprimiu com todo arquivo gerado lá, byte a
+byte: é como o wazuh-apply.sh sabe que o manager lê a configuração gerada, e não a de uma partida anterior. Quem copia
+de um volume para o outro é o init da imagem, que este gerador não controla, e só quando roda inteiro: no reinício do
+mesmo contêiner ele pode parar antes da cópia (04/12/2026, Wazuh 4.14.9: o volume var/multigroups vazio, a cópia de
+data_tmp já apagada na primeira partida, e o "0-wazuh-init: exited 1"; o init da 4.14.11 é o mesmo). Nada é escrito,
+e a saída de erro só diz quais arquivos diferem ou faltam, pelo nome. O que o manager tem a mais (os arquivos dele, e um arquivo que o gerador deixou
+de escrever: o init da imagem copia, nunca apaga) fica fora da conta. A pasta é do manager, que processa log de fora
+como root: um link (no arquivo ou numa pasta do caminho), um arquivo que não é comum e um maior que o gerado contam
+como ausentes, sem ser seguidos nem lidos.
 """
 
 import hashlib
@@ -76,6 +89,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from xml.sax.saxutils import escape
@@ -194,6 +208,8 @@ ROLLBACK_VARIABLE = "VERAX_MANAGER_CONFIG_ROLLBACK"
 AWS_CONFIG = "config"
 PROFILES_RECORD = ".aws-config"
 PREVIOUS_PROFILES = "aws-config"
+# A conferência do que o manager lê (o job manager-config-check): o primeiro argumento, que liga o modo.
+EFFECTIVE_FLAG = "--effective"
 
 
 class InvalidSources(ValueError):
@@ -910,6 +926,72 @@ def rollback(config_dir, aws_dir):
     return 0
 
 
+def read_effective(root, relative, limit):
+    """Um arquivo do manager, para a conferência: o conteúdo, ou None se <root>/<relative> não está lá como arquivo
+    comum de até <limit> bytes, por pastas que não são links. Nenhum link é seguido (nem no arquivo, nem numa pasta do
+    caminho), e um cano ou um arquivo enorme no lugar dele nunca é aberto: a pasta é do manager, que processa log de
+    fora como root, e um link para a configuração gerada (montada no mesmo job) faria a conferência comparar a gerada
+    com ela mesma."""
+    path = root
+    parts = relative.split(os.sep)
+    try:
+        for part in parts[:-1]:
+            path = os.path.join(path, part)
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                return None
+        path = os.path.join(path, parts[-1])
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        return None
+    # O_NOFOLLOW: um link posto no lugar do arquivo entre o lstat e a abertura também não é seguido.
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(descriptor, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            return None
+        return file.read(limit + 1)
+
+
+def effective(config_dir, effective_dir):
+    """Imprime o hash do que o manager lê: os arquivos da configuração gerada, como estão em <effective_dir>/etc.
+
+    A senha de registro fica de fora, como no hash da gerada (nem é lida). O arquivo que falta, ou que não está lá como
+    arquivo comum, não entra na conta: o hash sai diferente do da gerada. Sai com 1 só quando não há o que conferir (sem
+    a configuração gerada ou sem a pasta do manager) ou um arquivo não pôde ser lido: aí não se sabe o que o manager lê.
+    """
+    generated = read_tree(config_dir)
+    if not generated:
+        print("ERRO: não há configuração gerada para conferir.", file=sys.stderr)
+        return 1
+    if not os.path.isdir(os.path.join(effective_dir, "etc")):
+        print("ERRO: a pasta etc do manager não está montada na conferência.", file=sys.stderr)
+        return 1
+    found, wrong = {}, []
+    for relative in sorted(generated, key=lambda path: path.replace(os.sep, "/")):
+        if relative == AUTHD_PASS:
+            continue
+        name = relative.replace(os.sep, "/")
+        try:
+            content = read_effective(effective_dir, relative, len(generated[relative]))
+        except OSError as error:
+            # Sem ler, não há o que comparar: a conferência falha, em vez de dizer que a configuração é outra.
+            print(f"ERRO: {name} do manager ilegível ({type(error).__name__}).", file=sys.stderr)
+            return 1
+        if content is not None:
+            found[relative] = content
+        if content != generated[relative]:
+            wrong.append(name)
+    print(tree_hash(found))
+    if wrong:
+        listed = ", ".join(wrong[:10]) + (" e outros" if len(wrong) > 10 else "")
+        print(f"O manager não lê a configuração gerada: {len(wrong)} arquivo(s) diferente(s) ou ausente(s) ({listed}).",
+              file=sys.stderr)
+    else:
+        print("O manager lê a configuração gerada.", file=sys.stderr)
+    return 0
+
+
 def remove_credentials_file(aws_dir):
     """Os profiles não usam o arquivo `credentials`: se um sobrou de outra versão, ele sai (só ele; o token fica)."""
     try:
@@ -984,4 +1066,9 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == [EFFECTIVE_FLAG]:
+        if len(sys.argv) != 4:
+            print(f"Uso: render-manager-config.py {EFFECTIVE_FLAG} <config> <efetiva>", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(effective(sys.argv[2], sys.argv[3]))
     sys.exit(main(*sys.argv[1:5]))

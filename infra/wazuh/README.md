@@ -74,9 +74,10 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
 Dois serviços do systemd: o `verax-node` (`start.sh up`: a guarda do metadata, os arquivos de ambiente e a pilha da
 aplicação: banco, API, worker e túnel) e, depois dele, o `verax-wazuh` (`start.sh wazuh-up`), nesta ordem:
 `certs-init`, `security-init`, o indexer (espera o healthcheck), o `security-admin.sh`, o `configure-indexer.sh`, o
-`infra/node/bin/wazuh-apply.sh` (o `ossec.conf` do nó, com as fontes da AWS do banco), o manager (espera o healthcheck),
-o `smoke-test.sh` e a conferência de que manager e indexer não alcançam o servidor de metadados da VM (sem isso, os dois
-param e o serviço falha). Serviços separados de propósito: uma falha do Wazuh fica no `verax-wazuh`, e o banco, a API,
+`infra/node/bin/wazuh-apply.sh` (o `ossec.conf` do nó, com as fontes da AWS do banco), o manager sempre num contêiner
+novo (`--force-recreate --no-deps`; espera o healthcheck), o `wazuh-apply.sh` de novo (a conferência do que o manager
+lê; seção "Contas AWS dos clientes"), o `smoke-test.sh` e a conferência de que manager e indexer não alcançam o servidor
+de metadados da VM (sem isso, os dois param e o serviço falha). Serviços separados de propósito: uma falha do Wazuh fica no `verax-wazuh`, e o banco, a API,
 o worker, o túnel e o backup diário seguem no ar. `sudo systemctl restart verax-node` reinicia os dois e sobe o
 `verax-wazuh` de novo mesmo quando ele tinha falhado (drop-in `verax-node.service.d/wazuh.conf`, com `Wants=`, que o
 `install.sh` põe só no `standard`); `sudo systemctl restart verax-wazuh` reaplica só o Wazuh. A guarda do servidor de
@@ -215,17 +216,57 @@ para tudo, sem escrever nada) e gera:
   (`infra/node/bin/aws-token.sh`). O ARN do papel é derivado do ID da conta, para a lista não conseguir apontar para
   outro papel. Só as chaves de uma lista fixa, nunca `credential_process`, e não há arquivo `credentials`.
 
-O gerador imprime só o hash da configuração que o manager lê ao subir: o `wazuh-apply.sh` reinicia o manager só quando
-ele muda e, se o manager não ficar saudável em 180 s, devolve a configuração anterior com os profiles dela (guardados
-juntos em `<config>/.prev`, que o init da imagem não copia; o token do Google fica como o host o deixou) com
-`VERAX_MANAGER_CONFIG_ROLLBACK=1`. O `scripts/test-aws-profile.sh` (no CI) confere
-na imagem, sem rede, que o boto3 do manager entra no papel por esses profiles.
+O gerador imprime só o hash da configuração que o manager lê ao subir: o `wazuh-apply.sh` troca a configuração do
+manager só quando ele muda e, se o manager não ficar saudável em 180 s, devolve a configuração anterior com os profiles
+dela (guardados juntos em `<config>/.prev`, que o init da imagem não copia; o token do Google fica como o host o deixou)
+com `VERAX_MANAGER_CONFIG_ROLLBACK=1`. O `scripts/test-aws-profile.sh` (no CI) confere na imagem, sem rede, que o boto3
+do manager entra no papel por esses profiles.
+
+**Como a configuração chega ao manager.** Quem copia o volume da configuração gerada (`/wazuh-config-mount`) para
+`/var/ossec/etc` é o init da imagem (`/etc/cont-init.d/0-wazuh-init`, função `mount_files`), e ele só chega à cópia
+quando roda inteiro. No reinício do mesmo contêiner, num nó sem grupos de agentes, ele para antes: o
+`mount_permanent_data` vê o volume `var/multigroups` vazio e tenta copiar o conteúdo dele de `data_tmp`, que a
+primeira partida apagou, e o script sai com 1 (`0-wazuh-init: exited 1`, Wazuh 4.14.9; o init da 4.14.11 é o
+mesmo). Até 04/12/2026, o `wazuh-apply.sh` reiniciava o mesmo contêiner: o manager subia saudável com a configuração
+da primeira partida, e o sinal dizia ok. Agora:
+
+- **a troca é sempre um contêiner novo** só do manager (`docker compose up --force-recreate --no-deps wazuh.manager`),
+  no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, como na instalação
+  e numa atualização. O indexer fica como está. O `wazuh-up` para o manager antes da primeira chamada do
+  `wazuh-apply.sh` (que só deixa a configuração pronta, sem partida nem sinal): mesmo com ele religado pelo Docker
+  depois de uma queda do nó, a única partida é a do `wazuh-up`, conferida pela segunda chamada;
+- **a conferência** (job `manager-config-check`: o gerador com `--effective`, os volumes `manager-config` e
+  `manager-etc` só leitura, sem rede e sem nenhuma capability; o root do job tem o grupo `wazuh` e lê a pasta do
+  manager por ele) imprime o hash dos arquivos que o manager tem em `/var/ossec/etc`, nos caminhos da configuração
+  gerada e com a mesma conta do hash dela (o `authd.pass` fica de fora, nem é lido; um link não é seguido; o que o
+  manager tem a mais não conta). A capability de ler tudo (`DAC_READ_SEARCH`) ficou de fora de propósito: no seccomp
+  padrão do Docker, ela também libera o `open_by_handle_at` (o escape conhecido como "Shocker"). O sinal só diz `ok`
+  com o hash igual ao do gerador e o manager saudável; com o manager parado não há o que conferir, e o sinal fica como
+  estava até ele subir (o `wazuh-up` chama o `wazuh-apply.sh` de novo depois da partida). A conferência roda depois de
+  cada troca e a cada execução com a configuração que o manager deveria rodar, sem reiniciar nada: um manager que subiu
+  de novo por fora (um `docker start`, uma partida antiga) com o volume de antes é visto, e a configuração é aplicada
+  de novo (contada como duas trocas); um que lê a gerada mas não está saudável (o contêiner do `wazuh-up` que não
+  passou do healthcheck) dá `error`, sem reiniciar;
+- **a recuperação**, quando o contêiner novo sobe saudável sem a configuração gerada: a mesma cópia do init, de dentro
+  do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém o dono e o modo dos arquivos que já existem), e o
+  reinício do mesmo contêiner, que não depende do init (os arquivos já estão no lugar). Ainda diferente, o sinal
+  `error`, e a configuração fica em `/run/verax/wazuh-apply/unapplied`: enquanto a lista for a mesma, as execuções
+  seguintes só conferem, sem reiniciar em laço. Para tentar de novo: `sudo systemctl restart verax-wazuh`. A conferência
+  que não roda nunca vira `ok` nem reinício.
+
+O `journalctl -u verax-wazuh-apply` diz, pelo nome, quais arquivos o manager tem diferentes da configuração gerada. O
+`tests/wazuh-apply-test.sh` do nó simula o init da imagem (a cópia só num contêiner novo) e o `scripts/ci-test.sh`
+reproduz o defeito com a imagem: o reinício do mesmo contêiner fica registrado, e o contêiner novo e a recuperação têm de
+fazer o manager ler a configuração gerada. O init ainda troca dois marcadores no `ossec.conf` depois da cópia
+(`to_be_replaced_by_hostname` e `to_be_replaced_by_cluster_key`): a configuração gerada não pode ter nenhum dos dois,
+ou a conferência nunca daria igual (`tests/test_render_manager_config.py` confere).
 
 No fim de cada execução, o `wazuh-apply.sh` grava para o worker o sinal `applied` (`/run/verax/wazuh-signal/applied`,
 sem segredo): a geração da lista (o SHA-256 dela), `ok` ou `error`, a hora e `seq`, o número de sequência das trocas
 da configuração que o manager roda. O contador fica no disco do nó (`/var/lib/verax/wazuh-apply/seq`) e aumenta antes
-de cada reinício do manager com outra configuração (o da volta à anterior também); o worker usa o salto do número
-para saber que perdeu uma troca (`docs/ARQUITETURA.md`, "Dono dos alertas do CloudWatch Logs").
+de cada troca da configuração do manager (o contêiner novo com a nova, o da volta à anterior, o reinício da
+recuperação, e a troca que a conferência acha feita por fora); o worker usa o salto do número para saber que perdeu uma
+troca (`docs/ARQUITETURA.md`, "Dono dos alertas do CloudWatch Logs").
 
 O `scripts/test-aws-sources.sh` confere, também na imagem e sem rede, o que as fontes do onboarding self-service
 combinam com o módulo: o leitor de configuração do Wazuh (`wazuh-modulesd -t`) aceita o `ossec.conf` gerado para a
