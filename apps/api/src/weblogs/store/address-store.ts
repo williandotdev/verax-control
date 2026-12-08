@@ -52,7 +52,8 @@ const isAddress = (address: string): boolean => {
   const ip = ipOfClientKey(address);
   return ip !== null && clientKeyOf(ip) === address;
 };
-const isBits = (text: string, bits: number): boolean => text.length === bits && /^[01]+$/.test(text);
+const isBits = (text: string, bits: number): boolean =>
+  text.length === bits && [...text].every((char) => char === '0' || char === '1');
 const isCount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
 
 function assertRow(row: AddressHourRow): void {
