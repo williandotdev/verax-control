@@ -163,15 +163,16 @@ test.describe('casos na situação (modo mock): uso', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test('a frase liga os alertas aos casos, e a tabela tem os mesmos números do radar', async ({ page }) => {
+  test('sem a frase de resumo ao lado do radar; a tabela tem os mesmos números do radar', async ({
+    page,
+  }) => {
     const strip = await open(page);
     const radar = radarOf(strip);
     const points = await radar.getByRole('link').count();
     // As origens contam alertas, no resumo abaixo do radar (o ângulo do ponto não diz a origem).
     await expect(strip.locator('[data-radar-sources]')).toHaveText(/^Alertas por origem: AWS \d+/);
-    await expect(strip.getByText(/^\d+ alertas em \d+ casos$/)).toHaveText(
-      `${await total(radar, 'com')} alertas em ${points} casos`,
-    );
+    // O resumo em texto ao lado do radar saiu (08/12/2026).
+    await expect(strip.getByText(/^\d+ alertas em \d+ casos$/)).toHaveCount(0);
     await strip.getByText(`Ver em tabela (${points})`).click();
     const rows = strip.getByRole('table', { name: 'Casos do radar' }).getByRole('row');
     await expect(rows).toHaveCount(points + 1);

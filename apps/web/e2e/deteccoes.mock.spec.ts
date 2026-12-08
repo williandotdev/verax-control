@@ -504,20 +504,19 @@ test.describe('Detecções: arrumação por largura (auditoria de UX)', () => {
     await expect(page.locator('main')).toBeFocused();
   });
 
-  test('R-01: a manchete vem antes da coleta, e a coleta antes do radar; sem o bloco das decisões', async ({
+  test('sem manchete à vista: a frase só para o leitor de tela, a coleta antes do radar; sem o bloco das decisões', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page);
     const strip = page.getByRole('region', { name: 'Situação agora' });
-    const headline = await strip.getByRole('status', { name: /^Situação: / }).boundingBox();
     const collection = await strip.getByRole('button', { name: /^Coleta parada: GCP/ }).boundingBox();
     const radar = await strip.getByRole('region', { name: 'Radar das últimas 24 horas' }).boundingBox();
-    expect(headline?.y ?? 0).toBeLessThan(collection?.y ?? 0);
     expect(collection?.y ?? 0).toBeLessThan(radar?.y ?? 0);
     await expect(strip.getByRole('region', { name: 'Decisões pendentes' })).toHaveCount(0);
-    await expect(strip.getByRole('status', { name: /^Situação: / })).toHaveText(
-      '1 incidente crítico aberto e 2 incidentes altos abertos',
-    );
+    // A manchete saiu da tela (08/12/2026): a frase completa fica só para o leitor de tela.
+    const status = strip.getByRole('status', { name: /^Situação: / });
+    await expect(status).toHaveClass(/sr-only/);
+    await expect(status).toHaveText(/^Situação: 1 incidente crítico aberto, 2 incidentes altos abertos/);
   });
 });
