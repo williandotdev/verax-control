@@ -5297,7 +5297,7 @@ mostra a métrica por regra (dias no degrau, decisões, desfeitas, disjuntor) e 
 ## Mapa de riscos e maturidade (`apps/api/src/risks/`, 08/12/2026)
 
 As promessas do playbook do vCISO: "no início, diagnóstico de maturidade e mapa de riscos" e "a cada trimestre, revisão
-do mapa de riscos". A tela é **Riscos** (grupo Governança do menu), com as abas **Mapa** e **Maturidade**.
+do mapa de riscos". A tela é **Riscos** (grupo Gestão do menu), com as abas **Mapa** e **Maturidade**.
 
 - **Quem faz o quê:** a equipe da Verax registra e edita (`tenants:write`); todos os papéis do cliente leem
   (`posture:read`); quem opera no cliente (administradores e analistas) comenta os riscos (`incidents:write`). Nenhuma
@@ -5328,6 +5328,10 @@ do mapa de riscos". A tela é **Riscos** (grupo Governança do menu), com as aba
 - **Relatório executivo:** `RiskMapSummaryService.summary()` (exportado pelo `RisksModule`) e `GET /v1/risk-map/summary`
   devolvem a nota por função do diagnóstico mais recente, os riscos em aberto por nível e por célula da matriz e a
   situação da revisão.
+- **Plano de correções:** no detalhe do risco, o tratamento "mitigar" mostra as correções que têm o risco como origem e
+  o "Criar correção" da Verax (`origin.kind` = `risk`); "aceitar" mostra o aceite do risco (`subject.kind` = `risk`),
+  que o administrador do cliente registra. Nos dois, a API confere que o risco é do cliente (404 se não for) e grava o
+  título que ela conhece, não o que veio no corpo. Num nó sem o plano de correções, a seção não aparece.
 - **Nó de antes:** o painel é publicado antes do nó; com 404 nas rotas novas, a tela diz "Ainda não disponível".
 - **Log bruto:** nada daqui toca log do cliente; o mapa guarda só o que a Verax escreve e o nome da checagem da postura.
 
