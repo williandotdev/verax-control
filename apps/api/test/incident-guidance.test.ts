@@ -273,7 +273,7 @@ describe('prazo de orientação do incidente crítico', () => {
     const met = await promote(analyst, tenant, ['critical']);
     const late = await promote(analyst, tenant, ['critical']);
     const open = await promote(analyst, tenant, ['critical']);
-    const start = new Date('2026-11-02T12:00:00Z'); // segunda, 09:00 em Brasília
+    const start = new Date('2026-11-09T12:00:00Z'); // segunda, 09:00 em Brasília (o dia 2 é Finados)
     const due = guidanceDueAt(start);
     await prisma.incident.update({
       where: { id: met.id },
