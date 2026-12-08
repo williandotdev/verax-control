@@ -174,10 +174,7 @@ test.describe('casos (modo mock): acessibilidade', () => {
 
         // O detalhe, e um alerta dentro dele.
         await page.getByRole('button', { name: /^Abrir o caso: Chamadas negadas/ }).click();
-        const detail =
-          width === 1280
-            ? page.getByRole('complementary', { name: /^Chamadas negadas/ })
-            : dialog(page, /^Chamadas negadas/);
+        const detail = dialog(page, /^Chamadas negadas/);
         await expect(detail.getByRole('img', { name: /^Alertas do caso por hora/ })).toBeVisible();
         await expect(detail.getByRole('link', { name: /^Chamadas negadas/ }).first()).toBeVisible();
         expect(await violations(page)).toEqual([]);
@@ -324,7 +321,7 @@ test.describe('casos (modo mock): os fluxos', () => {
     await more.getByRole('button', { name: 'Aplicar' }).click();
     await expect(page).toHaveURL(/\/\?severidade=low$/);
     await page.getByRole('button', { name: /^Abrir o caso: Chamadas negadas/ }).click();
-    const aside = page.getByRole('complementary', { name: /^Chamadas negadas/ });
+    const aside = dialog(page, /^Chamadas negadas/);
     await expect(aside.getByRole('heading', { level: 2 })).toBeFocused();
     const rare = aside.getByRole('region', { name: 'O que foge do padrão' });
     await expect(rare.getByRole('listitem').first()).toContainText('198.51.100.200');
@@ -551,7 +548,7 @@ test.describe('casos (modo mock): os fluxos', () => {
       })
       .first()
       .click();
-    const aside = page.getByRole('complementary', { name: 'Controle de segurança reprovado' });
+    const aside = dialog(page, 'Controle de segurança reprovado');
     await aside
       .getByRole('button', { name: /^Tratar este grupo ?: arn:aws:s3:::loja-exemplo-relatorios$/ })
       .click();

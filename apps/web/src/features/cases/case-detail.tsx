@@ -50,9 +50,9 @@ function Section({ title, children, hint }: { title: string; children: ReactNode
 }
 
 /**
- * O detalhe de um caso, no painel ao lado da lista: o resumo, o que os alertas têm em comum, o que foge do padrão, a linha do
- * tempo, os grupos, os alertas (cada um abre no mesmo painel e volta para cá), os casos anteriores, os incidentes e as
- * operações. Tudo o que veio do evento é texto, quebrado na largura do painel.
+ * O detalhe de um caso, na janela do detalhe (`detail-modal.tsx`): o resumo, o que os alertas têm em comum, o que foge do
+ * padrão, a linha do tempo, os grupos, os alertas (cada um abre na mesma janela e volta para cá), os casos anteriores, os
+ * incidentes e as operações. Tudo o que veio do evento é texto, quebrado na largura da janela.
  */
 export function CaseDetailView({ detail }: { detail: CaseDetail }) {
   const single = detail.counts.total === 1;

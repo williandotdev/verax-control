@@ -23,6 +23,35 @@ export const correlationKeySchema = z
   .max(2100)
   .regex(/^(user|key|ip|resource):.+$/, { error: 'chave de agrupamento fora do formato' });
 
+/** As chaves de agrupamento por tipo, na ordem em que vieram (`ip:192.0.2.1` → `{ ip: ['192.0.2.1'] }`). */
+export function parseCorrelationKeys(keys: readonly string[]): Partial<Record<CorrelationKind, string[]>> {
+  const parsed: Partial<Record<CorrelationKind, string[]>> = {};
+  for (const key of keys) {
+    const separator = key.indexOf(':');
+    const kind = key.slice(0, separator) as CorrelationKind;
+    (parsed[kind] ??= []).push(key.slice(separator + 1));
+  }
+  return parsed;
+}
+
+/**
+ * Título curto do incidente, pelo elo mais forte do agrupamento (chave, usuário, IP e, por fim, recurso): o mesmo no
+ * painel e na exportação em OCSF (que não tem o painel para montá-lo).
+ */
+export function incidentTitleOf(keys: readonly string[]): string {
+  const parsed = parseCorrelationKeys(keys);
+  const [key] = parsed.key ?? [];
+  const [user] = parsed.user ?? [];
+  const [ip] = parsed.ip ?? [];
+  const [resource] = parsed.resource ?? [];
+  if (key) return `Atividade suspeita com a chave de acesso ${key}`;
+  if (user)
+    return user === 'root' ? 'Atividade suspeita do usuário root' : `Atividade suspeita do usuário ${user}`;
+  if (ip) return `Ataque a partir do IP ${ip}`;
+  // A pessoa pode confirmar um alerta sem usuário, chave, IP nem recurso: o incidente fica sem elo.
+  return resource ? `Atividade suspeita no recurso ${resource}` : 'Incidente confirmado';
+}
+
 export const incidentListQuerySchema = withPagination({
   status: z.enum(INCIDENT_STATUSES).optional(),
   severity: z.enum(FINDING_SEVERITIES).optional(),

@@ -33,6 +33,7 @@ const row = (
   clientErrors: 0n,
   serverErrors: 0n,
   flagged: 0n,
+  loginFailures: 0n,
   ...over,
 });
 
@@ -206,8 +207,8 @@ describe('a janela', () => {
 
 describe('os grupos', () => {
   it('cada requisição num grupo só: só o cliente direto tem país', () => {
-    const counts = (requests: number) => ({ requests, blocked: 1, flagged: 2 });
-    const mark = { blocked: 1n, flagged: 2n };
+    const counts = (requests: number) => ({ requests, blocked: 1, flagged: 2, loginFailures: 3 });
+    const mark = { blocked: 1n, flagged: 2n, loginFailures: 3n };
     const traffic = build(
       [
         row('BR', 100, { ...mark }),
@@ -228,10 +229,10 @@ describe('os grupos', () => {
       { code: 'BR', ...counts(100), recentRequests: 10, recentFlagged: 1 },
       { code: 'US', ...counts(80), recentRequests: 0, recentFlagged: 0 },
     ]);
-    expect(traffic.unknown).toEqual({ requests: 100, blocked: 3, flagged: 6 });
-    expect(traffic.throughProxy).toEqual({ requests: 130, blocked: 2, flagged: 4 });
+    expect(traffic.unknown).toEqual({ requests: 100, blocked: 3, flagged: 6, loginFailures: 9 });
+    expect(traffic.throughProxy).toEqual({ requests: 130, blocked: 2, flagged: 4, loginFailures: 6 });
     expect(traffic.internal).toEqual(counts(60));
-    expect(traffic.unverified).toEqual({ requests: 80, blocked: 2, flagged: 4 });
+    expect(traffic.unverified).toEqual({ requests: 80, blocked: 2, flagged: 4, loginFailures: 6 });
     expect(traffic).toMatchObject({ window: '24h', recentMinutes: 15, generatedAt: NOW.toISOString() });
   });
 
@@ -241,13 +242,21 @@ describe('os grupos', () => {
       [row('BR', 7, { flagged: 3n }), row('AR', 4), row('US', 4, { clientClass: 'private' })],
     );
     expect(traffic.countries).toEqual([
-      { code: 'BR', requests: 5, blocked: 0, flagged: 1, recentRequests: 5, recentFlagged: 1 },
+      {
+        code: 'BR',
+        requests: 5,
+        blocked: 0,
+        flagged: 1,
+        loginFailures: 0,
+        recentRequests: 5,
+        recentFlagged: 1,
+      },
     ]);
   });
 
   it('contagens além do inteiro seguro ficam no teto, uma a uma e na soma', () => {
     const huge = 2n ** 62n;
-    const wide = { requests: huge, blocked: huge, flagged: huge };
+    const wide = { requests: huge, blocked: huge, flagged: huge, loginFailures: huge };
     const limit = Number.MAX_SAFE_INTEGER;
     const traffic = build(
       [
@@ -263,10 +272,16 @@ describe('os grupos', () => {
         requests: limit,
         blocked: limit,
         flagged: limit,
+        loginFailures: limit,
         recentRequests: limit,
         recentFlagged: limit,
       },
     ]);
-    expect(traffic.throughProxy).toEqual({ requests: limit, blocked: limit, flagged: limit });
+    expect(traffic.throughProxy).toEqual({
+      requests: limit,
+      blocked: limit,
+      flagged: limit,
+      loginFailures: limit,
+    });
   });
 });

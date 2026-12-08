@@ -586,7 +586,8 @@ describe(`migration ${MIGRATION}`, () => {
         WebTrafficSlot: Object.keys(Prisma.WebTrafficSlotScalarFieldEnum),
         WebTrafficHour: Object.keys(Prisma.WebTrafficHourScalarFieldEnum),
       };
-      const counters = ['requests', 'blocked', 'clientErrors', 'serverErrors', 'flagged'];
+      // `loginFailures` veio depois (`20261209100000_web_suspect_origins`), com padrão 0.
+      const counters = ['requests', 'blocked', 'clientErrors', 'serverErrors', 'flagged', 'loginFailures'];
       expect(columns).toEqual({
         WebLogObject: [
           'cloudAccountId',

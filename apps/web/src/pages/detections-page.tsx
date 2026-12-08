@@ -1,5 +1,13 @@
-import { type DetectionFilters, FINDING_PERIODS, hasContentFilter, type Permission } from '@verax/shared';
-import { Download } from 'lucide-react';
+import {
+  type DetectionFilters,
+  FINDING_PERIODS,
+  hasContentFilter,
+  OCSF_EXPORT_MAX_RECORDS,
+  OCSF_VERSION,
+  type OcsfExportType,
+  type Permission,
+} from '@verax/shared';
+import { Download, FileBraces } from 'lucide-react';
 import { Tabs } from 'radix-ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router';
@@ -14,11 +22,14 @@ import { CasesProvider } from '@/features/cases/cases-provider';
 import { CasesView } from '@/features/cases/cases-view';
 import { OperationsPanel } from '@/features/cases/operations-panel';
 import { VIEW_LABELS, viewsOf } from '@/features/cases/views';
-import { DetectionDetailPanel } from '@/features/detections/detail-panel';
+import { MitreCoverage } from '@/features/detection-coverage/mitre-coverage';
+import { DetectionDetailModal } from '@/features/detections/detail-modal';
+import { type DetectionItem, useDetailNeighbors } from '@/features/detections/detail-neighbors';
 import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list';
 import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
 import { FilterBar } from '@/features/detections/filter-bar';
+import { downloadJsonLines, exportOcsf, type OcsfExportRange } from '@/features/detections/ocsf-export';
 import { OriginBand } from '@/features/detections/origin-band';
 import { SituationStrip } from '@/features/detections/situation-strip';
 import { useStripPreference } from '@/features/detections/strip-preference';
@@ -27,7 +38,6 @@ import {
   DETECTION_PARAMS,
   type DetectionAnalysis,
   MOVED_ANALYSES,
-  type DetectionSelection,
   type DetectionView,
   parentCaseOf,
   readCaseState,
@@ -75,8 +85,9 @@ const ANALYSIS_TABS: readonly { value: DetectionAnalysis; label: string }[] = [
 /**
  * Detecções (decisão do responsável de 16/11/2026): a tela de operação, no lugar da Torre, de Incidentes, de Achados e
  * de Relatórios. No topo, o resumo da situação (recolhível); embaixo, a lista de alertas (o padrão) ou a de incidentes,
- * com um filtro só e o detalhe ao lado para a validação. No computador (23/11/2026), a lista fica ao lado do radar, com o
- * detalhe no lugar do radar enquanto está aberto, e as análises ficam embaixo, a começar pelo Resumo. Desde 17/11/2026 (taxonomia de SOC), o evento vira alerta, a
+ * com um filtro só. No computador (23/11/2026), a lista fica ao lado do radar, e as análises são abas ao lado de "Lista". O
+ * detalhe (o caso, o alerta ou o incidente) abre numa janela por cima da tela (04/12/2026), sem tirar o radar do lugar; no
+ * celular, a janela ocupa a tela. Desde 17/11/2026 (taxonomia de SOC), o evento vira alerta, a
  * pessoa valida o alerta, e só a confirmação dela (promover) abre um incidente. Acima de tudo, para quem tem balanceador com
  * a leitura autorizada, o mapa de origens das requisições (24/11/2026, `origin-band.tsx`). As análises que vieram dos Relatórios (MITRE e
  * cobertura) usam o mesmo período. Cada parte aparece para quem tem a permissão dela (a API decide de qualquer forma).
@@ -224,16 +235,21 @@ function DetectionsContent({
     ready && decided && listing && view === 'alerts' && canFindings,
   );
 
-  const opener = useRef<HTMLElement | null>(null);
   const selection = state.selection;
-  // Ao fechar o painel ao lado, o foco volta para quem o abriu (na gaveta, o próprio diálogo devolve).
-  const previous = useRef<DetectionSelection>(selection);
-  useEffect(() => {
-    if (previous.current !== null && selection === null && side && opener.current?.isConnected) {
-      opener.current.focus();
-    }
-    previous.current = selection;
-  }, [selection, side]);
+  // O foco ao fechar o detalhe: o item que o abriu na lista; depois de "Anterior" ou "Próximo", o item da lista que estava
+  // aberto por último. Aberto de outro jeito (o radar, um link), a própria janela devolve a quem tinha o foco.
+  const opener = useRef<HTMLElement | null>(null);
+  const stepped = useRef(false);
+  const lastItem = useRef<HTMLElement | null>(null);
+  const returnFocus = () => {
+    const target = stepped.current ? lastItem.current : opener.current;
+    opener.current = null;
+    stepped.current = false;
+    lastItem.current = null;
+    return target;
+  };
+  // A ordem da lista na tela, para "Anterior" e "Próximo": os alertas e os incidentes vêm daqui; os casos, da lista deles.
+  const [caseOrder, setCaseOrder] = useState<readonly string[]>([]);
 
   const listRef = useRef<HTMLDivElement>(null);
   // Quem chega por um link direto vem pelo que ele abre: o mapa do topo começa recolhido, só desta vez. Um link para uma
@@ -251,8 +267,7 @@ function DetectionsContent({
 
   const update = (changes: Parameters<typeof withChanges>[1], options?: { keepPage?: boolean }) =>
     setParams((current) => withChanges(current, changes, options));
-  const open = (next: NonNullable<DetectionSelection>, element: HTMLElement) => {
-    opener.current = element;
+  const select = (next: DetectionItem) =>
     update(
       {
         incident: next.kind === 'incident' ? next.id : null,
@@ -261,8 +276,36 @@ function DetectionsContent({
       },
       { keepPage: true },
     );
+  const open = (next: DetectionItem, element: HTMLElement) => {
+    opener.current = element;
+    stepped.current = false;
+    select(next);
   };
-  const close = () => update({ incident: null, finding: null, case: null }, { keepPage: true });
+  // "Anterior" e "Próximo" no detalhe: o vizinho na lista, sem fechar.
+  const step = (next: DetectionItem) => {
+    stepped.current = true;
+    select(next);
+  };
+  const close = () => {
+    // O item aberto ainda está marcado na lista (`aria-current`); depois de fechar, a marca sai.
+    lastItem.current = document.querySelector<HTMLElement>(
+      'main [data-list-frame] button[aria-current="true"]',
+    );
+    update({ incident: null, finding: null, case: null }, { keepPage: true });
+  };
+  const order: readonly DetectionItem[] = !listing
+    ? []
+    : view === 'incidents'
+      ? (incidents.data?.items ?? []).map((row) =>
+          row.kind === 'incident'
+            ? { kind: 'incident', id: row.incident.id }
+            : { kind: 'finding', id: row.finding.id },
+        )
+      : view === 'alerts'
+        ? (findings.data?.items ?? []).map((item) => ({ kind: 'finding', id: item.id }))
+        : caseOrder.map((id) => ({ kind: 'case', id }));
+  // O item decidido que sai da lista relida (a fila "a validar", os casos pendentes) mantém "Anterior" e "Próximo".
+  const neighbors = useDetailNeighbors(order, selection);
   // O alerta (ou o incidente) aberto de dentro de um caso volta para ele.
   const back =
     cases.mode !== 'off' && parentCaseOf(params, selection) !== null
@@ -291,11 +334,11 @@ function DetectionsContent({
       ? { from: filters.from, to: filters.to }
       : { period: periods.period ?? '30d' };
 
-  // Com o detalhe ou o radar ao lado, a tabela esconde as colunas que não cabem; numa tela muito larga, cabem com o radar.
-  // Abaixo de 1280 px (R-08), o mesmo arranjo enxuto: a conta, a origem, quem e quando numa linha embaixo do título, e a
-  // severidade, o status e o incidente como colunas, sem rolar de lado.
+  // Com o radar ao lado, a tabela esconde as colunas que não cabem; numa tela muito larga, cabem com o radar. Abaixo de
+  // 1280 px (R-08), o mesmo arranjo enxuto: a conta, a origem, quem e quando numa linha embaixo do título, e a severidade, o
+  // status e o incidente como colunas, sem rolar de lado. O detalhe abre por cima (04/12/2026): a lista não muda com ele.
   const dense = (besideRadar && !wide) || !side;
-  const compact = !side || selection !== null || dense;
+  const compact = !side || dense;
 
   const strip = canTower && (
     <SituationStrip
@@ -374,17 +417,23 @@ function DetectionsContent({
     ) : (
       commonFilterBar
     );
+  // A exportação em OCSF (04/12/2026) leva o período da tela, não os outros filtros: é para o SIEM do cliente. Os
+  // incidentes na visão deles; nas outras, os alertas (as vulnerabilidades e os alertas dos casos entram).
+  const ocsfType: OcsfExportType = view === 'incidents' ? 'incidents' : 'findings';
   const exportButton = listing && (
-    <ExportButton
-      run={() =>
-        casesShown
-          ? exportCases(caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: PAGE_SIZE }))
-          : view === 'incidents'
-            ? exportIncidents(filters, state.sort)
-            : exportFindings(filters, findingExtras)
-      }
-      file={EXPORT_FILES[view]}
-    />
+    <div className="flex flex-wrap items-start justify-end gap-2">
+      <OcsfExportButton type={ocsfType} range={range} />
+      <ExportButton
+        run={() =>
+          casesShown
+            ? exportCases(caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: PAGE_SIZE }))
+            : view === 'incidents'
+              ? exportIncidents(filters, state.sort)
+              : exportFindings(filters, findingExtras)
+        }
+        file={EXPORT_FILES[view]}
+      />
+    </div>
   );
   const commonList =
     view === 'incidents' ? (
@@ -440,6 +489,7 @@ function DetectionsContent({
       selection={selection}
       onOpen={open}
       onPageChange={onPageChange}
+      onRows={setCaseOrder}
     />
   ) : (
     commonList
@@ -467,7 +517,7 @@ function DetectionsContent({
       <Tabs.Content value="summary" className="focus:outline-none">
         {periods.waiting ? null : <SummaryReportView range={range} />}
       </Tabs.Content>
-      <Tabs.Content value="mitre" className="focus:outline-none">
+      <Tabs.Content value="mitre" className="space-y-6 focus:outline-none">
         {periods.waiting ? null : (
           <MitreReportView
             range={range}
@@ -487,6 +537,8 @@ function DetectionsContent({
             }
           />
         )}
+        {/* A cobertura (o que as regras sabem detectar), à parte dos alertas que ocorreram no período. */}
+        <MitreCoverage />
       </Tabs.Content>
       <Tabs.Content value="rules" className="focus:outline-none">
         {periods.waiting ? null : <RulesReportView range={range} />}
@@ -511,11 +563,7 @@ function DetectionsContent({
             'grid-cols-[minmax(0,24rem)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]',
         )}
       >
-        {besideRadar && selection ? (
-          <DetectionDetailPanel selection={selection} side onClose={close} onBack={back} />
-        ) : (
-          strip
-        )}
+        {strip}
         {/* Ao lado do radar, a lista ocupa a altura dele (`data-fill`); uma análise cresce com o próprio conteúdo. */}
         <div
           ref={listRef}
@@ -525,14 +573,7 @@ function DetectionsContent({
           <Tabs.Root
             value={analysis}
             onValueChange={(value) =>
-              update(
-                {
-                  analysis: ANALYSIS_SLUGS[value as DetectionAnalysis],
-                  // O detalhe no lugar do radar fica; o que fica ao lado da lista (ou na gaveta) sai com ela.
-                  ...(!besideRadar && { incident: null, finding: null, case: null }),
-                },
-                { keepPage: true },
-              )
+              update({ analysis: ANALYSIS_SLUGS[value as DetectionAnalysis] }, { keepPage: true })
             }
             className={cn(
               'space-y-4',
@@ -547,13 +588,7 @@ function DetectionsContent({
             {filterBar}
             {operations}
             <Tabs.Content value="list" className={cn('focus:outline-none', FILL_COLUMN)}>
-              <div
-                className={cn(
-                  'grid gap-4',
-                  besideRadar && 'grow grid-rows-[minmax(0,1fr)]',
-                  side && !besideRadar && selection && 'grid-cols-[minmax(0,1fr)_minmax(0,28rem)]',
-                )}
-              >
+              <div className={cn('grid gap-4', besideRadar && 'grow grid-rows-[minmax(0,1fr)]')}>
                 <div className={cn('min-w-0', besideRadar && 'flex flex-col')}>
                   {/* E-06: o nó de antes recusa a ordem e o tipo; a lista veio sem eles, e a tela diz isso. */}
                   {view === 'alerts' && findings.data?.unsupported && (
@@ -564,16 +599,21 @@ function DetectionsContent({
                   )}
                   {list}
                 </div>
-                {side && !besideRadar && (
-                  <DetectionDetailPanel selection={selection} side onClose={close} onBack={back} />
-                )}
               </div>
             </Tabs.Content>
             {canAnalysis && analyses}
           </Tabs.Root>
         </div>
       </div>
-      {!side && <DetectionDetailPanel selection={selection} side={false} onClose={close} onBack={back} />}
+      {/* O detalhe numa janela por cima da tela (04/12/2026): o radar, a situação e a lista ficam onde estão. */}
+      <DetectionDetailModal
+        selection={selection}
+        onClose={close}
+        onBack={back}
+        neighbors={neighbors}
+        onStep={step}
+        returnFocus={returnFocus}
+      />
     </Shell>
   );
 }
@@ -612,6 +652,68 @@ function ExportButton({
       <Button variant="secondary" size="sm" disabled={busy} aria-busy={busy} onClick={() => void exportNow()}>
         <Download aria-hidden />
         {busy ? 'Exportando…' : 'Exportar CSV'}
+      </Button>
+      <p
+        role={message?.error ? 'alert' : 'status'}
+        className={cn(
+          'max-w-xs text-right text-xs',
+          message?.error ? 'text-critical-text' : 'text-muted-foreground',
+        )}
+      >
+        {message?.text}
+      </p>
+    </div>
+  );
+}
+
+/** O nome do arquivo da exportação em OCSF de cada tipo. */
+const OCSF_FILES: Readonly<Record<OcsfExportType, string>> = { findings: 'alertas', incidents: 'incidentes' };
+
+/**
+ * Exporta em OCSF (JSON Lines, um registro por linha) os alertas ou os incidentes do período da tela, até
+ * `OCSF_EXPORT_MAX_RECORDS` registros, para o SIEM ou o data lake do cliente. Discreto ao lado do CSV: é para quem integra.
+ */
+function OcsfExportButton({ type, range }: { type: OcsfExportType; range: OcsfExportRange }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const what = type === 'incidents' ? 'incidentes' : 'alertas';
+  const exportNow = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await exportOcsf(type, range);
+      if (result.rows === 0) {
+        setMessage({
+          text: `Nenhum ${type === 'incidents' ? 'incidente' : 'alerta'} no período para exportar.`,
+        });
+        return;
+      }
+      const day = new Date().toISOString().slice(0, 10);
+      downloadJsonLines(`verax-ocsf-${OCSF_FILES[type]}-${day}.jsonl`, result.text);
+      setMessage({
+        text:
+          result.total > result.rows
+            ? `Exportados os primeiros ${result.rows.toLocaleString('pt-BR')} de ${plural(result.total, 'registro', 'registros')} em OCSF. Escolha um período menor para exportar o resto (o limite é de ${OCSF_EXPORT_MAX_RECORDS.toLocaleString('pt-BR')}).`
+            : `${plural(result.rows, 'registro exportado', 'registros exportados')} em OCSF ${OCSF_VERSION}, do período inteiro (sem os outros filtros).`,
+      });
+    } catch (error) {
+      setMessage({ text: errorMessage(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        aria-busy={busy}
+        title={`Os ${what} do período em OCSF ${OCSF_VERSION}, um por linha (JSON Lines), para o SIEM. É o retrato do estado atual, pela data do evento: para importar de tempos em tempos, sobreponha os períodos. Os outros filtros não entram.`}
+        onClick={() => void exportNow()}
+      >
+        <FileBraces aria-hidden />
+        {busy ? 'Exportando…' : 'Exportar (OCSF)'}
       </Button>
       <p
         role={message?.error ? 'alert' : 'status'}

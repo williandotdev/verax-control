@@ -34,11 +34,11 @@ export interface ListPage<T> {
 export const HEAD = 'px-3 py-2 text-left font-medium';
 export const CELL = 'px-3 py-2 align-top max-md:py-3';
 /**
- * Ao lado do radar ou do detalhe (`data-fill`, em `detections-page.tsx`), a lista ocupa a altura do quadro da esquerda: cada
+ * Ao lado do radar (`data-fill`, em `detections-page.tsx`), a lista ocupa a altura do quadro da esquerda: cada
  * elemento entre a coluna e a tabela leva esta classe, e só a tabela rola.
  */
 export const FILL_COLUMN = 'in-data-[fill=true]:flex in-data-[fill=true]:grow in-data-[fill=true]:flex-col';
-/** Coluna que sai com o painel aberto ao lado (o detalhe mostra o mesmo). */
+/** Coluna que sai na lista enxuta (abaixo de 1280 px, ou ao lado do radar); o detalhe mostra o mesmo. */
 export const OPTIONAL = 'group-data-[compact=true]:hidden';
 /** Coluna que, ao lado do radar, vira uma linha embaixo do título (`DenseMeta`). */
 export const ROOMY = 'group-data-[dense=true]:hidden';
@@ -71,7 +71,7 @@ export function When({ at }: { at: string }) {
   );
 }
 
-/** O botão do título, que abre o item no painel ao lado. Fica marcado enquanto o item está aberto. */
+/** O botão do título, que abre o item na janela do detalhe. Fica marcado enquanto o item está aberto. */
 export function OpenButton({
   selected,
   onOpen,

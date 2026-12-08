@@ -6,8 +6,15 @@ import { EvictedLedger, isSampled, MIN_LEDGER_CELLS } from './evicted.js';
 import { IntSet, type KeyedHash } from './hash.js';
 import { clientKeyOf, parseIp } from './ip.js';
 import { SLOT_MS, type WebLimits } from './limits.js';
-import { DEFAULT_FAILURE_CODES, isDefaultSuccess, LOGIN_METHODS, loginRouteLength } from './login-paths.js';
-import { maskPath, type NormalPath, normalizePath } from './path.js';
+import {
+  DEFAULT_FAILURE_CODES,
+  isDefaultSuccess,
+  isPasswordResetPath,
+  LOGIN_METHODS,
+  loginRouteLength,
+  RESET_METHODS,
+} from './login-paths.js';
+import { MAX_MASKED_CHARS, maskPath, type NormalPath, normalizePath } from './path.js';
 import { matchProbe, type ProbeMatch } from './probes.js';
 import type { CompiledRoute, RouteTable, WebRouteKind } from './routes.js';
 import { countryIndex, type CountryLookup, type ObjectTraffic } from './traffic.js';
@@ -68,6 +75,8 @@ export const OVERFLOW_HOST = '*';
 /** A rota comum das tentativas além do teto de rotas. */
 const OVERFLOW_ROUTE = 'h:*';
 const OVERFLOW_LABEL = '/{etc}';
+/** A rota própria da recuperação de senha abaixo de um segmento de login (`heuristicLoginRoute`). */
+const RESET_SUFFIX = '/{reset}';
 const NO_OFFSET = -1;
 /** As falhas de um par de cliente e rota, em passos de 10 s dentro do slot (`LoginCell.series`). */
 export const SERIES_STEP_MS = 10_000;
@@ -216,6 +225,8 @@ export interface LoginRoute {
   label: string;
   kind: WebRouteKind;
   declared: boolean;
+  /** A própria rota é de recuperação de senha (a declarada `reset`, ou a reconhecida pelo caminho). */
+  reset: boolean;
   /** A rota declarada tem códigos de falha e de sucesso. */
   declaredCodes: boolean;
   multiplier: number;
@@ -240,6 +251,16 @@ export interface AnsweredGroup {
 interface SizeEntry {
   bytes: number;
   signatures: Set<string>;
+}
+
+/**
+ * A passagem de um cliente pela recuperação de senha num slot (`isResetLine`): a primeira, em milissegundos dentro do slot
+ * (a 990406 mede as falhas a partir da primeira passagem). Fica até o slot sair da memória, fora dos registros de cliente:
+ * um visitante que só redefiniu a senha não tem suspeita nenhuma e sairia deles no fechamento do slot.
+ */
+export interface ResetMark {
+  client: ClientRef;
+  first: number;
 }
 
 /** Os dois primeiros clientes a pedir. */
@@ -269,6 +290,8 @@ export class Slot {
   readonly late: boolean;
   clients = new Map<string, ClientEntry>();
   login = new Map<string, LoginRoute>();
+  /** Quem passou pela recuperação de senha, por cliente (a 990406). */
+  resets = new Map<string, ResetMark>();
   answered = new Map<string, AnsweredGroup>();
   probeSizes = new Map<string, SizeEntry[]>();
   roots = new Map<string, RootPage>();
@@ -312,8 +335,11 @@ interface PathInfo {
   hash: number | null;
   probe: ProbeMatch | null;
   loginLength: number;
+  /** Um caminho de recuperação de senha (`login-paths.ts`). */
+  reset: boolean;
   masked: string | null;
-  loginLabel: string | null;
+  /** A rota de login sem configuração do caminho, calculada na primeira tentativa (`countLogin`). */
+  loginRoute: { label: string; reset: boolean } | null;
 }
 
 interface AgentInfo {
@@ -357,6 +383,8 @@ export class WebTally {
   private readonly identities = new Map<string, ClientRef>();
   private clients = 0;
   private loginCells = 0;
+  /** Marcas de recuperação de senha, somados todos os slots. */
+  private resetMarks = 0;
   private details = 0;
   private pathSets = 0;
   private hashCells = 0;
@@ -401,7 +429,8 @@ export class WebTally {
   }
 
   /**
-   * Acerta a classe de quem já está na memória, em todos os slots (registros, pares de rota de login e respostas a sondas).
+   * Acerta a classe de quem já está na memória, em todos os slots (registros, pares de rota de login, respostas a sondas e
+   * passagens pela recuperação de senha).
    * A linha não diz quem está atrás do endereço, só o endereço: quem mudou de classe é a declaração, e o passado se lê
    * assim:
    *
@@ -432,6 +461,7 @@ export class WebTally {
       for (const route of slot.login.values()) for (const { client } of route.cells.values()) visit(client);
       for (const group of slot.answered.values())
         for (const { client } of group.clients.values()) visit(client);
+      for (const { client } of slot.resets.values()) visit(client);
     }
     this.generation += 1;
     const becameDirect = (id: string, ref: ClientRef): boolean =>
@@ -444,6 +474,7 @@ export class WebTally {
         this.setAside(route.cells, (item) => item.client, becameDirect);
       for (const group of slot.answered.values())
         this.setAside(group.clients, (item) => item.client, becameDirect);
+      this.setAside(slot.resets, (mark) => mark.client, becameDirect);
     }
     for (const [ref, cls] of target) if (cls !== 'direct') ref.cls = cls;
   }
@@ -466,6 +497,7 @@ export class WebTally {
   get usage(): {
     clients: number;
     loginCells: number;
+    resetMarks: number;
     details: number;
     pathSets: number;
     hashCells: number;
@@ -474,6 +506,7 @@ export class WebTally {
     return {
       clients: this.clients,
       loginCells: this.loginCells,
+      resetMarks: this.resetMarks,
       details: this.details,
       pathSets: this.pathSets,
       hashCells: this.hashCells,
@@ -519,12 +552,30 @@ export class WebTally {
     }
     const info = line.path === null ? null : this.pathOf(line.path);
     const agent = this.agentOf(line.userAgent);
-    const attempt = info === null ? null : this.attemptOf(line, info);
+    const declared = info === null ? null : this.declaredOf(line, info);
+    const attempt = info === null ? null : this.attemptOf(line, info, declared);
     const probe = info?.probe ?? null;
     const isProbe = probe !== null && countsAsProbe(probe, line.elbStatus);
     if (traffic !== null) {
-      const flagged = isProbe || agent.info.tool !== null || attempt?.failure === true;
-      traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, flagged, line.timeMs);
+      // A suspeita é ataque (sonda ou ferramenta); a falha de login conta à parte. Cada linha tem um motivo só: a falha de
+      // login com ferramenta (a força bruta com hydra) é ataque. Assim, `flagged + loginFailures` é a conta de antes de
+      // 04/12/2026, a que o histórico do volume acima do normal soma (`baseline/volume-baseline.ts`).
+      const attack = isProbe || agent.info.tool !== null;
+      const loginFailure = attempt?.failure === true && !attack;
+      traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, attack, line.timeMs, loginFailure);
+      if ((attack || loginFailure) && ref.cls === 'direct') {
+        traffic.suspect({
+          key: ref.key,
+          country: ref.country,
+          probe: isProbe,
+          tool: agent.info.tool,
+          loginFailure,
+          blocked: line.blocked,
+          ambiguous: line.ambiguous,
+          timeMs: line.timeMs,
+          route: info === null ? null : this.maskedOf(info),
+        });
+      }
     }
     if (countOnly) return 'counted';
 
@@ -562,15 +613,22 @@ export class WebTally {
       // A página inicial é o `/` cru: um caminho que a normalização reduz a ela pode ser outro no servidor.
       if (line.path === '/') this.recordRoot(slot, entry, line, host);
     }
-    const login =
+    const counted =
       info === null || attempt === null
         ? null
         : this.countLogin(slot, entry, line, info, attempt, host, offset);
+    const login = counted?.outcome ?? null;
+    // A tentativa contada numa rota que não é de recuperação não é passagem por ela: senão o 200 do código de redefinição
+    // que caiu na rota comum (`h:*`) seria, ao mesmo tempo, o sucesso do par e a recuperação que o explica.
+    const reset =
+      info !== null && (counted === null || counted.route.reset) && isResetLine(line, info, declared);
+    if (reset) this.recordReset(slot, entry, offset);
     const error = isRouteError(line.elbStatus);
     if (agent.info.tool !== null || isProbe || error || login === 'failure') {
       entry.notables += 1;
       this.keepDetail(slot, entry, line, info, offset, objectKey);
-    } else if (login === 'success' && entry.loginFailures > 0) {
+    } else if ((login === 'success' && entry.loginFailures > 0) || reset) {
+      // A recuperação de senha entra na evidência de quem já tem detalhe: é o que explica a 990406 rebaixada.
       this.keepDetail(slot, entry, line, info, offset, objectKey);
     }
     return 'counted';
@@ -641,8 +699,9 @@ export class WebTally {
       hash: null,
       probe: matchProbe(path.segments),
       loginLength: loginRouteLength(path.segments),
+      reset: isPasswordResetPath(path.segments),
       masked: null,
-      loginLabel: null,
+      loginRoute: null,
     };
     if (raw.length <= CACHED_PATH_CHARS) {
       if (this.paths.size >= CACHE_ENTRIES) this.paths.clear();
@@ -875,13 +934,17 @@ export class WebTally {
     if (slot.answered.size < this.limits.maxAnswered / 2) slot.answeredFull = false;
   }
 
-  /** A linha é uma tentativa de login? Só da linha e da configuração: não depende do que está na memória. */
-  private attemptOf(line: AlbLine, info: PathInfo): LoginAttempt | null {
-    const method = line.method ?? '';
+  /** A rota declarada que casa com a linha, ou null. */
+  private declaredOf(line: AlbLine, info: PathInfo): CompiledRoute | null {
     // O host da linha, e não o do teto do slot: encher o teto com subdomínios não desliga a rota declarada por host.
-    const declared = this.routes.empty
+    return this.routes.empty
       ? null
-      : this.routes.match(line.domainName, method, info.path.segments);
+      : this.routes.match(line.domainName, line.method ?? '', info.path.segments);
+  }
+
+  /** A linha é uma tentativa de login? Só da linha e da configuração: não depende do que está na memória. */
+  private attemptOf(line: AlbLine, info: PathInfo, declared: CompiledRoute | null): LoginAttempt | null {
+    const method = line.method ?? '';
     if (declared !== null) {
       if (declared.route.kind === 'ignore') return null;
       return {
@@ -905,24 +968,22 @@ export class WebTally {
     { declared, failure, success }: LoginAttempt,
     host: string | null,
     offset: number,
-  ): 'failure' | 'success' | null {
+  ): { outcome: 'failure' | 'success' | null; route: LoginRoute } {
     let route: LoginRoute;
     if (declared !== null) {
       route = this.loginRoute(slot, `d:${declared.route.id}`, host, true, {
         label: declared.route.path,
         kind: declared.route.kind,
+        reset: declared.route.kind === 'reset',
         declaredCodes: declared.failures.size > 0 && declared.successes.size > 0,
         multiplier: declared.route.multiplier,
       });
     } else {
-      info.loginLabel ??= maskPath({
-        segments: info.path.segments.slice(0, info.loginLength),
-        cased: info.path.cased.slice(0, info.loginLength),
-        hidden: info.path.hidden.slice(0, info.loginLength),
-      });
-      route = this.loginRoute(slot, `h:${info.loginLabel}`, host, false, {
-        label: info.loginLabel,
+      const { label, reset } = (info.loginRoute ??= heuristicLoginRoute(info));
+      route = this.loginRoute(slot, `h:${label}`, host, false, {
+        label,
         kind: 'login',
+        reset,
         declaredCodes: false,
         multiplier: 1,
       });
@@ -940,13 +1001,13 @@ export class WebTally {
         cell.open += 1;
         this.recordFailure(slot, cell, offset);
       }
-      return 'failure';
+      return { outcome: 'failure', route };
     }
-    if (!success) return null;
+    if (!success) return { outcome: null, route };
     cell.successes += 1;
     if (cell.firstSuccess === NO_OFFSET || offset < cell.firstSuccess) cell.firstSuccess = offset;
     if (offset > cell.lastSuccess) cell.lastSuccess = offset;
-    return 'success';
+    return { outcome: 'success', route };
   }
 
   private loginRoute(
@@ -954,7 +1015,7 @@ export class WebTally {
     routeId: string,
     host: string | null,
     declared: boolean,
-    meta: Pick<LoginRoute, 'label' | 'kind' | 'declaredCodes' | 'multiplier'>,
+    meta: Pick<LoginRoute, 'label' | 'kind' | 'reset' | 'declaredCodes' | 'multiplier'>,
   ): LoginRoute {
     const known = slot.login.get(`${host ?? ''}|${routeId}`);
     if (known !== undefined) return known;
@@ -978,7 +1039,7 @@ export class WebTally {
     slot: Slot,
     identity: Pick<
       LoginRoute,
-      'routeId' | 'host' | 'declared' | 'label' | 'kind' | 'declaredCodes' | 'multiplier'
+      'routeId' | 'host' | 'declared' | 'label' | 'kind' | 'reset' | 'declaredCodes' | 'multiplier'
     >,
   ): LoginRoute {
     const route: LoginRoute = {
@@ -998,7 +1059,10 @@ export class WebTally {
    */
   private overflowRoute(
     slot: Slot,
-    of: Pick<LoginRoute, 'routeId' | 'declared' | 'label' | 'kind' | 'declaredCodes' | 'multiplier'>,
+    of: Pick<
+      LoginRoute,
+      'routeId' | 'declared' | 'label' | 'kind' | 'reset' | 'declaredCodes' | 'multiplier'
+    >,
     byHost: boolean,
   ): LoginRoute {
     const { declared, kind, declaredCodes, multiplier } = of;
@@ -1021,6 +1085,8 @@ export class WebTally {
         declared,
         label: own ? of.label : OVERFLOW_LABEL,
         kind,
+        // A comum junta rotas diferentes: não é de recuperação de senha.
+        reset: own && of.reset,
         declaredCodes,
         multiplier,
       })
@@ -1209,6 +1275,18 @@ export class WebTally {
     route.evicted = null;
   }
 
+  /** Até o teto (`maxResetMarks`); cheio, a marca nova não entra, e a 990406 de quem não tem marca não é rebaixada. */
+  private recordReset(slot: Slot, entry: ClientEntry, offset: number): void {
+    const known = slot.resets.get(entry.ref.key);
+    if (known !== undefined) {
+      known.first = Math.min(known.first, offset);
+      return;
+    }
+    if (this.resetMarks >= this.limits.maxResetMarks) return;
+    slot.resets.set(entry.ref.key, { client: entry.ref, first: offset });
+    this.resetMarks += 1;
+  }
+
   private recordFailure(slot: Slot, cell: LoginCell, offset: number): void {
     if (cell.series < 0) {
       if (cell.early.length < 3) {
@@ -1356,6 +1434,7 @@ export class WebTally {
 
   drop(slot: Slot): void {
     for (const entry of slot.clients.values()) this.release(entry);
+    this.resetMarks -= slot.resets.size;
     for (const route of slot.login.values()) {
       this.loginCells -= route.cells.size;
       this.forgetLedger(route);
@@ -1381,6 +1460,46 @@ function reclassify(slot: Slot, entry: ClientEntry, cls: ClientClass): void {
 /** Quanto vale guardar um par: as falhas, e um pouco mais se houve sucesso depois delas. */
 const cellScore = (cell: LoginCell): number =>
   Math.min(255, cell.failures * 2 + (cell.successes > 0 && cell.failures > 0 ? 1 : 0));
+
+/**
+ * A rota de login sem configuração: o caminho até o segmento de login (`loginRouteLength`). A recuperação de senha abaixo
+ * dele (`/login/reset-password/code`, `/realms/x/login-actions/reset-credentials`) tem rota própria, `<rota>/{reset}`, de
+ * recuperação: na rota do login, o 200 do código de redefinição seria o sucesso do par e, ao mesmo tempo, a passagem que o
+ * explica, e a força bruta no código sairia rebaixada. Uma rota só para todos esses caminhos, e não uma por caminho: trocar
+ * o fim do caminho a cada tentativa não espalha a força bruta.
+ */
+function heuristicLoginRoute(info: PathInfo): { label: string; reset: boolean } {
+  const length = info.loginLength;
+  const segments = info.path.segments.slice(0, length);
+  const label = maskPath({
+    segments,
+    cased: info.path.cased.slice(0, length),
+    hidden: info.path.hidden.slice(0, length),
+  });
+  if (isPasswordResetPath(segments)) return { label, reset: true };
+  if (!info.reset) return { label, reset: false };
+  // O rótulo tem teto (`MAX_MASKED_CHARS`, o da evidência): o que não cabe com o sufixo vira `/{etc}`.
+  const prefix = label.length + RESET_SUFFIX.length <= MAX_MASKED_CHARS ? label : OVERFLOW_LABEL;
+  return { label: `${prefix}${RESET_SUFFIX}`, reset: true };
+}
+
+/**
+ * A linha é uma passagem pela recuperação de senha: a rota declarada `reset` com o código de sucesso dela (ou 2xx e 3xx,
+ * sem códigos), ou, sem rota declarada que diga outro tipo, o caminho reconhecido (`isPasswordResetPath`) num `POST`,
+ * `PUT` ou `PATCH` respondido com 2xx ou 3xx. Pelo caminho reconhecido, só o envio de um formulário conta: o `GET` que só
+ * abre a tela (ou que o SPA responde 200 para qualquer caminho) não diz que alguém recuperou a senha. O 404 de quem sonda
+ * `/reset` e o que o WAF barrou não contam; na rota declarada, o `HEAD` e o `OPTIONS` (a consulta do CORS) também não.
+ */
+function isResetLine(line: AlbLine, info: PathInfo, declared: CompiledRoute | null): boolean {
+  const method = line.method ?? '';
+  if (line.blocked || BODILESS_METHODS.has(method)) return false;
+  const accepted = line.elbStatus >= 200 && line.elbStatus <= 399;
+  // `ignore` só diz que a rota não é de login: o caminho ainda pode ser de recuperação.
+  if (declared === null || declared.route.kind === 'ignore')
+    return info.reset && accepted && RESET_METHODS.has(method);
+  if (declared.route.kind !== 'reset') return false;
+  return declared.successes.size > 0 ? declared.successes.has(line.elbStatus) : accepted;
+}
 
 /** A sonda de família secreta conta sempre; a de plataforma, só se o balanceador respondeu 4xx ou 5xx. */
 function countsAsProbe(probe: ProbeMatch, status: number): boolean {
