@@ -4990,6 +4990,43 @@ mostra a métrica por regra (dias no degrau, decisões, desfeitas, disjuntor) e 
 2. O motor ligado às detecções do ALB (`990405`), em sombra, com o canário calculado e mostrado (sem agir).
 3. Depois de 7 dias de sombra limpa num cliente, `challenge`; depois, `block` só na `990405`.
 
+## Mapa de riscos e maturidade (`apps/api/src/risks/`, 08/12/2026)
+
+As promessas do playbook do vCISO: "no início, diagnóstico de maturidade e mapa de riscos" e "a cada trimestre, revisão
+do mapa de riscos". A tela é **Riscos** (grupo Governança do menu), com as abas **Mapa** e **Maturidade**.
+
+- **Quem faz o quê:** a equipe da Verax registra e edita (`tenants:write`); todos os papéis do cliente leem
+  (`posture:read`); quem opera no cliente (administradores e analistas) comenta os riscos (`incidents:write`). Nenhuma
+  permissão nova: ela iria no `/v1/me`, que o painel de antes recusaria inteiro (o mesmo cuidado de Bloqueios e de Casos
+  de uso). Tudo pelo escopo da sessão (`prisma.scoped()`), e toda escrita vai para a trilha do cliente (`risk.create`,
+  `risk.update`, `risk.comment`, `risk_review.create`, `maturity_assessment.create`).
+- **Mapa de riscos (`Risk`, `RiskComment`):** título, descrição, categoria, probabilidade e impacto de 1 a 5,
+  responsável (texto: a pessoa ou a função no cliente), tratamento (mitigar, aceitar, transferir, evitar) e situação. O
+  nível sai de probabilidade × impacto (`riskLevel` em `packages/shared/src/risks.ts`: até 4 baixo, até 9 médio, até 16
+  alto, acima crítico) e é calculado na leitura. Os valores de texto têm CHECK na tabela. Até 300 riscos por cliente.
+- **Matriz 5×5:** uma `<table>` de verdade (probabilidade nas linhas, impacto nas colunas), com o número de riscos em
+  aberto e o rótulo do nível em cada célula; o tom é o da severidade, nunca sozinho. A célula filtra a lista.
+- **Sugestões da postura:** `GET /v1/risks/suggestions` agrupa as reprovações críticas e altas da última varredura de
+  cada conta AWS por checagem e sugere título, descrição, categoria (pelo serviço no nome da checagem), probabilidade e
+  impacto (crítico 4 × 5, alto 3 × 4) e o tratamento "mitigar". A Verax confirma pelo `POST /v1/risks` com
+  `postureCheckId`; a mesma checagem vira um risco só (`@@unique([tenantId, sourceKind, sourceRef])`).
+- **Revisão trimestral (`RiskReview`):** cada revisão grava quem revisou, quando, uma observação e o retrato do mapa
+  (os campos de cada risco); o que mudou sai da comparação com o retrato da revisão anterior (`riskReviewChanges`:
+  entrou, saiu e os campos alterados). A revisão vence 90 dias depois da última (sem revisão, 90 dias depois do primeiro
+  risco), e a tela mostra "Revisão vencida".
+- **Diagnóstico de maturidade (`MaturityAssessment`):** pelas seis funções do NIST CSF 2.0, com 3 ou 4 perguntas por
+  função e um nível de 0 (inexistente) a 5 (otimizado), cada nível com um critério curto. O questionário fica no código
+  (`packages/shared/src/maturity.ts`, versão gravada em cada avaliação). Só as respostas são gravadas; a nota de cada
+  função (a média, com uma casa) sai delas na leitura. A primeira avaliação é o diagnóstico inicial; as seguintes,
+  reavaliações, e a tela compara a mais recente com qualquer anterior. No formulário, o painel sugere o nível de duas
+  perguntas pelo que o produto já mede (a nota da postura e as táticas do MITRE com detecção), nunca o 5; a Verax
+  confirma.
+- **Relatório executivo:** `RiskMapSummaryService.summary()` (exportado pelo `RisksModule`) e `GET /v1/risk-map/summary`
+  devolvem a nota por função do diagnóstico mais recente, os riscos em aberto por nível e por célula da matriz e a
+  situação da revisão.
+- **Nó de antes:** o painel é publicado antes do nó; com 404 nas rotas novas, a tela diz "Ainda não disponível".
+- **Log bruto:** nada daqui toca log do cliente; o mapa guarda só o que a Verax escreve e o nome da checagem da postura.
+
 ## Avisos por e-mail (`apps/api/src/notifications/`)
 
 _(fase 2, PR-16: no código; o aceite é um achado crítico de teste no nó da Verax, com o SMTP ligado. PR-17': a
