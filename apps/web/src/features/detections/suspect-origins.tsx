@@ -22,7 +22,6 @@ import { useMe } from '@/features/session/session';
 import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
 import { useCreateTrusted } from '@/features/web-attacks/web-logs-api';
 import { WEB_TRUSTED_KIND_TEXTS } from '@/features/web-attacks/web-logs-labels';
-import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/errors';
 import { formatCount, formatDate, formatMinute, plural } from '@/lib/format';
 import { useSuspectOrigins } from './origin-traffic';
@@ -181,16 +180,13 @@ function Choice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex flex-wrap rounded-field border p-0.5">
+    <div role="group" aria-label={label} className="pill-tabs">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={value === option.value}
-          className={cn(
-            'rounded px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
-            value === option.value && 'bg-foreground/10 font-medium text-foreground',
-          )}
+          className="pill-tab px-2.5 py-1 text-xs"
           onClick={() => onChange(option.value)}
         >
           {option.label}
