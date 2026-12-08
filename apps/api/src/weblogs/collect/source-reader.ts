@@ -14,6 +14,7 @@ import type { EvaluateResult, WebLogEngine } from '../engine.js';
 import { MINUTE_MS, SLOT_MS } from '../limits.js';
 import { settleWebLogGaps, settleWebLogObject, type WebLogObjectStatus } from '../store/web-object-ledger.js';
 import type { WebTrafficStore } from '../store/web-traffic-store.js';
+import type { AddressHourRow } from '../addresses.js';
 import type { SuspectOriginRow } from '../origins.js';
 import { type CountryLookup, ObjectTraffic, type TrafficDelta } from '../traffic.js';
 import type { AlbBucket } from './alb-bucket.js';
@@ -167,6 +168,8 @@ interface Unsettled {
   deltas: TrafficDelta[];
   /** As origens suspeitas do objeto (só o agregado: `origins.ts`). */
   origins: SuspectOriginRow[];
+  /** Todo o tráfego do objeto por endereço (só o agregado: `addresses.ts`). */
+  addresses: AddressHourRow[];
 }
 
 const slotStartOf = (index: number): Date => new Date((index - 1) * SLOT_MS);
@@ -395,6 +398,7 @@ export class SourceReader {
       foreign,
       deltas: traffic.deltas(this.source, slotStart),
       origins: traffic.originRows(this.source, slotStart),
+      addresses: traffic.addressRows(this.source, slotStart),
     });
     // A linha fora do intervalo do arquivo não adianta o relógio da fonte.
     this.newestMs = Math.max(this.newestMs, Math.min(traffic.newestMs, object.endMs));
@@ -573,6 +577,7 @@ export class SourceReader {
     foreign,
     deltas,
     origins,
+    addresses,
   }: Unsettled): Promise<void> {
     const { tenantId } = this.source;
     const fresh = await this.deps.prisma.$transaction(async (tx) => {
@@ -587,7 +592,8 @@ export class SourceReader {
         oversize: read.oversize,
         foreign,
       };
-      if (!(await settleWebLogObject(tx, this.deps.traffic, record, deltas, origins))) return false;
+      if (!(await settleWebLogObject(tx, this.deps.traffic, record, deltas, origins, addresses)))
+        return false;
       const meter = new UsageMeter();
       // O mês é o da leitura; o dia, o do tráfego (`usage/usage-meter.ts`).
       meter.add(tenantId, 'aws', read.bytes, read.lines, this.deps.now());

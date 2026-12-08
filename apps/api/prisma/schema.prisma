@@ -170,6 +170,7 @@ model Tenant {
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
   webSuspectOrigins        WebSuspectOrigin[]
+  webAddressHours          WebAddressHour[]
   /// O log do WAF lido de passagem: o que as consultas agregadas varreram na conta do cliente, por dia (fora do plano).
   analyzedUsageDays        AnalyzedUsageDay[]
   /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
@@ -707,6 +708,7 @@ model AwsSource {
   webTrafficSlots   WebTrafficSlot[]
   webTrafficHours   WebTrafficHour[]
   webSuspectOrigins WebSuspectOrigin[]
+  webAddressHours   WebAddressHour[]
   /// O log do WAF lido de passagem: o volume varrido por dia.
   analyzedUsageDays AnalyzedUsageDay[]
 
@@ -2341,6 +2343,59 @@ model WebSuspectOrigin {
   @@id([tenantId, sourceId, hourStart, country, origin])
   /// A lista (o cliente, a janela e o país), o corte por hora e o expurgo.
   @@index([tenantId, hourStart])
+}
+
+/// Todo o tráfego de cada balanceador por endereço e hora (os relatórios padrão do ALB, 07/12/2026): só o agregado, nunca a
+/// linha do log. Por hora, só os maiores por requisições e por suspeita (o corte da tarefa `web-logs`) e a linha da CDN e do
+/// proxy (`address` = `*`). Sai com 35 dias, como as horas do tráfego. `weblogs/store/address-store.ts`.
+model WebAddressHour {
+  tenantId      String                   @db.Uuid
+  tenant        Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId      String                   @db.Uuid
+  source        AwsSource                @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  hourStart     DateTime                 @db.Timestamptz(3)
+  /// O IPv4 (`203.0.113.7`), o /64 do IPv6 (`2001:db8:0:1::/64`) ou `*`, a CDN e o proxy juntos (CHECK).
+  address       String                   @db.VarChar(49)
+  /// `direct`, `proxy` (só no `*`), `private` ou `unverified`.
+  clientClass   String                   @db.VarChar(16)
+  /// ISO 3166-1 alfa-2; `ZZ` é desconhecido.
+  country       String                   @db.Char(2)
+  requests      Int
+  s2xx          Int
+  s3xx          Int
+  s4xx          Int
+  /// Dos 4xx, os 404.
+  s404          Int
+  s5xx          Int
+  blocked       Int
+  ambiguous     Int
+  loginFailures Int
+  probes        Int
+  tools         Int
+  /// Sem user agent.
+  noAgent       Int
+  /// Requisições por intervalo de 5 minutos da hora (12).
+  slots         Int[]
+  /// Estimativa das rotas distintas (contagem linear do resumo FNV-1a da rota mascarada).
+  routeSketch   Unsupported("bit(1024)")
+  /// Estimativa dos user agents distintos.
+  agentSketch   Unsupported("bit(256)")
+  /// `[{"m": "GET", "n": 10}]`.
+  methods       Json
+  /// `[{"p": "/rota/{num}", "n": 10, "c": 1, "e": 0, "b": 0}]`: até 5 rotas mascaradas, com 4xx, 5xx e barradas.
+  routes        Json
+  /// `[{"f": "chrome", "n": 10, "c": 1, "e": 0, "b": 0}]`: até 3 famílias de user agent.
+  agents        Json
+  /// As famílias de ferramenta vistas, até 3.
+  toolNames     Json
+  firstSeenAt   DateTime                 @db.Timestamptz(3)
+  lastSeenAt    DateTime                 @db.Timestamptz(3)
+
+  @@id([tenantId, sourceId, hourStart, address])
+  /// A lista (o cliente e a janela), o corte por hora e o expurgo.
+  @@index([tenantId, hourStart])
+  /// O detalhe de um endereço.
+  @@index([tenantId, address, hourStart])
 }
 
 /// O log do WAF lido de passagem (`src/waf-insights`): o que as consultas agregadas do CloudWatch Logs Insights varreram, na

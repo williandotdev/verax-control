@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.js';
 import { objectHash } from '../../usage/aws-volume.js';
+import type { AddressHourRow } from '../addresses.js';
 import type { SuspectOriginRow } from '../origins.js';
 import type { TrafficDelta, WebTrafficStore } from './web-traffic-store.js';
 
@@ -36,7 +37,7 @@ export interface WebLogObjectRecord {
 }
 
 /**
- * Grava a linha do objeto e, só se ela é nova, soma o tráfego dele e as origens suspeitas, na transação do chamador.
+ * Grava a linha do objeto e, só se ela é nova, soma o tráfego dele, as origens suspeitas e a conta por endereço, na transação do chamador.
  * `false`: o objeto já foi tratado (uma releitura, ou outra réplica), e nada foi somado. O volume medido
  * (`UsageMeter.flushIn`) entra na mesma transação, também só com `true`: se algo falhar, nada fica, e a releitura faz tudo de
  * novo.
@@ -45,17 +46,18 @@ export interface WebLogObjectRecord {
  */
 export async function settleWebLogObject(
   tx: Prisma.TransactionClient,
-  traffic: Pick<WebTrafficStore, 'add' | 'origins'>,
+  traffic: Pick<WebTrafficStore, 'add' | 'origins' | 'addresses'>,
   object: WebLogObjectRecord,
   deltas: readonly TrafficDelta[],
   origins: readonly SuspectOriginRow[] = [],
+  addresses: readonly AddressHourRow[] = [],
 ): Promise<boolean> {
   const { bucket, key, ...row } = object;
   const analysed = object.status === 'read' || object.status === 'late';
-  if (!analysed && (deltas.length > 0 || origins.length > 0)) {
+  if (!analysed && (deltas.length > 0 || origins.length > 0 || addresses.length > 0)) {
     throw new Error('objeto não analisado não soma tráfego');
   }
-  for (const delta of [...deltas, ...origins]) {
+  for (const delta of [...deltas, ...origins, ...addresses]) {
     if (delta.tenantId !== object.tenantId || delta.sourceId !== object.sourceId) {
       throw new Error('o tráfego não é do balanceador do objeto');
     }
@@ -67,6 +69,7 @@ export async function settleWebLogObject(
   if (count === 0) return false;
   await traffic.add(tx, deltas);
   if (origins.length > 0) await traffic.origins.add(tx, origins);
+  if (addresses.length > 0) await traffic.addresses.add(tx, addresses);
   return true;
 }
 

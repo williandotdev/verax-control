@@ -18,7 +18,7 @@ import {
 import { MAX_MASKED_CHARS, maskPath, type NormalPath, normalizePath } from './path.js';
 import { matchProbe, type ProbeMatch } from './probes.js';
 import type { CompiledRoute, RouteTable, WebRouteKind } from './routes.js';
-import { countryIndex, type CountryLookup, type ObjectTraffic } from './traffic.js';
+import { countryIndex, type CountryLookup, type ObjectTraffic, trafficClassOf } from './traffic.js';
 import {
   classifyUserAgent,
   sampleUserAgent,
@@ -591,6 +591,23 @@ export class WebTally {
       const attack = isProbe || agent.info.tool !== null;
       const loginFailure = attempt?.failure === true && !attack;
       traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, attack, line.timeMs, loginFailure);
+      // Todo o tráfego por endereço (os relatórios do balanceador): só o agregado, `addresses.ts`.
+      traffic.address({
+        key: ref.key,
+        cls: trafficClassOf(ref.cls),
+        country: ref.country,
+        status: line.elbStatus,
+        blocked: line.blocked,
+        ambiguous: line.ambiguous,
+        loginFailure,
+        probe: isProbe,
+        tool: agent.info.tool,
+        family: agent.info.family,
+        userAgent: line.userAgent,
+        method: methodOf(line.method),
+        route: info === null ? null : this.maskedOf(info),
+        timeMs: line.timeMs,
+      });
       if ((attack || loginFailure) && ref.cls === 'direct') {
         traffic.suspect({
           key: ref.key,
