@@ -32,7 +32,6 @@ import { COLLECTION_SOURCE_LABELS, collectionProof, proofSentence } from './towe
 import {
   casePhrase,
   countsByCase,
-  situationHeadline,
   towerReason,
   uncoveredPhrase,
   validationPhrase,
@@ -50,8 +49,8 @@ import {
 
 /**
  * O resumo da situação no topo da tela Detecções (o que era a Torre, enxuto): o radar das últimas 24 horas em
- * destaque, o motivo numa linha de texto e a saúde da coleta num indicador (o detalhe numa gaveta). Sem o semáforo
- * (descontinuado em 17/11/2026): a manchete e o radar dizem a situação. Recolhível, para a
+ * destaque e a saúde da coleta num indicador (o detalhe numa gaveta). Sem o semáforo
+ * (descontinuado em 17/11/2026) e sem a manchete (08/12/2026): o radar e os botões dizem a situação. Recolhível, para a
  * lista subir; a escolha fica neste navegador, por pessoa. No celular, começa recolhido: só as contagens.
  * No computador, fica numa coluna, com a lista ao lado (`stacked`).
  */
@@ -295,8 +294,11 @@ function ExpandedSituation({ summary, stacked }: { summary: TowerSummary; stacke
   };
   return (
     <div className="space-y-4">
-      {/* R-01: a resposta em destaque, depois a coleta e a postura e só então o radar. */}
-      <Headline summary={summary} />
+      {/* Sem manchete à vista (08/12/2026): a frase da situação fica só para o leitor de tela; à vista, a coleta, a
+          postura e o radar. */}
+      <p role="status" aria-label={`Situação: ${towerReason(summary)}`} className="sr-only">
+        {`Situação: ${towerReason(summary)}`}
+      </p>
       <div className="flex flex-wrap gap-2">
         <CollectionIndicator summary={summary} />
         <PostureChip posture={summary.posture} />
@@ -314,34 +316,6 @@ function ExpandedSituation({ summary, stacked }: { summary: TowerSummary; stacke
         </section>
       )}
     </div>
-  );
-}
-
-/**
- * A manchete da situação: o mais grave, com o ícone da severidade, na letra maior da tela depois do título. O que ela não
- * repete (a coleta parada, a postura) está logo abaixo, nos botões; o leitor de
- * tela ouve a frase completa, como antes.
- */
-function Headline({ summary }: { summary: TowerSummary }) {
-  const headline = situationHeadline(summary);
-  const { icon: Icon, tone } = SEVERITY_STYLES[headline.severity];
-  return (
-    <p
-      role="status"
-      aria-label={`Situação: ${towerReason(summary)}`}
-      data-headline-severity={headline.severity}
-      className="flex items-start gap-2.5"
-    >
-      <Icon aria-hidden className={cn('mt-0.5 size-5 shrink-0', tone)} />
-      <span className="min-w-0">
-        <span className="block text-xl leading-snug font-semibold tracking-tight text-foreground">
-          {headline.title}
-        </span>
-        {headline.detail && (
-          <span className="mt-0.5 block text-sm text-muted-foreground"> {headline.detail}</span>
-        )}
-      </span>
-    </p>
   );
 }
 

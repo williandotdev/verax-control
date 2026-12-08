@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { formatCompact, formatHour, formatShare, useElementWidth } from '@/components/charts/chart-utils';
+import { formatHour, formatShare, useElementWidth } from '@/components/charts/chart-utils';
 import { Button } from '@/components/ui/button';
 import { Explainer } from '@/components/ui/explainer';
 import { SEVERITY_STYLES } from '@/design/severity';
@@ -37,7 +37,6 @@ import {
   shareOf,
   summarize,
   tipPosition,
-  TOP_COUNT,
   type TrafficSummary,
   type WorldDot,
   worldDots,
@@ -60,12 +59,6 @@ const blockedText = (value: number) => plural(value, 'bloqueada', 'bloqueadas');
 const loginFailuresText = (value: number) => plural(value, 'falha de login', 'falhas de login');
 /** Tem o que listar: suspeita ou falha de login. */
 const hasSuspects = (counts: OriginCounts) => counts.flagged > 0 || (counts.loginFailures ?? 0) > 0;
-/** "1,2 mil suspeitas · 30 falhas de login", na lista ao lado do mapa. */
-function suspectsText(counts: OriginCounts): string {
-  const parts = [`${formatCompact(counts.flagged)} ${counts.flagged === 1 ? 'suspeita' : 'suspeitas'}`];
-  if ((counts.loginFailures ?? 0) > 0) parts.push(loginFailuresText(counts.loginFailures ?? 0));
-  return parts.join(' · ');
-}
 const windowText = (hours: number) =>
   hours === 1
     ? 'na última hora'
@@ -110,7 +103,7 @@ function describe(country: CountryTraffic, total: number, recent: RecentTexts): 
  * Mapa de origens: de que países vieram as requisições da janela, num mapa-múndi sem fronteiras, com um ponto por país. O
  * raio é o volume (escala logarítmica); a cor e a forma são o que veio (o comum na tinta neutra, num círculo; com muitas
  * suspeitas, `isFlagged`, na cor do crítico, num octógono com anel); a onda, só em quem teve requisição nos últimos minutos.
- * Nada depende da cor, do mouse ou da animação: tudo está na lista e na tabela, e a animação tem botão de pausa.
+ * Nada depende da cor, do mouse ou da animação: tudo está na tabela, e a animação tem botão de pausa.
  *
  * O país é o do endereço. O que não tem país (desconhecido, rede interna, CDN e proxy) não some: fica numa linha à parte, e
  * o percentual é sobre a soma de tudo.
@@ -130,10 +123,6 @@ export function WorldMap({
   const pulsing = useMemo(() => pulsingCodes(summary.countries), [summary]);
   const recent = useMemo(() => recentTexts(traffic), [traffic]);
   const [active, setActive] = useState<Active | null>(null);
-  const onHover = useCallback(
-    (code: string | null) => setActive(code === null ? null : { code, touched: false }),
-    [],
-  );
   // Sem log novo, ou com a atualização falhando, "agora" não é agora: nada pulsa.
   const live = traffic.state !== 'stale' && !traffic.refreshFailed;
   const recentCodes = live ? pulsing.codes : NO_CODES;
@@ -173,13 +162,7 @@ export function WorldMap({
           {formatHour(traffic.generatedAt)}.
         </Notice>
       )}
-      <div
-        className={cn(
-          'grid gap-4',
-          showList &&
-            '@4xl:grid-cols-[minmax(0,1fr)_16rem] @4xl:grid-rows-[auto_1fr] @4xl:gap-x-6 @7xl:grid-cols-[minmax(0,1fr)_20rem]',
-        )}
-      >
+      <div className="grid gap-4">
         <div className="min-w-0 overflow-hidden rounded-panel border bg-map-ocean">
           <MapFrame
             summary={summary}
@@ -195,12 +178,8 @@ export function WorldMap({
             <Legend recent={recent} showRecent={recentCodes.size > 0} paused={paused} />
           )}
         </div>
-        {showList && (
-          <div className="min-w-0 space-y-3 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
-            <TopOrigins summary={summary} onHover={onHover} onPick={onPickCountry} />
-            <OffMap summary={summary} />
-          </div>
-        )}
+        {/* Sem a lista "Principais origens" ao lado (08/12/2026): o "Ver em tabela" logo abaixo já traz todos. */}
+        {showList && <OffMap summary={summary} />}
         {showList && (
           <Notes
             traffic={traffic}
@@ -782,84 +761,6 @@ function LegendItem({ text, children }: { text: string; children: ReactNode }) {
   );
 }
 
-const TopOrigins = memo(function TopOrigins({
-  summary,
-  onHover,
-  onPick,
-}: {
-  summary: TrafficSummary;
-  onHover: (code: string | null) => void;
-  onPick?: (code: string) => void;
-}) {
-  const titleId = useId();
-  const { countries, total, flaggedCodes } = summary;
-  if (countries.length === 0) return null;
-  const top = countries.slice(0, TOP_COUNT);
-  const rest = countries.length - top.length;
-  const busiest = top[0]?.requests ?? 1;
-  return (
-    <section aria-labelledby={titleId}>
-      <h3 id={titleId} className="text-sm font-semibold">
-        Principais origens
-      </h3>
-      <ol className="mt-1 gap-6 @xl:columns-2 @4xl:columns-1">
-        {top.map((country) => (
-          <li
-            key={country.code}
-            data-origin={country.code}
-            className="break-inside-avoid py-1"
-            onPointerEnter={(event) => event.pointerType === 'mouse' && onHover(country.code)}
-            onPointerLeave={(event) => event.pointerType === 'mouse' && onHover(null)}
-          >
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span className="min-w-0 wrap-anywhere">
-                {countryName(country.code)}
-                {flaggedCodes.has(country.code) && (
-                  <>
-                    <OctagonAlert
-                      aria-hidden
-                      className="ml-1.5 inline size-3.5 -translate-y-px text-critical"
-                    />
-                    <span className="sr-only"> (com muitas requisições suspeitas)</span>
-                  </>
-                )}
-              </span>
-              <span className="shrink-0 tabular-nums">
-                <span className="font-medium">{formatCompact(country.requests)}</span>{' '}
-                <span className="inline-block min-w-11 text-right text-muted-foreground">
-                  {shareOf(country.requests, total.requests)}
-                </span>
-              </span>
-            </div>
-            <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-foreground/10">
-              <div
-                className="h-full rounded-full bg-muted-foreground"
-                style={{ width: `${Math.max(1, (country.requests / busiest) * 100)}%` }}
-              />
-            </div>
-            {onPick && hasSuspects(country) && (
-              <button
-                type="button"
-                data-suspects={country.code}
-                className="mt-0.5 rounded text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                onClick={() => onPick(country.code)}
-              >
-                {suspectsText(country)}
-                <span className="sr-only">: ver quem mandou, de {countryName(country.code)}</span>
-              </button>
-            )}
-          </li>
-        ))}
-      </ol>
-      {rest > 0 && (
-        <p className="mt-1 text-xs text-muted-foreground">
-          e mais {plural(rest, 'país', 'países')}, na tabela
-        </p>
-      )}
-    </section>
-  );
-});
-
 /** Uma linha só, honesta, do que não está no mapa. */
 function OffMap({ summary }: { summary: TrafficSummary }) {
   const total = summary.total.requests;
@@ -883,7 +784,7 @@ function OffMap({ summary }: { summary: TrafficSummary }) {
       )}
       {noPoint.length > 0 && (
         <>
-          <span className="font-medium text-foreground">Sem ponto no mapa</span> (só na lista e na tabela):{' '}
+          <span className="font-medium text-foreground">Sem ponto no mapa</span> (só na tabela):{' '}
           {formatList(noPoint.map((item) => countryName(item.code)))}.
         </>
       )}
@@ -1060,6 +961,7 @@ const OriginTable = memo(function OriginTable({
                   {onPick && row.pick !== null && hasSuspects(row.counts) ? (
                     <button
                       type="button"
+                      data-suspects={row.pick}
                       className="rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                       onClick={() => row.pick !== null && onPick(row.pick)}
                     >

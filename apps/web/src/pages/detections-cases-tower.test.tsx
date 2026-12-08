@@ -295,15 +295,13 @@ describe('o que espera validação', () => {
 });
 
 describe('o radar de casos', () => {
-  it('o ponto abre o caso no painel, mantendo os filtros; a frase liga os alertas aos casos', async () => {
+  it('o ponto abre o caso no painel, mantendo os filtros; sem a frase de resumo ao lado', async () => {
     const router = renderAt('/?severidade=high');
     const radar = await screen.findByRole('group', { name: /^Radar de casos das últimas 24 horas/ }, SLOW);
     const points = within(radar).getAllByRole('link');
     const summary = await demoSummary();
     expect(points).toHaveLength(summary.radar?.cases?.items.length ?? -1);
-    expect((await strip()).textContent).toContain(
-      `${summary.radar?.cases?.alerts} alertas em ${summary.radar?.cases?.total} casos de detecção`,
-    );
+    expect((await strip()).textContent).not.toContain('casos de detecção.');
     const root = within(radar).getByRole('link', { name: /Login do usuário root no console/ });
     await userEvent.click(root);
     const panel = await screen.findByRole('dialog', { name: 'Login do usuário root no console' }, SLOW);

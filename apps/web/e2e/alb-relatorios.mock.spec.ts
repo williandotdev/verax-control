@@ -94,6 +94,7 @@ test.describe('relatórios do balanceador (modo mock)', () => {
     const band = page.getByRole('region', { name: 'Origem das requisições' });
     await expect(band.locator('[data-world-map]')).toBeVisible();
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    await band.getByText(/^Ver em tabela/).click();
     await band.locator('[data-suspects]').first().click();
     const origin = band.locator('[data-suspect-origins] [data-origin-row="203.0.113.12"]');
     await origin.getByRole('button', { name: /^Detalhes e ações/ }).click();

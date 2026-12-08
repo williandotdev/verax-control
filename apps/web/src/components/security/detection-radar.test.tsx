@@ -147,7 +147,8 @@ describe('radar de detecções', () => {
     // Só o incidente aberto ganha o anel.
     expect(critical.querySelector('[data-incident-ring]')).not.toBeNull();
     expect(blip('Tentativa de login no SSH').querySelector('[data-incident-ring]')).toBeNull();
-    expect(screen.getByText('3 detecções')).toBeInTheDocument();
+    // O total fica no nome acessível do radar, sem frase de resumo ao lado.
+    expect(screen.queryByText('3 detecções')).toBeNull();
   });
 
   it('o mouse mostra a dica com título, severidade, origem e hora; sair esconde', async () => {
@@ -311,9 +312,8 @@ describe('radar de detecções', () => {
     );
     expect(screen.getByText(/O radar mostra as 3 mais recentes de 134 detecções\./)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Ver todas na lista' })).toHaveAttribute('href', '/?periodo=24h');
-    expect(screen.getByText('134 detecções').closest('p')).toHaveTextContent(
-      '134 detecções nas últimas 24 horas: 5 crítico, 1 médio, 128 baixo.',
-    );
+    // Sem o resumo em texto ao lado do radar (o total e a divisão por severidade ficam no nome acessível e na lista).
+    expect(screen.queryByText(/nas últimas 24 horas:/)).toBeNull();
     expect(radarGroup()).toHaveAccessibleName(
       /134 detecções, 3 mais recentes no radar; AWS 100, GCP 4, Cloudflare 10, Agentes 20\./,
     );
@@ -476,13 +476,9 @@ describe('radar de casos', () => {
       /^Nada pendente: Atividade suspeita de uma fonte nova\. Agentes, última atividade há 3 horas \(\d{2}:\d{2}\)\. 3 alertas, 0 nas últimas 24 horas\. Em incidente resolvido$/,
     );
     expect(point('WAF')).toHaveAccessibleName(/WAF.* e /);
-    // Os alertas continuam contados como sempre, e a frase liga os dois.
-    expect(screen.getByText('100 detecções').closest('p')).toHaveTextContent(
-      '100 detecções nas últimas 24 horas: 2 crítico, 8 alto, 30 médio, 60 baixo.',
-    );
-    expect(screen.getByText('42 alertas em 3 casos').closest('p')).toHaveTextContent(
-      /^42 alertas em 3 casos de detecção\. Os outros 58 são de vulnerabilidade e de postura, ou não têm caso\.$/,
-    );
+    // Sem o resumo em texto: nem o total por severidade, nem a frase dos casos.
+    expect(screen.queryByText('100 detecções')).toBeNull();
+    expect(screen.queryByText(/alertas em 3 casos/)).toBeNull();
     // As contagens por origem são de alertas, no resumo abaixo do radar (no desenho, nenhum rótulo de origem).
     expect(document.querySelector('[data-radar-sources]')).toHaveTextContent(
       'Alertas por origem: AWS 90 · GCP 4 · Cloudflare 1 · Agentes 5',
@@ -552,12 +548,11 @@ describe('radar de casos', () => {
     for (const element of container.querySelectorAll('[data-blip]')) {
       expect(Number(element.querySelector('circle')?.getAttribute('r'))).toBeGreaterThanOrEqual(16);
     }
-    // A legenda explica o tamanho e o círculo vazado.
+    // A legenda mostra o círculo vazado; sem o "Como ler o radar" (08/12/2026).
     expect(
       within(screen.getByRole('list', { name: 'Legenda do radar' })).getByText('Nada pendente'),
     ).toBeVisible();
-    expect(screen.getByText(/o tamanho é quantos alertas ele reúne/)).toBeInTheDocument();
-    expect(screen.getByText(/não diz a origem/)).toBeInTheDocument();
+    expect(screen.queryByText(/o tamanho é quantos alertas ele reúne/)).toBeNull();
   });
 
   it('teclado: uma parada (o mais grave), as setas seguem a ordem da API, e o Enter abre o caso', async () => {
@@ -618,8 +613,8 @@ describe('radar de casos', () => {
 
   it('mais casos que o radar desenha: diz quantos, e leva à lista', () => {
     renderRadar(<DetectionRadar radar={casesRadar(CASES, 134)} generatedAt={NOW} compact />);
-    expect(screen.getByText('42 alertas em 134 casos').closest('p')).toHaveTextContent(
-      /O radar mostra os 3 mais graves\. Ver todos os casos$/,
+    expect(screen.getByText(/O radar mostra os 3 mais graves de 134 casos\./)).toHaveTextContent(
+      /^O radar mostra os 3 mais graves de 134 casos\. Ver todos os casos$/,
     );
     expect(screen.getByRole('link', { name: 'Ver todos os casos' })).toHaveAttribute(
       'href',
@@ -628,29 +623,6 @@ describe('radar de casos', () => {
     expect(casesGroup()).toHaveAccessibleName(
       /134 casos de detecção, com 42 alertas nesse tempo, 3 mais graves no radar\./,
     );
-  });
-
-  it.each([
-    [
-      0,
-      0,
-      100,
-      /^Nenhum caso de detecção ativo\. Os alertas são de vulnerabilidade e de postura, ou não têm caso\.$/,
-    ],
-    [3, 100, 100, /^100 alertas em 3 casos de detecção\.$/],
-    [1, 1, 100, /^1 alerta em 1 caso de detecção\. Os outros 99 são/],
-    [
-      3,
-      99,
-      100,
-      /^99 alertas em 3 casos de detecção\. O outro é de vulnerabilidade ou de postura, ou não tem caso\.$/,
-    ],
-  ])('%i casos com %i dos %i alertas', (cases, alerts, _total, text) => {
-    const { container } = renderRadar(
-      <DetectionRadar radar={casesRadar(CASES.slice(0, cases), cases, alerts)} generatedAt={NOW} compact />,
-    );
-    const sentences = [...container.querySelectorAll('p')].map((element) => element.textContent);
-    expect(sentences.filter((sentence) => text.test(sentence))).toHaveLength(1);
   });
 
   it('nenhum caso: o radar diz que não há', () => {

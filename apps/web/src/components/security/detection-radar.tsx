@@ -5,7 +5,6 @@ import {
   type RadarDetection,
   type RadarSector,
   type TowerRadar,
-  type TowerRadarCases,
 } from '@verax/shared';
 import { ChevronRight } from 'lucide-react';
 import {
@@ -21,7 +20,6 @@ import {
 } from 'react';
 import { Link, type To, useNavigate } from 'react-router';
 import { formatHour, useKeepInside } from '@/components/charts/chart-utils';
-import { Explainer } from '@/components/ui/explainer';
 import { SEVERITY_MARKS, SEVERITY_STYLES } from '@/design/severity';
 import { FINDING_SOURCE_LABELS, FINDING_STATUS_LABELS } from '@/features/findings/labels';
 import { cn } from '@/lib/cn';
@@ -225,11 +223,6 @@ export function DetectionRadar({
     return detection && <DetectionTip detection={detection} now={now} />;
   };
 
-  // A divisão por severidade é da janela inteira (vem da API), não só das detecções desenhadas.
-  const bySeverity = (['critical', 'high', 'medium', 'low'] as const)
-    .map((severity) => ({ severity, count: radar.bySeverity[severity] }))
-    .filter((item) => item.count > 0);
-
   return (
     <div
       className={cn(
@@ -250,28 +243,22 @@ export function DetectionRadar({
         />
         <RadarLegend
           counts={radar.bySector}
-          windowHours={radar.windowHours}
           cases={cases !== undefined}
           treated={cases?.items.some((item) => caseSeverity(item) === null) === true}
         />
       </div>
       <div className="min-w-0 space-y-3">
-        <p className="text-sm">
-          {radar.total === 0 ? (
-            `Nenhuma detecção nas últimas ${radar.windowHours} horas.`
-          ) : (
-            <>
-              <strong className="font-semibold">{plural(radar.total, 'detecção', 'detecções')}</strong> nas
-              últimas {radar.windowHours} horas
-              {bySeverity.length > 0 &&
-                `: ${bySeverity
-                  .map(({ severity, count }) => `${count} ${SEVERITY_STYLES[severity].label.toLowerCase()}`)
-                  .join(', ')}`}
-              .
-            </>
-          )}
-        </p>
-        {cases && radar.total > 0 && <CasesSentence cases={cases} total={radar.total} links={links} />}
+        {radar.total === 0 && (
+          <p className="text-sm">{`Nenhuma detecção nas últimas ${radar.windowHours} horas.`}</p>
+        )}
+        {cases && cases.items.length < cases.total && (
+          <p className="rounded-field border bg-foreground/[0.03] p-2 text-sm text-muted-foreground">
+            O radar mostra os {cases.items.length} mais graves de {plural(cases.total, 'caso', 'casos')}.{' '}
+            <Link className="text-foreground underline underline-offset-2" to={links.allCases}>
+              Ver todos os casos
+            </Link>
+          </p>
+        )}
         {capped && (
           <p className="rounded-field border bg-foreground/[0.03] p-2 text-sm text-muted-foreground">
             O radar mostra as {capped.shown} mais recentes de {plural(capped.total, 'detecção', 'detecções')}.{' '}
@@ -343,54 +330,6 @@ function scopeLabel({ cases, detections, total, windowHours, bySector }: TowerRa
     : `Radar de detecções das últimas ${windowHours} horas: ${plural(total, 'detecção', 'detecções')}${
         detections.length < total ? `, ${detections.length} mais recentes no radar` : ''
       }; ${sectors}. ${scale} Use as setas para percorrer as detecções e Enter para abrir.`;
-}
-
-/** "N alertas em M casos de detecção", e onde estão os outros alertas do período. */
-function CasesSentence({
-  cases,
-  total,
-  links,
-}: {
-  cases: TowerRadarCases;
-  total: number;
-  links: RadarLinks;
-}) {
-  const rest = total - cases.alerts;
-  return (
-    <p className="text-sm">
-      {cases.total === 0 ? (
-        'Nenhum caso de detecção ativo.'
-      ) : (
-        <>
-          <strong className="font-semibold">
-            {alerts(cases.alerts)} em {plural(cases.total, 'caso', 'casos')}
-          </strong>{' '}
-          de detecção.
-        </>
-      )}
-      {rest > 0 && (
-        <span className="text-muted-foreground">
-          {' '}
-          {cases.total === 0
-            ? rest === 1
-              ? 'O alerta é de vulnerabilidade ou de postura, ou não tem caso.'
-              : 'Os alertas são de vulnerabilidade e de postura, ou não têm caso.'
-            : rest === 1
-              ? 'O outro é de vulnerabilidade ou de postura, ou não tem caso.'
-              : `Os outros ${formatCount(rest)} são de vulnerabilidade e de postura, ou não têm caso.`}
-        </span>
-      )}
-      {cases.items.length < cases.total && (
-        <>
-          {' '}
-          O radar mostra os {cases.items.length} mais graves.{' '}
-          <Link className="underline underline-offset-2" to={links.allCases}>
-            Ver todos os casos
-          </Link>
-        </>
-      )}
-    </p>
-  );
 }
 
 function RadarScope({
@@ -789,16 +728,14 @@ function RadarSources({ counts, cases }: { counts: Readonly<Record<RadarSector, 
   );
 }
 
-/** A chave do radar: as origens, a forma de cada severidade, o anel do incidente aberto e como ler a distância. */
+/** A chave do radar: as origens, a forma de cada severidade e o anel do incidente aberto (os anéis têm rótulo no desenho). */
 function RadarLegend({
   counts,
-  windowHours,
   cases,
   treated,
 }: {
   /** As detecções (ou, com os casos, os alertas) da janela por origem. */
   counts: Readonly<Record<RadarSector, number>>;
-  windowHours: number;
   /** Os pontos são casos. */
   cases: boolean;
   /** Há caso sem nada pendente no radar. */
@@ -852,16 +789,6 @@ function RadarLegend({
           </li>
         )}
       </ul>
-      {/* R-03: os anéis têm rótulo no desenho; a explicação fica a um clique. */}
-      <Explainer label="Como ler o radar">
-        <p className="text-xs">
-          Centro: agora. Anéis a {formatList(radarRings(windowHours).map((ring) => `${ring.hours}`))} horas
-          atrás (as horas recentes têm mais espaço).{' '}
-          {cases ? 'Cada ponto é um caso de detecção, e o tamanho é quantos alertas ele reúne. ' : ''}A
-          posição em volta do centro não diz a origem: os pontos se espalham pelo círculo todo, e a origem
-          fica na dica de cada ponto e no resumo abaixo do radar.
-        </p>
-      </Explainer>
     </div>
   );
 }
