@@ -49,6 +49,7 @@ export * from './executive-report.js';
 export * from './reports.js';
 export * from './risks.js';
 export * from './session.js';
+export * from './shared-intel.js';
 export * from './sso.js';
 export * from './tenant-baseline.js';
 export * from './tenants.js';
