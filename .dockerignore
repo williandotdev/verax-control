@@ -11,6 +11,9 @@
 !packages/vault-envelope/package.json
 !packages/vault-envelope/tsconfig*.json
 !packages/vault-envelope/src
+# A base visual do console (a mesma do painel): o CSS e o package.json, sem os testes.
+!packages/ui-theme/package.json
+!packages/ui-theme/theme.css
 !apps/api/package.json
 !apps/api/tsconfig*.json
 !apps/api/nest-cli.json
@@ -30,6 +33,10 @@
 !scripts/scan-bundle.mjs
 !infra/cloudformation/verax-control-reader.yaml
 !tsconfig.base.json
+# O catálogo da Cobertura de detecção e o que a fingerprint das regras lê, só no estágio de build da API (UC-6).
+!detections/catalog
+!infra/wazuh/docker-compose.yml
+!infra/wazuh/config/manager/rules
 
 # Mesmo dentro das pastas permitidas.
 **/node_modules

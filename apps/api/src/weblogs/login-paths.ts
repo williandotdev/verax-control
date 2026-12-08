@@ -67,8 +67,66 @@ export function loginRouteLength(all: readonly string[]): number {
   return segments.some((segment) => WEAK.has(base(segment))) ? segments.length : 0;
 }
 
+/**
+ * Recuperação de senha sem configuração: o começo de uma palavra do segmento (`reset-password`, `recuperar-senha`,
+ * `redefinicao`, `esqueci`), ou a forma colada no meio de outra (`forgotPassword`, `confirmForgotPassword`,
+ * `passwordReset`).
+ */
+const RESET_STARTS = ['reset', 'recover', 'recuper', 'redefin', 'esquec'] as const;
+const RESET_INSIDE = [
+  'forgot',
+  'resetpass',
+  'recoverpass',
+  'passwordreset',
+  'passwordrecover',
+  'newpassword',
+  'novasenha',
+  'lostpassword',
+] as const;
+/** Duas palavras seguidas do segmento: `new-password`, `nova-senha`, `lost-password`. */
+const RESET_FIRST: ReadonlySet<string> = new Set(['new', 'nova', 'lost']);
+const RESET_SECOND: ReadonlySet<string> = new Set(['password', 'senha']);
+
+/** As palavras do segmento, separadas por `-` ou `_` (o segmento vem minúsculo). */
+function wordsOf(segment: string): string[] {
+  const words: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= segment.length; i += 1) {
+    const code = i < segment.length ? segment.charCodeAt(i) : 45;
+    if (code !== 45 && code !== 95) continue;
+    if (i > start) words.push(segment.slice(start, i));
+    start = i + 1;
+  }
+  return words;
+}
+
+function isResetSegment(segment: string): boolean {
+  const words = wordsOf(base(segment));
+  return words.some(
+    (word, i) =>
+      RESET_STARTS.some((start) => word.startsWith(start)) ||
+      RESET_INSIDE.some((inside) => word.includes(inside)) ||
+      (RESET_FIRST.has(word) && RESET_SECOND.has(words[i + 1] ?? '')),
+  );
+}
+
+/**
+ * Um caminho de recuperação ou de redefinição de senha (`/recover-password/verify-code`, `/new-password-by-code`,
+ * `/esqueci-minha-senha`), pelos segmentos normalizados (`path.ts`). Serve à 990406: quem errou a senha, passou por aqui
+ * e depois entrou esqueceu a senha, e não a adivinhou. Não faz do caminho uma rota de login.
+ *
+ * **Limites:** a recuperação pela query (`wp-login.php?action=lostpassword`) e a que não tem essas palavras no caminho não
+ * são reconhecidas: o cliente declara a rota com o tipo `reset` (`routes.ts`). `preset` não casa: `reset` só vale no
+ * começo da palavra.
+ */
+export function isPasswordResetPath(segments: readonly string[]): boolean {
+  return segments.some(isResetSegment);
+}
+
 /** Os métodos de uma tentativa de login sem configuração. */
 export const LOGIN_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT']);
+/** Os métodos de uma passagem pela recuperação de senha sem configuração: o envio do formulário, e não a tela. */
+export const RESET_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH']);
 /** Respostas de credencial recusada, sem configuração. */
 export const DEFAULT_FAILURE_CODES: readonly number[] = [400, 401, 403, 422, 429];
 

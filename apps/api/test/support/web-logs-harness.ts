@@ -192,6 +192,7 @@ export function webLogsHarness(prisma: PrismaService) {
       clientErrors: Number(row.clientErrors),
       serverErrors: Number(row.serverErrors),
       flagged: Number(row.flagged),
+      loginFailures: Number(row.loginFailures),
     }));
   const requests = async (site: Site): Promise<number> =>
     (await traffic(site)).reduce((sum, row) => sum + row.requests, 0);

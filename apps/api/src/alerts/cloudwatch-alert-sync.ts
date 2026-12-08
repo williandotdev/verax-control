@@ -13,7 +13,7 @@ import {
 } from './cloudwatch-alert.js';
 import { CloudWatchOwnershipStore, type CloudWatchProof, cloudWatchProof } from './cloudwatch-ownership.js';
 import { type ActiveException, matchingException } from './exception-match.js';
-import { cloudWatchFindingKey, toCloudWatchFindingDraft } from './finding-draft.js';
+import { cloudWatchFindingKey, toCloudWatchFindingDraft, withAlertEvent } from './finding-draft.js';
 import { FindingStore, storeOptions, LastEvents, SyncLease, type UnownedRecord } from './finding-store.js';
 import {
   cloudWatchSyncPage,
@@ -118,7 +118,8 @@ export type CloudWatchAlertSyncOptions = AlertSyncOptions & {
  * 5. grava o último evento da conta e até onde leu.
  *
  * Fica fora da célula compartilhada (o worker nem cria a tarefa): lá, vários clientes dividem o manager, e a coleta da
- * AWS por cliente ainda não existe. Nada do evento bruto é gravado: o detalhe do achado relê a linha no indexer.
+ * AWS por cliente ainda não existe. Nada do log bruto é gravado: o achado guarda o evento do alerta enxuto e mascarado
+ * (`alert-event.ts`), sem a linha inteira.
  */
 export class CloudWatchAlertSync {
   private readonly name: string;
@@ -303,7 +304,7 @@ export class CloudWatchAlertSync {
       return;
     }
 
-    const draft = toCloudWatchFindingDraft(alert, owner);
+    const draft = withAlertEvent(toCloudWatchFindingDraft(alert, owner), hit.source);
     const exception = matchingException(draft, exceptions.get(owner.tenantId) ?? [], now);
     lastEvents.see(owner.tenantId, owner.accountId, new Date(draft.occurredAt));
     const outcome = await this.store.persist(draft, exception, now);

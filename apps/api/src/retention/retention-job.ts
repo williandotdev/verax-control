@@ -50,6 +50,8 @@ export interface TenantPurgeCounts {
    * saiu algum.
    */
   baseline?: number;
+  /** As origens suspeitas por hora (o mapa) com mais de 35 dias. Só aparece quando saiu alguma. */
+  webSuspectOrigins?: number;
   postureScans: number;
   postureFailures: number;
   inventorySnapshots: number;
@@ -104,6 +106,7 @@ export interface RetentionReport {
     cases?: number;
     triageOperations?: number;
     baseline?: number;
+    webSuspectOrigins?: number;
     postureScans: number;
     postureFailures: number;
     inventorySnapshots: number;
@@ -196,7 +199,10 @@ class RunBudget {
   }
 }
 
-const emptyTenantCounts = (): Omit<TenantPurgeCounts, 'cases' | 'triageOperations' | 'baseline'> => ({
+const emptyTenantCounts = (): Omit<
+  TenantPurgeCounts,
+  'cases' | 'triageOperations' | 'baseline' | 'webSuspectOrigins'
+> => ({
   incidents: 0,
   findings: 0,
   comments: 0,
@@ -576,6 +582,7 @@ export class RetentionJob {
     const cases = runs.reduce((sum, { counts }) => sum + (counts.cases ?? 0), 0);
     const triageOperations = runs.reduce((sum, { counts }) => sum + (counts.triageOperations ?? 0), 0);
     const baseline = runs.reduce((sum, { counts }) => sum + (counts.baseline ?? 0), 0);
+    const webSuspectOrigins = runs.reduce((sum, { counts }) => sum + (counts.webSuspectOrigins ?? 0), 0);
     const days = new Set(runs.flatMap(({ plan }) => (plan === null ? [] : [plan.decision.days])));
     const withoutPlan = runs.filter(({ plan }) => plan === null).length;
     return {
@@ -590,6 +597,7 @@ export class RetentionJob {
         ...(cases > 0 && { cases }),
         ...(triageOperations > 0 && { triageOperations }),
         ...(baseline > 0 && { baseline }),
+        ...(webSuspectOrigins > 0 && { webSuspectOrigins }),
         postureScans: totals.postureScans,
         postureFailures: totals.postureFailures,
         inventorySnapshots: totals.inventorySnapshots,
@@ -1132,6 +1140,11 @@ export class RetentionJob {
         counts.webTrafficHours += deleted;
       },
     );
+    // As origens suspeitas saem com as horas do tráfego. O corte por hora as mantém poucas: um comando basta.
+    if (run.canStartBatch()) {
+      const origins = await this.traffic.origins.purge(tenantId, cutoffs.trafficHours);
+      if (origins > 0) counts.webSuspectOrigins = (counts.webSuspectOrigins ?? 0) + origins;
+    }
 
     const states: Prisma.WebEngineStateWhereInput = {
       tenantId,

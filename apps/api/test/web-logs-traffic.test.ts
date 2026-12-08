@@ -1,7 +1,14 @@
 import 'reflect-metadata';
 import { randomBytes, randomInt } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { type Role, ROLES, type WebTraffic, webTrafficSchema } from '@verax/shared';
+import {
+  type Role,
+  ROLES,
+  type WebSuspectOrigins,
+  webSuspectOriginsSchema,
+  type WebTraffic,
+  webTrafficSchema,
+} from '@verax/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RequestAuth } from '../src/common/auth/request-auth.js';
@@ -11,7 +18,9 @@ import type { Prisma } from '../src/generated/prisma/client.js';
 import { webLogsStream } from '../src/weblogs/collect/source-config.js';
 import { WebTrafficService } from '../src/weblogs/map/web-traffic.service.js';
 import { type TrafficDelta, WebTrafficStore } from '../src/weblogs/store/web-traffic-store.js';
+import type { SuspectOriginRow } from '../src/weblogs/origins.js';
 import { createSignedInUser, createTenant, withCsrf } from './support/auth-helpers.js';
+import { insertFinding } from './support/cases.js';
 import { times } from './support/alb-lines.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
 import { deliver } from './support/fake-alb-s3.js';
@@ -153,6 +162,7 @@ describe('mapa de origens das requisições', () => {
     clientErrors: 2,
     serverErrors: 3,
     flagged: 4,
+    loginFailures: 0,
     ...over,
   });
   const add = (...deltas: TrafficDelta[]) => prisma.$transaction((tx) => store.add(tx, deltas));
@@ -171,6 +181,7 @@ describe('mapa de origens das requisições', () => {
         clientErrors: 0n,
         serverErrors: 0n,
         flagged: 0n,
+        loginFailures: 0n,
       },
     });
   const codes = (traffic: WebTraffic) => traffic.countries.map((item) => `${item.code} ${item.requests}`);
@@ -233,8 +244,24 @@ describe('mapa de origens das requisições', () => {
       const traffic = await read(sessions.get(role) as TestSession);
       expect(traffic.state, role).toBe('ok');
       expect(traffic.countries, role).toEqual([
-        { code: 'BR', requests: 70, blocked: 1, flagged: 4, recentRequests: 70, recentFlagged: 4 },
-        { code: 'US', requests: 30, blocked: 1, flagged: 0, recentRequests: 0, recentFlagged: 0 },
+        {
+          code: 'BR',
+          requests: 70,
+          blocked: 1,
+          flagged: 4,
+          loginFailures: 0,
+          recentRequests: 70,
+          recentFlagged: 4,
+        },
+        {
+          code: 'US',
+          requests: 30,
+          blocked: 1,
+          flagged: 0,
+          loginFailures: 0,
+          recentRequests: 0,
+          recentFlagged: 0,
+        },
       ]);
       expect(traffic).toMatchObject({
         unknown: { requests: 2 },
@@ -464,7 +491,8 @@ describe('mapa de origens das requisições', () => {
       lastLogAt: new Date(NOON - 2 * MINUTE).toISOString(),
       countries: [
         { code: 'BR', requests: 10, flagged: 0, recentRequests: 0 },
-        { code: 'US', requests: 4, flagged: 4, recentRequests: 0, recentFlagged: 0 },
+        // A falha de login conta à parte: não é suspeita (ataque).
+        { code: 'US', requests: 4, flagged: 0, loginFailures: 4, recentRequests: 0, recentFlagged: 0 },
       ],
       throughProxy: { requests: 3 },
       sources: { authorized: 1, collecting: 1, observing: 0, failing: 0 },
@@ -477,9 +505,47 @@ describe('mapa de origens das requisições', () => {
       lastClosedAt: new Date(NOON).toISOString(),
       countries: [
         { code: 'BR', requests: 10, recentRequests: 10 },
-        { code: 'US', requests: 4, recentRequests: 4, recentFlagged: 4 },
+        { code: 'US', requests: 4, recentRequests: 4, recentFlagged: 0 },
       ],
     });
+    // A lista do país: quem falhou no login, com a rota mascarada; nenhuma linha guardada.
+    vi.useFakeTimers({ toFake: ['Date'], now: clock.now() });
+    try {
+      const auth = { scopeTenantId: site.tenantId } as RequestAuth;
+      const origins = await requestContext.run({ auth }, () =>
+        new WebTrafficService(prisma).origins({
+          window: '24h',
+          country: 'US',
+          focus: 'all',
+          group: 'address',
+        }),
+      );
+      expect(origins.origins).toEqual([
+        expect.objectContaining({
+          origin: '198.51.100.7',
+          kind: 'ipv4',
+          requests: 4,
+          attacks: 0,
+          loginFailures: 4,
+          blocked: 0,
+          routes: [{ path: '/login', count: 4 }],
+          alerts: 0,
+          latestAlertId: null,
+          expected: false,
+        }),
+      ]);
+      const brazil = await requestContext.run({ auth }, () =>
+        new WebTrafficService(prisma).origins({
+          window: '24h',
+          country: 'BR',
+          focus: 'all',
+          group: 'address',
+        }),
+      );
+      expect(brazil.origins).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
     // Sem mais arquivos, a leitura segue em dia: o site está quieto, e nada é de agora.
     clock.advance(30 * MINUTE);
     await task.runOnce();
@@ -494,6 +560,162 @@ describe('mapa de origens das requisições', () => {
     clock.advance(40 * MINUTE);
     expect(await at()).toMatchObject({ state: 'stale', countries: [{ code: 'BR' }, { code: 'US' }] });
     expect(clock.now().getTime() - START.getTime()).toBe(80 * MINUTE);
+  });
+
+  describe('a lista de origens suspeitas de um país', () => {
+    const ORIGINS = `${PATH}/origins`;
+    const lastHour = (): Date => before(hourOf(new Date()), HOUR);
+    const origin = (target: Balancer, over: Partial<SuspectOriginRow> = {}): SuspectOriginRow => ({
+      tenantId: target.tenantId,
+      sourceId: target.sourceId,
+      hourStart: lastHour(),
+      country: 'BR',
+      origin: '198.51.100.7',
+      lines: 10,
+      attacks: 10,
+      probes: 10,
+      tools: 0,
+      loginFailures: 0,
+      blocked: 10,
+      ambiguous: 0,
+      firstSeenAt: lastHour(),
+      lastSeenAt: new Date(lastHour().getTime() + 30 * MINUTE),
+      routes: [{ p: '/.env', n: 10 }],
+      toolNames: [],
+      ...over,
+    });
+    const addOrigins = (...rows: SuspectOriginRow[]) =>
+      prisma.$transaction((tx) => store.origins.add(tx, rows));
+    const readOrigins = async (as: TestSession, query: string): Promise<WebSuspectOrigins> =>
+      webSuspectOriginsSchema.parse((await get(as, `${ORIGINS}?${query}`).expect(200)).body);
+
+    it('cada cliente só as suas, com os alertas do endereço, a fonte confiável, o motivo e a rede /24', async () => {
+      const tenant = await newTenant('O');
+      const admin = await sessionFor(tenant, 'admin_cliente');
+      const reader = await sessionFor(tenant, 'leitura');
+      const own = await balancer(tenant);
+      const other = await balancer(tenantB);
+      await addOrigins(
+        origin(own),
+        origin(own, {
+          origin: '198.51.100.8',
+          lines: 5,
+          attacks: 0,
+          probes: 0,
+          loginFailures: 5,
+          blocked: 0,
+          routes: [{ p: '/login', n: 5 }],
+        }),
+        origin(own, { origin: '2001:db8:0:7::/64', lines: 2, attacks: 2, probes: 2, blocked: 0 }),
+        // Na hora anterior, o mesmo endereço: soma.
+        origin(own, {
+          hourStart: before(lastHour(), HOUR),
+          lines: 3,
+          attacks: 3,
+          probes: 3,
+          blocked: 0,
+          routes: [{ p: '/.env', n: 3 }],
+        }),
+        // Outro país e outro cliente: fora.
+        origin(own, { country: 'US', origin: '198.51.100.99' }),
+        origin(other, { origin: '203.0.113.9' }),
+      );
+      // O "Bloquear IP" sai do alerta mais recente dos logs do balanceador; o do CloudTrail, mais novo, só conta.
+      const finding = await insertFinding(prisma, tenant, {
+        sourceIp: '198.51.100.7',
+        occurredAt: new Date(Date.now() - HOUR),
+        logSource: 'alb',
+      });
+      await insertFinding(prisma, tenant, {
+        sourceIp: '198.51.100.7',
+        occurredAt: new Date(Date.now() - 10 * MINUTE),
+        logSource: 'cloudtrail',
+      });
+      // Só o do CloudTrail: conta, mas não dá o "Bloquear IP".
+      await insertFinding(prisma, tenant, {
+        sourceIp: '198.51.100.8',
+        occurredAt: new Date(Date.now() - 10 * MINUTE),
+        logSource: 'cloudtrail',
+      });
+      await insertFinding(prisma, tenantB, { sourceIp: '198.51.100.7', occurredAt: new Date() });
+      await prisma.webTrustedSource.create({
+        data: {
+          tenantId: tenant,
+          cidr: '198.51.100.8/32',
+          kind: 'pentest',
+          reason: 'Teste de invasão contratado',
+          expiresAt: new Date(Date.now() + DAY),
+          createdBy: 'teste',
+          updatedBy: 'teste',
+        },
+      });
+
+      for (const as of [admin, reader]) {
+        const list = await readOrigins(as, 'country=BR');
+        expect(list).toMatchObject({ window: '24h', country: 'BR', total: 3, limit: 50, perHour: 20 });
+        expect(list.origins.map((item) => [item.origin, item.kind, item.requests])).toEqual([
+          ['198.51.100.7', 'ipv4', 13],
+          ['198.51.100.8', 'ipv4', 5],
+          ['2001:db8:0:7::/64', 'ipv6_64', 2],
+        ]);
+        expect(list.origins[0]).toMatchObject({
+          attacks: 13,
+          blocked: 10,
+          ambiguous: 0,
+          routes: [{ path: '/.env', count: 13 }],
+          alerts: 2,
+          latestAlertId: finding,
+          expected: false,
+        });
+        expect(list.origins[1]).toMatchObject({
+          loginFailures: 5,
+          alerts: 1,
+          latestAlertId: null,
+          expected: true,
+        });
+      }
+      expect((await readOrigins(admin, 'country=BR&focus=login')).origins.map((item) => item.origin)).toEqual(
+        ['198.51.100.8'],
+      );
+      expect(
+        (await readOrigins(admin, 'country=BR&focus=attack')).origins.map((item) => item.origin),
+      ).toEqual(['198.51.100.7', '2001:db8:0:7::/64']);
+      const networks = await readOrigins(admin, 'country=BR&group=network');
+      expect(networks.origins[0]).toMatchObject({
+        origin: '198.51.100.0/24',
+        kind: 'ipv4_24',
+        members: 2,
+        requests: 18,
+        alerts: 0,
+        latestAlertId: null,
+      });
+      // O cliente B só vê o dele, e nada do A sai na resposta.
+      const b = await readOrigins(adminB, 'country=BR');
+      expect(b.origins.map((item) => item.origin)).toEqual(['203.0.113.9']);
+      expect(b.origins[0]).toMatchObject({ alerts: 0, latestAlertId: null });
+      expect(JSON.stringify(b)).not.toContain('198.51.100');
+      expect((await readOrigins(admin, 'country=US')).origins.map((item) => item.origin)).toEqual([
+        '198.51.100.99',
+      ]);
+    });
+
+    it('sem sessão, 401; sem cliente escolhido, 409; query fora do contrato, 400', async () => {
+      await request(app.getHttpServer()).get(`${ORIGINS}?country=BR`).expect(401);
+      const staff = await sessionFor(null, 'admin_verax');
+      await get(staff, `${ORIGINS}?country=BR`).expect(409);
+      const admin = sessions.get('admin_cliente') as TestSession;
+      for (const query of [
+        '',
+        'country=br',
+        'country=BRA',
+        'country=BR&window=1h',
+        'country=BR&focus=tudo',
+        'country=BR&group=asn',
+        `country=BR&tenantId=${tenantB}`,
+      ]) {
+        await get(admin, `${ORIGINS}?${query}`).expect(400);
+      }
+    });
   });
 
   it('no pior caso de países, a resposta cabe no contrato', async () => {

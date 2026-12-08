@@ -4,10 +4,12 @@ import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_MAX_AUTHORIZED_WEB_SOURCES,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_MAX_SOURCES_PER_ACCOUNT,
   AWS_SOURCE_KIND_INFO,
   AWS_SOURCE_RETRY_INTERVAL_MS,
   type AwsConnect,
+  awsLogGroupReader,
   type AwsOnboarding,
   type AwsOnboardingErrorCode,
   type AwsSourceFeatures,
@@ -37,6 +39,7 @@ import {
   runErrors,
   runSummary,
   SOURCE_SELECT,
+  sourceDetails,
   sourceFacts,
   type SourceRow,
   toRun,
@@ -136,10 +139,14 @@ function refusal(status: HttpStatus, message: string, code: AwsOnboardingErrorCo
  * - **Escritas** (`cloud_accounts:write`), todas auditadas na trilha do cliente com quem pediu, quando e o quê. As
  *   fontes e a autorização são do cliente também na conta que a Verax cadastrou pelo console: lá, só os campos do
  *   cadastro (regiões, buckets, monitoramento) são do console.
+ * - **A leitura por padrão** (decisão de 04/12/2026): a descoberta já põe na leitura a fonte que o papel lê
+ *   (`discovery-store.ts`); daqui, o cliente a tira ("Remover da leitura", a revogação) e a devolve ("Voltar a ler", a
+ *   autorização), uma a uma, com a trilha de quem mudou. A fonte tirada nunca volta sozinha.
  * - **A autorização** só vale para a fonte que existe, é de um tipo coletado, o papel lê e não repete um bucket do
  *   cadastro anterior; a coleta começa no dia da autorização (sem histórico). As fontes sensíveis (os grupos do
  *   CloudWatch Logs) só entram citadas uma a uma na confirmação. Tudo ou nada: uma fonte recusada recusa o pedido.
- *   O plano não bloqueia fonte nenhuma; os tetos são de quantidade (`AWS_MAX_AUTHORIZED_*`).
+ *   O plano não bloqueia fonte nenhuma; os tetos são de quantidade (`AWS_MAX_AUTHORIZED_*`; os grupos de logs, por
+ *   leitor: o Wazuh do nó e o de passagem).
  * - **O balanceador** (`elb_logs`), só no nó com os ataques web ligados, leva a ciência da estimativa de volume (D1: os bytes
  *   contam no plano) e começa observando por 72 h (`WebSourceSettings`), também na nova autorização depois de uma retirada.
  *   O plano também não o bloqueia: acima de 20%, o cliente confirma que viu. Retirar a autorização vale sempre, até com os
@@ -542,24 +549,39 @@ export class AwsOnboardingService {
     });
   }
 
-  /** Os tetos de quantidade da conta: grupos do CloudWatch Logs e fontes lidas de bucket (destas, os balanceadores). */
+  /**
+   * Os tetos de quantidade da conta: grupos do CloudWatch Logs (por leitor: os do Wazuh do nó e os lidos de passagem) e
+   * fontes lidas de bucket (destas, os balanceadores).
+   */
   private async assertWithinLimits(cloudAccountId: string, adding: readonly SourceRow[]): Promise<void> {
-    const groups = adding.filter((row) => row.method === 'cloudwatch').length;
+    const isWazuhGroup = (row: Pick<SourceRow, 'details'>) =>
+      awsLogGroupReader(sourceDetails(row.details), this.features) === 'wazuh';
+    const groups = adding.filter((row) => row.method === 'cloudwatch');
+    const wazuhGroups = groups.filter(isWazuhGroup).length;
+    const passthroughGroups = groups.length - wazuhGroups;
     const buckets = adding.filter((row) => row.method === 's3').length;
     const balancers = adding.filter(isWebSource).length;
-    if (groups === 0 && buckets === 0) return;
+    if (groups.length === 0 && buckets === 0) return;
     const db = this.prisma.scoped();
     const authorized = { cloudAccountId, authorizedAt: { not: null }, revokedAt: null } as const;
     const ids = adding.map((row) => row.id);
     const [currentGroups, currentBuckets, currentBalancers] = await Promise.all([
-      db.awsSource.count({ where: { ...authorized, method: 'cloudwatch', id: { notIn: ids } } }),
+      groups.length === 0
+        ? []
+        : db.awsSource.findMany({
+            where: { ...authorized, method: 'cloudwatch', id: { notIn: ids } },
+            select: { details: true },
+          }),
       db.awsSource.count({ where: { ...authorized, method: 's3', id: { notIn: ids } } }),
       balancers === 0
         ? 0
         : db.awsSource.count({ where: { ...authorized, kind: 'elb_logs', id: { notIn: ids } } }),
     ]);
+    const currentWazuh = currentGroups.filter(isWazuhGroup).length;
+    const currentPassthrough = currentGroups.length - currentWazuh;
     if (
-      (groups > 0 && currentGroups + groups > AWS_MAX_AUTHORIZED_LOG_GROUPS) ||
+      (wazuhGroups > 0 && currentWazuh + wazuhGroups > AWS_MAX_AUTHORIZED_LOG_GROUPS) ||
+      (passthroughGroups > 0 && currentPassthrough + passthroughGroups > AWS_MAX_PASSTHROUGH_LOG_GROUPS) ||
       (buckets > 0 && currentBuckets + buckets > AWS_MAX_AUTHORIZED_S3_SOURCES) ||
       (balancers > 0 && currentBalancers + balancers > AWS_MAX_AUTHORIZED_WEB_SOURCES)
     ) {

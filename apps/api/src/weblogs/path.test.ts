@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeJwt, prng } from '../../test/support/alb-lines.js';
-import { loginRouteLength } from './login-paths.js';
+import { isPasswordResetPath, loginRouteLength } from './login-paths.js';
 import { decodeOnce, isMaskedPath, MAX_MASKED_CHARS, maskPath, normalizePath, upToScript } from './path.js';
 import { countBits, familiesOf, matchProbe, PROBE_FAMILIES } from './probes.js';
 import { RouteTable, type WebRoute, webRouteSchema, webRoutesSchema } from './routes.js';
@@ -257,6 +257,51 @@ describe('rotas de login sem configuração', () => {
   it('corta no script só quando há resto', () => {
     expect(upToScript(['a', 'b.php'])).toEqual(['a', 'b.php']);
     expect(upToScript(['a', 'b.php', 'c'])).toEqual(['a', 'b.php']);
+  });
+});
+
+describe('caminhos de recuperação de senha (a 990406)', () => {
+  const reset = (raw: string): boolean => isPasswordResetPath(normalizePath(raw).segments);
+
+  it.each([
+    '/api/recover-password',
+    '/api/recover-password/verify-code',
+    '/api/new-password-by-code',
+    '/api/new-password/x/0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+    '/forgot-password',
+    '/Account/ForgotPassword',
+    '/confirmForgotPassword',
+    '/reset-password/abc',
+    '/password_reset/',
+    '/api/passwordReset',
+    '/auth/password-recovery',
+    '/lo/reset',
+    '/login-actions/reset-credentials',
+    '/my-account/lost-password/',
+    '/conta/esqueci-minha-senha',
+    '/recuperar-senha',
+    '/redefinir_senha',
+    '/nova-senha',
+    '/api/NewPassword',
+    '/%72eset-password',
+  ])('%s é de recuperação de senha', (raw) => {
+    expect(reset(raw)).toBe(true);
+  });
+
+  it.each([
+    '/login',
+    '/api/auth/login',
+    '/password',
+    '/change-password',
+    '/presets/1',
+    '/preset',
+    '/produtos/novidades',
+    '/newsletter',
+    '/senha',
+    '/api/v1/users/me',
+    '/wp-login.php',
+  ])('%s não é', (raw) => {
+    expect(reset(raw)).toBe(false);
   });
 });
 

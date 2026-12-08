@@ -17,6 +17,7 @@ import {
 import {
   type WazuhNodeState,
   WazuhSourceHealth,
+  type WazuhSourceHealthLogger,
   type WazuhSourceHealthReport,
   type WazuhStallProbe,
 } from './wazuh-source-health.js';
@@ -119,6 +120,8 @@ export interface WazuhConfigOptions {
   sourceHealth?: boolean;
   /** A conferência da origem das fontes paradas (a sessão de leitura das contas); sem ela, nenhuma é marcada. */
   stallProbe?: WazuhStallProbe | null;
+  /** O aviso da fonte em que a leitura termina com erro a cada execução (o pino do worker). */
+  logger?: WazuhSourceHealthLogger;
   progressStaleAfterMs?: number;
   /** Só os testes: a chave do registro da prova do dono dos alertas do CloudWatch Logs (a do nó, por padrão). */
   cloudWatchOwnershipKey?: string;
@@ -222,7 +225,11 @@ interface CollectionRow {
  *   (`cloud_account.aws_collection`, ator sistema) na trilha do cliente. Sem mudança, nada é gravado.
  * - Com o sinal `progress` do host (até onde o módulo do Wazuh leu cada fonte), grava o estado e os horários de cada
  *   fonte autorizada lida pelo Wazuh (`wazuh-source-health.ts`): configurando, aguardando eventos, coletando, parada
- *   ou com erro. É o que a tela das fontes mostra.
+ *   ou com erro. É o que a tela das fontes mostra. Na mesma gravação vai o ponto de retomada da fonte (`resumeFrom`)
+ *   quando o módulo perdeu o marcador dela (a lista da execução seguinte já sai dele). Quando o manager vai subir ou
+ *   reiniciar de qualquer jeito (sem o sinal `applied`, na partida do nó, ou com a lista de agora diferente da que o
+ *   host tentou por último), o ponto de retomada é gravado antes da geração, e a lista que o manager lê já sai dele: a
+ *   leitura de uma máquina nova, ou de um banco restaurado, não recomeça do início da coleta.
  * - Grava a prova do dono dos alertas do CloudWatch Logs (`alerts/cloudwatch-ownership.ts`): desde quando a lista que
  *   o manager de fato roda (o sinal `applied`) só tem grupos de logs de uma conta de um cliente. É a única tarefa que
  *   sabe os donos da lista planejada e o que o host aplicou; o sync desses alertas só atribui com essa prova. A prova
@@ -256,6 +263,7 @@ export class WazuhConfig {
       tenantIds,
       sourceHealth = true,
       stallProbe = null,
+      logger,
       progressStaleAfterMs = WAZUH_PROGRESS_STALE_AFTER_MS,
       cloudWatchOwnershipKey,
     }: WazuhConfigOptions = {},
@@ -265,21 +273,36 @@ export class WazuhConfig {
     this.startedAt = startedAt ?? now();
     this.staleAfterMs = staleAfterMs;
     this.tenantIds = tenantIds;
-    this.health = sourceHealth ? new WazuhSourceHealth(prisma, { audit, stallProbe }) : null;
+    this.health = sourceHealth ? new WazuhSourceHealth(prisma, { audit, logger, stallProbe }) : null;
     // Como a saúde das fontes, só no nó dedicado: na célula, o sync dos alertas do CloudWatch Logs nem existe.
     this.ownership = sourceHealth ? new CloudWatchOwnershipStore(prisma, cloudWatchOwnershipKey) : null;
     this.progressStaleAfterMs = progressStaleAfterMs;
   }
 
   async runOnce(signal: AbortSignal = new AbortController().signal): Promise<WazuhConfigReport> {
-    const plan = planWazuhSources(await findWazuhSourceRows(this.prisma, this.tenantIds));
-    // As contas que o manager lê: as que têm ao menos uma fonte na lista.
-    const rows = plan.accounts;
-    const generation = wazuhSourcesGeneration(serializeWazuhSources(plan.list));
-
+    let plan = planWazuhSources(await findWazuhSourceRows(this.prisma, this.tenantIds));
     const applied = parseSignal(await readSignal(this.path('applied')), appliedSchema);
     const token = parseSignal(await readSignal(this.path('awsToken')), tokenSchema);
     const invalidSignals = [applied, token].filter((value) => value === INVALID).length;
+
+    // O manager vai subir, ou reiniciar, com a próxima lista de qualquer jeito: sem sinal `applied` nenhum (a pasta dos
+    // sinais nasce vazia a cada partida do nó, e o host o escreve antes de subir o manager) ou com a lista de agora
+    // diferente da última que o host tentou (uma fonte nova, o banco restaurado numa máquina nova). É quando o ponto de
+    // retomada das fontes anda sem custar um reinício a mais; antes da geração, para a lista que o host aplica já sair
+    // dele (`wazuh-source-health.ts`). Com a lista de agora já tentada pelo host, ou o sinal ilegível, nada anda aqui.
+    const planned = wazuhSourcesGeneration(serializeWazuhSources(plan.list));
+    const restartAhead = applied === null || (applied !== INVALID && applied.generation !== planned);
+    const resumedBeforeRestart =
+      this.health !== null && restartAhead
+        ? await this.health.resumeBeforeRestart(plan.sources, this.now(), signal)
+        : 0;
+    if (resumedBeforeRestart > 0) {
+      plan = planWazuhSources(await findWazuhSourceRows(this.prisma, this.tenantIds));
+    }
+    // As contas que o manager lê: as que têm ao menos uma fonte na lista.
+    const rows = plan.accounts;
+    const generation =
+      resumedBeforeRestart > 0 ? wazuhSourcesGeneration(serializeWazuhSources(plan.list)) : planned;
 
     // A prova do dono dos alertas do CloudWatch Logs, antes de a geração ir para o host: a lista com grupos de mais de
     // um dono derruba a prova aqui, quando é planejada, e não quando o manager passa a rodá-la.
@@ -351,6 +374,7 @@ export class WazuhConfig {
         { now: this.now(), node: state, progress: progress === INVALID ? null : progress },
         signal,
       );
+      report.sources.resumed += resumedBeforeRestart;
     }
     return report;
   }

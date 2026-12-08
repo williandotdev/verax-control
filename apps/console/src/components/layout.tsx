@@ -59,7 +59,7 @@ function SignedInAs({ email }: { email: string }) {
 }
 
 /**
- * Moldura do console: cabeçalho na faixa da marca, menu das telas e o conteúdo. Nada das telas aparece antes de a API
+ * Moldura do console: o cabeçalho em grafite fosco, o menu das telas numa barra de abas em pílula e o conteúdo. Nada das telas aparece antes de a API
  * confirmar a sessão (`/me`); sem sessão (ou com ela vencida em qualquer chamada depois), a tela de entrada abre.
  */
 export function Layout() {
@@ -88,35 +88,39 @@ export function Layout() {
     <div className="min-h-screen">
       <a
         href="#conteudo"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:rounded-full focus:bg-surface focus:px-3 focus:py-2"
       >
         Pular para o conteúdo
       </a>
-      <header className="brand-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <header className="mx-auto max-w-6xl space-y-3 px-3 pt-3">
+        <div className="brand-surface matte flex flex-wrap items-center justify-between gap-3 rounded-panel px-5 py-3.5">
           <div>
-            <p className="text-xs tracking-wide text-muted-foreground uppercase">Verax Control</p>
-            <p className="text-lg font-semibold">Console do responsável</p>
+            <p className="text-xs font-medium tracking-[0.08em] text-muted-foreground uppercase">
+              Verax Control
+            </p>
+            <p className="text-lg font-semibold tracking-tight">Console do responsável</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <SignedInAs email={me.data.email} />
             <ThemeToggle />
           </div>
         </div>
-        <nav aria-label="Menu do console" className="mx-auto max-w-6xl px-4">
-          <ul className="flex flex-wrap gap-1">
+        <nav aria-label="Menu do console" className="max-w-full overflow-x-auto">
+          <ul className="glass inline-flex gap-1 rounded-full p-1">
             {NAVIGATION.map(({ to, label, icon: Icon }) => (
               <li key={to}>
                 <NavLink
                   to={to}
                   className={({ isActive }) =>
                     cn(
-                      'inline-flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground',
-                      isActive && 'border-primary font-medium text-foreground',
+                      'inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+                      isActive &&
+                        'bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground',
                     )
                   }
                 >
-                  <Icon aria-hidden className="size-4" />
+                  <Icon aria-hidden strokeWidth={1.6} className="size-4" />
                   {label}
                 </NavLink>
               </li>

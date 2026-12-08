@@ -1,6 +1,6 @@
 # Verax Control: regras do agente
 
-Você é o agente de desenvolvimento do **Verax Control**, um painel de segurança para empresas com operação em nuvem. A fonte da verdade do backlog é [`docs/PLANO.md`](docs/PLANO.md). O registro de execução de cada task fica em [`docs/STATUS.md`](docs/STATUS.md).
+Você é o agente de desenvolvimento do **Verax Control**, um painel de segurança para empresas com operação em nuvem. A fonte da verdade do backlog é [`docs/PLANO.md`](docs/PLANO.md). O registro de execução fica em [`docs/status/`](docs/status/README.md), um arquivo por entrada; o [`docs/STATUS.md`](docs/STATUS.md) é o histórico até 07/12/2026.
 
 ## Como trabalhar
 
@@ -27,7 +27,7 @@ Você é o agente de desenvolvimento do **Verax Control**, um painel de seguran�
 - **O que o usuário precisa testar manualmente**
 - **Riscos, dúvidas ou sugestões** fora do escopo
 
-Registre o mesmo conteúdo, de forma resumida, em `docs/STATUS.md`.
+Registre o mesmo conteúdo, de forma resumida, num arquivo novo em `docs/status/` (`AAAA-MM-DD-slug.md`; modelo e regra no `README.md` da pasta). Uma entrada nova = um arquivo novo: nunca acrescente entrada no `docs/STATUS.md`, que é só histórico.
 
 ## Regras de segurança obrigatórias
 
@@ -43,6 +43,7 @@ Nenhuma task autoriza quebrá-las.
 8. **Dependências:** versão fixa (sem `^` ou `~`), justificativa e aprovação. O pnpm aplica quarentena de 24h (`minimumReleaseAge`), `trustPolicy: no-downgrade` e allowlist de scripts de instalação (`allowBuilds`).
 9. **Erros:** mensagem genérica para o usuário final; detalhe só no log interno.
 10. **Criptografia e sessão:** nunca implementar hash de senha, token, sessão ou MFA do zero. Use o Better Auth.
+11. **Sem cópia de log bruto (04/12/2026):** a Verax nunca guarda nem faz backup do log bruto do cliente. Só alerta, incidente, risco e a evidência mínima que explica o alerta (campos escolhidos e poucas amostras, mascarados, como `Finding.alertEvent` e `FindingEvidence`). A fonte é lida de passagem e o log bruto fica na conta do cliente. Proibido: ligar `logall`, `logall_json` ou `alerts_log` no Wazuh, baixar o `log_alert_level` do corte (5), criar um destino novo de eventos (`<integration>`, `<syslog_output>`, `<wodle name="command">`, filebeat em `wazuh-archives-*`), snapshot ou cópia do indexer, e qualquer script ou runbook que copie os volumes do Wazuh para fora do nó (numa migração ou restauração, só o banco, os segredos e o marcador de leitura do módulo da AWS, que não tem conteúdo de log). O índice do Wazuh é só a fila da sincronização: até 7 dias. A guarda é `infra/wazuh/tests/test_raw_log_guard.py` e a `check_alerts_only` do `render-manager-config.py`; o desenho está em `docs/ARQUITETURA.md`, "Sem cópia de log bruto".
 
 ## Definição de pronto (toda task)
 
@@ -51,7 +52,7 @@ Nenhuma task autoriza quebrá-las.
 - [ ] Lint e checagem de tipos sem erros (`pnpm lint && pnpm typecheck`)
 - [ ] Nenhuma dependência nova sem justificativa e aprovação
 - [ ] Nenhuma das regras de segurança quebrada
-- [ ] Resposta final no formato acima e registro em `docs/STATUS.md`
+- [ ] Resposta final no formato acima e registro num arquivo novo em `docs/status/`
 
 ## Motor de detecção (Wazuh)
 
@@ -68,7 +69,17 @@ O Wazuh fica na 4.14.x e é peça trocável (`docs/ARQUITETURA.md`, "Independên
 ## Log do cliente
 
 A Verax nunca guarda nem faz backup do log bruto do cliente: só alerta, incidente, risco e a evidência mínima que
-explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada.
+explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada. O que
+isso proíbe no Wazuh, nos runbooks e na infra, e a guarda que quebra o CI, estão na regra de segurança 11, acima.
+
+## Ambiente local
+
+Na máquina de desenvolvimento não se usa Docker para testar (07/12/2026): não suba Postgres, Wazuh nem outro contêiner
+para rodar teste. Localmente rodam o typecheck, o lint e o `test:unit`: `pnpm --filter @verax/api test:unit` (os
+testes da API que não usam banco, sem `TEST_DATABASE_URL`) ou, nos outros pacotes, o `test` de sempre; `pnpm test:unit`
+na raiz roda tudo isso de uma vez. Os testes da API com banco (o grupo `db`) e os do Wazuh ficam para o CI do PR, que
+roda tudo com Postgres de verdade. A separação é sozinha (`apps/api/test/support/test-groups.ts`): teste que chega ao
+banco de teste (`createTestApp`, `createOwnDatabase`, `inject('testDatabaseUrl')`) cai no grupo `db` sem lista à mão.
 
 ## Estrutura do repositório
 
@@ -106,7 +117,8 @@ verax-control/
 │   └── wazuh/               # docker-compose e configs do Wazuh
 ├── docs/
 │   ├── PLANO.md
-│   └── STATUS.md
+│   ├── STATUS.md            # histórico do registro, até 07/12/2026
+│   └── status/              # registro de execução: um arquivo por entrada
 └── .github/workflows/       # CI, segurança, IaC, DAST e deploy
 ```
 
@@ -115,6 +127,7 @@ verax-control/
 - **Módulos da API:** cada módulo tem `*.controller.ts`, `*.service.ts`, `*.module.ts` e testes. O schema de entrada e saída de cada recurso é definido uma vez em `packages/shared` (zod) e usado pela API e pelo front.
 - **ESM:** a API é ESM puro; imports relativos levam a extensão `.js`.
 - **Testes:** unitários ao lado do código (`*.test.ts`); integração com banco real em `apps/api/test/`; e2e com Playwright em `apps/web/e2e/`.
+- **Migrations:** o `apps/api/test/aws-onboarding-migration.test.ts` acha as migrations pela pasta e exige que toda migration nova só acrescente; não liste a sua nele. A que, de propósito, apaga ou reescreve algo (troca de CHECK, `UPDATE`) entra na lista `NOT_ADDITIVE` do teste, com o teste que prova o que ela troca.
 - **Dados de cliente:** acesse sempre por `prisma.scoped()` (cliente da sessão) ou `prisma.forTenant(id)` (jobs). O escopo só alcança os models com `tenantId` e a linha do próprio cliente; qualquer outro model e os métodos `$` lançam erro. O client sem escopo (`db()`) é reservado a jobs de sistema e a operações globais da Verax.
 - **Auditoria:** toda operação de escrita gera registro em `AuditLog` com estado anterior e novo; escritas recusadas pelos guards também. O registro entra na trilha do cliente cujos dados foram tocados (`scoped()` marca isso). Operação global da Verax fica fora da trilha de qualquer cliente; quando o cliente certo não é o do escopo, o service informa `tenantId` no `AuditContext.describe`.
 - **Commits:** um commit por task, com o ID da task na mensagem (`feat(api): T3.1 tenants CRUD`).
