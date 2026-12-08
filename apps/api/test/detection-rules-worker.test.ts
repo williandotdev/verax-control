@@ -197,6 +197,7 @@ describe('regras de detecção por cliente no worker', () => {
         kind: 'ioc_match',
         name: 'IOCs do incidente',
         level: 12,
+        mitre: 'T1071',
         spec: { specVersion: 1, listIds: [listId], albTraffic: false, findings: true },
       });
       const store = new FindingStore(prisma, undefined, { iocs: new IocWatch(prisma) });
@@ -215,6 +216,9 @@ describe('regras de detecção por cliente no worker', () => {
         rawEventId: '1793527200.000001',
         eventName: 'IOCs do incidente (alerta da regra 80254)',
         status: 'new',
+        // A técnica da regra do cliente e a tática que sai dela (pela matriz do ATT&CK).
+        mitreTechniques: ['T1071'],
+        mitreTactics: ['Command and Control'],
       });
       expect(rows.filter((row) => row.ruleId === '80254')).toHaveLength(3);
       expect(await stats(id)).toMatchObject({ matchCount: 1 });

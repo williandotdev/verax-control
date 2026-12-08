@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { mitreTacticsOfTechnique } from '@verax/shared';
 import { type ActiveException, matchingException } from '../alerts/exception-match.js';
 import { type FindingDraft, severityOfLevel } from '../alerts/finding-draft.js';
 import { errorKind } from '../common/logger/error-kind.js';
@@ -177,7 +178,8 @@ export function companionOf(draft: FindingDraft, rule: CompiledIoc, ip: string):
     actorType: draft.actorType,
     accessKeyId: draft.accessKeyId,
     sourceIp: ip,
-    mitreTactics: [],
+    // A regra do cliente só traz a técnica: a tática sai da matriz do ATT&CK (`mitreTacticsOfTechnique`).
+    mitreTactics: mitreTacticsOfTechnique(rule.technique),
     mitreTechniques: rule.technique === null ? [] : [rule.technique],
     recurrence: { lastSeenAt: version, chainKey: key, sourceEventId: `${key}@${version}` },
   };

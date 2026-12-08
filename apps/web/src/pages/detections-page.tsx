@@ -14,6 +14,7 @@ import { CasesProvider } from '@/features/cases/cases-provider';
 import { CasesView } from '@/features/cases/cases-view';
 import { OperationsPanel } from '@/features/cases/operations-panel';
 import { VIEW_LABELS, viewsOf } from '@/features/cases/views';
+import { MitreCoverage } from '@/features/detection-coverage/mitre-coverage';
 import { DetectionDetailModal } from '@/features/detections/detail-modal';
 import { type DetectionItem, useDetailNeighbors } from '@/features/detections/detail-neighbors';
 import { FILL_COLUMN, IncidentsList } from '@/features/detections/detection-list';
@@ -501,7 +502,7 @@ function DetectionsContent({
       <Tabs.Content value="summary" className="focus:outline-none">
         {periods.waiting ? null : <SummaryReportView range={range} />}
       </Tabs.Content>
-      <Tabs.Content value="mitre" className="focus:outline-none">
+      <Tabs.Content value="mitre" className="space-y-6 focus:outline-none">
         {periods.waiting ? null : (
           <MitreReportView
             range={range}
@@ -521,6 +522,8 @@ function DetectionsContent({
             }
           />
         )}
+        {/* A cobertura (o que as regras sabem detectar), à parte dos alertas que ocorreram no período. */}
+        <MitreCoverage />
       </Tabs.Content>
       <Tabs.Content value="rules" className="focus:outline-none">
         {periods.waiting ? null : <RulesReportView range={range} />}

@@ -205,8 +205,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('tabela')],
     permission: 'cloud_accounts:read',
     roles: ['admin_verax', 'admin_cliente'],
-    title: 'Regras de detecção do cliente',
-    body: 'Os limites por rota (o login, o checkout) e as listas de IOCs ajustados ao cliente. A equipe da Verax cadastra; os administradores do cliente veem o que está valendo. Toda regra nova observa por 24 horas antes de alertar.',
+    title: 'Casos de uso',
+    body: 'O que a Verax detecta neste cliente: os casos de uso do padrão Verax, com a situação de cada um (ativo ou precisa de fonte) e a homologação, as regras exclusivas do cliente e as sugestões do que implementar, que o cliente pede à Verax com um clique.',
   },
   {
     id: 'plano',
