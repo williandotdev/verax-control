@@ -32,7 +32,9 @@ import { useDetections } from '@/features/detections/detections-api';
 import { EXPORT_MAX_ROWS, exportCases, exportFindings, exportIncidents } from '@/features/detections/export';
 import { FilterBar } from '@/features/detections/filter-bar';
 import { downloadJsonLines, exportOcsf, type OcsfExportRange } from '@/features/detections/ocsf-export';
+import { AlbReportsView } from '@/features/alb-reports/alb-reports-view';
 import { OriginBand } from '@/features/detections/origin-band';
+import { useOriginTraffic } from '@/features/detections/origin-traffic';
 import { SituationStrip } from '@/features/detections/situation-strip';
 import { useStripPreference } from '@/features/detections/strip-preference';
 import {
@@ -82,6 +84,7 @@ const ANALYSIS_TABS: readonly { value: DetectionAnalysis; label: string }[] = [
   { value: 'rules', label: 'Regras' },
   { value: 'entities', label: 'Entidades' },
   { value: 'response', label: 'Resposta a incidentes' },
+  { value: 'alb', label: 'Balanceador' },
 ];
 
 /**
@@ -207,7 +210,16 @@ function DetectionsContent({
   const [stripExpanded, setStripExpanded] = useStripPreference(userId);
   // As análises são abas no mesmo nível de "Lista" em toda largura (E-07): escolher uma troca a área da lista; o radar e a
   // situação ficam onde estão. Sem nenhuma na URL, a lista.
-  const analysis: DetectionAnalysis = canAnalysis ? state.analysis : 'list';
+  // Os relatórios do balanceador (07/12/2026): só para quem lê os alertas e tem balanceador com a leitura autorizada (a
+  // mesma pergunta do mapa de origens, sem pedido a mais). Pelo endereço, a aba aparece mesmo antes da resposta.
+  const traffic = useOriginTraffic(scope, '24h', {
+    enabled: canTower && canAnalysis && canFindings,
+    polling: false,
+  });
+  const albShown =
+    canFindings && (state.analysis === 'alb' || (traffic.data != null && traffic.data.state !== 'no_source'));
+  const analysis: DetectionAnalysis =
+    canAnalysis && (state.analysis !== 'alb' || canFindings) ? state.analysis : 'list';
   const listing = analysis === 'list';
   const besideRadar = side && canTower && stripExpanded;
   // O período só vai para a API se couber no histórico do plano; o seletor só oferece os que cabem.
@@ -504,7 +516,7 @@ function DetectionsContent({
       // E-02: no celular, uma fileira só, que desliza de lado (a última aba aparece cortada, de propósito).
       className="pill-tabs"
     >
-      {ANALYSIS_TABS.map((tab) => (
+      {ANALYSIS_TABS.filter((tab) => tab.value !== 'alb' || albShown).map((tab) => (
         <Tabs.Trigger key={tab.value} value={tab.value} className="pill-tab max-md:min-h-11">
           {tab.label}
         </Tabs.Trigger>
@@ -548,6 +560,11 @@ function DetectionsContent({
       <Tabs.Content value="response" className="focus:outline-none">
         {periods.waiting ? null : <IncidentsReportView range={range} />}
       </Tabs.Content>
+      {canFindings && (
+        <Tabs.Content value="alb" className="focus:outline-none">
+          <AlbReportsView scope={scope} />
+        </Tabs.Content>
+      )}
     </>
   );
 
@@ -587,7 +604,7 @@ function DetectionsContent({
               {canAnalysis && tabList}
               {viewToggle}
             </div>
-            {filterBar}
+            {analysis !== 'alb' && filterBar}
             {operations}
             {guidanceQueue}
             <Tabs.Content value="list" className={cn('focus:outline-none', FILL_COLUMN)}>

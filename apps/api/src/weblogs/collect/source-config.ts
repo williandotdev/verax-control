@@ -4,6 +4,7 @@ import {
   detectionsForSource,
   type EngineDetections,
   loadTenantDetections,
+  type SharedIocSource,
 } from '../../detection-rules/compile.js';
 import { observedSince } from '../observed-since.js';
 import { MAX_ROUTES, type WebRoute, webRouteSchema } from '../routes.js';
@@ -28,6 +29,7 @@ export async function loadSourceConfig(
   prisma: PrismaService,
   source: { tenantId: string; sourceId: string; authorizedAt: Date },
   now: Date = new Date(),
+  shared?: SharedIocSource,
 ): Promise<SourceConfig> {
   const { tenantId, sourceId } = source;
   const db = prisma.forTenant(tenantId);
@@ -59,7 +61,7 @@ export async function loadSourceConfig(
         multiplier: true,
       },
     }),
-    loadTenantDetections(prisma, tenantId, now),
+    loadTenantDetections(prisma, tenantId, now, shared),
   ]);
   return {
     // Sem a linha da configuração (que a autorização cria), só observa.

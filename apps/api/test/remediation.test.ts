@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   paginatedSchema,
+  postureAcceptancesSchema,
   remediationActionDetailSchema,
   remediationActionSchema,
   remediationPlanSchema,
@@ -111,7 +112,7 @@ describe('plano de correções e aceite de risco', () => {
         title: 'Revisar acessos da diretoria',
         description: 'Tirar o acesso de quem saiu.',
         priority: 'high',
-        origin: { kind: 'risk', id: 'risco-123', label: 'Acesso privilegiado sem revisão' },
+        origin: { kind: 'access_review', id: 'revisao-123', label: 'Acesso privilegiado sem revisão' },
         dueDate: '2027-02-15',
       })
       .expect(201);
@@ -119,7 +120,7 @@ describe('plano de correções e aceite de risco', () => {
     expect(action).toMatchObject({
       status: 'todo',
       targetMonth: '2027-02',
-      origin: { kind: 'risk', id: 'risco-123', label: 'Acesso privilegiado sem revisão' },
+      origin: { kind: 'access_review', id: 'revisao-123', label: 'Acesso privilegiado sem revisão' },
       createdBy: { id: verax.userId },
       assignee: null,
     });
@@ -291,6 +292,87 @@ describe('plano de correções e aceite de risco', () => {
       .expect(404);
     const row = await prisma.remediationAction.findUniqueOrThrow({ where: { id: action.id } });
     expect(row.status).toBe('todo');
+  });
+
+  it('no achado da postura: a correção liga a origem, e o aceite conta só na última varredura do cliente', async () => {
+    const accountId = String(Date.now()).slice(-12).padStart(12, '7');
+    await prisma.cloudAccount.create({
+      data: {
+        tenantId: tenantA,
+        provider: 'aws',
+        accountId,
+        regions: ['sa-east-1'],
+        connection: 'connected',
+        ingestFrom: new Date('2026-11-01T00:00:00.000Z'),
+      },
+    });
+    const scan = (scannedAt: Date) =>
+      prisma.postureScan.create({
+        data: {
+          tenantId: tenantA,
+          accountId,
+          scannedAt,
+          score: 50,
+          weightPassed: 5,
+          weightTotal: 10,
+          passed: 1,
+          failed: 2,
+          failedCritical: 1,
+          failedHigh: 1,
+          failedMedium: 0,
+          failedLow: 0,
+          failedInformational: 0,
+          unknown: 0,
+          checks: [],
+          errors: [],
+        },
+      });
+    const failure = (scanId: string, checkId: string, resource: string | null) =>
+      prisma.postureFailure.create({
+        data: {
+          tenantId: tenantA,
+          scanId,
+          findingUid: `${checkId}|${resource ?? ''}`,
+          checkId,
+          title: checkId === 'iam_root_mfa' ? 'Usuário root sem MFA' : 'Bucket público',
+          severity: checkId === 'iam_root_mfa' ? 'critical' : 'high',
+          region: checkId === 'iam_root_mfa' ? 'global' : 'us-east-1',
+          resource,
+          references: [],
+        },
+      });
+    const old = await scan(new Date(Date.now() - 2 * DAY));
+    await failure(old.id, 's3_public', 'arn:aws:s3:::antigo');
+    const latest = await scan(new Date());
+    await failure(latest.id, 'iam_root_mfa', null);
+    await failure(latest.id, 's3_public', 'arn:aws:s3:::site');
+    const rootKey = `${accountId}|iam_root_mfa|global|`;
+    const siteKey = `${accountId}|s3_public|us-east-1|arn:aws:s3:::site`;
+
+    // A correção a partir do achado guarda a chave e o nome dele.
+    const action = await createAction({ origin: { kind: 'posture_finding', id: rootKey } });
+    expect(action.origin).toEqual({ kind: 'posture_finding', id: rootKey, label: 'Usuário root sem MFA' });
+
+    for (const id of [siteKey, `${accountId}|s3_public|us-east-1|arn:aws:s3:::antigo`]) {
+      await call(adminA)
+        .post('/v1/risk-acceptances', {
+          subject: { kind: 'posture_finding', id, label: 'Bucket público' },
+          justification: 'Site público, sem dado pessoal',
+          validityMonths: 3,
+        })
+        .expect(201);
+    }
+    const seen = postureAcceptancesSchema.parse(
+      (await call(readerA).get('/v1/risk-acceptances/posture').expect(200)).body,
+    );
+    expect(seen.accounts).toContainEqual({ accountId, failed: 2, accepted: 1 });
+    expect(seen.items.map((item) => item.key)).toEqual([siteKey]);
+    // O outro cliente não vê a conta nem o aceite.
+    const other = postureAcceptancesSchema.parse(
+      (await call(adminB).get('/v1/risk-acceptances/posture').expect(200)).body,
+    );
+    expect(other.accounts.map((item) => item.accountId)).not.toContain(accountId);
+    expect(other.items).toEqual([]);
   });
 
   it('o resumo do mês traz feitas, atrasadas, próximas e aceites em vigor', async () => {

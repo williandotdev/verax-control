@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PlanModule } from '../../plan/plan.module.js';
+import { WebAddressReportController } from '../map/address-report.controller.js';
+import { WebAddressReportService } from '../map/address-report.service.js';
 import { WebTrafficController } from '../map/web-traffic.controller.js';
 import { WebTrafficService } from '../map/web-traffic.service.js';
 import { WebAlbLoggingService } from './web-alb-logging.service.js';
@@ -9,7 +11,15 @@ import { WebLogsService } from './web-logs.service.js';
 
 @Module({
   imports: [PlanModule],
-  controllers: [WebLogsController, WebTrafficController],
-  providers: [WebLogsService, WebAlbLoggingService, WebTrafficService, WebLogsEnabledGuard],
+  controllers: [WebLogsController, WebTrafficController, WebAddressReportController],
+  providers: [
+    WebLogsService,
+    WebAlbLoggingService,
+    WebTrafficService,
+    WebAddressReportService,
+    WebLogsEnabledGuard,
+  ],
+  // O relatório executivo lê o ALB no período (`WebAddressReportService.periodSummary`).
+  exports: [WebAddressReportService],
 })
 export class WebLogsModule {}

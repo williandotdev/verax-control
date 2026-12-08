@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { AWS_FINDING_RULES } from '../aws/findings/finding-rules.js';
-import { IOC_ALB_RULE, IOC_FINDING_RULE, IOC_JA4_RULE } from '../detection-rules/tenant-rules.js';
+import {
+  IOC_ALB_RULE,
+  IOC_FINDING_RULE,
+  IOC_JA4_RULE,
+  SHARED_ALB_RULE,
+  SHARED_FINDING_RULE,
+} from '../detection-rules/tenant-rules.js';
 import type { CaseQueue } from '../generated/prisma/client.js';
 
 /**
@@ -35,6 +41,7 @@ import type { CaseQueue } from '../generated/prisma/client.js';
  * | `vpc_flow`                                | detecção        | regra + rede                                       |
  * | `cloudwatch_logs`                         | detecção        | regra + rede; sem ela, o usuário                   |
  * | 990601 a 990603 (IOC do cliente)          | detecção        | regra do cliente + rede, de qualquer fonte         |
+ * | 990604 e 990605 (lista da Verax)          | detecção        | lista da Verax + rede, de qualquer fonte           |
  * | `gcp_audit`, `cloudflare_audit`           | detecção        | regra + ator; sem ele, o recurso                   |
  * | `wazuh_agent`                             | detecção        | regra + instância; nas regras de login, + rede     |
  * | `wazuh_agent` 23501 a 23508               | vulnerabilidade | pacote + instância                                 |
@@ -389,9 +396,16 @@ const WAF_PER_IP_RULES: ReadonlySet<string> = new Set([
  * O endereço de uma lista de IOCs do cliente: no tráfego do ALB (990601) e num alerta de outra fonte (990602, com a fonte
  * dele); e a impressão JA4 de uma lista no log do WAF (990603, sem rede quando a impressão vem de muitos endereços). O caso
  * é da regra do cliente (o recurso `detection:<id>`) e da rede, de qualquer fonte: a volta do endereço é um caso só,
- * venha por onde vier.
+ * venha por onde vier. O mesmo com a lista gerenciada da inteligência compartilhada (990604 e 990605, o recurso
+ * `detection:verax-shared-intel`).
  */
-const IOC_RULES: ReadonlySet<string> = new Set([IOC_ALB_RULE, IOC_FINDING_RULE, IOC_JA4_RULE]);
+const IOC_RULES: ReadonlySet<string> = new Set([
+  IOC_ALB_RULE,
+  IOC_FINDING_RULE,
+  IOC_JA4_RULE,
+  SHARED_ALB_RULE,
+  SHARED_FINDING_RULE,
+]);
 
 /**
  * A força bruta e o acesso depois de muitas falhas, nos logs do ALB: do mesmo endereço no mesmo balanceador, são o mesmo ataque,

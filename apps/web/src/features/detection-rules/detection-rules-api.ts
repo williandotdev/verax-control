@@ -11,6 +11,7 @@ import {
   detectionRuleListSchema,
   detectionRuleSchema,
   type DetectionRuleUpdate,
+  sharedIntelStatusSchema,
 } from '@verax/shared';
 import { api } from '@/lib/api';
 
@@ -39,6 +40,18 @@ export const useDetectionLists = (enabled: boolean) =>
     queryKey: LISTS,
     queryFn: () => api.get('/v1/detection-lists', detectionListListSchema),
     enabled,
+  });
+
+/**
+ * A proteção compartilhada da Verax (`/v1/shared-intel`): ligada ou não neste nó e quantos indicadores valem. Só leitura;
+ * o nó de antes responde 404, e a tela não mostra o quadro.
+ */
+export const useSharedIntel = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['shared-intel'],
+    queryFn: () => api.get('/v1/shared-intel', sharedIntelStatusSchema),
+    enabled,
+    retry: false,
   });
 
 export const useDetectionListEntries = (listId: string, page: number) =>

@@ -2,6 +2,7 @@ import type { PrismaService } from '../../common/prisma/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { MINUTE_MS, SLOT_MS } from '../limits.js';
 import { TRAFFIC_COUNTERS, type TrafficClass, type TrafficCounter, type TrafficDelta } from '../traffic.js';
+import { AddressStore } from './address-store.js';
 import { SuspectOriginStore } from './suspect-origin-store.js';
 
 export {
@@ -96,9 +97,12 @@ export function trafficHourCutoff(now: Date): Date {
 export class WebTrafficStore {
   /** As origens suspeitas por hora e país (a lista do mapa): somadas na mesma transação do tráfego. */
   readonly origins: SuspectOriginStore;
+  /** Todo o tráfego por endereço e hora (os relatórios do balanceador): somado na mesma transação do tráfego. */
+  readonly addresses: AddressStore;
 
   constructor(private readonly prisma: PrismaService) {
     this.origins = new SuspectOriginStore(prisma);
+    this.addresses = new AddressStore(prisma);
   }
 
   /**
@@ -206,12 +210,16 @@ export class WebTrafficStore {
     return moved;
   }
 
-  /** Deixa só as maiores origens suspeitas de cada país em cada hora fechada (a tarefa `web-logs` chama de hora em hora). */
+  /**
+   * Deixa só as maiores origens suspeitas de cada país e os maiores endereços de cada balanceador em cada hora fechada (a
+   * tarefa `web-logs` chama de hora em hora).
+   */
   async pruneOrigins(now: Date, tenantIds?: readonly string[], signal?: AbortSignal): Promise<number> {
     let deleted = 0;
     for (const tenantId of await this.tenants(tenantIds)) {
       signal?.throwIfAborted();
       deleted += await this.origins.prune(tenantId, now);
+      deleted += await this.addresses.prune(tenantId, now);
     }
     return deleted;
   }

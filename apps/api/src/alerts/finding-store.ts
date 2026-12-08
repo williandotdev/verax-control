@@ -321,11 +321,14 @@ export class FindingStore {
   }
 
   /**
-   * Os sinais que vêm do próprio alerta, da reputação do IP (listas embutidas, em memória: `reputation/`) e, se a fonte
-   * existe, da contenção do IP. Nunca lança.
+   * Os sinais que vêm do próprio alerta, da reputação do IP (listas embutidas, em memória: `reputation/`), da lista
+   * gerenciada da inteligência compartilhada (pelas listas de IOCs, `iocs.sharedSignal`) e, se a fonte existe, da
+   * contenção do IP. Nunca lança.
    */
   private async outsideSignals(draft: FindingDraft, now: Date): Promise<SeveritySignal[]> {
     const signals = [...outcomeSignals(draft), ...reputationSignals(draft, now)];
+    const seenElsewhere = (await this.options.iocs?.sharedSignal(draft, now)) ?? null;
+    if (seenElsewhere !== null) signals.push(seenElsewhere);
     const contained = await containmentSignal(this.options.containment, draft.tenantId, draft.sourceIp, now);
     return contained === null ? signals : [...signals, contained];
   }

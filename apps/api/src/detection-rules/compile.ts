@@ -17,6 +17,7 @@ import {
 import type { PrismaService } from '../common/prisma/prisma.service.js';
 import { compileRouteGlob, type RouteGlob } from '../weblogs/routes.js';
 import { IpIndex } from './ip-index.js';
+import { SHARED_ALB_RULE, SHARED_INTEL_RULE_ID, SHARED_RULE_LEVELS } from './tenant-rules.js';
 
 /**
  * As regras de um cliente como o worker as usa: lidas do banco a cada passagem (a mudança pelo painel vale na seguinte, sem
@@ -63,6 +64,39 @@ export interface CompiledIoc extends CompiledRule {
   ja4s: ReadonlySet<string>;
   albTraffic: boolean;
   findings: boolean;
+  /**
+   * A lista gerenciada pela Verax (inteligência compartilhada, `shared-intel/`): os achados saem como 990604 e 990605, e
+   * nenhuma contagem é somada (não há linha de `DetectionRule`).
+   */
+  shared?: true;
+}
+
+/**
+ * A lista gerenciada da inteligência compartilhada para um cliente (`shared-intel/managed-list.ts`): `index`, os
+ * indicadores que geram alerta (confirmados em clientes bastantes); `signals`, todos os em vigor (elevam a severidade).
+ */
+export interface SharedIocSource {
+  forTenant(tenantId: string, now: Date): Promise<{ index: IpIndex; signals: IpIndex } | null>;
+}
+
+/** O nome da lista gerenciada, no evento dos achados dela. */
+export const SHARED_INTEL_RULE_NAME = 'Proteção compartilhada da Verax';
+
+/** A lista gerenciada como uma regra de IOC: alerta sempre (a lista já é de indicadores confirmados). */
+export function sharedIoc(index: IpIndex): CompiledIoc {
+  return {
+    id: SHARED_INTEL_RULE_ID,
+    name: SHARED_INTEL_RULE_NAME,
+    level: SHARED_RULE_LEVELS[SHARED_ALB_RULE],
+    technique: null,
+    alerting: true,
+    index,
+    // A lista da Verax só tem endereços: nenhuma impressão JA4 (fora desta fase).
+    ja4s: new Set(),
+    albTraffic: true,
+    findings: true,
+    shared: true,
+  };
 }
 
 /** As regras de um cliente, de todos os balanceadores. */
@@ -187,9 +221,23 @@ export function compileDetections(
 
 /**
  * As regras ligadas de um cliente, com os valores em vigor das listas que elas citam (os vencidos ficam de fora), lidas
- * no escopo dele. Os tetos do cadastro valem também aqui: uma linha a mais, gravada à mão, não passa.
+ * no escopo dele. Os tetos do cadastro valem também aqui: uma linha a mais, gravada à mão, não passa. Com a lista
+ * gerenciada da inteligência compartilhada (`shared`), ela entra como mais uma regra de IOC, no fim.
  */
 export async function loadTenantDetections(
+  prisma: PrismaService,
+  tenantId: string,
+  now: Date,
+  shared?: SharedIocSource,
+): Promise<TenantDetections> {
+  const own = await loadOwnDetections(prisma, tenantId, now);
+  const managed = shared === undefined ? null : await shared.forTenant(tenantId, now);
+  // Só os indicadores que geram alerta entram como regra (os outros só elevam a severidade, `IocWatch.sharedSignal`).
+  if (managed === null || managed.index.size === 0) return own;
+  return { routeRates: own.routeRates, iocs: [...own.iocs, sharedIoc(managed.index)] };
+}
+
+async function loadOwnDetections(
   prisma: PrismaService,
   tenantId: string,
   now: Date,

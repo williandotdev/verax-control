@@ -38,6 +38,8 @@ const PAGES: [string, string | RegExp][] = [
   ['/bloqueios', 'Bloqueios'],
   ['/bloqueios?situacao=removed', 'Bloqueios'],
   ['/postura', 'Postura cloud'],
+  ['/correcoes', 'Correções'],
+  ['/correcoes?visao=meses', 'Correções'],
   ['/ativos', 'Ativos e identidades'],
   ['/riscos', 'Riscos'],
   ['/riscos?aba=maturidade', 'Riscos'],
