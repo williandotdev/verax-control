@@ -119,7 +119,7 @@ export function NewDraftPage({ config, Form }: { config: KindConfig; Form: Compo
             {config.title}
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">Novo rascunho: {config.singular}</h1>
+        <h1 className="text-page">Novo rascunho: {config.singular}</h1>
       </header>
 
       {versions.isError && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
@@ -134,7 +134,7 @@ export function NewDraftPage({ config, Form }: { config: KindConfig; Form: Compo
           </label>
           <input
             id="campo-version"
-            className="h-9 rounded-md border border-border-strong bg-surface-raised px-3 font-mono text-sm aria-invalid:border-critical"
+            className="h-9 rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm aria-invalid:border-critical"
             value={versionValue}
             autoComplete="off"
             spellCheck={false}
@@ -157,7 +157,7 @@ export function NewDraftPage({ config, Form }: { config: KindConfig; Form: Compo
           </label>
           <select
             id={`${ids}-origem`}
-            className="h-9 rounded-md border border-border-strong bg-surface-raised px-2 text-sm"
+            className="h-9 rounded-field border border-border-strong bg-surface-raised px-2 text-sm"
             value={source ?? ''}
             onChange={(event) => {
               setChosenSource(event.target.value);

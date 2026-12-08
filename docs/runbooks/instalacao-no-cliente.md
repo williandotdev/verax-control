@@ -154,7 +154,9 @@ acesso. A chave (o ID `AKIA...` e a chave secreta) é colada no painel: a API co
 de um usuário IAM da conta cadastrada (a do root e a de outra conta são recusadas) e a guarda. Depois, o "Verificar"
 confere a leitura dos buckets como nos ambientes na Verax. O Wazuh do nó nunca recebe a chave: a cada 10 minutos, o
 `verax-aws-token.timer` (o job `aws-sessions`) a troca por uma sessão de 1 hora (`GetSessionToken`) para cada conta, no
-arquivo `credentials` que só o manager lê. Cada sessão é uma linha `GetSessionToken` no CloudTrail da conta.
+arquivo `sessions` que só o manager lê (o botocore do manager pede a sessão nova perto do vencimento, pelo ajudante
+`aws-session.py`, e uma leitura longa não morre com a sessão vencida). Cada sessão é uma linha `GetSessionToken` no
+CloudTrail da conta.
 
 **GCP (auditoria do Cloud Logging):** tudo no projeto do cliente, com os comandos que o painel mostra para o Cloud
 Shell: o tópico e a assinatura `verax-control-security` (7 dias de retenção), o sink com o filtro de segurança e a
@@ -184,7 +186,10 @@ trocar as duas a cada 90 dias.
 
 No fim do contrato, a Verax apaga o que é dela (o túnel, o endereço, o painel e o cadastro). **A VM é do cliente, e
 quem a apaga é ele.** Antes, guarde o que quiser do banco (um backup novo, `sudo /opt/verax/bin/backup.sh`, e uma cópia
-de `/var/lib/verax/backups`). Depois, apague a VM e o disco dela ou, para manter a VM:
+de `/var/lib/verax/backups`). A Verax não leva cópia de nada da VM, e os volumes do Wazuh (os alertas e os logs do
+manager) não são para guardar: saem com o `docker volume rm` abaixo. Para levar o nó para outra VM, só o banco e os
+segredos (`docs/runbooks/no-verax.md`, "Migração e restauração de um nó"). Depois, apague a VM e o disco dela ou, para
+manter a VM:
 
 ```bash
 sudo systemctl disable --now verax-backup.timer verax-wazuh-alerts.timer verax-wazuh-apply.timer \

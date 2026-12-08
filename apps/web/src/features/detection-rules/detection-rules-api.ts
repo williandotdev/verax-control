@@ -22,6 +22,8 @@ import { api } from '@/lib/api';
 export const ENTRIES_PAGE_SIZE = 50;
 const RULES = ['detection-rules'] as const;
 const LISTS = ['detection-lists'] as const;
+/** A cobertura (`detection-coverage/coverage-api.ts`): as sugestões mudam com as regras e as listas. */
+const COVERAGE = ['detection-coverage'] as const;
 const entriesKey = (listId: string) => ['detection-list-entries', listId] as const;
 const id = (value: string) => encodeURIComponent(value);
 
@@ -58,7 +60,7 @@ function useWrite<TInput, TOutput>(
   return useMutation({
     mutationFn: write,
     onSuccess: () => {
-      for (const key of keys) void queryClient.invalidateQueries({ queryKey: [...key] });
+      for (const key of [...keys, COVERAGE]) void queryClient.invalidateQueries({ queryKey: [...key] });
     },
   });
 }

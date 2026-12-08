@@ -2,9 +2,12 @@ import {
   AWS_BUCKET_ERROR_CODES,
   AWS_CONNECT_WINDOW_MS,
   AWS_DISCOVERY_MANUAL_INTERVAL_MS,
+  AWS_LOG_GROUP_CATEGORY_WEIGHT,
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_MAX_AUTHORIZED_WEB_SOURCES,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
+  AWS_READER_ACCOUNT_LOG_GROUPS_VERSION,
   AWS_READER_CAPABILITIES,
   AWS_READER_TEMPLATE_VERSION,
   AWS_SOURCE_GLOBAL_REGION,
@@ -28,8 +31,11 @@ import {
   type AwsReaderCapability,
   type AwsSource,
   type AwsSourceDetails,
+  awsLogGroupReader,
+  awsSourceCollector,
   awsSourceIdleState,
   type AwsSourceKind,
+  awsSourceReadByDefault,
   type AwsSourceNote,
   awsSourcesAuthorizeSchema,
   type AwsSourceState,
@@ -293,7 +299,8 @@ const LOG_GROUP_CATEGORIES: readonly (readonly [
   marker: string,
   category: NonNullable<AwsSourceDetails['category']>,
 ])[] = [
-  ['/aws/containerinsights', 'metrics'],
+  ['/performance', 'metrics'],
+  ['/ecs/', 'containers'],
   ['/aws/rds/', 'rds'],
   ['/aws/apigateway/', 'api_gateway'],
   ['API-Gateway-Execution-Logs', 'api_gateway'],
@@ -691,13 +698,17 @@ function discoveredSources(account: CloudAccount, fake: AwsFake): Discovered[] {
     ];
   }
 
-  LOG_GROUP_NAMES.forEach(([name, gb, retentionDays, tagged], index) => {
+  // Do modelo 6, o papel lê todo grupo da conta, e a etiqueta não conta (como `awsReaderLogGroupScope`).
+  const allGroups =
+    fake.templateVersion !== null && fake.templateVersion >= AWS_READER_ACCOUNT_LOG_GROUPS_VERSION;
+  LOG_GROUP_NAMES.forEach(([name, gb, retentionDays, labelled], index) => {
     const region = index % 5 === 4 ? second : main;
     const category = LOG_GROUP_CATEGORIES.find(([marker]) => name.includes(marker))?.[1] ?? 'other';
     const highVolume = category === 'vpc_flow_logs' || (retentionDays !== null && gb / retentionDays >= 1);
+    const tagged = allGroups || labelled;
     const notes: AwsSourceNote[] = [];
     if (!tagged) notes.push('tag_required');
-    if (category === 'metrics') notes.push('not_security_events');
+    if (AWS_LOG_GROUP_CATEGORY_WEIGHT[category] === 'noise') notes.push('not_security_events');
     if (highVolume) notes.push('high_volume');
     if (!can('log-groups')) notes.push('stack_update_required');
     found.push({
@@ -713,7 +724,7 @@ function discoveredSources(account: CloudAccount, fake: AwsFake): Discovered[] {
         storedBytes: Math.round(gb * GB),
         retentionDays,
         category,
-        tagged,
+        ...(!allGroups && { tagged }),
       },
       ...(!can('log-groups')
         ? missing('capability_off')
@@ -987,6 +998,7 @@ function runDiscovery(account: CloudAccount, fake: AwsFake, now: number): void {
     errors: fake.discoveryErrors,
   });
   storeDiscovery(account, fake, now);
+  readByDefault(fake, now);
   fake.lastCompletedAt = iso(now);
   fake.infrastructure = demoInfrastructure(partial);
   fake.discoveredRegions = [main, second].sort();
@@ -996,7 +1008,28 @@ function runDiscovery(account: CloudAccount, fake: AwsFake, now: number): void {
   }
 }
 
-/** A conferência de permissão pedida no painel: o grupo sem etiqueta passa a ter (o cliente rodou o comando). */
+/**
+ * A leitura por padrão, como a descoberta da API (decisão de 04/12/2026): a fonte que o papel lê, que não é ruído nem
+ * repete outra leitura e que ninguém tirou da leitura entra lida, a partir de hoje, sem o cliente autorizar.
+ */
+function readByDefault(fake: AwsFake, now: number): void {
+  for (const source of fake.sources) readSourceByDefault(fake, source, now);
+}
+
+/** Uma fonte só, pela regra da leitura por padrão (a descoberta e o "Verificar de novo"). */
+function readSourceByDefault(fake: AwsFake, source: AwsSource, now: number): void {
+  if (source.origin !== 'discovered' || fake.frozen.has(source.id)) return;
+  if (source.authorization.authorizedAt !== null || source.authorization.revokedAt !== null) return;
+  if (!awsSourceReadByDefault(source, FEATURES)) return;
+  source.authorization = { authorizedAt: iso(now), authorizedBy: null, revokedAt: null };
+  source.collectFrom = iso(now).slice(0, 10);
+  setState(source, 'authorized', 'awaiting_collector', now);
+}
+
+/**
+ * A conferência de permissão pedida no painel: o grupo que pedia a etiqueta passa a ser lido (o cliente atualizou a pilha
+ * de antes do modelo 6, que só lia o grupo etiquetado).
+ */
 function answerProbes(fake: AwsFake, now: number): void {
   for (const source of fake.sources) {
     if (source.probeRequestedAt === null) continue;
@@ -1015,25 +1048,37 @@ function answerProbes(fake: AwsFake, now: number): void {
       ...(source.kind === 'cloudwatch_log_group' && { details: { ...source.details, tagged: true } }),
     });
     if (source.authorization.revokedAt !== null) continue;
-    if (!isAuthorized(source)) setState(source, 'available', null, now);
-    else if (source.state === 'permission_error') setState(source, 'authorized', 'awaiting_collector', now);
+    if (isAuthorized(source)) {
+      if (source.state === 'permission_error') setState(source, 'authorized', 'awaiting_collector', now);
+      continue;
+    }
+    setState(source, 'available', null, now);
+    // Como a API: a fonte nunca decidida que passou a poder ser lida entra na leitura ali mesmo.
+    readSourceByDefault(fake, source, now);
   }
 }
 
 /**
  * Os coletores da demonstração: a fonte lida de bucket ou do CloudWatch passa por "configurando", "ainda sem eventos"
  * e "coletando"; a de achados, lida pela API, vai direto para "coletando" na primeira leitura que dá certo (com
- * `no_findings_yet` enquanto não traz achado), como o coletor de achados faz. Nos cenários de erro, a primeira fonte
- * autorizada pela tela para em erro de permissão (a ação do IAM que faltou, numa fonte de achados) ou em falha de
- * ingestão (o limite de requisições da AWS).
+ * `no_findings_yet` enquanto não traz achado), como o coletor de achados faz. Nos cenários de erro, uma fonte para em
+ * erro de permissão (a ação do IAM que faltou, numa fonte de achados) ou em falha de ingestão (o limite de requisições
+ * da AWS): a que alguém pôs na leitura pela tela ou, sem nenhuma, a primeira lida por padrão, quando ela já teria
+ * passado da configuração.
  */
 function runCollectors(account: CloudAccount, fake: AwsFake, now: number): void {
   if (!entersRole(account)) return;
   if (fake.scenario !== 'happy' && fake.troubled === null) {
-    fake.troubled =
-      fake.sources.find(
-        (source) => isAuthorized(source) && source.origin !== 'legacy' && !fake.frozen.has(source.id),
-      )?.id ?? null;
+    const candidates = fake.sources.filter(
+      (source) => isAuthorized(source) && source.origin !== 'legacy' && !fake.frozen.has(source.id),
+    );
+    const byUser = candidates.find((source) => source.authorization.authorizedBy !== null);
+    const [first] = candidates;
+    const ready =
+      first !== undefined &&
+      now - Date.parse(first.authorization.authorizedAt ?? first.stateSince) >=
+        DEMO_AWS_COLLECTOR_MS.configuring;
+    fake.troubled = byUser?.id ?? (ready ? first.id : null);
   }
   for (const source of fake.sources) {
     if (!isAuthorized(source) || fake.frozen.has(source.id)) continue;
@@ -1067,10 +1112,11 @@ function runCollectors(account: CloudAccount, fake: AwsFake, now: number): void 
       source.health = collectingHealth(source, now);
     } else if (
       source.method === 'api' ||
-      (source.kind === 'elb_logs' && elapsed < DEMO_AWS_COLLECTOR_MS.waitingEvents)
+      (awsSourceCollector(source.kind, source.details) === 'worker' &&
+        elapsed < DEMO_AWS_COLLECTOR_MS.waitingEvents)
     ) {
-      // A fonte de achados não tem passo intermediário: espera o coletor até a primeira leitura. O balanceador, lido pelo
-      // worker, também não passa pela configuração do Wazuh.
+      // A fonte de achados não tem passo intermediário: espera o coletor até a primeira leitura. O balanceador e o grupo
+      // de logs lido de passagem, ambos do worker, também não passam pela configuração do Wazuh.
       continue;
     } else if (elapsed >= DEMO_AWS_COLLECTOR_MS.waitingEvents) {
       setState(source, 'waiting_events', null, now);
@@ -1975,9 +2021,16 @@ export function createAwsOnboardingHandlers({
       const others = fake.sources.filter((source) => isAuthorized(source) && !pending.includes(source));
       const count = (list: readonly AwsSource[], method: AwsSource['method']) =>
         list.filter((source) => source.method === method).length;
+      // Os grupos de logs, como na API: um teto para os do Wazuh do nó e outro para os lidos de passagem.
+      const groups = (list: readonly AwsSource[], reader: 'wazuh' | 'passthrough') =>
+        list.filter(
+          (source) => source.method === 'cloudwatch' && awsLogGroupReader(source.details) === reader,
+        ).length;
+      const over = (reader: 'wazuh' | 'passthrough', max: number) =>
+        groups(pending, reader) > 0 && groups(others, reader) + groups(pending, reader) > max;
       if (
-        (count(pending, 'cloudwatch') > 0 &&
-          count(others, 'cloudwatch') + count(pending, 'cloudwatch') > AWS_MAX_AUTHORIZED_LOG_GROUPS) ||
+        over('wazuh', AWS_MAX_AUTHORIZED_LOG_GROUPS) ||
+        over('passthrough', AWS_MAX_PASSTHROUGH_LOG_GROUPS) ||
         (count(pending, 's3') > 0 &&
           count(others, 's3') + count(pending, 's3') > AWS_MAX_AUTHORIZED_S3_SOURCES) ||
         (balancers.length > 0 &&

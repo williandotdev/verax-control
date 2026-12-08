@@ -126,7 +126,7 @@ function authorizationDefaults(template: string): Record<string, string | undefi
   return {
     ReadAwsServiceLogs: defaultOf('ReadAwsServiceLogs'),
     ReadSecurityFindings: defaultOf('ReadSecurityFindings'),
-    ReadTaggedLogGroups: defaultOf('ReadTaggedLogGroups'),
+    ReadLogGroups: defaultOf('ReadLogGroups'),
   };
 }
 
@@ -159,12 +159,14 @@ describe('Conectar com AWS', () => {
     });
     const panel = await screen.findByRole('region', { name: 'Conectar a conta 111111111111' });
     // O que a integração faz e o que o cliente autoriza, antes do botão.
-    expect(panel).toHaveTextContent('Nada é coletado até você escolher e autorizar cada fonte');
+    expect(panel).toHaveTextContent(
+      'O Verax passa a ler o que encontrar e conseguir ler, a partir do dia da conexão',
+    );
     const choices = within(panel).getByRole('group', { name: 'O que você autoriza' });
     for (const label of [
       'Logs de serviços da AWS no S3',
       'Achados de segurança',
-      'Grupos do CloudWatch Logs marcados',
+      'Grupos do CloudWatch Logs da conta',
       'Saúde da operação',
     ]) {
       expect(within(choices).getByRole('checkbox', { name: label })).toBeChecked();
@@ -251,7 +253,7 @@ describe('Conectar com AWS', () => {
     );
     expect(cli).toHaveTextContent('NodeServiceAccountId=123456789012345678901');
     expect(cli).toHaveTextContent('ReadSecurityFindings=false');
-    expect(cli).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(cli).toHaveTextContent('ReadLogGroups=true');
     expect(cli).toHaveTextContent('ReadRuntimeHealth=true');
   });
 
@@ -315,7 +317,7 @@ describe('Conectar com AWS', () => {
           }),
     );
     const panel = await screen.findByRole('region', { name: 'Conectar a conta 111111111111' });
-    const groups = within(panel).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' });
+    const groups = within(panel).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' });
     await user.click(groups);
     const button = await within(panel).findByRole('button', { name: 'Conectar com AWS' });
     await waitFor(() => expect(button).toBeEnabled());
@@ -343,7 +345,7 @@ describe('Conectar com AWS', () => {
     expect(authorizationDefaults(text)).toEqual({
       ReadAwsServiceLogs: "'true'",
       ReadSecurityFindings: "'true'",
-      ReadTaggedLogGroups: "'false'",
+      ReadLogGroups: "'false'",
     });
   });
 
@@ -369,14 +371,12 @@ describe('Conectar com AWS', () => {
     expect(within(panel).getByText('arn:aws:s3:::exemplo-trilha')).toBeInTheDocument();
     // A CLI acompanha as caixas: desligar os grupos de logs muda o comando.
     const command = within(panel).getByText(/^aws cloudformation deploy/);
-    expect(command).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(command).toHaveTextContent('ReadLogGroups=true');
     // E lê o arquivo que o link deste bloco baixa: o template do repositório, sem nada preenchido.
     expect(templateFileOf(command)).toBe(link.getAttribute('download'));
     expect(templateFileOf(command)).toBe('verax-control-reader.yaml');
-    await user.click(within(panel).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }));
-    expect(within(panel).getByText(/^aws cloudformation deploy/)).toHaveTextContent(
-      'ReadTaggedLogGroups=false',
-    );
+    await user.click(within(panel).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }));
+    expect(within(panel).getByText(/^aws cloudformation deploy/)).toHaveTextContent('ReadLogGroups=false');
     expect(within(panel).getByText(/^aws cloudformation deploy/)).toHaveTextContent(
       'LogBucketArns=arn:aws:s3:::exemplo-trilha',
     );
@@ -420,7 +420,7 @@ describe('Conectar com AWS', () => {
     const box = (name: string) => within(choices).getByRole('checkbox', { name, hidden: true });
     expect(box('Logs de serviços da AWS no S3')).toBeChecked();
     expect(box('Achados de segurança')).not.toBeChecked();
-    expect(box('Grupos do CloudWatch Logs marcados')).not.toBeChecked();
+    expect(box('Grupos do CloudWatch Logs da conta')).not.toBeChecked();
     // A escolha gravada antes da saúde da operação não a tem: ela também fica desligada.
     expect(box('Saúde da operação')).not.toBeChecked();
 
@@ -434,7 +434,7 @@ describe('Conectar com AWS', () => {
     const cli = within(waiting).getByText(/^aws cloudformation deploy/);
     expect(cli).toHaveTextContent('ReadAwsServiceLogs=true');
     expect(cli).toHaveTextContent('ReadSecurityFindings=false');
-    expect(cli).toHaveTextContent('ReadTaggedLogGroups=false');
+    expect(cli).toHaveTextContent('ReadLogGroups=false');
     expect(cli).toHaveTextContent('ReadRuntimeHealth=false');
     // Baixar de novo não muda a escolha gravada: nada vai para a API.
     expect(fake.calls).toEqual([]);
@@ -494,7 +494,7 @@ describe('Conectar com AWS', () => {
     const waiting = await screen.findByRole('region', { name: 'Crie a pilha na AWS' });
     await user.click(within(waiting).getByText('O que o arquivo autoriza'));
     const findings = within(waiting).getByRole('checkbox', { name: 'Achados de segurança' });
-    const groups = within(waiting).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' });
+    const groups = within(waiting).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' });
     const again = within(waiting).getByRole('button', { name: 'Baixar o arquivo de novo' });
     await waitFor(() => expect(again).toBeEnabled());
     expect(within(waiting).getByText(/^aws cloudformation deploy/)).toBeInTheDocument();
@@ -532,11 +532,11 @@ describe('Conectar com AWS', () => {
     expect(authorizationDefaults((await browser.downloads[0]?.blob.text()) ?? '')).toEqual({
       ReadAwsServiceLogs: "'true'",
       ReadSecurityFindings: "'false'",
-      ReadTaggedLogGroups: "'true'",
+      ReadLogGroups: "'true'",
     });
     const cli = within(waiting).getByText(/^aws cloudformation deploy/);
     expect(cli).toHaveTextContent('ReadSecurityFindings=false');
-    expect(cli).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(cli).toHaveTextContent('ReadLogGroups=true');
   });
 
   it('desligar e ligar de volta com a gravação no caminho: o segundo pedido só sai depois do primeiro, e fica gravada a escolha de volta', async () => {
@@ -608,7 +608,7 @@ describe('Conectar com AWS', () => {
     expect(authorizationDefaults((await browser.downloads[0]?.blob.text()) ?? '')).toEqual({
       ReadAwsServiceLogs: "'true'",
       ReadSecurityFindings: "'true'",
-      ReadTaggedLogGroups: "'false'",
+      ReadLogGroups: "'false'",
     });
   });
 
@@ -639,7 +639,7 @@ describe('Conectar com AWS', () => {
     expect(authorizationDefaults((await browser.downloads[0]?.blob.text()) ?? '')).toEqual({
       ReadAwsServiceLogs: "'true'",
       ReadSecurityFindings: "'false'",
-      ReadTaggedLogGroups: "'false'",
+      ReadLogGroups: "'false'",
     });
   });
 
@@ -683,7 +683,7 @@ describe('Conectar com AWS', () => {
     expect(authorizationDefaults((await browser.downloads[0]?.blob.text()) ?? '')).toEqual({
       ReadAwsServiceLogs: "'true'",
       ReadSecurityFindings: "'true'",
-      ReadTaggedLogGroups: "'true'",
+      ReadLogGroups: "'true'",
     });
     // Com a escolha gravada, baixar de novo não manda mais nada.
     await waitFor(() => expect(again).toBeEnabled());
@@ -712,7 +712,7 @@ describe('Conectar com AWS', () => {
     const box = (name: string) => within(panel).getByRole('checkbox', { name, hidden: true });
     expect(box('Achados de segurança')).toBeChecked();
     expect(box('Logs de serviços da AWS no S3')).not.toBeChecked();
-    expect(box('Grupos do CloudWatch Logs marcados')).not.toBeChecked();
+    expect(box('Grupos do CloudWatch Logs da conta')).not.toBeChecked();
   });
 
   it('sem escolha gravada, o painel de criar de novo parte do que o papel tinha (as etiquetas), e não das três', async () => {
@@ -734,7 +734,7 @@ describe('Conectar com AWS', () => {
     const box = (name: string) => within(panel).getByRole('checkbox', { name, hidden: true });
     expect(box('Logs de serviços da AWS no S3')).toBeChecked();
     expect(box('Achados de segurança')).not.toBeChecked();
-    expect(box('Grupos do CloudWatch Logs marcados')).not.toBeChecked();
+    expect(box('Grupos do CloudWatch Logs da conta')).not.toBeChecked();
   });
 
   it('quem só lê vê o que seria autorizado, sem o botão; a conta desativada pede a reativação', async () => {
@@ -759,7 +759,7 @@ describe('na VM própria do cliente (chave de leitura): a escolha das autorizaç
     const user = userEvent.setup();
     const { account, fake } = open(state('not_started', { credentialMode: 'access_key' }));
     const steps = await screen.findByRole('region', { name: `Conectar a conta ${account.accountId}` });
-    await user.click(within(steps).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }));
+    await user.click(within(steps).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }));
     // A política de leitura mostrada já não tem a leitura dos grupos de logs.
     expect(steps).not.toHaveTextContent('logs:GetLogEvents');
     await user.click(within(steps).getByRole('button', { name: 'Verificar conexão' }));
@@ -781,7 +781,7 @@ describe('na VM própria do cliente (chave de leitura): a escolha das autorizaç
     expect(within(steps).getByRole('checkbox', { name: 'Achados de segurança' })).toBeChecked();
     expect(within(steps).getByRole('checkbox', { name: 'Logs de serviços da AWS no S3' })).not.toBeChecked();
     expect(
-      within(steps).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }),
+      within(steps).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }),
     ).not.toBeChecked();
     expect(steps).toHaveTextContent('guardduty:ListFindings');
     expect(steps).not.toHaveTextContent('logs:GetLogEvents');
@@ -876,7 +876,7 @@ describe('acompanhamento: só o estado da API decide o passo', () => {
       fake.set(onboardingFixture(account.id, 'awaiting_sources'));
       // Sem clique nenhum: a releitura de 5 s traz o estado novo.
       expect(
-        await screen.findByText('Aguardando autorização de fontes', { selector: 'p' }, { timeout: 12_000 }),
+        await screen.findByText('Nenhuma fonte na leitura', { selector: 'p' }, { timeout: 12_000 }),
       ).toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'Crie a pilha na AWS' })).not.toBeInTheDocument();
       expect(fake.reads()).toBeGreaterThanOrEqual(2);
@@ -975,7 +975,7 @@ describe('conferências e o "tentar de novo" de cada uma', () => {
     );
     expect(checkItem('Descoberta das fontes')).toHaveTextContent(/terminou sem conseguir ler tudo/);
     expect(checkItem('Permissão das fontes autorizadas')).toHaveTextContent(
-      'Uma fonte autorizada não pode ser lida: o grupo não tem a etiqueta verax-control = leitura.',
+      'Uma fonte autorizada não pode ser lida: a pilha é de antes e só lê os grupos com a etiqueta verax-control = leitura.',
     );
     expect(checkItem('Configuração dos coletores')).toHaveTextContent(
       /O nó não conseguiu aplicar a configuração nova da coleta.*fale com a Verax/,
@@ -1108,11 +1108,11 @@ describe('conferências e o "tentar de novo" de cada uma', () => {
         name: /Descobrir|Rodar a descoberta|Tentar de novo|Verificar de novo:/,
       }),
     ).not.toBeInTheDocument();
-    // O resto da tela continua: a conferência diz o que falta, e a fonte segue na tabela, com o "Revogar".
+    // O resto da tela continua: a conferência diz o que falta, e a fonte segue na tabela, com o "Remover da leitura".
     expect(checkItem('Descoberta das fontes')).toHaveTextContent('Pendente');
     expect(
       within(screen.getByRole('region', { name: 'Fontes autorizadas' })).getByRole('button', {
-        name: /^Revogar: GuardDuty/,
+        name: /^Remover da leitura: GuardDuty/,
       }),
     ).toBeInTheDocument();
     expect(fake.calls).toEqual([]);
@@ -1238,7 +1238,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
       }),
     );
     const stack = await screen.findByRole('region', { name: 'Pilha na AWS' });
-    expect(stack).toHaveTextContent('versão 1 (anterior: a atual é a 5)');
+    expect(stack).toHaveTextContent('versão 1 (anterior: a atual é a 6)');
     expect(stack).toHaveTextContent('Logs de serviços da AWS no S3: desligada');
     expect(stack).toHaveTextContent('Atualize a pilha');
     expect(stack).toHaveTextContent('A pilha desta conta foi criada com o modelo anterior.');
@@ -1270,7 +1270,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(command).toHaveTextContent('NodeEgressIps=203.0.113.10/32');
     expect(command).toHaveTextContent('ReadAwsServiceLogs=true');
     expect(command).toHaveTextContent('ReadSecurityFindings=true');
-    expect(command).toHaveTextContent('ReadTaggedLogGroups=true');
+    expect(command).toHaveTextContent('ReadLogGroups=true');
     expect(command).toHaveTextContent('ReadRuntimeHealth=true');
     expect(command).toHaveTextContent('LogBucketArns=""');
     // O "Verificar de novo" depois de atualizar leva as autorizações marcadas no bloco: a escolha gravada passa a ser
@@ -1311,7 +1311,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     const notice = within(stack).getByRole('status');
     expect(notice).toHaveTextContent('A pilha na AWS não está como você escolheu aqui');
     expect(notice).toHaveTextContent(
-      'Concede mais do que a sua escolha: “Achados de segurança” e “Grupos do CloudWatch Logs marcados” estão ligadas na pilha, e você não as marcou aqui.',
+      'Concede mais do que a sua escolha: “Achados de segurança” e “Grupos do CloudWatch Logs da conta” estão ligadas na pilha, e você não as marcou aqui.',
     );
     expect(notice).toHaveTextContent('Vale o que está na AWS: o Verax só lê o que a pilha permite.');
     expect(notice).toHaveTextContent('o console mantém o valor anterior');
@@ -1324,7 +1324,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(within(choices).getByRole('checkbox', { name: 'Logs de serviços da AWS no S3' })).toBeChecked();
     expect(within(choices).getByRole('checkbox', { name: 'Achados de segurança' })).not.toBeChecked();
     expect(
-      within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }),
+      within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }),
     ).not.toBeChecked();
     const download = within(stack).getByRole('button', { name: 'Baixar o arquivo da pilha' });
     await waitFor(() => expect(download).toBeEnabled());
@@ -1334,7 +1334,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(falses((await browser.downloads[0]?.blob.text()) ?? '')).toBe(falses(READER_TEMPLATE_TEXT) + 3);
     // Se a pilha está como o cliente quer, ele marca as caixas como ela está e confirma: a escolha gravada muda.
     await user.click(within(choices).getByRole('checkbox', { name: 'Achados de segurança' }));
-    await user.click(within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }));
+    await user.click(within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }));
     await user.click(within(stack).getByRole('button', { name: 'Verificar de novo' }));
     await waitFor(() =>
       expect(fake.calls).toEqual([
@@ -1373,7 +1373,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     const choices = within(stack).getByRole('group', { name: 'Como a pilha deve ficar' });
     expect(within(choices).getByRole('checkbox', { name: 'Achados de segurança' })).toBeChecked();
     expect(
-      within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs marcados' }),
+      within(choices).getByRole('checkbox', { name: 'Grupos do CloudWatch Logs da conta' }),
     ).not.toBeChecked();
   });
 
@@ -1456,7 +1456,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(stack).toHaveTextContent('(LogBucketArns): arn:aws:s3:::exemplo-trilha');
     await user.click(within(choices).getByRole('checkbox', { name: 'Achados de segurança' }));
     expect(stack).toHaveTextContent('Achados de segurança (ReadSecurityFindings): true');
-    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs marcados (ReadTaggedLogGroups): false');
+    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs da conta (ReadLogGroups): false');
     expect(within(stack).getByText(/^aws cloudformation deploy/)).toHaveTextContent(
       'ReadSecurityFindings=true',
     );
@@ -1471,7 +1471,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     // O comando lê esse mesmo arquivo, com a escolha nova e o bucket da conta.
     const command = within(stack).getByText(/^aws cloudformation deploy/);
     expect(templateFileOf(command)).toBe(browser.downloads[0]?.name);
-    expect(command).toHaveTextContent('ReadTaggedLogGroups=false');
+    expect(command).toHaveTextContent('ReadLogGroups=false');
     expect(command).toHaveTextContent('LogBucketArns=arn:aws:s3:::exemplo-trilha');
   });
 
@@ -1515,7 +1515,7 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     open(state('awaiting_sources'));
     const stack = await screen.findByRole('region', { name: 'Pilha na AWS' });
     expect(stack).toHaveTextContent('versão 2 (atual)');
-    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs marcados: ligada');
+    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs da conta: ligada');
     expect(
       within(stack).getByText('Atualizar a pilha ou mudar o que está autorizado').closest('details'),
     ).not.toHaveAttribute('open');

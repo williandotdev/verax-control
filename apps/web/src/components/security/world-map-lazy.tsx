@@ -28,6 +28,8 @@ export function LazyWorldMap({
 }: {
   traffic: WorldTraffic;
   userId: string;
+  /** Abre a lista de quem mandou as suspeitas de um país (o clique no ponto, na lista ou no número). */
+  onPickCountry?: (code: string) => void;
   fallback?: ReactNode;
 }) {
   return (

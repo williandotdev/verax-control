@@ -12,10 +12,12 @@ import { formatDate } from '@/lib/format';
 /** Requisições de uma origem na janela. */
 export interface OriginCounts {
   requests: number;
-  /** Recusadas no caminho (bloqueio do WAF ou do balanceador). */
+  /** Barradas pelo WAF. */
   blocked: number;
-  /** Suspeitas: sondagem, ferramenta de ataque ou falha de login. */
+  /** Suspeitas: sondagem de caminho sensível ou ferramenta de ataque (no servidor de antes, também a falha de login). */
   flagged: number;
+  /** Falhas de login, à parte. Sem o número (o servidor de antes), elas estão nas suspeitas. */
+  loginFailures?: number;
 }
 
 export interface CountryTraffic extends OriginCounts {
@@ -132,6 +134,9 @@ const addCounts = (a: OriginCounts, b: OriginCounts): OriginCounts => ({
   requests: a.requests + count(b.requests),
   blocked: a.blocked + count(b.blocked),
   flagged: a.flagged + count(b.flagged),
+  ...((a.loginFailures !== undefined || b.loginFailures !== undefined) && {
+    loginFailures: (a.loginFailures ?? 0) + count(b.loginFailures ?? 0),
+  }),
 });
 
 export interface TrafficSummary {

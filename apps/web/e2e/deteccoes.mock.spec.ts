@@ -6,7 +6,7 @@ import { skipDemoTour } from './demo-tour';
  * Tela Detecções (16/11/2026, no lugar da Torre, de Incidentes, de Achados e de Relatórios) no navegador, sobre a
  * demonstração (`dev:mock`): sem violação de acessibilidade (WCAG 2.2 AA, inclusive contraste) nos dois temas, no
  * computador e a 390 px, com o que só aparece na interação (a gaveta da coleta com o pulso, a lista de alertas e a de
- * incidentes, os alertas de um incidente, o detalhe ao lado ou na gaveta, o diálogo de promover a incidente, os filtros
+ * incidentes, os alertas de um incidente, o detalhe numa janela modal, o diálogo de promover a incidente, os filtros
  * a mais e as análises); sem rolagem horizontal da página; o resumo recolhido lembrado; os endereços de antes; e a
  * exportação em CSV.
  */
@@ -102,8 +102,8 @@ test.describe('tela Detecções (modo mock)', () => {
         ).toBeVisible();
         expect(await violations(page)).toEqual([]);
 
-        // O alerta a validar: o diálogo de promover a incidente, com os relacionados.
-        // No celular, o detalhe abre numa gaveta modal, que tira o resto da tela da árvore de acessibilidade.
+        // O alerta a validar: o diálogo de promover a incidente, com os relacionados. O detalhe abre numa janela modal,
+        // que tira o resto da tela da árvore de acessibilidade.
         await page.goto(`/?alerta=${BUCKET_ALERT}`);
         await page.getByRole('button', { name: 'É uma ameaça real' }).click();
         const promote = page.getByRole('dialog', { name: 'Promover a incidente' });
@@ -112,12 +112,8 @@ test.describe('tela Detecções (modo mock)', () => {
         await noHorizontalScroll(page);
         await promote.getByRole('button', { name: 'Cancelar' }).click();
         await expect(promote).toHaveCount(0);
-        if (device === 'celular') {
-          await page.keyboard.press('Escape');
-          await expect(page.getByRole('dialog')).toHaveCount(0);
-        } else {
-          await page.getByRole('button', { name: 'Fechar o detalhe' }).click();
-        }
+        await page.getByRole('button', { name: 'Fechar o detalhe' }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
 
         // A lista de incidentes, com os alertas de um incidente abertos e os filtros a mais.
         await page.getByRole('button', { name: 'Incidentes', exact: true }).click();
@@ -139,14 +135,11 @@ test.describe('tela Detecções (modo mock)', () => {
         await expect(more).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Mais filtros' })).toBeFocused();
 
-        // O detalhe: ao lado da lista no computador, numa gaveta no celular.
+        // O detalhe numa janela por cima da tela; no celular, ela ocupa a tela inteira.
         await list
           .getByRole('button', { name: /^Abrir o incidente: Atividade suspeita com a chave/ })
           .click();
-        const detail =
-          device === 'computador'
-            ? page.getByRole('complementary', { name: INCIDENT_TITLE })
-            : page.getByRole('dialog', { name: INCIDENT_TITLE });
+        const detail = page.getByRole('dialog', { name: INCIDENT_TITLE });
         await expect(detail.getByRole('heading', { name: 'Resumo' })).toBeVisible();
         await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
         expect(await violations(page)).toEqual([]);
@@ -287,7 +280,7 @@ test.describe('tela Detecções (modo mock)', () => {
     );
   });
 
-  test('teclado: o detalhe ao lado abre com Enter, fecha com Esc e o foco volta para o item', async ({
+  test('teclado: o detalhe abre numa janela com Enter, prende o foco, fecha com Esc e o foco volta para o item', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -297,25 +290,68 @@ test.describe('tela Detecções (modo mock)', () => {
     });
     await finding.focus();
     await page.keyboard.press('Enter');
-    const aside = page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' });
-    await expect(aside.getByRole('heading', { level: 2 })).toBeFocused();
-    // Não é modal: a lista continua na árvore de acessibilidade.
-    await expect(page.getByRole('table', { name: 'Alertas do cliente' })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`alerta=${FINDING}`));
+    const detail = page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' });
+    await expect(detail.getByRole('heading', { level: 2 })).toBeFocused();
+    // Modal: a lista sai da árvore de acessibilidade; o radar continua na tela, por trás da janela.
+    await expect(page.getByRole('table', { name: 'Alertas do cliente' })).toHaveCount(0);
+    await expect(page.locator('[data-tour="deteccoes-radar"]')).toBeVisible();
+    // O foco fica preso na janela, para a frente e para trás.
+    const inside = () => page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null);
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab']) {
+      await page.keyboard.press(key);
+      expect(await inside(), key).toBe(true);
+    }
+    expect(await violations(page)).toEqual([]);
     await page.keyboard.press('Escape');
-    await expect(aside).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    await expect(page).not.toHaveURL(/alerta=/);
     await expect(finding).toBeFocused();
   });
+
+  for (const [device, width, height] of [
+    ['computador', 1440, 900],
+    ['celular', 390, 844],
+  ] as const) {
+    test(`"Anterior" e "Próximo" passam de um alerta ao outro sem fechar (${device})`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page);
+      await page
+        .getByRole('table', { name: 'Alertas do cliente' })
+        .getByRole('button', { name: /^Abrir o alerta: / })
+        .first()
+        .click();
+      const detail = page.getByRole('dialog');
+      await expect(detail.getByText(/^Alerta 1 de \d+ nesta página da lista$/)).toBeAttached();
+      await expect(detail.getByRole('button', { name: 'Alerta anterior' })).toBeDisabled();
+      const first = page.url();
+      const next = detail.getByRole('button', { name: 'Próximo alerta' });
+      await next.click();
+      await expect(page).not.toHaveURL(first);
+      await expect(detail.getByText(/^Alerta 2 de \d+ nesta página da lista$/)).toBeAttached();
+      await expect(next).toBeFocused();
+      if (device === 'celular') {
+        // No celular, a janela ocupa a tela inteira, sem rolar para o lado.
+        expect(await detail.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+        await noHorizontalScroll(page);
+      }
+      await detail.getByRole('button', { name: 'Alerta anterior' }).click();
+      await expect(page).toHaveURL(first);
+      await page.keyboard.press('Escape');
+      await expect(detail).toHaveCount(0);
+    });
+  }
 
   test('os endereços de antes levam à visão equivalente', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/incidentes/${INCIDENT}`);
     await expect(page).toHaveURL(new RegExp(`/\\?incidente=${INCIDENT}$`));
-    await expect(page.getByRole('complementary', { name: INCIDENT_TITLE })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: INCIDENT_TITLE })).toBeVisible();
 
     await page.goto(`/achados?achado=${FINDING}`);
     await expect(page).toHaveURL(`/?visao=alertas&alerta=${FINDING}`);
     await expect(
-      page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' }),
+      page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' }),
     ).toBeVisible();
 
     await page.goto('/relatorios?aba=mitre');

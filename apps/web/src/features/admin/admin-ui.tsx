@@ -27,7 +27,7 @@ export function AdminShell({
     <section className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold">{title}</h1>
+          <h1 className="text-page">{title}</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
         </div>
         {!missingTenant && action}
@@ -67,7 +67,7 @@ export function SelectInput({
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-erro` : undefined}
-        className="h-10 w-full rounded-md border border-border-strong bg-surface-raised px-3 text-sm aria-invalid:border-critical"
+        className="h-10 w-full rounded-field border border-border-strong bg-surface-raised px-3 text-sm aria-invalid:border-critical"
         {...props}
       >
         {options.map((option) => (

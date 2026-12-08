@@ -17,10 +17,10 @@ export function SourcesTabs({ permissions }: { permissions: readonly Permission[
   if (!SOURCE_TABS.some((tab) => tab.to === pathname)) return null;
   const visible = SOURCE_TABS.filter((tab) => permissions.includes(tab.permission));
   return (
-    <nav aria-label="Fontes" data-tour="fontes-abas" className="mb-4 space-y-2">
-      <p className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">Fontes</p>
+    <nav aria-label="Fontes" data-tour="fontes-abas" className="mb-5 space-y-2">
+      <p className="text-xs font-medium tracking-[0.08em] text-muted-foreground uppercase">Fontes</p>
       {visible.length > 1 && (
-        <ul className="flex gap-1 border-b">
+        <ul className="glass inline-flex gap-1 rounded-full p-1">
           {visible.map((tab) => (
             <li key={tab.to}>
               <NavLink
@@ -28,11 +28,11 @@ export function SourcesTabs({ permissions }: { permissions: readonly Permission[
                 end
                 className={({ isActive }) =>
                   cn(
-                    '-mb-px inline-flex items-center border-b-2 px-3 py-2 text-sm max-md:min-h-11',
-                    'focus-visible:outline-2 focus-visible:outline-ring',
+                    'inline-flex items-center rounded-full px-4 py-1.5 text-sm transition-colors max-md:min-h-11',
+                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                     isActive
-                      ? 'border-foreground font-medium text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground',
+                      ? 'bg-primary font-medium text-primary-foreground'
+                      : 'text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground',
                   )
                 }
               >

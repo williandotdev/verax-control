@@ -91,7 +91,7 @@ export function PublishPanel({
               <input
                 id={`${ids}-vigencia`}
                 type="datetime-local"
-                className="h-9 rounded-md border border-border-strong bg-surface-raised px-3 text-sm"
+                className="h-9 rounded-field border border-border-strong bg-surface-raised px-3 text-sm"
                 value={effectiveFrom}
                 onChange={(event) => setEffectiveFrom(event.target.value)}
                 aria-describedby={`${ids}-vigencia-dica`}

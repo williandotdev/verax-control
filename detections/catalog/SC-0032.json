@@ -1,18 +1,18 @@
 {
   "id": "SC-0032",
-  "title": "Regra gerenciada do WAF em contagem que deixou o ataque passar",
-  "goal": "Detectar, pelo log do WAF lido de passagem, requisições liberadas que uma regra gerenciada da AWS reconheceu como ataque (injeção de SQL, entradas maliciosas conhecidas, ataques a sistema operacional ou aplicação) mas que está em contagem (COUNT), e as de listas de reputação em volume.",
-  "logSources": ["waf"],
-  "rules": ["990705"],
+  "title": "Permissões postas direto em usuários e grupos IAM",
+  "goal": "Detectar política inline posta direto num usuário ou num grupo IAM (a de administrador fica no cenário de privilégio de administrador). Permissão fora das políticas gerenciadas é difícil de auditar e é um jeito comum de ampliar o acesso de uma identidade comprometida.",
+  "logSources": ["cloudtrail"],
+  "rules": ["100333"],
   "providerDetection": false,
   "mitre": {
-    "tactics": ["Initial Access"],
-    "techniques": ["T1190"]
+    "tactics": [],
+    "techniques": ["T1098.003"]
   },
-  "severity": "high",
-  "expectedResponse": "Ver o que a aplicação respondeu às requisições citadas. Se a regra está em contagem por falso positivo, refinar a exceção no WAF; se não, passá-la para bloqueio.",
+  "severity": "medium",
+  "expectedResponse": "Ler a política posta e confirmar com o dono da conta se ela era esperada. Se não era: removê-la, revisar o que a identidade fez com a permissão nova e tratar quem a pôs como possivelmente comprometido.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
-  "quietExpected": true,
+  "quietExpected": false,
   "evidence": []
 }

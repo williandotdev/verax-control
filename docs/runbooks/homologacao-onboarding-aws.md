@@ -119,7 +119,7 @@ usa esse estado):
 
    **Esperado:** só linhas `Default:`. Duas a mais: a do `NodeServiceAccountId` (o ID de 21 dígitos) e a do
    `NodeEgressIps` (`<nat_ip>/32`), que o template do repositório não traz. Duas trocadas: a do `Audience` (o valor
-   deste nó, agora entre aspas) e a do `ReadTaggedLogGroups` (`'false'`). Nenhuma outra linha, nenhum recurso e
+   deste nó, agora entre aspas) e a do `ReadLogGroups` (`'false'`). Nenhuma outra linha, nenhum recurso e
    nenhuma declaração de política.
 
 5. No CloudFormation da conta de teste: _Create stack_ → _Upload a template file_ → o arquivo; nome
@@ -179,6 +179,11 @@ no S3: ligada", "Achados de segurança: ligada", "Grupos do CloudWatch Logs marc
 
 ### H-03. IAM: `logs:GetLogEvents` honra a tag do grupo _(não provado sem a AWS)_
 
+> **Do modelo 6 (04/12/2026), a leitura dos grupos não depende mais da tag**: com a pilha atual, as três chamadas dão
+> `PERMITIDO` nos **dois** grupos, e o que se prova é outra coisa: um grupo de **outra conta** continua negado, e
+> `logs:Unmask` e as escritas (`put_log_events`, `tag_resource`) seguem `AccessDeniedException`. O roteiro abaixo vale
+> para uma pilha do modelo 5, enquanto houver cliente nele.
+
 A referência do IAM lista a condição `aws:ResourceTag` para `GetLogEvents`, mas o recurso da chamada é o stream, que
 não tem tag própria. É preciso ver as duas pontas: com a tag, a leitura passa; sem a tag, é negada.
 
@@ -197,7 +202,7 @@ não tem tag própria. É preciso ver as duas pontas: com a tag, a leitura passa
    ```
 
 2. Ligue a autorização dos grupos de logs: em "Pilha na AWS" → "Atualize a pilha", marque "Grupos do CloudWatch Logs
-   marcados", baixe o arquivo, atualize a pilha (**confira o parâmetro `ReadTaggedLogGroups` em `true` na tela dos
+   da conta", baixe o arquivo, atualize a pilha (**confira o parâmetro `ReadLogGroups` em `true` na tela dos
    parâmetros**) e clique em "Verificar de novo". Autorize no painel o grupo `/verax/homolog/com-tag` (para o profile
    da conta existir no manager).
 3. No nó, com o papel:
@@ -447,6 +452,14 @@ ACL com o log no Firehose aparece como "destino não lido"; sem log, "sem destin
 
 ### H-15. Grupo do CloudWatch Logs: com e sem a tag, o atraso de 10 min e a fila sem dono
 
+> **Do modelo 6:** o passo 1 não existe mais (nenhum grupo pede etiqueta, e a descoberta já põe os grupos na leitura,
+> "Lida por padrão"). Só o grupo de peso `standard` (CloudTrail, bancos, EKS) entra na leitura por padrão e no
+> `ossec.conf`: para os passos 2 a 7, use um grupo com nome de banco, por exemplo
+> `/aws/rds/instance/verax-homolog/postgresql`. Um grupo de nome próprio (`/verax/homolog/...`) é de aplicação, pesado:
+> fica em "Fora da leitura" com "fora da leitura por padrão: volume alto" enquanto o leitor de passagem da categoria
+> não existe; com "Ler" (e o aviso de volume), ele entra no `ossec.conf`, como antes do modelo 6. Confira também que um
+> grupo que recebe a cópia de uma trilha já lida pelo bucket fica fora, com "repete outra leitura".
+
 Com os grupos da H-03 e a autorização ligada:
 
 1. **Sem a tag:** o grupo `/verax/homolog/sem-tag` aparece na lista dos grupos, sem caixa de marcar, com "Como
@@ -582,8 +595,10 @@ achados novos ou atualizados depois de o export ser ligado).
    "Erro de permissão" (`capability_off`), sem nenhuma chamada negada no CloudTrail (o nó nem tenta); as outras
    seguem coletando; a conta fica "Erro de permissão"; nenhum aviso de diferença (a escolha gravada é a da pilha).
    Ligue de novo pelo mesmo bloco e verifique: voltam a "Coletando", sem autorizar de novo.
-3. **Um grupo de logs:** tire a tag (`aws logs untag-resource --resource-arn … --tag-keys verax-control`) e clique em
-   "Tentar de novo". **Esperado:** "Erro de permissão" (`tag_missing`), e o grupo sai da lista do manager.
+3. **Um grupo de logs:** "Remover da leitura" na linha dele (do modelo 6, a tag não muda nada). **Esperado:** o grupo
+   vai para "Fora da leitura" com "Voltar a ler", sai da lista do manager e não volta sozinho na descoberta seguinte.
+   Numa pilha do modelo 5: tire a tag (`aws logs untag-resource --resource-arn … --tag-keys verax-control`) e clique em
+   "Tentar de novo"; **esperado** "Erro de permissão" (`tag_missing`), e o grupo sai da lista do manager.
 4. **Tudo:** apague a pilha. **Esperado:** em até 25 min (a conferência de 15 em 15 min, mais as tentativas), ou na
    hora com "Verificar conexão", a conta fica "Desconectada" (`trust_denied`); as fontes e as autorizações continuam
    guardadas; nada mais é lido (o CloudTrail só mostra entradas recusadas no papel). Crie a pilha de novo pelo
@@ -655,6 +670,19 @@ configuração do manager (H-11, H-15, H-22); o mesmo número nas execuções do
 (`journalctl -u verax-wazuh-apply`). No log do worker, a tarefa `wazuh-config` com `cloudWatch: owner` (ou `empty`,
 sem grupo autorizado) depois de cada troca única; `unproven` só nos casos da H-15 (dois clientes), logo depois de o
 nó reiniciar (H-23) e depois de uma aplicação que derrubou o manager.
+
+### H-26. A configuração que o manager lê é a gerada
+
+Depois de uma autorização (H-11) e de uma revogação, e de novo depois de `sudo systemctl restart verax-wazuh`:
+
+```bash
+sudo journalctl -u verax-wazuh-apply -u verax-wazuh --since '-20 min' | grep -E 'lê a configuração gerada|não lê|AVISO|ERRO'
+```
+
+**Esperado:** "O manager lê a configuração gerada." em cada execução, o `applied` com `"status":"ok"`, e nenhum
+"AVISO: o manager subiu sem a configuração gerada" (a recuperação) nem "não lê". Até 04/12/2026, o manager seguia com a
+configuração da instalação depois de qualquer mudança de fonte, com o sinal ok (`infra/wazuh/README.md`, "Como a
+configuração chega ao manager").
 
 ## 5. Custos e limpeza
 

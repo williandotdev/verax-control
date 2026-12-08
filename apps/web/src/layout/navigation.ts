@@ -82,10 +82,11 @@ export const NAVIGATION: NavGroup[] = [
         permission: 'protected_resources:read',
       },
       { to: '/cadastros/excecoes', label: 'Exceções', icon: BellOff, permission: 'alert_exceptions:read' },
-      // As regras de detecção do cliente (a equipe da Verax cadastra; os administradores leem).
+      // Casos de uso (04/12/2026): o padrão da Verax, as regras exclusivas do cliente e as sugestões (a equipe da Verax
+      // cadastra; os administradores leem e pedem). O endereço é o das antigas "Regras de detecção".
       {
         to: '/cadastros/regras',
-        label: 'Regras de detecção',
+        label: 'Casos de uso',
         icon: ListChecks,
         permission: 'cloud_accounts:read',
         roles: ['admin_verax', 'admin_cliente'],

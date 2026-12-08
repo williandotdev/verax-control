@@ -4,7 +4,7 @@ Roteiro para registrar o app OAuth da Verax no Cloudflare e conferir, num **nó 
 de teste**, o que os testes do repositório não provam: eles usam um Cloudflare falso (`apps/api/test/support/`) e, no
 painel, uma demonstração (`apps/web/src/mocks/cloudflare-oauth.ts`). O desenho e o que já está no código estão em
 `docs/ARQUITETURA.md`, seção "Conectar com Cloudflare (OAuth, CF-1 a CF-9)". Cada conferência tem um número (HC-01 a
-HC-22); anote o resultado na tabela do fim e copie o resumo em `docs/STATUS.md`.
+HC-22); anote o resultado na tabela do fim e copie o resumo num arquivo novo em `docs/status/`.
 
 > **Nunca rode este roteiro com a conta de um cliente.** Ele autoriza, revoga, nega e apaga de propósito. Use uma conta
 > Cloudflare de teste da Verax, sem dado de cliente, e o nó de homologação, sem nenhum cliente de verdade. Os valores
@@ -93,7 +93,7 @@ Para cada uma: o que fazer, o que esperar e onde olhar. "Auditoria" é a trilha 
 - Desautorize o app nas contas de teste (Connected Applications) e apague as contas cadastradas no nó de homologação.
 - Volte `cloudflare_oauth` para `null` se a homologação não terminar no mesmo dia.
 - Só com a tabela inteira em "ok": tornar o app público (passo irreversível), liberar o primeiro cliente em
-  `tenant_slugs` e registrar a data em `docs/STATUS.md`.
+  `tenant_slugs` e registrar a data num arquivo novo em `docs/status/`.
 
 ## 6. Resultado
 
