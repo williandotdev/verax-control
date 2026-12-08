@@ -107,7 +107,7 @@ export function LogBucketsEditor({
         <ul className="space-y-3">
           {rows.map((row, index) => (
             <li key={row.key}>
-              <fieldset className="grid min-w-0 items-start gap-2 rounded-md border p-2 sm:grid-cols-[13rem_minmax(0,1fr)_auto]">
+              <fieldset className="grid min-w-0 items-start gap-2 rounded-field border p-2 sm:grid-cols-[13rem_minmax(0,1fr)_auto]">
                 <legend className="sr-only">Bucket {index + 1}</legend>
                 <SelectInput
                   label="Fonte"
@@ -203,7 +203,7 @@ export function AwsLogBuckets({
 }) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby={titleId} className="space-y-3 rounded-field border p-3">
       <h3 id={titleId} className="text-sm font-semibold">
         Buckets fora do padrão
       </h3>
@@ -275,7 +275,7 @@ function AwsLogBucketsForm({ account }: { account: CloudAccount }) {
       />
       <FormError error={update.error} />
       {saved === 'changed' && (
-        <p role="status" className="rounded-md border border-medium/70 bg-medium/15 p-2 text-sm">
+        <p role="status" className="rounded-field border border-medium/70 bg-medium/15 p-2 text-sm">
           Buckets salvos, e a lista mudou. Se a pilha {AWS_READER_STACK_NAME} já existe na conta, atualize o{' '}
           <code className="font-mono text-xs">LogBucketArns</code> dela com a lista nova (os passos e o
           comando da CLI estão em &ldquo;Pilha na AWS&rdquo;, acima) e depois clique em Verificar conexão. Até

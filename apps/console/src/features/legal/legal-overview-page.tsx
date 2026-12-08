@@ -4,6 +4,7 @@ import { CurrentBadge, StatusBadge } from '@/components/badges';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Explainer } from '@/components/ui/explainer';
 import type { LegalVersionSummary } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { formatBytes, LEGAL_KIND_CONFIGS, type LegalKindConfig } from './kinds';
@@ -11,7 +12,7 @@ import { useLegalOverview } from './queries';
 
 function VersionsTable({ config, versions }: { config: LegalKindConfig; versions: LegalVersionSummary[] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-field border">
       <table className="w-full text-sm">
         <caption className="sr-only">{`Versões: ${config.title}`}</caption>
         <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
@@ -99,7 +100,7 @@ function KindCard({ config, versions }: { config: LegalKindConfig; versions: Leg
         </div>
       </CardHeader>
       {current === undefined ? (
-        <p className="mb-3 flex items-start gap-2 rounded-lg border border-high/60 bg-high/10 p-3 text-sm">
+        <p className="mb-3 flex items-start gap-2 rounded-field border border-high/60 bg-high/10 p-3 text-sm">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-high" />
           Nenhuma versão publicada: o site não tem o que mostrar em {config.sitePath} e o checkout fica
           fechado até as três publicadas.
@@ -142,10 +143,15 @@ export function LegalOverviewPage() {
       <header className="max-w-3xl space-y-1">
         <h1 className="text-page">Textos legais</h1>
         <p className="text-sm text-muted-foreground">
-          Termos de uso, Política de privacidade e DPA, em Markdown. O site mostra a versão vigente de cada
-          um, e o checkout exige o aceite das três vigentes. Publicar uma versão nova vale na hora: quem
-          comprar depois aceita a nova; quem já é cliente continua com a que aceitou.
+          Termos de uso, Política de privacidade e DPA, em Markdown.
         </p>
+        <Explainer about="Textos legais">
+          <p>
+            O site mostra a versão vigente de cada um, e o checkout exige o aceite das três vigentes. Publicar
+            uma versão nova vale na hora: quem comprar depois aceita a nova; quem já é cliente continua com a
+            que aceitou.
+          </p>
+        </Explainer>
       </header>
       {overview.isPending && <LoadingState label="Carregando os textos" />}
       {overview.isError && <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />}

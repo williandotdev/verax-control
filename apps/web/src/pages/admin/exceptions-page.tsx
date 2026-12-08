@@ -128,7 +128,10 @@ export function ExceptionsPage() {
   return (
     <AdminShell
       title="Exceções"
-      description="Comportamentos esperados do cliente. Um alerta da regra com o mesmo usuário, IP ou recurso entra como legítimo, sem pedir decisão."
+      description="Comportamentos esperados do cliente."
+      details={
+        <p>Um alerta da regra com o mesmo usuário, IP ou recurso entra como legítimo, sem pedir decisão.</p>
+      }
       action={canWrite && <Button onClick={() => setOpen(NEW)}>Nova exceção</Button>}
     >
       <DataTable
@@ -263,7 +266,7 @@ function CreateException({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <p className="rounded-md border p-3 text-sm">
+      <p className="rounded-field border p-3 text-sm">
         O caminho mais fácil é criar a exceção a partir de um alerta ou de um caso, em Detecções: ali a regra,
         o campo e o valor já vêm preenchidos. Aqui, para quem já sabe o número da regra.
       </p>

@@ -54,7 +54,7 @@ export function EscalationContactStatus({
   resend: { mutate: () => void; isPending: boolean; isSuccess: boolean; error: unknown };
 }) {
   return (
-    <div className={cn('space-y-2 rounded-md border p-3 text-sm', STATUS_STYLE[contact.status])}>
+    <div className={cn('space-y-2 rounded-field border p-3 text-sm', STATUS_STYLE[contact.status])}>
       <p>
         <span className="font-medium">Situação:</span>{' '}
         <span>{ESCALATION_CONTACT_STATUS_LABELS[contact.status]}</span>

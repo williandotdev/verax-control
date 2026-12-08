@@ -249,13 +249,9 @@ function GuidedInstall({ install }: { install: AgentInstall }) {
           })
         }
       >
-        <Tabs.List aria-label="Sistema da instância" className="flex flex-wrap gap-1 border-b">
+        <Tabs.List aria-label="Sistema da instância" className="pill-tabs">
           {PLATFORMS.map((value) => (
-            <Tabs.Trigger
-              key={value}
-              value={value}
-              className="-mb-px border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:font-medium data-[state=active]:text-foreground"
-            >
+            <Tabs.Trigger key={value} value={value} className="pill-tab max-md:min-h-11">
               {PLATFORM_LABELS[value]}
             </Tabs.Trigger>
           ))}
@@ -335,7 +331,7 @@ function EnrollmentPassword({
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   if (!install.canEnroll) {
     return (
-      <p className="rounded-md border p-3 text-sm">
+      <p className="rounded-field border p-3 text-sm">
         Só quem administra o ambiente vê a senha de registro. Peça a essa pessoa para rodar o script, ou para
         preencher a senha no lugar de <code className="font-mono">&lt;SENHA-DE-REGISTRO&gt;</code>.
       </p>
@@ -343,7 +339,7 @@ function EnrollmentPassword({
   }
   if (install.enrollmentPassword === null) {
     return (
-      <p role="alert" className="rounded-md border border-high/60 bg-high/10 p-3 text-sm">
+      <p role="alert" className="rounded-field border border-high/60 bg-high/10 p-3 text-sm">
         O ambiente chegou ao limite de {install.maxAgents} agentes. Para registrar outros, fale com o suporte
         da Verax (o limite faz parte do plano).
       </p>
@@ -367,7 +363,7 @@ function EnrollmentPassword({
       <div className="flex flex-wrap items-center gap-2">
         <code
           id={valueId}
-          className="break-all rounded-md border bg-surface-raised px-3 py-2 font-mono text-sm"
+          className="break-all rounded-field border bg-surface-raised px-3 py-2 font-mono text-sm"
         >
           {revealed ? password : ENROLLMENT_MASK}
         </code>
@@ -529,7 +525,7 @@ function AgentList({ action }: { action: ReactNode }) {
         <p
           className={cn(
             'text-sm',
-            stale ? 'rounded-md border border-high/60 bg-high/10 p-3' : 'text-muted-foreground',
+            stale ? 'rounded-field border border-high/60 bg-high/10 p-3' : 'text-muted-foreground',
           )}
         >
           {stale

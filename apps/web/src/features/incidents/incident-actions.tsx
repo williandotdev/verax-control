@@ -92,10 +92,10 @@ export function PromoteDialog({
     >
       <Dialog.Portal>
         {/* O fundo é uma div comum (a CSP recusa o estilo que o overlay do Radix injeta); ver `Sheet`. */}
-        <div aria-hidden className="pointer-events-auto fixed inset-0 z-50 bg-foreground/30" />
+        <div aria-hidden className="overlay pointer-events-auto fixed inset-0 z-50" />
         <Dialog.Content
           data-sheet=""
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-surface shadow-lg focus:outline-none"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-panel border bg-surface shadow-float focus:outline-none"
         >
           <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
             <header className="flex items-start justify-between gap-3 border-b px-5 py-4">
@@ -115,7 +115,7 @@ export function PromoteDialog({
             <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
               <fieldset className="space-y-2">
                 <legend className="text-sm font-semibold">Alertas do incidente</legend>
-                <ul className="divide-y rounded-md border">
+                <ul className="divide-y rounded-field border">
                   <li className="flex items-start gap-2 px-3 py-2 text-sm">
                     <input type="checkbox" checked disabled aria-label={`Este alerta: ${finding.title}`} />
                     <AlertLine finding={finding} note="este alerta" />

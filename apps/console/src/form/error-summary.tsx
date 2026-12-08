@@ -20,7 +20,7 @@ export function ErrorSummary({ issues, title }: { issues: readonly ValidationIss
       tabIndex={-1}
       role="alert"
       aria-labelledby="resumo-erros-titulo"
-      className="space-y-2 rounded-lg border border-critical/40 bg-critical/5 p-4"
+      className="space-y-2 rounded-field border border-critical/40 bg-critical/5 p-4"
     >
       <p id="resumo-erros-titulo" className="flex items-center gap-2 font-medium">
         <TriangleAlert aria-hidden className="size-4 text-critical" />

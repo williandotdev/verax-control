@@ -29,7 +29,7 @@ export class FormErrorBoundary extends Component<Props, State> {
     return (
       <div
         role="alert"
-        className="flex flex-col items-start gap-3 rounded-lg border border-critical/40 bg-critical/5 p-4"
+        className="flex flex-col items-start gap-3 rounded-field border border-critical/40 bg-critical/5 p-4"
       >
         <p className="flex items-center gap-2 font-medium">
           <TriangleAlert aria-hidden className="size-4 text-critical" />

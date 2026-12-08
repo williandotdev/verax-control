@@ -101,7 +101,7 @@ export function ReportTable<Row>({
   return (
     <ReportSection caption={caption} file={file} rows={rows} csv={exported}>
       {rows.length === 0 ? (
-        <p className="rounded-md border p-3 text-sm text-muted-foreground">{empty}</p>
+        <p className="rounded-field border p-3 text-sm text-muted-foreground">{empty}</p>
       ) : (
         <Collapsible label={collapsed}>
           // Rola por dentro no celular: o foco pelo teclado deixa ler as colunas da direita sem mouse.
@@ -109,7 +109,7 @@ export function ReportTable<Row>({
             role="region"
             aria-label={`Tabela: ${caption}`}
             tabIndex={0}
-            className="overflow-x-auto rounded-md border focus-visible:outline-2 focus-visible:outline-ring"
+            className="overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring"
           >
             <table className="w-full text-sm">
               <caption className="sr-only">{caption}</caption>

@@ -9,7 +9,7 @@ import type { DemoSignIn } from './entry';
  * de verdade. As credenciais só valem no mock do navegador.
  */
 
-const hintClass = 'space-y-2 rounded-md border bg-medium/10 p-3 text-xs';
+const hintClass = 'space-y-2 rounded-field border bg-medium/10 p-3 text-xs';
 
 /** Avisa o leitor de tela do preenchimento (o foco já foi para o botão de envio). */
 function Filled({ message }: { message: string | null }) {

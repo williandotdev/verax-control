@@ -79,7 +79,7 @@ export function IncidentDetailView({
           Resumo
         </h3>
         <p className="text-sm leading-relaxed">{incidentSummary(incident)}</p>
-        <p className="rounded-md border bg-foreground/[0.03] p-3 text-sm">
+        <p className="rounded-field border bg-foreground/[0.03] p-3 text-sm">
           <strong>Primeiro passo:</strong> {incidentRecommendation(incident)}
         </p>
       </section>
@@ -196,7 +196,7 @@ function StatusAndAssignee({ incident, canWrite }: { incident: IncidentDetail; c
   return (
     <section
       aria-labelledby="incidente-tratamento"
-      className="space-y-2 rounded-md border p-3 max-md:[&_select]:h-11"
+      className="space-y-2 rounded-field border p-3 max-md:[&_select]:h-11"
     >
       <h3 id="incidente-tratamento" className="text-sm font-semibold">
         Tratamento

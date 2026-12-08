@@ -108,9 +108,9 @@ function Suggestions({ data }: { data: QualityReport }) {
         {days} dias. Nada é criado sozinho: confira e crie, se fizer sentido.
       </p>
       {data.suggestions.length === 0 ? (
-        <p className="rounded-md border p-3 text-sm text-muted-foreground">Nenhuma sugestão no período.</p>
+        <p className="rounded-field border p-3 text-sm text-muted-foreground">Nenhuma sugestão no período.</p>
       ) : (
-        <ul className="divide-y rounded-md border text-sm">
+        <ul className="divide-y rounded-field border text-sm">
           {data.suggestions.map((suggestion) => {
             const key = `${suggestion.ruleId}|${suggestion.field}|${suggestion.value}`;
             return (
