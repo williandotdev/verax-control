@@ -19,6 +19,7 @@ import {
   type CatalogueContext,
   type DiscoveredSource,
   isLegacyBucket,
+  logGroupScopeOf,
 } from './catalogue.js';
 import type { DiscoveryClients } from './clients.js';
 import { ReadOnlyViolation } from './read-only.js';
@@ -36,8 +37,9 @@ import { ReadOnlyViolation } from './read-only.js';
  *   a barra no fim e até a região) ou os nomes do primeiro nível, com delimitador. Nunca `HeadBucket`, nem a pasta da
  *   organização sozinha.
  * - **APIs** (GuardDuty, Security Hub, Inspector, Access Analyzer): uma listagem de 1 item.
- * - **CloudWatch Logs**: a tag de leitura e, com ela, `DescribeLogStreams` de 1 item. A leitura das tags recusada é a
- *   permissão que falta (`logs:ListTagsForResource`), e não a tag.
+ * - **CloudWatch Logs**: `DescribeLogStreams` de 1 item. No papel até o modelo 5, antes, a tag de leitura (sem ela,
+ *   nada a sondar); a leitura das tags recusada é a permissão que falta (`logs:ListTagsForResource`), e não a tag. No
+ *   modelo 6, todo grupo da conta é lido, e a tag não conta.
  *
  * Sem chamada nenhuma: a capacidade do tipo desligada no papel (`capability_off`), o grupo sem a tag (`tag_missing`), e
  * o bucket com prefixo antes de `AWSLogs/` que não está nos buckets do cadastro (`outside_awslogs_prefix`), fora o log
@@ -277,20 +279,24 @@ async function probeApiSource(
 }
 
 /**
- * O grupo de logs: sem a tag, nada a sondar; com ela, uma listagem de 1 stream. A tag é a que a leitura do grupo acabou
- * de ver (a descoberta, ou a releitura do "Tentar de novo").
+ * O grupo de logs: uma listagem de 1 stream. No papel até o modelo 5 (`tagged`), sem a tag, nada a sondar; a tag é a
+ * que a leitura do grupo acabou de ver (a descoberta, ou a releitura do "Tentar de novo"). No 6 (`account`), a tag não
+ * conta: todo grupo da conta é sondado.
  */
 async function probeLogGroup(
   source: DiscoveredSource,
+  context: CatalogueContext,
   clients: DiscoveryClients,
   signal: AbortSignal,
 ): Promise<ProbeResult> {
-  // A leitura das tags deste grupo foi recusada: é essa permissão que falta, e não a tag.
-  if (source.tagsRefused === true) return missing('logs:ListTagsForResource');
-  if (source.details.tagged === false) return missing('tag_missing');
-  // As tags não puderam ser lidas: sem saber se o grupo tem a tag, a leitura dele não é tentada.
-  if (source.details.tagged === undefined)
-    return { permission: 'unknown', permissionDetail: 'logs:ListTagsForResource' };
+  if (logGroupScopeOf(context) !== 'account') {
+    // A leitura das tags deste grupo foi recusada: é essa permissão que falta, e não a tag.
+    if (source.tagsRefused === true) return missing('logs:ListTagsForResource');
+    if (source.details.tagged === false) return missing('tag_missing');
+    // As tags não puderam ser lidas: sem saber se o grupo tem a tag, a leitura dele não é tentada.
+    if (source.details.tagged === undefined)
+      return { permission: 'unknown', permissionDetail: 'logs:ListTagsForResource' };
+  }
   if (source.region === AWS_SOURCE_GLOBAL_REGION) return FAILED;
   try {
     await clients
@@ -331,7 +337,7 @@ export async function probeSource(
     case 'api':
       return probeApiSource(source, clients, options.signal);
     case 'cloudwatch':
-      return probeLogGroup(source, clients, options.signal);
+      return probeLogGroup(source, context, clients, options.signal);
   }
 }
 

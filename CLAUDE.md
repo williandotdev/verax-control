@@ -43,6 +43,7 @@ Nenhuma task autoriza quebrá-las.
 8. **Dependências:** versão fixa (sem `^` ou `~`), justificativa e aprovação. O pnpm aplica quarentena de 24h (`minimumReleaseAge`), `trustPolicy: no-downgrade` e allowlist de scripts de instalação (`allowBuilds`).
 9. **Erros:** mensagem genérica para o usuário final; detalhe só no log interno.
 10. **Criptografia e sessão:** nunca implementar hash de senha, token, sessão ou MFA do zero. Use o Better Auth.
+11. **Sem cópia de log bruto (04/12/2026):** a Verax nunca guarda nem faz backup do log bruto do cliente. Só alerta, incidente, risco e a evidência mínima que explica o alerta (campos escolhidos e poucas amostras, mascarados, como `Finding.alertEvent` e `FindingEvidence`). A fonte é lida de passagem e o log bruto fica na conta do cliente. Proibido: ligar `logall`, `logall_json` ou `alerts_log` no Wazuh, baixar o `log_alert_level` do corte (5), criar um destino novo de eventos (`<integration>`, `<syslog_output>`, `<wodle name="command">`, filebeat em `wazuh-archives-*`), snapshot ou cópia do indexer, e qualquer script ou runbook que copie os volumes do Wazuh para fora do nó (numa migração ou restauração, só o banco, os segredos e o marcador de leitura do módulo da AWS, que não tem conteúdo de log). O índice do Wazuh é só a fila da sincronização: até 7 dias. A guarda é `infra/wazuh/tests/test_raw_log_guard.py` e a `check_alerts_only` do `render-manager-config.py`; o desenho está em `docs/ARQUITETURA.md`, "Sem cópia de log bruto".
 
 ## Definição de pronto (toda task)
 
@@ -68,7 +69,8 @@ O Wazuh fica na 4.14.x e é peça trocável (`docs/ARQUITETURA.md`, "Independên
 ## Log do cliente
 
 A Verax nunca guarda nem faz backup do log bruto do cliente: só alerta, incidente, risco e a evidência mínima que
-explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada.
+explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada. O que
+isso proíbe no Wazuh, nos runbooks e na infra, e a guarda que quebra o CI, estão na regra de segurança 11, acima.
 
 ## Ambiente local
 

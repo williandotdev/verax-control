@@ -6,6 +6,7 @@ import {
   type AwsDiscoveryStatus,
   type AwsInfrastructureSummary,
   type AwsReaderCapability,
+  awsReaderLogGroupScope,
   type AwsSourceFeatures,
   type AwsSourceKind,
   isAwsRegion,
@@ -182,6 +183,8 @@ function targetOf(account: AccountRow, features: Readonly<AwsSourceFeatures> | u
     regions: account.regions,
     capabilities,
     templateOutdated: isAwsTemplateOutdated(account.awsTemplateVersion),
+    // Do modelo 6, todo grupo do CloudWatch Logs da conta; antes, só os etiquetados.
+    logGroupScope: awsReaderLogGroupScope(account.awsTemplateVersion, capabilities),
     legacyBuckets: {
       cloudtrail: account.cloudtrailBucket,
       guardduty: account.guarddutyBucket,
@@ -601,7 +604,7 @@ export class AwsDiscovery {
         if (facts !== null) {
           await recordReaderFacts(tx, this.audit, account, facts, now, { requestDiscovery: false });
         }
-        const applied = await applyDiscovery(db, {
+        const { readByDefaultSources, ...applied } = await applyDiscovery(db, {
           tenantId: account.tenantId,
           cloudAccountId: account.id,
           sources: result.sources,
@@ -635,7 +638,9 @@ export class AwsDiscovery {
             summary: result.summary satisfies AwsInfrastructureSummary,
           },
         });
-        const sourcesChanged = applied.created + applied.missing + applied.reappeared + applied.removed > 0;
+        const sourcesChanged =
+          applied.created + applied.missing + applied.reappeared + applied.removed + applied.readByDefault >
+          0;
         // Sem mudança nas regiões nem na lista de fontes, a descoberta diária não deixa registro na trilha.
         if (regionsChanged || sourcesChanged || run.trigger !== 'scheduled') {
           await this.audit.write(tx, {
@@ -653,6 +658,28 @@ export class AwsDiscovery {
               regionsRead: result.regions.length,
               errors: result.errors.length,
               sources: applied,
+            },
+          });
+        }
+        // As fontes que passaram a ser lidas por padrão (sem o cliente autorizar uma a uma): o sistema as pôs na leitura,
+        // e cada uma sai dela com "Remover da leitura" no painel (`cloud_account.aws_source_revoked`, pelo usuário).
+        if (applied.readByDefault > 0) {
+          await this.audit.write(tx, {
+            actor: { type: 'system', tenantId: account.tenantId },
+            action: 'cloud_account.aws_source_read_by_default',
+            outcome: 'success',
+            resourceType: 'cloud_account',
+            resourceId: account.id,
+            after: {
+              runId: run.id,
+              count: applied.readByDefault,
+              sources: readByDefaultSources,
+              // A lista cabe no registro: as que passaram dela só contam.
+              ...(readByDefaultSources.length < applied.readByDefault && {
+                unlisted: applied.readByDefault - readByDefaultSources.length,
+              }),
+              collectFrom: now.toISOString().slice(0, 10),
+              ...(applied.readLimit > 0 && { outsideLimits: applied.readLimit }),
             },
           });
         }
@@ -702,6 +729,7 @@ export class AwsDiscovery {
                 region: row.region,
                 resourceId: row.resourceId,
                 details: sourceDetails(row.details),
+                notes: row.notes,
               },
               session.context,
               session.clients,
@@ -780,6 +808,11 @@ export class AwsDiscovery {
         known = { ...account, awsCapabilitiesCheckedAt: null };
       }
       const target = targetOf(known, this.features);
+      // Sem as etiquetas do papel lidas agora (o iam:GetRole recusado ou fora do ar), os grupos que o papel lê saem do
+      // que a conta tem gravado: uma falha passageira não faz o grupo sem etiqueta de uma conta no modelo 6 parecer sem
+      // permissão (`tag_missing`).
+      const logGroupScope =
+        tags.status === 'read' ? target.logGroupScope : targetOf(account, this.features).logGroupScope;
       return {
         clients,
         templateOutdated: target.templateOutdated,
@@ -788,6 +821,7 @@ export class AwsDiscovery {
           legacyBuckets: target.legacyBuckets,
           capabilities: target.capabilities,
           features: target.features,
+          logGroupScope: logGroupScope ?? null,
         },
       };
     } catch (error) {
@@ -809,7 +843,23 @@ export class AwsDiscovery {
       if (current === null) return;
       const now = this.now();
       if (reading?.status === 'found') {
-        await applySourceReading(db, current, reading.source, now, this.features);
+        const applied = await applySourceReading(db, current, reading.source, now, this.features);
+        // A fonte nunca decidida que a sondagem viu poder ser lida entrou na leitura por padrão: o sistema a pôs lá.
+        if (applied === 'read_by_default') {
+          await this.audit.write(tx, {
+            actor: { type: 'system', tenantId: row.tenantId },
+            action: 'cloud_account.aws_source_read_by_default',
+            outcome: 'success',
+            resourceType: 'cloud_account',
+            resourceId: row.cloudAccountId,
+            after: {
+              count: 1,
+              sources: [{ kind: current.kind, region: current.region, resourceId: current.resourceId }],
+              collectFrom: now.toISOString().slice(0, 10),
+              trigger: 'probe',
+            },
+          });
+        }
         return;
       }
       await db.awsSource.update({

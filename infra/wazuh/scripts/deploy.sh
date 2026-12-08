@@ -11,7 +11,7 @@
 # No EC2 quem as define é o bootstrap-host.sh, a partir do Secrets Manager.
 # WAZUH_AWS_SOURCES_FILE: arquivo com a lista JSON das contas AWS conectadas (T4.4 a T4.6); sem ele, nenhuma.
 # Opcionais: INDEXER_HEAP (padrão 1g), INDEXER_PUBLISH_ADDRESS (padrão 127.0.0.1), INDEXER_EXTRA_SANS e
-# ALERT_RETENTION_DAYS (padrão 30).
+# ALERT_RETENTION_DAYS (padrão e teto: 7; scripts/configure-indexer.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -42,7 +42,7 @@ compose up -d --wait --wait-timeout 600 --no-deps wazuh.indexer
 echo "3/4 Configuração de segurança aplicada no indexer"
 bash scripts/security-admin.sh
 
-echo "   Retenção e snapshots"
+echo "   Retenção (sem snapshot)"
 bash scripts/configure-indexer.sh
 
 echo "4/4 Manager"

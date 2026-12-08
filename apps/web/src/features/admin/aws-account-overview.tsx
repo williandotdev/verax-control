@@ -192,7 +192,7 @@ export function AwsAccountOverview({
           highlight={troubled.length > 0}
         />
         <Figure
-          label="Para autorizar"
+          label="Fora da leitura"
           value={groups.available.length}
           note={
             logGroups.length > 0

@@ -222,7 +222,12 @@ describe('diferença de versão: painel novo com nó de antes', () => {
     expect(FINDING_SOURCES).toEqual(expect.arrayContaining(FINDING_SOURCES_BEFORE));
     expect(AWS_SOURCE_NOTES).toEqual(expect.arrayContaining(NOTES_BEFORE));
     expect(FINDING_SOURCES.filter((source) => !FINDING_SOURCES_BEFORE.includes(source))).toEqual(['alb']);
-    expect(AWS_SOURCE_NOTES.filter((note) => !NOTES_BEFORE.includes(note))).toEqual(['aws_cost_alb_logs']);
+    // A nota da cópia da trilha no CloudWatch Logs veio depois, com a leitura da conta inteira (modelo 6): o painel de
+    // antes recusa a resposta que a traz até a aba ser recarregada, como as categorias novas dos grupos de logs.
+    expect(AWS_SOURCE_NOTES.filter((note) => !NOTES_BEFORE.includes(note))).toEqual([
+      'aws_cost_alb_logs',
+      'covered_by_trail',
+    ]);
     for (const source of FINDING_SOURCES_BEFORE) {
       expect(findingSchema.safeParse(finding(source)).success).toBe(true);
     }

@@ -407,13 +407,13 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
     expect(within(sheet).queryByRole('button', { name: 'Conectar com AWS' })).not.toBeInTheDocument();
     // A pilha: a autorização dos grupos de logs está desligada na demonstração, e o comando leva os valores do nó.
     const stack = within(sheet).getByRole('region', { name: 'Pilha na AWS' });
-    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs marcados: desligada');
+    expect(stack).toHaveTextContent('Grupos do CloudWatch Logs da conta: desligada');
     const command = within(stack).getByText(/^aws cloudformation deploy/);
     expect(command).toHaveTextContent(`NodeServiceAccountId=${DEMO_NODE_SERVICE_ACCOUNT_ID}`);
     expect(command).toHaveTextContent(`NodeEgressIps=${DEMO_EGRESS_IPS.join(',')}`);
     expect(command).toHaveTextContent(`Audience=${AWS_READER_AUDIENCE}`);
     expect(command).toHaveTextContent('--capabilities CAPABILITY_NAMED_IAM');
-    expect(command).toHaveTextContent('ReadTaggedLogGroups=false');
+    expect(command).toHaveTextContent('ReadLogGroups=false');
     // Os três buckets cadastrados manualmente (trilha, GuardDuty e WAF), na ordem das fontes.
     expect(command).toHaveTextContent(
       `LogBucketArns=${[
@@ -434,7 +434,7 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
     expect(monitor).toHaveTextContent('A AWS está limitando as chamadas a este serviço.');
     expect(monitor).toHaveTextContent('Falta permissão: a AWS negou a ação access-analyzer:ListFindings.');
     expect(monitor).toHaveTextContent('O serviço foi desligado na conta depois da autorização.');
-    await showTab(sheet, 'Para autorizar');
+    await showTab(sheet, 'Fora da leitura');
     expect(within(sheet).getByRole('region', { name: 'Fontes de log' })).toHaveTextContent(
       'A leitura de grupos de logs está desligada na pilha.',
     );
@@ -457,11 +457,13 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
       expect(figure('Conferências da conexão')).toHaveTextContent(/\d de 9/);
       // As abas dizem quantas fontes guardam.
       expect(within(sheet).getByRole('tab', { name: 'Fontes lidas (17)' })).toBeInTheDocument();
-      expect(within(sheet).getByRole('tab', { name: /^Para autorizar \(\d+\)$/ })).toBeInTheDocument();
+      expect(within(sheet).getByRole('tab', { name: /^Fora da leitura \(\d+\)$/ })).toBeInTheDocument();
       // Cada item tem o motivo numa linha e o caminho até as ações; nenhuma ação é repetida aqui.
       const items = within(overview).getAllByRole('listitem');
       expect(items.length).toBeGreaterThanOrEqual(7);
-      expect(within(overview).queryByRole('button', { name: /Revogar|Tentar de novo/ })).toBeNull();
+      expect(
+        within(overview).queryByRole('button', { name: /Remover da leitura|Voltar a ler|Tentar de novo/ }),
+      ).toBeNull();
       const permission = items.find((item) =>
         item.textContent?.includes('IAM Access Analyzer'),
       ) as HTMLElement;
@@ -562,7 +564,7 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
       await waitFor(
         () =>
           expect(within(status).getByRole('status')).toHaveTextContent(
-            /Autenticação validada|Descoberta em andamento|Aguardando autorização de fontes/,
+            /Autenticação validada|Descoberta em andamento|Nenhuma fonte na leitura/,
           ),
         { timeout: 15_000 },
       );
@@ -572,7 +574,7 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
         { timeout: 10_000 },
       );
       expect(within(detail).getByRole('region', { name: 'Pilha na AWS' })).toHaveTextContent(
-        'versão 5 (atual)',
+        'versão 6 (atual)',
       );
     },
     AWS_CHECK_TIMEOUT,
@@ -611,15 +613,17 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
     for (const tab of tabs) {
       await userEvent.click(tab);
       expect(
-        within(sheet).queryByRole('button', { name: /Verificar|Conectar|Autorizar|Revogar|Descobrir/ }),
+        within(sheet).queryByRole('button', {
+          name: /Verificar|Conectar|Autorizar|Remover da leitura|Voltar a ler|Descobrir/,
+        }),
       ).toBeNull();
     }
     await showTab(sheet, 'Conexão e pilha');
     const status = await within(sheet).findByRole('region', { name: 'Situação da conexão' });
     expect(within(status).getByText('Quem administra as contas pede a verificação.')).toBeInTheDocument();
-    await showTab(sheet, 'Para autorizar');
+    await showTab(sheet, 'Fora da leitura');
     expect(within(sheet).getByRole('region', { name: 'Fontes de log' })).toHaveTextContent(
-      'Quem administra as contas autoriza as fontes.',
+      'Quem administra as contas põe e tira as fontes da leitura.',
     );
     await showTab(sheet, 'Fontes lidas');
     expect(within(sheet).getByRole('region', { name: 'Fontes autorizadas' })).toBeInTheDocument();
@@ -1165,13 +1169,13 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
     await showTab(sheet, 'Conexão e pilha');
     expect(await within(sheet).findByRole('button', { name: 'Verificar conexão' })).toBeEnabled();
     expect(within(sheet).getByRole('button', { name: 'Descobrir de novo' })).toBeEnabled();
-    await showTab(sheet, 'Para autorizar');
+    await showTab(sheet, 'Fora da leitura');
     const sources = within(sheet).getByRole('region', { name: 'Fontes de log' });
     const [choice] = within(sources).getAllByRole('checkbox');
     await userEvent.click(choice as HTMLElement);
     expect(within(sources).getByRole('button', { name: 'Autorizar selecionadas (1)' })).toBeEnabled();
     await showTab(sheet, 'Fontes lidas');
-    expect(within(sheet).getAllByRole('button', { name: /^Revogar: / }).length).toBeGreaterThan(0);
+    expect(within(sheet).getAllByRole('button', { name: /^Remover da leitura: / }).length).toBeGreaterThan(0);
   });
 
   it('Cloudflare: zonas na tabela; o token guardado aparece só pelo fim do ID; as zonas mudam no detalhe', async () => {

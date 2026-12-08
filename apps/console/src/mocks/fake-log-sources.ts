@@ -378,7 +378,7 @@ function awsStackOf(spec: Extract<LogSourceSpec, { provider: 'aws' }>, node: Fak
       `    Audience=${AUDIENCE} \\`,
       '    ReadAwsServiceLogs=true \\',
       '    ReadSecurityFindings=true \\',
-      '    ReadTaggedLogGroups=true \\',
+      '    ReadLogGroups=true \\',
       '    ReadRuntimeHealth=true \\',
       `    LogBucketArns=${bucketArns.length > 0 ? bucketArns.join(',') : '""'}`,
     ].join('\n'),

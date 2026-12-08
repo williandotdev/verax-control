@@ -36,17 +36,24 @@ export function awsReaderRoleArn(accountId: string): string {
  * `<prefixo>/AWSLogs/<conta>/` (o log do ALB gravado com um prefixo) e liga o log do ALB pelo painel. O 4 aceita o nó na
  * AWS (o papel dele com o ExternalId desta conta, ao lado da conta de serviço do nó no Google, agora opcional) e traz a
  * autorização da saúde da operação (`runtime`). O 5 lê as regras das Web ACLs e as listas de IPs do WAF (a tela
- * Bloqueios; só leitura, a escrita no WAF segue negada). Um papel de modelo anterior aparece como desatualizado
- * (`isAwsTemplateOutdated`), e a etiqueta de um modelo mais novo que este código é lida pelo que ela tem de conhecido.
+ * Bloqueios; só leitura, a escrita no WAF segue negada). O 6 (decisão de 04/12/2026) lê todos os grupos do CloudWatch
+ * Logs da conta, sem a etiqueta `AWS_LOG_GROUP_TAG`, com a consulta do Logs Insights (`ReadLogGroups`, no lugar do
+ * `ReadTaggedLogGroups`); o `logs:Unmask` e toda escrita nos logs seguem negados. Um papel de modelo anterior aparece como
+ * desatualizado (`isAwsTemplateOutdated`), e a etiqueta de um modelo mais novo que este código é lida pelo que ela tem de
+ * conhecido.
  */
-export const AWS_READER_TEMPLATE_VERSION = 5;
+export const AWS_READER_TEMPLATE_VERSION = 6;
+
+/** O primeiro modelo que lê todos os grupos do CloudWatch Logs da conta, sem etiqueta. */
+export const AWS_READER_ACCOUNT_LOG_GROUPS_VERSION = 6;
 
 /**
  * O que o papel pode fazer, como a etiqueta `verax-control:capabilities` dele diz:
  * - `discovery`: a descoberta das fontes e a postura (só configuração; vale sempre);
  * - `service-logs`: os logs que a AWS grava no S3 em `AWSLogs/<conta>/` (parâmetro `ReadAwsServiceLogs`);
  * - `findings`: os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer (`ReadSecurityFindings`);
- * - `log-groups`: os grupos do CloudWatch Logs com a etiqueta `AWS_LOG_GROUP_TAG` (`ReadTaggedLogGroups`);
+ * - `log-groups`: os grupos do CloudWatch Logs (`ReadLogGroups`): do modelo 6, todos os da conta; até o 5, só os com a
+ *   etiqueta `AWS_LOG_GROUP_TAG` (`awsReaderLogGroupScope`);
  * - `runtime` (modelo 4): a saúde da operação, só metadados (métricas, ECS, ElastiCache, destinos dos ALB e eventos;
  *   `ReadRuntimeHealth`).
  * A ordem é a da etiqueta: uma capacidade nova entra sempre no fim.
@@ -76,7 +83,7 @@ export function isAwsReaderCapability(value: string): value is AwsReaderCapabili
 export const AWS_READER_CAPABILITY_PARAMETERS = {
   'service-logs': 'ReadAwsServiceLogs',
   findings: 'ReadSecurityFindings',
-  'log-groups': 'ReadTaggedLogGroups',
+  'log-groups': 'ReadLogGroups',
   runtime: 'ReadRuntimeHealth',
 } as const satisfies Record<AwsReaderAuthorization, string>;
 
@@ -88,8 +95,26 @@ export const AWS_READER_ROLE_TAGS = {
 /** O separador da lista em `verax-control:capabilities`: o IAM não aceita vírgula no valor de uma etiqueta. */
 export const AWS_READER_CAPABILITIES_SEPARATOR = ' ';
 
-/** A etiqueta que o cliente põe num grupo do CloudWatch Logs para o papel poder ler os eventos dele. */
+/**
+ * A etiqueta que, até o modelo 5, o cliente punha num grupo do CloudWatch Logs para o papel poder ler os eventos dele.
+ * Do modelo 6, ela não muda nada: o papel lê todos os grupos da conta, e o que fica fora da leitura é escolhido no painel.
+ */
 export const AWS_LOG_GROUP_TAG = { key: 'verax-control', value: 'leitura' } as const;
+
+/**
+ * Que grupos do CloudWatch Logs o papel lê: `account`, todos os da conta (modelo 6 em diante); `tagged`, só os com a
+ * etiqueta `AWS_LOG_GROUP_TAG` (até o modelo 5, e também quando as etiquetas do papel não foram lidas ou a versão não é
+ * um número: na dúvida, a regra mais estreita, que não pede à AWS uma leitura que ela recusaria); null sem a autorização
+ * `log-groups`. As capacidades null são as não lidas (o modelo 1, a chave da VM própria ainda sem etiquetas).
+ */
+export function awsReaderLogGroupScope(
+  templateVersion: number | null,
+  capabilities: readonly AwsReaderCapability[] | null,
+): 'account' | 'tagged' | null {
+  if (capabilities !== null && !capabilities.includes('log-groups')) return null;
+  if (capabilities === null || templateVersion === null) return 'tagged';
+  return templateVersion >= AWS_READER_ACCOUNT_LOG_GROUPS_VERSION ? 'account' : 'tagged';
+}
 
 /** O valor da etiqueta `verax-control:capabilities` para as autorizações dadas: a descoberta sempre, na ordem fixa. */
 export function awsReaderCapabilitiesTagValue(capabilities: readonly AwsReaderCapability[]): string {

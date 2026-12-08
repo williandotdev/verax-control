@@ -1,4 +1,5 @@
 import {
+  AWS_READER_ACCOUNT_LOG_GROUPS_VERSION,
   AWS_SOURCE_GLOBAL_REGION,
   AWS_SOURCE_KIND_INFO,
   AWS_SOURCE_PERMISSION_CODES,
@@ -8,15 +9,9 @@ import {
   type AwsSourcePermissionCode,
   type CloudAccount,
 } from '@verax/shared';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  awsKmsKeyPolicyStatement,
-  awsLogGroupTagCommand,
-  awsReaderPrincipalArn,
-  logGroupArnOf,
-  logGroupResourceArn,
-} from '@/features/admin/aws-connect';
+import { awsKmsKeyPolicyStatement, awsReaderPrincipalArn } from '@/features/admin/aws-connect';
 import type { SourceRetry } from '@/features/admin/aws-hooks';
 import {
   AWS_AUTHORIZATION_TEXTS,
@@ -24,10 +19,12 @@ import {
   AWS_SOURCE_KIND_TEXTS,
   AWS_SOURCE_LOGGING_STATE_LABELS,
   AWS_SOURCE_NOTE_TEXTS,
+  AWS_SOURCE_OUT_REASON_TEXTS,
   awsOnboardingErrorText,
   awsPermissionDetailText,
   awsSourceName,
 } from '@/features/admin/aws-onboarding-labels';
+import { awsSourceOutReason, isHighVolumeSource } from '@/features/admin/aws-sources';
 import { Tag } from '@/features/admin/aws-ui';
 import { CommandBlock } from '@/features/admin/command-block';
 import { AlbPrefixFix } from '@/features/web-attacks/alb-logging-steps';
@@ -92,6 +89,16 @@ export function SourceNotes({ source, omit = [] }: { source: AwsSource; omit?: r
 }
 
 /**
+ * Por que uma fonte disponível ficou fora da leitura sem ninguém a ter tirado (`awsSourceOutReason`), quando a nota dela
+ * ainda não diz: o volume alto, o grupo pesado à espera do leitor de passagem, o teto de leitura da conta.
+ */
+export function SourceOutReason({ source, sources }: { source: AwsSource; sources: readonly AwsSource[] }) {
+  const reason = awsSourceOutReason(source, sources);
+  const text = reason === null ? undefined : AWS_SOURCE_OUT_REASON_TEXTS[reason];
+  return text === undefined ? null : <p className="text-xs text-muted-foreground">{text}</p>;
+}
+
+/**
  * Como este tipo de fonte é coletado, quando o cliente precisa saber (`AWS_SOURCE_COLLECTION_NOTES`): os flow logs só
  * com o tráfego recusado e as duas detecções deles; os grupos de logs com o atraso e a regra de atribuição dos alertas.
  */
@@ -109,18 +116,11 @@ function isPermissionCode(detail: string): detail is AwsSourcePermissionCode {
   return (AWS_SOURCE_PERMISSION_CODES as readonly string[]).includes(detail);
 }
 
-/** O ARN do grupo de logs para o comando da etiqueta: o da descoberta ou, sem ele, o montado pelo nome; null fora do formato. */
-function tagCommandArn(source: AwsSource, accountId: string): string | null {
-  return (
-    logGroupResourceArn(source.details.arn) ??
-    logGroupArnOf(accountId, source.region, source.details.logGroup ?? source.name)
-  );
-}
-
 /**
  * O que fazer para o Verax poder ler uma fonte, pelo motivo exato da última conferência (`permissionDetail`): ligar a
- * autorização na pilha, pôr a etiqueta no grupo (com o comando pronto), incluir uma declaração na política da chave
- * KMS, cadastrar o bucket nos buckets fora do padrão, e assim por diante. Sempre com o "Verificar de novo" da fonte.
+ * autorização na pilha, atualizar a pilha de antes do modelo 6 (que só lê o grupo de logs etiquetado: do 6, todos, sem
+ * comando na AWS), incluir uma declaração na política da chave KMS, cadastrar o bucket nos buckets fora do padrão, e
+ * assim por diante. Sempre com o "Verificar de novo" da fonte.
  */
 export function PermissionFix({
   source,
@@ -185,20 +185,33 @@ export function PermissionFix({
         . Depois de atualizar, clique em {again}: o Verax lê de novo o que foi autorizado, na hora.
       </p>
     );
+  } else if (
+    detail === 'tag_missing' &&
+    onboarding.template.version !== null &&
+    onboarding.template.version >= AWS_READER_ACCOUNT_LOG_GROUPS_VERSION
+  ) {
+    // A pilha já é a que lê a conta inteira, e quem pede a etiqueta é o nó, numa versão de antes (o painel é publicado
+    // antes dos nós): atualizar a pilha de novo não resolve.
+    fix = (
+      <p>
+        {keyMode ? 'As políticas do usuário de leitura já são' : 'A pilha já é'} do modelo que lê todos os
+        grupos da conta, mas o nó que lê esta conta ainda está numa versão anterior, que só lê o grupo
+        etiquetado. Não é preciso etiquetar nem rodar comando: a leitura começa quando o nó for atualizado.
+        Depois disso, clique em {again}.
+      </p>
+    );
   } else if (detail === 'tag_missing') {
     fix = (
-      <>
-        <p>
-          O Verax só lê um grupo de logs que tenha a etiqueta{' '}
-          <code className="font-mono">verax-control = leitura</code>. Para liberar este grupo, rode no
-          terminal ou no AWS CloudShell:
-        </p>
-        <CommandBlock
-          command={awsLogGroupTagCommand(tagCommandArn(source, account.accountId))}
-          label={`Copiar o comando da etiqueta do grupo ${source.name}`}
-        />
-        <p>Depois, clique em {again}: o Verax lê a etiqueta do grupo na hora.</p>
-      </>
+      <p>
+        {keyMode ? 'As políticas do usuário de leitura são' : 'A pilha é'} de um modelo anterior, que só lê o
+        grupo de logs etiquetado. Não é preciso etiquetar nem rodar comando: atualize{' '}
+        {keyMode ? 'as políticas' : 'a pilha'} em{' '}
+        <a href="#aws-pilha" className="underline">
+          {keyMode ? 'Atualize as políticas do usuário de leitura' : 'Atualize a pilha'}
+        </a>
+        , e o Verax passa a ler todos os grupos da conta (o que ficar fora você escolhe aqui). Depois, clique
+        em {again}.
+      </p>
     );
   } else if (detail === 'kms_denied') {
     fix = (
@@ -304,6 +317,66 @@ export function RetryButton({
     >
       {text}
     </Button>
+  );
+}
+
+/**
+ * "Voltar a ler" (a fonte que alguém tirou da leitura) ou "Ler" (a que nasceu fora dela, como as métricas e a saída de
+ * build): põe só esta fonte na leitura, a partir de hoje, depois de uma confirmação na própria linha. O grupo de logs
+ * pode trazer dado pessoal: a confirmação diz isso, e o pedido o cita em `sensitiveSourceIds`, como a API exige. Quem
+ * mudou e quando fica na trilha (`cloud_account.aws_source_authorized`).
+ */
+export function ReadSourceButton({
+  source,
+  busy,
+  onRead,
+}: {
+  source: AwsSource;
+  busy: boolean;
+  onRead: (source: AwsSource) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const textId = useId();
+  const again = source.authorization.revokedAt !== null;
+  const label = again ? 'Voltar a ler' : 'Ler';
+  const name = `${AWS_SOURCE_KIND_TEXTS[source.kind].label} ${awsSourceName(source)}`.trim();
+  if (!asking) {
+    return (
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        aria-label={`${label}: ${name}`}
+        onClick={() => setAsking(true)}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <div role="group" aria-label={`${label}: ${name}`} className="space-y-1.5 text-xs">
+      <p id={textId}>
+        O Verax passa a ler esta fonte a partir de hoje, sem histórico.
+        {isHighVolumeSource(source) &&
+          ' Pode aumentar o volume mensal do seu plano: o que for coletado conta no volume do plano.'}
+        {source.sensitive &&
+          ' Logs de aplicação podem conter dados pessoais: o Verax guarda só o alerta e a evidência mínima.'}
+      </p>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy}
+          aria-describedby={textId}
+          onClick={() => onRead(source)}
+        >
+          {busy ? 'Salvando…' : `Confirmar: ${again ? 'voltar a ler' : 'ler'}`}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsking(false)}>
+          Cancelar
+        </Button>
+      </span>
+    </div>
   );
 }
 
