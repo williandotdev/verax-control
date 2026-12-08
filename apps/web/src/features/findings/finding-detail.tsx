@@ -8,7 +8,6 @@ import {
   type FindingStatus,
   isClosingStatus,
   type Permission,
-  RAW_EVENT_RETENTION_DAYS,
 } from '@verax/shared';
 import { ChevronRight } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
@@ -52,10 +51,11 @@ const RULE_LABELS: Partial<Record<FindingDetail['source'], string>> = {
 };
 
 /**
- * Detalhe do alerta (tela Detecções, no painel ao lado da lista): no topo, "O que aconteceu" (o alerta explicado em
- * português, `finding-explanation.tsx`); depois, os campos, o MITRE, o incidente ou a validação
- * (promover a incidente, anexar a um incidente aberto), a triagem com a exceção, os comentários e o evento bruto. O alerta
- * dos logs do ALB não tem evento bruto (nenhuma linha do log fica guardada): no lugar dele, a evidência.
+ * Detalhe do alerta (tela Detecções, na janela do detalhe, `detail-modal.tsx`): no topo, "O que aconteceu" (o alerta
+ * explicado em português, `finding-explanation.tsx`); depois, os campos, o MITRE, o incidente ou a validação
+ * (promover a incidente, anexar a um incidente aberto), a triagem com a exceção, os comentários e o evento do alerta
+ * (reduzido e mascarado, guardado com ele: nunca o log bruto). O alerta dos logs do ALB não tem esse evento (nenhuma linha
+ * do log fica guardada): no lugar dele, a evidência.
  */
 export function FindingDetailView({ finding }: { finding: FindingDetail }) {
   const { data: me } = useMe();
@@ -155,13 +155,13 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
 
       {(!findingHasOwnEvidence(finding) || finding.rawEvent) && (
         <details className="rounded-md border">
-          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Evento bruto</summary>
-          <RawEventRetention />
+          <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Evento do alerta</summary>
+          <AlertEventNote event={finding.rawEvent} />
           {finding.rawEvent ? (
             // Rola por dentro: o foco pelo teclado deixa ler o evento inteiro sem mouse.
             <pre
               role="region"
-              aria-label="Evento bruto do log"
+              aria-label="Evento do alerta"
               tabIndex={0}
               className="max-h-96 overflow-auto border-t bg-foreground/[0.03] p-3 text-xs"
             >
@@ -169,7 +169,7 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
             </pre>
           ) : (
             <p className="border-t p-3 text-sm text-muted-foreground">
-              O evento bruto deste alerta não está disponível.
+              O evento deste alerta não está disponível.
             </p>
           )}
         </details>
@@ -178,18 +178,33 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
   );
 }
 
+/** Quantos campos do evento ficaram de fora do que o nó guardou (`_excerpt.omitted`); 0 sem a marca. */
+function omittedFields(event: FindingDetail['rawEvent']): number {
+  const meta: unknown =
+    event === null ? undefined : Object.getOwnPropertyDescriptor(event, '_excerpt')?.value;
+  if (typeof meta !== 'object' || meta === null) return 0;
+  const omitted: unknown = Object.getOwnPropertyDescriptor(meta, 'omitted')?.value;
+  return typeof omitted === 'number' && Number.isInteger(omitted) && omitted > 0 ? omitted : 0;
+}
+
 /**
- * Quanto tempo o evento bruto fica (a retenção do índice do Wazuh) e, com o plano conhecido, quanto tempo ficam os
- * dados do alerta, que seguem o histórico do plano.
+ * O que é o evento mostrado (regra de 04/12/2026: a Verax nunca guarda o log bruto do cliente): só os campos que explicam
+ * o alerta, reduzidos e mascarados na chegada e guardados com ele (`apps/api/src/alerts/alert-event.ts`), e quantos ficaram
+ * de fora. Diz só o que a máscara faz: os segredos, os campos de dado pessoal e os números de documento e cartão saem; quem
+ * agiu (o usuário, o ARN da sessão) fica, como no próprio alerta. Com o plano conhecido, quanto tempo o alerta fica, pelo
+ * histórico do plano.
  */
-function RawEventRetention() {
+function AlertEventNote({ event }: { event: FindingDetail['rawEvent'] }) {
   const history = usePlanHistory();
   const days = history.data?.historyDays;
+  const omitted = omittedFields(event);
   return (
     <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-      Evento bruto do log disponível por {RAW_EVENT_RETENTION_DAYS} dias.
-      {typeof days === 'number' &&
-        ` Os dados do alerta acima ficam pelo histórico do plano, de ${days} dias.`}
+      Só os campos que explicam o alerta. Segredos, campos de dado pessoal (e-mail, telefone, CPF) e números
+      de documento e cartão saem mascarados; quem agiu aparece, como no alerta. O log bruto fica na conta de
+      origem: a Verax não guarda cópia.
+      {omitted > 0 && ` ${omitted} ${omitted === 1 ? 'campo ficou' : 'campos ficaram'} de fora.`}
+      {typeof days === 'number' && ` O alerta fica pelo histórico do plano, de ${days} dias.`}
     </p>
   );
 }

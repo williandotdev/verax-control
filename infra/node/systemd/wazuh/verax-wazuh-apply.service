@@ -1,5 +1,6 @@
 # Aplica a configuração do manager do Wazuh (perfil standard; fase 2, PR-V4'; infra/node/bin/wazuh-apply.sh): as contas
-# AWS conectadas viram o ossec.conf, as regras e os profiles, e só o manager reinicia, e só quando a configuração muda.
+# AWS conectadas viram o ossec.conf, as regras e os profiles, e só o manager sobe de novo (num contêiner novo), e só
+# quando a configuração muda ou a conferência acha que ele não a lê.
 # Pelo verax-wazuh-apply.path (o worker gravou uma geração nova) e pelo verax-wazuh-apply.timer (a cada 15 min).
 #
 # No máximo 5 partidas em 5 min: contas mudando sem parar não reiniciam o manager em laço. Passado o limite, a partida
@@ -15,5 +16,7 @@ StartLimitBurst=5
 Type=oneshot
 ExecStartPre=-/usr/bin/systemctl --no-block start verax-wazuh-apply.path
 ExecStart=/opt/verax/bin/wazuh-apply.sh
-# A lista e o gerador (dois jobs do Compose) e, no pior caso, dois reinícios do manager com até 180 s de espera cada.
-TimeoutStartSec=600
+# A lista, o gerador e a conferência (jobs do Compose) e, no pior caso, quatro partidas do manager (o contêiner novo e o
+# reinício da recuperação, com a configuração nova e com a anterior), cada uma com até 60 s para o anterior parar e até
+# 180 s de espera pelo healthcheck: perto de 1.000 s.
+TimeoutStartSec=1200

@@ -122,7 +122,8 @@ describe('Plano e uso', () => {
     );
     expect(tile('Histórico')).toHaveTextContent(`${limits.historyDays} dias`);
     expect(tile('Histórico')).toHaveTextContent('A trilha de auditoria fica ao menos 13 meses');
-    expect(tile('Histórico')).toHaveTextContent('o evento bruto do log, 30 dias');
+    expect(tile('Histórico')).toHaveTextContent('O log bruto nunca é guardado');
+    expect(tile('Histórico')).toHaveTextContent('As amostras mascaradas dos ataques web ficam 30 dias');
 
     const band = screen.getByText(/O volume do mês já chegou a/).closest('[role="status"]') as HTMLElement;
     expect(band).toHaveTextContent(`${formatPercent(ratio)} do incluído no plano (${limits.monthlyGib} GiB)`);

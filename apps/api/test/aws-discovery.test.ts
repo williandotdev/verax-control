@@ -2,8 +2,11 @@ import 'reflect-metadata';
 import { randomInt } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
+  AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_READER_CAPABILITIES,
   AWS_READER_TEMPLATE_VERSION,
+  type AwsLogGroupCategory,
   awsInfrastructureSummarySchema,
 } from '@verax/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -182,6 +185,11 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       where: { action: 'cloud_account.aws_discovery', resourceId: id },
       orderBy: { occurredAt: 'asc' },
     });
+  const readByDefaultAuditOf = (id: string) =>
+    prisma.auditLog.findMany({
+      where: { action: 'cloud_account.aws_source_read_by_default', resourceId: id },
+      orderBy: { occurredAt: 'asc' },
+    });
   const templateAuditOf = (id: string) =>
     prisma.auditLog.findMany({
       where: { action: 'cloud_account.aws_template', resourceId: id },
@@ -273,10 +281,14 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       loggingState: 'logging',
       permission: 'granted',
       permissionDetail: null,
-      state: 'available',
-      stateCode: null,
-      authorizedAt: null,
-      collectFrom: null,
+      // Lida por padrão (decisão de 04/12/2026): o papel a lê, e a coleta começa hoje, sem histórico. Quem a pôs na
+      // leitura foi o sistema, e não um usuário.
+      state: 'authorized',
+      stateCode: 'awaiting_collector',
+      authorizedAt: START,
+      authorizedBy: null,
+      revokedAt: null,
+      collectFrom: new Date('2026-11-22T00:00:00.000Z'),
       firstSeenAt: START,
       lastSeenAt: START,
       missingSince: null,
@@ -292,7 +304,8 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
     expect(sources[`cloudtrail:sa-east-1:${TRAIL_ARN}`]?.permissionCheckedAt).toEqual(START);
     expect(sources['guardduty:sa-east-1:det1']).toMatchObject({
       method: 'api',
-      state: 'available',
+      state: 'authorized',
+      authorizedBy: null,
       permission: 'granted',
       notes: ['recommended'],
     });
@@ -322,6 +335,27 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         status: 'succeeded',
         sources: { created: 7 },
       },
+    });
+    // A leitura por padrão na trilha do cliente: o sistema, a execução, as fontes e o dia em que a coleta começa.
+    const readByDefault = await readByDefaultAuditOf(cloud.id);
+    expect(readByDefault).toHaveLength(1);
+    expect(readByDefault[0]).toMatchObject({
+      actorType: 'system',
+      tenantId: tenant,
+      outcome: 'success',
+      after: { runId: run?.id, count: 2, collectFrom: '2026-11-22' },
+    });
+    expect(
+      ((readByDefault[0]?.after as { sources: { kind: string }[] }).sources ?? [])
+        .map((item) => item.kind)
+        .sort(),
+    ).toEqual(['cloudtrail', 'guardduty']);
+    // O log do WAF no bucket fica fora: lido pelo Wazuh, seria um documento por requisição no nó e no plano. Só entra
+    // pelo "Ler" do cliente, com o aviso de volume.
+    expect(sources['waf:sa-east-1:acl-1']).toMatchObject({
+      permission: 'granted',
+      state: 'available',
+      authorizedAt: null,
     });
     // A próxima descoberta diária: 24 h depois do início, mais metade do sorteio de 1 h.
     expect((await cursorOf(cloud.id))?.nextRunAt).toEqual(
@@ -378,10 +412,10 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       status: 'partial',
       errors: [{ service: 'guardduty', region: 'sa-east-1', code: 'AccessDeniedException' }],
     });
-    // O detector que a execução não conseguiu ler continua na lista, como estava.
+    // O detector que a execução não conseguiu ler continua na lista, como estava (lido por padrão na primeira).
     const sources = await sourcesOf(cloud.id);
     expect(sources['guardduty:sa-east-1:det1']).toMatchObject({
-      state: 'available',
+      state: 'authorized',
       lastSeenAt: START,
       missingSince: null,
     });
@@ -418,11 +452,16 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
     const waf = first['waf:sa-east-1:acl-1'];
     const detector = first['guardduty:sa-east-1:det1'];
     if (!trail || !waf || !detector) throw new Error('fontes esperadas não foram criadas');
-    // A trilha autorizada; a Web ACL autorizada e depois revogada; o detector nunca autorizado.
+    // A trilha autorizada; a Web ACL autorizada e depois revogada; o detector fora da leitura (nunca lido, como o
+    // ruído ou o que não coube nos tetos: a leitura por padrão o tinha posto lá, e aqui ele volta ao "nunca decidido").
     await authorize(trail.id);
     await prisma.awsSource.update({
       where: { id: waf.id },
       data: { authorizedAt: START, revokedAt: START, state: 'revoked', stateCode: null },
+    });
+    await prisma.awsSource.update({
+      where: { id: detector.id },
+      data: { authorizedAt: null, collectFrom: null, state: 'available', stateCode: null },
     });
 
     // A conta fica sem nada: nenhuma trilha, nenhuma Web ACL, nenhum detector.
@@ -480,7 +519,13 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
     });
     expect(sources['cloudtrail:global:none']).toBeUndefined();
     expect(sources['guardduty:global:none']).toBeUndefined();
-    expect(sources['guardduty:sa-east-1:det1']).toMatchObject({ state: 'available' });
+    // O detector volta como fonte nova: lido por padrão, e a Web ACL revogada não volta sozinha.
+    expect(sources['guardduty:sa-east-1:det1']).toMatchObject({
+      state: 'authorized',
+      authorizedBy: null,
+      revokedAt: null,
+    });
+    expect(sources['guardduty:sa-east-1:det1']?.id).not.toBe(detector.id);
   });
 
   it('a fonte autorizada que perde a permissão vira permission_error; com a permissão de volta, espera o coletor de novo', async () => {
@@ -539,6 +584,283 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       stateCode: 'awaiting_collector',
       permission: 'granted',
       permissionDetail: null,
+    });
+  });
+
+  describe('a leitura por padrão (decisão de 04/12/2026)', () => {
+    /** O CloudWatch Logs da conta, com os grupos dados (o tamanho guardado de cada um, pequeno). */
+    const groupsOf = (names: readonly string[]): Handlers => ({
+      DescribeLogGroupsCommand: () => ({
+        logGroups: names.map((logGroupName) => ({
+          logGroupName,
+          logGroupArn: `arn:aws:logs:sa-east-1:111111111111:log-group:${logGroupName}`,
+          storedBytes: 1024,
+          retentionInDays: 30,
+        })),
+      }),
+      DescribeLogStreamsCommand: () => ({ logStreams: [] }),
+    });
+
+    /** O nó com o leitor de passagem destas categorias (o que uma versão com o leitor delas terá). */
+    const withReader = (...passthroughLogGroups: AwsLogGroupCategory[]) => ({
+      features: { webLogs: false, passthroughLogGroups },
+    });
+    const names = [
+      'aws-waf-logs-loja',
+      '/ecs/loja-api',
+      '/aws/rds/instance/banco/postgresql',
+      'RDSOSMetrics',
+    ];
+    const day = new Date('2026-11-22T00:00:00.000Z');
+    const readFields = {
+      permission: 'granted',
+      state: 'authorized',
+      stateCode: 'awaiting_collector',
+      authorizedAt: START,
+      authorizedBy: null,
+      collectFrom: day,
+      sensitive: true,
+    };
+    const groupsReadIn = (entry: { after: unknown } | undefined) =>
+      (entry?.after as { sources: { kind: string; resourceId: string }[] }).sources
+        .filter((item) => item.kind === 'cloudwatch_log_group')
+        .map((item) => item.resourceId)
+        .sort();
+
+    it('nesta versão (o leitor de passagem só do log do WAF): o grupo do Wazuh e o do WAF entram; o outro pesado e o ruído ficam fora', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (leitura por padrão)');
+      const cloud = await connectedAccount(tenant);
+      const { task } = setup([tenant], account({ handlers: { 'logs:sa-east-1': groupsOf(names) } }));
+      await request(cloud);
+      await task.runOnce();
+      const sources = await sourcesOf(cloud.id);
+      // O log do WAF tem o leitor de passagem nesta versão (a tarefa `waf-insights`): entra como o grupo do Wazuh.
+      for (const name of ['/aws/rds/instance/banco/postgresql', 'aws-waf-logs-loja']) {
+        expect(sources[`cloudwatch_log_group:sa-east-1:${name}`], name).toMatchObject(readFields);
+      }
+      // O do ECS é pesado, e o leitor de passagem dele ainda não existe: lido agora, iria para o Wazuh (um documento por
+      // evento). Fica disponível, para o cliente decidir.
+      expect(sources['cloudwatch_log_group:sa-east-1:/ecs/loja-api']).toMatchObject({
+        permission: 'granted',
+        state: 'available',
+        authorizedAt: null,
+      });
+      // Métricas em forma de log: fora da leitura, com o motivo; o cliente o liga no painel, se quiser.
+      expect(sources['cloudwatch_log_group:sa-east-1:RDSOSMetrics']).toMatchObject({
+        permission: 'granted',
+        state: 'available',
+        authorizedAt: null,
+        notes: ['not_security_events'],
+      });
+      const [first] = await readByDefaultAuditOf(cloud.id);
+      expect(first?.after).toMatchObject({ count: 4, collectFrom: '2026-11-22' });
+      expect(groupsReadIn(first)).toEqual(['/aws/rds/instance/banco/postgresql', 'aws-waf-logs-loja']);
+    });
+
+    it('com o leitor de passagem da categoria, o pesado entra; o tirado pelo cliente não volta', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (leitura de passagem)');
+      const cloud = await connectedAccount(tenant);
+      const { task, clock } = setup(
+        [tenant],
+        account({ handlers: { 'logs:sa-east-1': groupsOf(names) } }),
+        withReader('waf', 'containers', 'metrics'),
+      );
+      await request(cloud);
+      await task.runOnce();
+      let sources = await sourcesOf(cloud.id);
+      for (const name of ['aws-waf-logs-loja', '/ecs/loja-api', '/aws/rds/instance/banco/postgresql']) {
+        expect(sources[`cloudwatch_log_group:sa-east-1:${name}`], name).toMatchObject(readFields);
+      }
+      // O ruído continua fora, mesmo com quem o leria.
+      expect(sources['cloudwatch_log_group:sa-east-1:RDSOSMetrics']).toMatchObject({ state: 'available' });
+      const [first] = await readByDefaultAuditOf(cloud.id);
+      expect(first?.after).toMatchObject({ count: 5, collectFrom: '2026-11-22' });
+      expect(groupsReadIn(first)).toEqual([
+        '/aws/rds/instance/banco/postgresql',
+        '/ecs/loja-api',
+        'aws-waf-logs-loja',
+      ]);
+
+      // O cliente tira o log do WAF da leitura ("Remover da leitura"): a descoberta seguinte não o devolve.
+      const waf = sources['cloudwatch_log_group:sa-east-1:aws-waf-logs-loja'];
+      if (!waf) throw new Error('grupo do WAF não criado');
+      await prisma.awsSource.update({
+        where: { id: waf.id },
+        data: { revokedAt: START, state: 'revoked', stateCode: null },
+      });
+      clock.advance(HOUR);
+      await request(cloud, 'manual', clock.now());
+      await task.runOnce();
+      sources = await sourcesOf(cloud.id);
+      expect(sources['cloudwatch_log_group:sa-east-1:aws-waf-logs-loja']).toMatchObject({
+        state: 'revoked',
+        revokedAt: START,
+      });
+      expect(sources['cloudwatch_log_group:sa-east-1:RDSOSMetrics']).toMatchObject({ state: 'available' });
+      // Nada novo entrou: a trilha não ganha outro registro da leitura por padrão.
+      expect(await readByDefaultAuditOf(cloud.id)).toHaveLength(1);
+    });
+
+    it('os tetos são ocupados pela ordem de valor: o log do WAF entra antes de 200 grupos de Lambda', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (prioridade da leitura por padrão)');
+      const cloud = await connectedAccount(tenant);
+      // Na ordem alfabética da listagem, os /aws/lambda/… vêm antes do aws-waf-logs-…, e ocupariam o teto.
+      const lambdas = Array.from(
+        { length: AWS_MAX_PASSTHROUGH_LOG_GROUPS + 1 },
+        (_, index) => `/aws/lambda/funcao-${String(index).padStart(3, '0')}`,
+      );
+      const { task } = setup(
+        [tenant],
+        account({ handlers: { 'logs:sa-east-1': groupsOf([...lambdas, 'aws-waf-logs-loja']) } }),
+        withReader('waf', 'lambda'),
+      );
+      await request(cloud);
+      await task.runOnce();
+      const groups = await prisma.awsSource.findMany({
+        where: { cloudAccountId: cloud.id, kind: 'cloudwatch_log_group' },
+      });
+      expect(groups).toHaveLength(lambdas.length + 1);
+      expect(groups.find((row) => row.resourceId === 'aws-waf-logs-loja')).toMatchObject({
+        state: 'authorized',
+        authorizedAt: START,
+      });
+      expect(groups.filter((row) => row.state === 'authorized')).toHaveLength(AWS_MAX_PASSTHROUGH_LOG_GROUPS);
+      // Ficaram de fora duas Lambdas, as últimas da listagem.
+      expect(
+        groups
+          .filter((row) => row.authorizedAt === null)
+          .map((row) => row.resourceId)
+          .sort(),
+      ).toEqual(lambdas.slice(-2));
+      // A trilha guarda o total (os grupos e as outras fontes da conta, a trilha e o GuardDuty) e a lista que cabe no
+      // registro, na ordem de valor: dos grupos, o do WAF primeiro.
+      const [entry] = await readByDefaultAuditOf(cloud.id);
+      const after = entry?.after as {
+        count: number;
+        unlisted?: number;
+        sources: { kind: string; resourceId: string }[];
+      };
+      const read = await prisma.awsSource.count({ where: { cloudAccountId: cloud.id, authorizedAt: START } });
+      expect(read).toBeGreaterThan(AWS_MAX_PASSTHROUGH_LOG_GROUPS);
+      expect(after).toMatchObject({ count: read, outsideLimits: 2 });
+      expect(after.sources.find((item) => item.kind === 'cloudwatch_log_group')?.resourceId).toBe(
+        'aws-waf-logs-loja',
+      );
+      expect(after.sources.length + (after.unlisted ?? 0)).toBe(read);
+    });
+
+    it('os tetos: o que não cabe fica disponível, e a trilha diz quantos ficaram de fora', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (tetos da leitura por padrão)');
+      const cloud = await connectedAccount(tenant);
+      // Grupos de banco, lidos pelo Wazuh do nó: um a mais que o teto dele.
+      const names = Array.from(
+        { length: AWS_MAX_AUTHORIZED_LOG_GROUPS + 1 },
+        (_, index) => `/aws/rds/instance/banco-${String(index).padStart(2, '0')}/postgresql`,
+      );
+      const { task } = setup([tenant], account({ handlers: { 'logs:sa-east-1': groupsOf(names) } }));
+      await request(cloud);
+      await task.runOnce();
+      const groups = await prisma.awsSource.findMany({
+        where: { cloudAccountId: cloud.id, kind: 'cloudwatch_log_group' },
+      });
+      expect(groups).toHaveLength(names.length);
+      expect(groups.filter((row) => row.state === 'authorized')).toHaveLength(AWS_MAX_AUTHORIZED_LOG_GROUPS);
+      expect(groups.filter((row) => row.state === 'available' && row.authorizedAt === null)).toHaveLength(1);
+      const [entry] = await readByDefaultAuditOf(cloud.id);
+      expect(entry?.after).toMatchObject({ outsideLimits: 1 });
+    });
+
+    it('o grupo que troca de leitor (a trilha deixou de gravar nele) volta a esperar o coletor novo', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (troca de leitor)');
+      const cloud = await connectedAccount(tenant);
+      // A trilha que só grava no CloudWatch Logs (sem bucket): o grupo é o único caminho dela, e entra na leitura.
+      const trailWith = (logGroupArn?: string): Handlers => ({
+        DescribeTrailsCommand: () => ({
+          trailList: [
+            {
+              Name: 'principal',
+              TrailARN: TRAIL_ARN,
+              HomeRegion: 'sa-east-1',
+              ...(logGroupArn !== undefined && { CloudWatchLogsLogGroupArn: logGroupArn }),
+            },
+          ],
+        }),
+        GetTrailStatusCommand: () => ({ IsLogging: true }),
+      });
+      const logs = groupsOf(['trilha/eventos']);
+      const { task, clock, become } = setup(
+        [tenant],
+        account({
+          handlers: {
+            'cloudtrail:*': trailWith('arn:aws:logs:sa-east-1:111111111111:log-group:trilha/eventos:*'),
+            'logs:sa-east-1': logs,
+          },
+        }),
+        withReader('other'),
+      );
+      await request(cloud);
+      await task.runOnce();
+      const key = 'cloudwatch_log_group:sa-east-1:trilha/eventos';
+      const group = (await sourcesOf(cloud.id))[key];
+      expect(group).toMatchObject({ state: 'authorized', notes: [], details: { category: 'cloudtrail' } });
+      if (!group) throw new Error('grupo não criado');
+      // O Wazuh do nó já o lia.
+      await prisma.awsSource.update({
+        where: { id: group.id },
+        data: { state: 'collecting', stateCode: null, lastSyncAt: START, lagSeconds: 30 },
+      });
+
+      // A trilha deixa de gravar no grupo: pelo nome, ele é de aplicação (pesado), do leitor de passagem.
+      become(account({ handlers: { 'cloudtrail:*': trailWith(), 'logs:sa-east-1': logs } }));
+      clock.advance(HOUR);
+      await request(cloud, 'manual', clock.now());
+      await task.runOnce();
+      expect((await sourcesOf(cloud.id))[key]).toMatchObject({
+        details: { category: 'other' },
+        state: 'authorized',
+        stateCode: 'awaiting_collector',
+        stateSince: clock.now(),
+        authorizedAt: START,
+      });
+    });
+
+    it('a cópia da trilha no CloudWatch Logs, com o bucket da trilha lido, fica fora: os eventos não entram duas vezes', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (cópia da trilha)');
+      const cloud = await connectedAccount(tenant);
+      const { task } = setup(
+        [tenant],
+        account({
+          handlers: {
+            'cloudtrail:*': {
+              DescribeTrailsCommand: () => ({
+                trailList: [
+                  {
+                    Name: 'principal',
+                    TrailARN: TRAIL_ARN,
+                    HomeRegion: 'sa-east-1',
+                    S3BucketName: 'trilha-da-conta',
+                    CloudWatchLogsLogGroupArn:
+                      'arn:aws:logs:sa-east-1:111111111111:log-group:trilha/eventos:*',
+                  },
+                ],
+              }),
+              GetTrailStatusCommand: () => ({ IsLogging: true }),
+            },
+            'logs:sa-east-1': groupsOf(['trilha/eventos']),
+          },
+        }),
+      );
+      await request(cloud);
+      await task.runOnce();
+      const sources = await sourcesOf(cloud.id);
+      expect(sources[`cloudtrail:sa-east-1:${TRAIL_ARN}`]).toMatchObject({ state: 'authorized' });
+      expect(sources['cloudwatch_log_group:sa-east-1:trilha/eventos']).toMatchObject({
+        permission: 'granted',
+        state: 'available',
+        authorizedAt: null,
+        notes: ['covered_by_trail'],
+        details: { category: 'cloudtrail' },
+      });
     });
   });
 
@@ -639,13 +961,19 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         command: 'GetRoleCommand',
         input: { RoleName: 'verax-control-reader' },
       });
+      // Com a permissão de agora, as fontes nunca decididas entram na leitura por padrão, a partir de hoje; o log do WAF
+      // (volume alto: um evento por requisição) fica disponível, para o cliente ler com o aviso de volume.
       const sources = await sourcesOf(cloud.id);
       for (const key of KEYS) {
+        const byDefault = !key.startsWith('waf:');
         expect(sources[key], key).toMatchObject({
           permission: 'granted',
           permissionDetail: null,
           permissionCheckedAt: clock.now(),
-          state: 'available',
+          ...(byDefault
+            ? { state: 'authorized', stateCode: 'awaiting_collector', authorizedAt: clock.now() }
+            : { state: 'available', stateCode: null, authorizedAt: null }),
+          authorizedBy: null,
         });
         expect(sources[key]?.notes, key).not.toContain('stack_update_required');
       }
@@ -1102,10 +1430,20 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       });
     const callsOf = (calls: { service: string; command: string }[]) =>
       calls.map((call) => `${call.service}:${call.command.replace(/Command$/, '')}`);
+    /** O papel do modelo 5, o último que só lê o grupo com a etiqueta `verax-control = leitura`. */
+    const V5 = { awsTemplateVersion: 5 } as const;
+    /**
+     * O nó com o leitor de passagem dos grupos de nome próprio (o `/app/api`): sem ele, o grupo pesado não entra na
+     * leitura por padrão (`no_passthrough_reader`), e estes testes são da leitura por padrão depois do "Tentar de novo".
+     */
+    const APP_READER = { webLogs: false, passthroughLogGroups: ['other'] as AwsLogGroupCategory[] };
+    const v5Role: Handlers = {
+      GetRoleCommand: () => ({ Role: { Tags: readerRoleTags(AWS_READER_CAPABILITIES, 5) } }),
+    };
 
     it('lê de novo as tags do papel e a fonte, sonda a permissão, grava o resultado e desfaz o pedido', async () => {
       const tenant = await createTenant(app, 'Cliente Demo A (sondagem)');
-      const cloud = await connectedAccount(tenant);
+      const cloud = await connectedAccount(tenant, V5);
       const group = await source(cloud, {
         kind: 'cloudwatch_log_group',
         region: 'sa-east-1',
@@ -1128,8 +1466,10 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       await noDaily(cloud.id);
       const { task, calls, clock } = setup(
         [tenant],
-        account({ handlers: { 'logs:sa-east-1': logsOf({ 'verax-control': 'leitura' }) } }),
-        { scheduleEveryMs: 24 * HOUR },
+        account({
+          handlers: { 'iam:global': v5Role, 'logs:sa-east-1': logsOf({ 'verax-control': 'leitura' }) },
+        }),
+        { scheduleEveryMs: 24 * HOUR, features: APP_READER },
       );
       clock.advance(MINUTE);
       expect(await task.runOnce()).toMatchObject({ pending: 0, probes: 1 });
@@ -1148,28 +1488,45 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         permissionDetail: null,
         permissionCheckedAt: clock.now(),
         lastSeenAt: clock.now(),
-        state: 'available',
+        // Nunca decidida pelo cliente e agora com a permissão: entra na leitura por padrão, a partir de hoje.
+        state: 'authorized',
+        stateCode: 'awaiting_collector',
+        authorizedAt: clock.now(),
+        authorizedBy: null,
+        collectFrom: new Date('2026-11-22T00:00:00.000Z'),
         // Os dados da fonte também são os de agora.
         details: { arn: GROUP_ARN, logGroup: '/app/api', tagged: true, storedBytes: 2048, retentionDays: 30 },
       });
       expect(await sourceOf(untouched.id)).toEqual(untouched);
+      expect(await readByDefaultAuditOf(cloud.id)).toMatchObject([
+        {
+          actorType: 'system',
+          tenantId: tenant,
+          after: {
+            count: 1,
+            sources: [{ kind: 'cloudwatch_log_group', region: 'sa-east-1', resourceId: '/app/api' }],
+            collectFrom: '2026-11-22',
+            trigger: 'probe',
+          },
+        },
+      ]);
       // As tags do papel não mudaram: só o horário da leitura, sem trilha e sem descoberta nova.
       expect(await accountOf(cloud.id)).toMatchObject({
-        awsTemplateVersion: AWS_READER_TEMPLATE_VERSION,
+        awsTemplateVersion: 5,
         awsCapabilitiesCheckedAt: clock.now(),
       });
       expect(await runsOf(cloud.id)).toEqual([]);
     });
 
-    it('grupo de logs sem a tag: o cliente põe a tag, tenta de novo, e a fonte fica disponível', async () => {
+    it('modelo 5: grupo de logs sem a tag; o cliente põe a tag, tenta de novo, e a fonte entra na leitura', async () => {
       const tenant = await createTenant(app, 'Cliente Demo A (tag no grupo)');
-      const cloud = await connectedAccount(tenant);
+      const cloud = await connectedAccount(tenant, V5);
       const group = await untaggedGroup(cloud);
       await noDaily(cloud.id);
       const { task, calls, clock, become } = setup(
         [tenant],
-        account({ handlers: { 'logs:sa-east-1': logsOf({ time: 'rede' }) } }),
-        { scheduleEveryMs: 24 * HOUR },
+        account({ handlers: { 'iam:global': v5Role, 'logs:sa-east-1': logsOf({ time: 'rede' }) } }),
+        { scheduleEveryMs: 24 * HOUR, features: APP_READER },
       );
       // Ainda sem a tag: a AWS confirma, e o grupo não é lido.
       clock.advance(MINUTE);
@@ -1181,11 +1538,16 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         permissionDetail: 'tag_missing',
         permissionCheckedAt: clock.now(),
         state: 'needs_permission',
-        notes: ['tag_required'],
+        // O modelo 5 é anterior ao atual: além da tag, a tela pede a pilha atualizada (que lê a conta toda).
+        notes: ['tag_required', 'stack_update_required'],
       });
 
       // O cliente põe a tag no grupo e clica em "Tentar de novo". O que está gravado ainda diz "sem a tag".
-      become(account({ handlers: { 'logs:sa-east-1': logsOf({ 'verax-control': 'leitura' }) } }));
+      become(
+        account({
+          handlers: { 'iam:global': v5Role, 'logs:sa-east-1': logsOf({ 'verax-control': 'leitura' }) },
+        }),
+      );
       clock.advance(MINUTE);
       await retryAgain(group.id, clock.now());
       expect(await task.runOnce()).toMatchObject({ probes: 1 });
@@ -1201,16 +1563,75 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         permission: 'granted',
         permissionDetail: null,
         permissionCheckedAt: clock.now(),
-        state: 'available',
+        state: 'authorized',
+        stateCode: 'awaiting_collector',
         stateSince: clock.now(),
+        authorizedBy: null,
         notes: [],
       });
       expect(after.details).toMatchObject({ tagged: true });
     });
 
-    it('grupo de logs: a leitura das tags negada é a permissão que falta (a ação), e não a tag', async () => {
-      const tenant = await createTenant(app, 'Cliente Demo A (tags negadas)');
+    it('modelo 6 (a conta inteira): a tag não é lida; o grupo é sondado e entra na leitura; o tirado pelo cliente, não', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (conta inteira)');
       const cloud = await connectedAccount(tenant);
+      const group = await untaggedGroup(cloud);
+      // Outro grupo, que o cliente tirou da leitura: a sondagem atualiza a permissão, e ele continua fora.
+      const removed = await source(cloud, {
+        kind: 'cloudwatch_log_group',
+        region: 'us-east-1',
+        resourceId: '/app/api',
+        details: { logGroup: '/app/api', category: 'other' },
+        method: 'cloudwatch',
+        permission: 'missing',
+        permissionDetail: 'tag_missing',
+        sensitive: true,
+        authorizedAt: START,
+        authorizedBy: 'usuario-de-teste',
+        revokedAt: START,
+        state: 'revoked',
+      });
+      await noDaily(cloud.id);
+      // A leitura das tags do grupo seria recusada: no modelo 6, ela nem é pedida.
+      const logs = logsOf(awsError('AccessDeniedException', 403));
+      const { task, calls, clock } = setup(
+        [tenant],
+        account({ handlers: { 'logs:sa-east-1': logs, 'logs:us-east-1': logs } }),
+        { scheduleEveryMs: 24 * HOUR, features: APP_READER },
+      );
+      clock.advance(MINUTE);
+      expect(await task.runOnce()).toMatchObject({ probes: 2 });
+      expect(calls().some((call) => call.command === 'ListTagsForResourceCommand')).toBe(false);
+      expect(await sourceOf(group.id)).toMatchObject({
+        probeRequestedAt: null,
+        permission: 'granted',
+        permissionDetail: null,
+        notes: [],
+        state: 'authorized',
+        stateCode: 'awaiting_collector',
+        authorizedAt: clock.now(),
+        authorizedBy: null,
+      });
+      expect(await sourceOf(removed.id)).toMatchObject({
+        probeRequestedAt: null,
+        permission: 'granted',
+        state: 'revoked',
+        authorizedBy: 'usuario-de-teste',
+        revokedAt: START,
+      });
+      expect((await readByDefaultAuditOf(cloud.id)).map((entry) => entry.after)).toEqual([
+        {
+          count: 1,
+          sources: [{ kind: 'cloudwatch_log_group', region: 'sa-east-1', resourceId: '/app/api' }],
+          collectFrom: '2026-11-22',
+          trigger: 'probe',
+        },
+      ]);
+    });
+
+    it('modelo 5, grupo de logs: a leitura das tags negada é a permissão que falta (a ação), e não a tag', async () => {
+      const tenant = await createTenant(app, 'Cliente Demo A (tags negadas)');
+      const cloud = await connectedAccount(tenant, V5);
       const group = await untaggedGroup(cloud);
       // Um grupo autorizado, que o gravado diz ter a tag.
       const authorized = await source(cloud, {
@@ -1231,7 +1652,7 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       const denied = logsOf(awsError('AccessDeniedException', 403));
       const { task, calls, clock } = setup(
         [tenant],
-        account({ handlers: { 'logs:sa-east-1': denied, 'logs:us-east-1': denied } }),
+        account({ handlers: { 'iam:global': v5Role, 'logs:sa-east-1': denied, 'logs:us-east-1': denied } }),
         { scheduleEveryMs: 24 * HOUR },
       );
       clock.advance(MINUTE);
@@ -1291,7 +1712,9 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         permission: 'granted',
         permissionDetail: null,
         permissionCheckedAt: clock.now(),
-        state: 'available',
+        // Com a permissão de agora, a fonte nunca decidida entra na leitura por padrão.
+        state: 'authorized',
+        authorizedBy: null,
         notes: ['recommended'],
       });
       // As capacidades novas ficam gravadas na conta, com a trilha do cliente e uma descoberta para as outras fontes.
@@ -1374,7 +1797,7 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       );
       expect(await second.task.runOnce()).toMatchObject({ pending: 0, probes: 1 });
       expect(callsOf(second.calls())).toContain('guardduty:ListFindings');
-      expect(await sourceOf(ofUnknown.id)).toMatchObject({ permission: 'granted', state: 'available' });
+      expect(await sourceOf(ofUnknown.id)).toMatchObject({ permission: 'granted', state: 'authorized' });
       // O que estava gravado na conta fica.
       expect(await accountOf(unknown.id)).toMatchObject({
         awsCapabilities: ['discovery'],
@@ -1415,7 +1838,7 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       const second = setup([tenantB], account({ handlers: V1_ROLE }), { scheduleEveryMs: 24 * HOUR });
       expect(await second.task.runOnce()).toMatchObject({ probes: 1 });
       expect(callsOf(second.calls())).toContain('guardduty:ListFindings');
-      expect(await sourceOf(ofV2.id)).toMatchObject({ permission: 'granted', state: 'available' });
+      expect(await sourceOf(ofV2.id)).toMatchObject({ permission: 'granted', state: 'authorized' });
 
       for (const cloud of [v1, v2]) {
         expect(await accountOf(cloud.id)).toMatchObject({
@@ -1466,7 +1889,7 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
       expect(await task.runOnce()).toMatchObject({ probes: 1 });
       expect(calls()[0]).toMatchObject({ service: 'iam', command: 'GetUserCommand', input: {} });
       expect(callsOf(calls())).not.toContain('iam:GetRole');
-      expect(await sourceOf(detector.id)).toMatchObject({ permission: 'granted', state: 'available' });
+      expect(await sourceOf(detector.id)).toMatchObject({ permission: 'granted', state: 'authorized' });
       expect([...(await accountOf(cloud.id)).awsCapabilities].sort()).toEqual(['discovery', 'findings']);
     });
 
@@ -1519,8 +1942,11 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         availability: 'available',
         permission: 'granted',
         permissionCheckedAt: clock.now(),
+        // Lida agora, e nunca decidida pelo cliente; mas o log do WAF tem volume alto (um evento por requisição): fica
+        // disponível, para o cliente ler com o aviso de volume, e não entra na leitura por padrão.
         state: 'available',
         stateCode: null,
+        authorizedAt: null,
       });
       expect(after.details).toMatchObject({ destinationType: 's3', bucket: 'aws-waf-logs-da-conta' });
       // A trilha volta a esperar o coletor: o objeto foi lido agora.

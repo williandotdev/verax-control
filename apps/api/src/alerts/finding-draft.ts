@@ -7,6 +7,7 @@ import {
   wazuhAgentRef,
 } from '@verax/shared';
 import type { WazuhAgentAlert } from './agent-alert.js';
+import { alertEventExcerpt } from './alert-event.js';
 import type { AgentAlertOwner } from './agent-owner.js';
 import type { AlertOwner } from './alert-owner.js';
 import { awsAlertMitre } from './aws-mitre.js';
@@ -38,7 +39,10 @@ export interface FindingDraft {
   source: 'wazuh' | 'gcp' | 'cloudflare' | 'aws';
   /** Chave do achado na origem: a mesma a cada releitura do mesmo evento (`wazuhFindingKey`, `gcpEventIdFor`). */
   sourceEventId: string;
-  /** Só no Wazuh: o ID do alerta, por onde o detalhe busca o evento bruto no indexer. A GCP não guarda o evento. */
+  /**
+   * Só no Wazuh: o ID do alerta. O detalhe mostra o evento guardado com o achado (`alertEvent`); só um achado gravado
+   * antes dele busca o evento no indexer por aqui, enquanto o índice o tem. A GCP não guarda o evento.
+   */
   rawEventId?: string;
   occurredAt: string;
   severity: FindingSeverity;
@@ -102,6 +106,20 @@ export interface FindingDraft {
    * alterado (`Finding.changeSubject`), quando a alteração traz o estado inteiro dele (`findingChangeSubject`).
    */
   change?: { data: FindingChange; subject: string | null };
+  /**
+   * Só nos alertas lidos do indexer do Wazuh: o evento do alerta, enxuto e mascarado (`alert-event.ts`), gravado com o
+   * achado (`Finding.alertEvent`). É o que o detalhe mostra; o log bruto nunca é guardado.
+   */
+  alertEvent?: Record<string, unknown>;
+}
+
+/**
+ * O achado com o evento do alerta enxuto do documento lido do indexer (`alertEventExcerpt`). Sem um objeto, o achado sai
+ * como estava.
+ */
+export function withAlertEvent(draft: FindingDraft, document: unknown): FindingDraft {
+  const alertEvent = alertEventExcerpt(document);
+  return alertEvent === null ? draft : { ...draft, alertEvent };
 }
 
 /**

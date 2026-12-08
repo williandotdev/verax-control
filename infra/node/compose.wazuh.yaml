@@ -16,7 +16,9 @@
 # - a API do manager com o par do manager, da CA própria (manager-api-tls.sh, PR-V6), e não com o autoassinado dela;
 # - AWS sem chave (PR-V4'): o diretório /run/verax/wazuh-aws (memória do host, só root), só leitura no manager em
 #   /root/.aws, no lugar do volume manager-aws: os profiles que o gerador escreve e o token do Google que o host renova
-#   (infra/node/bin/aws-token.sh). Nenhum outro contêiner o monta;
+#   (infra/node/bin/aws-token.sh). Nenhum outro contêiner o monta. Fora da GCP (a VM própria do cliente e o nó na AWS),
+#   no lugar do token, o host grava ali as sessões de 1 hora de cada conta, e o profile as pede ao ajudante do pacote
+#   (wazuh/scripts/aws-session.py, só leitura no manager), para o botocore renovar a sessão no meio de uma leitura longa;
 # - a lista das contas AWS vem do banco pelo job `wazuh-sources` (o CLI da API), e o worker troca sinais sem segredo com
 #   o host pela pasta /run/verax/wazuh-signal (infra/node/bin/wazuh-apply.sh);
 # - limites de memória, CPU e processos, nenhuma capability (o manager recebe só as que o init da imagem usa) e log com
@@ -109,6 +111,30 @@ services:
       - ./wazuh/config/manager/rules:/verax/rules:ro
       - manager-config:/out/config
       - /run/verax/wazuh-aws:/out/aws
+
+  # A conferência do que o manager lê (infra/node/bin/wazuh-apply.sh, depois de cada troca e a cada execução): o gerador
+  # no modo --effective imprime o hash dos arquivos que estão no /var/ossec/etc do manager (o volume manager-etc) nos
+  # caminhos da configuração gerada, com a mesma conta do hash dela. Os dois volumes só leitura, nada é escrito. Nenhuma
+  # capability: o root do job com o grupo wazuh (o gid 999 da imagem, o mesmo do init dela) lê a pasta do manager
+  # (wazuh:wazuh 0770, com arquivos do grupo wazuh, 0660, e os que o init copia, do root) pelo grupo, e a configuração
+  # gerada (do root, pastas 0700) como dono. A capability de ler tudo (DAC_READ_SEARCH) ficou de fora: no seccomp padrão
+  # do Docker, ela também libera o open_by_handle_at, que abre pelo handle qualquer arquivo do disco do host de onde vem
+  # um bind mount (o escape conhecido como "Shocker"), num job que lê um volume escrito pelo manager.
+  manager-config-check:
+    <<: *wazuh-job
+    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+    user: root:wazuh
+    entrypoint:
+      - /var/ossec/framework/python/bin/python3
+      - /verax/render-manager-config.py
+      - --effective
+      - /verax/config
+      - /verax/effective
+    mem_limit: 128m
+    volumes:
+      - ./wazuh/scripts/render-manager-config.py:/verax/render-manager-config.py:ro
+      - manager-config:/verax/config:ro
+      - manager-etc:/verax/effective/etc:ro
 
   wazuh.indexer:
     image: wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea
@@ -213,9 +239,18 @@ services:
       # autoassinado que ela geraria (PR-V6): o init da imagem roda o script a cada partida, antes dos daemons. O worker
       # confere com a CA do volume público.
       - ./wazuh/scripts/manager-api-tls.sh:/entrypoint-scripts/verax-api-tls.sh:ro
-      # O init da imagem copia /wazuh-config-mount para /var/ossec a cada partida (etc/ossec.conf gerado).
+      # O init da imagem copia /wazuh-config-mount para /var/ossec (etc/ossec.conf e as regras geradas) só quando roda
+      # inteiro: num contêiner novo. No reinício do mesmo contêiner, ele para antes da cópia num nó sem grupos de agentes
+      # (o volume var/multigroups vazio e a cópia de data_tmp já apagada: "0-wazuh-init: exited 1"). Por isso o
+      # wazuh-apply.sh e o `start.sh wazuh-up` trocam a configuração com um contêiner novo (`--force-recreate`) e o
+      # wazuh-apply.sh confere o que chegou (job manager-config-check).
       - manager-config:/wazuh-config-mount:ro
       - /run/verax/wazuh-aws:/root/.aws:ro
+      # O ajudante das sessões da AWS fora da GCP (a VM própria do cliente e o nó na AWS), do pacote e só leitura: é o
+      # único programa que o `credential_process` de um profile pode chamar (o gerador recusa qualquer outro valor), e
+      # ele só lê /root/.aws/sessions, que o host renova, e devolve ao botocore a sessão de 1 hora da conta pedida, com a
+      # validade. Nos nós da GCP, nenhum profile o chama.
+      - ./wazuh/scripts/aws-session.py:/verax/aws-session.py:ro
     healthcheck:
       test: ['CMD-SHELL', "/var/ossec/bin/wazuh-control status | grep -q 'wazuh-apid is running'"]
       interval: 15s

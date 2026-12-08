@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chamadas à API do indexer como administrador (T4.9), para os scripts de retenção, snapshot e restauração.
+# Chamadas à API do indexer como administrador (T4.9), para os scripts de retenção e de conferência.
 # Autenticação pelo certificado admin, que só o contêiner do indexer tem: nenhuma senha passa por aqui.
 
 # indexer_admin <método> <caminho>: o corpo, se houver, vem da entrada padrão (use </dev/null sem corpo).

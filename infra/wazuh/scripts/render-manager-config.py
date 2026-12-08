@@ -6,7 +6,8 @@ cliente, quem o chama é o infra/node/bin/wazuh-apply.sh. Entrada (stdin): a lis
 `wazuh-sources` da API imprime. Nenhum valor dela é segredo: o nó entra no papel de cada conta com o token que o Google
 assina para a conta de serviço dele, e não existe chave. Variável opcional VERAX_NODE_EGRESS_IPS: o IP de saída do nó
 (o NODE_EGRESS_IPS do node.conf), para as regras locais do papel. Saídas, em volumes separados (o primeiro é copiado
-inteiro para /var/ossec pelo init da imagem):
+inteiro para /var/ossec pelo init da imagem, quando ele roda inteiro: num contêiner novo do manager; a conferência do
+que chegou lá fica no fim deste texto):
 
 - <config>/etc/ossec.conf: o ossec.conf base do bundle mais o módulo aws-s3, com um bucket por fonte de cada conta e um
   serviço `cloudwatchlogs` por conta e região. Tudo só é lido: `remove_from_bucket` e `remove_log_streams` ficam em
@@ -16,18 +17,34 @@ inteiro para /var/ossec pelo init da imagem):
   preservar o dono;
 - <aws>/config: um profile por conta, que entra no papel verax-control-reader dela (AssumeRoleWithWebIdentity) com o
   token de /root/.aws/google-id-token, que o host renova na mesma pasta (infra/node/bin/aws-token.sh). Só as chaves de
-  uma lista fixa: nunca `credential_process`, nunca chave de acesso. Não existe arquivo `credentials`.
+  uma lista fixa, numa de duas formas fechadas (PROFILE_SHAPES): nunca chave de acesso, e `credential_process` só na
+  forma dos nós fora da GCP, abaixo, com um valor que não vem da lista. Não existe arquivo `credentials`.
 
-Na VM própria do cliente (NODE_PLATFORM=vm, com VERAX_AWS_STATIC_KEYS=1, que o wazuh-apply.sh passa), não há token do
-Google: o profile de cada conta fica só com a região e as tentativas, e as credenciais vêm do arquivo `credentials` da
-mesma pasta, que o host escreve (infra/node/bin/aws-token.sh: uma sessão de 1 hora da chave de leitura de cada conta,
-com o mesmo nome de profile). O gerador nunca escreve nem lê esse arquivo, e nesse modo também não o apaga.
+Fora da GCP (NODE_PLATFORM=vm, a VM própria do cliente, e NODE_PLATFORM=aws, o nó na AWS; com VERAX_AWS_STATIC_KEYS=1,
+que o wazuh-apply.sh passa), não há token do Google: o host grava na mesma pasta o arquivo `sessions`, com uma sessão
+de 1 hora por conta, renovada a cada 10 min (infra/node/bin/aws-token.sh: da chave de leitura, na VM própria; do papel
+de leitura assumido com o papel da instância, no nó na AWS). O profile de cada conta fica com a região, as tentativas e
+um `credential_process` que pede a sessão ao ajudante do próprio nó (infra/wazuh/scripts/aws-session.py, montado só
+leitura no manager em SESSION_HELPER): o botocore volta a chamá-lo quando a sessão está perto de vencer, e uma execução
+do módulo que passa de 1 hora segue com a sessão seguinte, em vez de morrer com a primeira vencida (com a credencial
+pronta num arquivo `credentials`, lida uma vez só, era o que acontecia). A regra "nunca `credential_process`" existe
+para dado de cliente nunca virar execução de processo, e continua valendo: o valor é montado só de constantes deste
+arquivo e do nome do profile (`verax-<12 dígitos>`), e o `format_profile` recusa qualquer outro. O gerador nunca escreve
+nem lê o arquivo das sessões.
 
 O papel é sempre arn:aws:iam::<conta>:role/verax/verax-control-reader, derivado do ID: a entrada não escolhe papel.
 Qualquer valor fora do formato para tudo, e nada é escrito pela metade. A saída padrão traz só o hash da configuração
 que o manager lê ao subir (o ossec.conf e as regras), que o wazuh-apply.sh compara para decidir se reinicia o manager;
 o resumo vai para a saída de erro. A ordem da lista não muda nada (as contas saem em ordem de ID), e um campo que só
 vai para os profiles (a região) não muda o hash: o boto3 relê o /root/.aws/config a cada execução do módulo.
+
+Numa troca de máquina, o IP de saída anterior do nó segue valendo como dele por um prazo (variável opcional
+VERAX_NODE_PREVIOUS_EGRESS_IPS, o NODE_PREVIOUS_EGRESS_IPS do node.conf: `<ip>/32@<último dia, AAAA-MM-DD>`, até 4,
+separados por vírgula): o módulo relê no máximo um dia de eventos, que trazem as leituras do nó antigo, e a sessão dele
+ainda vale por até 1 hora. Só entra o IP cujo último dia é hoje ou depois (UTC) e no máximo MAX_PREVIOUS_EGRESS_DAYS
+dias à frente; o vencido, ou com prazo longo demais, fica de fora com o aviso. Sem o IP de agora, nenhum entra (as regras
+por IP saem todas). O prazo é conferido a cada geração: no primeiro dia depois dele, a regra muda, o hash também, e o
+wazuh-apply.sh (pelo timer de 15 min) reinicia o manager uma vez.
 
 A lista (onboarding self-service da AWS: as fontes que o cliente autorizou). Formato 2, um objeto com a versão:
 
@@ -69,6 +86,34 @@ variáveis do compose.wazuh-agents.yaml, VERAX_AGENTS_CONFIG (a pasta config/man
   central dos agentes), que o init da imagem copia para /var/ossec.
 Sem as variáveis, o ossec.conf sai como sempre e os dois arquivos saem do volume, se uma partida anterior os deixou.
 A senha nunca entra numa mensagem de erro nem no hash.
+
+A conferência (`--effective <config> <efetiva>`, o job `manager-config-check` do nó, que só lê): imprime o hash dos
+arquivos que o manager tem em <efetiva>/etc (o volume do /var/ossec/etc dele), nos mesmos caminhos da configuração
+gerada e com a mesma conta do hash dela. Só é igual ao hash que o gerador imprimiu com todo arquivo gerado lá, byte a
+byte: é como o wazuh-apply.sh sabe que o manager lê a configuração gerada, e não a de uma partida anterior. Quem copia
+de um volume para o outro é o init da imagem, que este gerador não controla, e só quando roda inteiro: no reinício do
+mesmo contêiner ele pode parar antes da cópia (04/12/2026, Wazuh 4.14.9: o volume var/multigroups vazio, a cópia de
+data_tmp já apagada na primeira partida, e o "0-wazuh-init: exited 1"; o init da 4.14.11 é o mesmo). Nada é escrito,
+e a saída de erro só diz quais arquivos diferem ou faltam, pelo nome. O que o manager tem a mais (os arquivos dele, e um arquivo que o gerador deixou
+de escrever: o init da imagem copia, nunca apaga) fica fora da conta. A pasta é do manager, que processa log de fora
+como root: um link (no arquivo ou numa pasta do caminho), um arquivo que não é comum e um maior que o gerado contam
+como ausentes, sem ser seguidos nem lidos.
+
+Sem cópia de log bruto (regra de 04/12/2026: a Verax nunca guarda nem faz backup do log bruto do cliente; só alerta,
+incidente, risco e a evidência mínima que explica o alerta). Antes de escrever qualquer coisa, o ossec.conf final (com
+os agentes, se houver) passa por `check_alerts_only`, e o gerador para sem escrever nada se ele gravaria um evento que
+não virou alerta ou mandaria alertas para fora do caminho conhecido (filebeat → indexer → sincronização):
+- `<logall>`, `<logall_json>` e `<alerts_log>` escritos como `no` (o `alerts_log` nasce ligado no Wazuh) e nenhum `yes`
+  em bloco nenhum; `<email_notification>` nunca `yes`;
+- `<log_alert_level>` escrito, e de `ALERT_LEVEL_CUT` (5, o corte da sincronização dos achados) para cima;
+- só os blocos de primeiro nível de `ALLOWED_BLOCKS`: um destino novo (`<integration>`, `<syslog_output>`,
+  `<database_output>`, `<email_alerts>`, `<reports>`, `<socket>`, `<fluent-forward>`, `<cluster>`...) precisa entrar na
+  lista num PR revisado, com o motivo;
+- só os módulos (`<wodle name=...>`) de `ALLOWED_WODLES`: o `command`, por exemplo, roda um comando no manager e poderia
+  copiar os logs ou o alerts.json para fora.
+E escreve <config>/etc/local_internal_options.conf com `analysisd.log_fw=0`: sem isso, o analysisd grava em
+logs/firewall/firewall.log todo evento decodificado como firewall (iptables do kernel, ASA, Windows), mesmo sem alerta
+(conferido na 4.14.9). O arquivo é todo deste gerador: o init da imagem o copia por cima do padrão a cada partida.
 """
 
 import hashlib
@@ -76,8 +121,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
+import xml.etree.ElementTree as ElementTree
+from datetime import date, datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
 ACCOUNT_ID = re.compile(r"^[0-9]{12}$")
@@ -140,11 +188,11 @@ MAX_LOG_GROUPS_TEXT = 8000
 READER_ROLE = "role/verax/verax-control-reader"
 TOKEN_FILE = "/root/.aws/google-id-token"
 SESSION_NAME = "verax-control-wazuh"
-# As únicas chaves que um profile pode ter, nesta ordem: o papel e o token (o botocore usa o provedor de web identity e
-# relê o arquivo a cada troca), o STS da região da conta (o global pode estar desligado em regiões opt-in) e o modo de
-# repetição padrão, com até 10 tentativas (o throttling do S3 numa leitura grande). Os valores só podem ter letras,
-# números e : / . _ -: nenhuma quebra de linha, `=`, `[` ou comentário entra no INI.
-PROFILE_KEYS = (
+# As únicas chaves que um profile pode ter, nesta ordem, nos nós da GCP: o papel e o token (o botocore usa o provedor de
+# web identity e relê o arquivo a cada troca), o STS da região da conta (o global pode estar desligado em regiões
+# opt-in) e o modo de repetição padrão, com até 10 tentativas (o throttling do S3 numa leitura grande). Os valores só
+# podem ter letras, números e : / . _ -: nenhuma quebra de linha, `=`, `[`, espaço ou comentário entra no INI.
+WEB_IDENTITY_KEYS = (
     "role_arn",
     "web_identity_token_file",
     "role_session_name",
@@ -154,10 +202,20 @@ PROFILE_KEYS = (
     "max_attempts",
 )
 PROFILE_VALUE = re.compile(r"^[A-Za-z0-9:/._-]+$")
-# VM própria do cliente: as credenciais de cada profile vêm do arquivo `credentials` que o host renova (sessões da chave
-# de leitura colada no painel), e o profile não entra em papel nenhum.
-STATIC_KEYS_VARIABLE = "VERAX_AWS_STATIC_KEYS"
 PROFILE_NAME = re.compile(r"^verax-[0-9]{12}$")
+# Fora da GCP (a VM própria do cliente e o nó na AWS): a variável que o wazuh-apply.sh passa (o nome é de quando a
+# credencial vinha pronta do arquivo `credentials`) e as chaves do profile, que não entra em papel nenhum: ele pede ao
+# ajudante do nó a sessão de 1 hora que o host renova.
+HOST_SESSIONS_VARIABLE = "VERAX_AWS_STATIC_KEYS"
+HOST_SESSION_KEYS = ("credential_process", "region", "retry_mode", "max_attempts")
+# O único `credential_process` que existe: o Python do próprio Wazuh, isolado (-I), o ajudante no caminho em que o
+# manager o monta só leitura (infra/node/compose.wazuh.yaml) e o nome do profile. O botocore separa a linha nos espaços
+# e executa sem shell; nada daqui vem da lista.
+SESSION_PYTHON = "/var/ossec/framework/python/bin/python3"
+SESSION_HELPER = "/verax/aws-session.py"
+# Um profile tem uma destas duas formas, inteira e nesta ordem, e nenhuma outra: nem o `credential_process` junto do
+# papel e do token do Google, nem um profile pela metade.
+PROFILE_SHAPES = (WEB_IDENTITY_KEYS, HOST_SESSION_KEYS)
 
 # IP de saída do nó (o NODE_EGRESS_IPS do node.conf): IPv4 com /32, até 4 (o limite do `NodeEgressIps` da pilha).
 EGRESS_VARIABLE = "VERAX_NODE_EGRESS_IPS"
@@ -171,6 +229,12 @@ READER_RULES = "verax_reader_rules.xml"
 EGRESS_MARKER = "@NODE_EGRESS_IPS@"
 IP_RULES_BLOCK = re.compile(r"\n[ ]*<!-- verax:ip-rules -->\n.*?\n[ ]*<!-- /verax:ip-rules -->\n", re.S)
 IP_RULES_TAGS = re.compile(r"\n[ ]*<!-- /?verax:ip-rules -->\n")
+# IPs de saída anteriores do nó, numa troca de máquina (o NODE_PREVIOUS_EGRESS_IPS do node.conf): cada um com o último
+# dia em que ainda conta como do nó. O prazo é curto de propósito: o IP que o nó largou pode ir para outro cliente da
+# nuvem, e uma sessão do papel usada de lá deixaria de ser alerta.
+PREVIOUS_EGRESS_VARIABLE = "VERAX_NODE_PREVIOUS_EGRESS_IPS"
+PREVIOUS_EGRESS = re.compile(rf"^({OCTET}(?:\.{OCTET}){{3}})/32@([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})$")
+MAX_PREVIOUS_EGRESS_DAYS = 7
 
 # Agentes: as variáveis do compose.wazuh-agents.yaml, os blocos do ossec.conf que o modo troca e o formato da senha de
 # registro (a do install.sh: letras e dígitos, sem nada que precise de escape no comando de instalação).
@@ -184,6 +248,7 @@ BLOCK_START = re.compile(r"^  <([a-z][a-z_-]*)(?: [^<>]*)?>$")
 # O volume da configuração: tudo o que fica em <config>/etc é deste gerador (o init da imagem copia para /var/ossec, e o
 # manager nunca escreve de volta). Os caminhos são relativos a <config>.
 OSSEC_CONF = os.path.join("etc", "ossec.conf")
+LOCAL_INTERNAL_OPTIONS = os.path.join("etc", "local_internal_options.conf")
 RULES_DIR = os.path.join("etc", "rules")
 AUTHD_PASS = os.path.join("etc", "authd.pass")
 SHARED_AGENT_CONF = os.path.join("etc", "shared", "default", "agent.conf")
@@ -194,10 +259,48 @@ ROLLBACK_VARIABLE = "VERAX_MANAGER_CONFIG_ROLLBACK"
 AWS_CONFIG = "config"
 PROFILES_RECORD = ".aws-config"
 PREVIOUS_PROFILES = "aws-config"
+# A conferência do que o manager lê (o job manager-config-check): o primeiro argumento, que liga o modo.
+EFFECTIVE_FLAG = "--effective"
+
+
+# Sem cópia de log bruto: o corte dos alertas (o mesmo da sincronização dos achados), as opções de `<global>` que
+# gravariam ou mandariam eventos e os blocos de primeiro nível que o ossec.conf pode ter (o do nó, o dos agentes e o
+# módulo aws-s3). Nenhum deles é um destino de eventos além do alerts.json que o filebeat lê.
+ALERT_LEVEL_CUT = 5
+GLOBAL_MUST_BE_NO = ("logall", "logall_json", "alerts_log")
+GLOBAL_NEVER_YES = ("email_notification",)
+ALLOWED_BLOCKS = frozenset({
+    "active-response",
+    "alerts",
+    "auth",
+    "global",
+    "indexer",
+    "logging",
+    "remote",
+    "rootcheck",
+    "rule_test",
+    "ruleset",
+    "sca",
+    "syscheck",
+    "vulnerability-detection",
+    "wodle",
+})
+# Os módulos que o ossec.conf pode ligar: o inventário (desligado no do nó) e o da AWS, que o gerador escreve.
+ALLOWED_WODLES = frozenset({"aws-s3", "syscollector"})
+LOCAL_INTERNAL_OPTIONS_TEXT = (
+    "# Verax Control (scripts/render-manager-config.py): reescrito a cada partida, nunca à mão.\n"
+    "# A Verax nunca guarda log bruto do cliente: sem o firewall.log, que guardaria todo evento de firewall\n"
+    "# decodificado (iptables, ASA, Windows), com ou sem alerta.\n"
+    "analysisd.log_fw=0\n"
+)
 
 
 class InvalidSources(ValueError):
     pass
+
+
+class RawLogConfig(ValueError):
+    """O ossec.conf gravaria evento que não virou alerta ou mandaria alertas para um destino fora da lista."""
 
 
 class InvalidAgentsConfig(ValueError):
@@ -401,15 +504,58 @@ def validate(raw):
     return sorted(accounts, key=lambda account: account["accountId"])
 
 
+def utc_today():
+    """O dia de hoje (UTC), para o prazo dos IPs anteriores do nó (os testes o trocam)."""
+    return datetime.now(timezone.utc).date()
+
+
+def previous_egress_ips(today):
+    """Os IPs de saída anteriores do nó ainda no prazo, sem o /32 (vazio sem a variável).
+
+    Fora do formato (sem o último dia, uma data que não existe, mais de 4), para tudo, como o IP de agora. No formato, só
+    entra o IP cujo último dia vai de hoje a MAX_PREVIOUS_EGRESS_DAYS dias à frente; os outros ficam de fora, com o
+    aviso na saída de erro (só a contagem).
+    """
+    raw = os.environ.get(PREVIOUS_EGRESS_VARIABLE, "")
+    if not raw:
+        return []
+    problem = f"{PREVIOUS_EGRESS_VARIABLE} fora do formato (até {MAX_EGRESS_IPS} <IPv4>/32@<AAAA-MM-DD>)"
+    items = raw.split(",")
+    if len(items) > MAX_EGRESS_IPS or not all(matches(PREVIOUS_EGRESS, item) for item in items):
+        raise InvalidSources(problem)
+    valid, ignored = set(), 0
+    for item in items:
+        address, _, until = item.partition("@")
+        try:
+            last_day = date.fromisoformat(until)
+        except ValueError:
+            raise InvalidSources(problem) from None
+        if today <= last_day <= today + timedelta(days=MAX_PREVIOUS_EGRESS_DAYS):
+            valid.add(address[: -len("/32")])
+        else:
+            ignored += 1
+    if ignored:
+        print(f"AVISO: {ignored} IP(s) de saída anterior(es) do nó fora do prazo (vencido ou a mais de "
+              f"{MAX_PREVIOUS_EGRESS_DAYS} dias): ficaram de fora das regras do papel de leitura.", file=sys.stderr)
+    return sorted(valid)
+
+
 def node_egress_ips():
-    """Os IPs de saída do nó, sem o /32, em ordem e sem repetir; vazio sem a variável."""
+    """Os IPs de saída do nó, sem o /32, em ordem e sem repetir; vazio sem a variável. Com eles, os anteriores ainda no
+    prazo (`previous_egress_ips`): sem o IP de agora, nenhum anterior entra."""
+    previous = previous_egress_ips(utc_today())
     raw = os.environ.get(EGRESS_VARIABLE, "")
     if not raw:
         return []
     items = raw.split(",")
     if len(items) > MAX_EGRESS_IPS or not all(matches(EGRESS_IP, item) for item in items):
         raise InvalidSources(f"{EGRESS_VARIABLE} fora do formato (até {MAX_EGRESS_IPS} IPv4 com /32)")
-    return sorted({item[: -len("/32")] for item in items})
+    current = {item[: -len("/32")] for item in items}
+    added = set(previous) - current
+    if added:
+        print(f"Com {len(added)} IP(s) de saída anterior(es) do nó nas regras do papel de leitura, no prazo.",
+              file=sys.stderr)
+    return sorted(current | added)
 
 
 def profile_name(account):
@@ -650,29 +796,48 @@ def render_wodle(accounts):
     return "\n".join(lines)
 
 
-def format_profile(name, pairs):
-    """Um profile do /root/.aws/config, só com as chaves da lista e valores sem nada que o INI interprete."""
+def session_process(name):
+    """O `credential_process` do profile: o ajudante do nó com o nome do próprio profile, e mais nada."""
     if not matches(PROFILE_NAME, name):
         raise InvalidSources("nome de profile fora do formato")
+    return f"{SESSION_PYTHON} -I {SESSION_HELPER} {name}"
+
+
+def format_profile(name, pairs):
+    """Um profile do /root/.aws/config: uma das duas formas, inteira, e valores sem nada que o INI interprete.
+
+    O `credential_process` é a única chave cujo valor o botocore executa: só passa o comando do ajudante do nó para este
+    mesmo profile, comparado inteiro. Qualquer outro valor (outro programa, outro argumento, o profile de outra conta) é
+    recusado, venha de onde vier.
+    """
+    if not matches(PROFILE_NAME, name):
+        raise InvalidSources("nome de profile fora do formato")
+    keys = tuple(key for key, _ in pairs)
+    for key in keys:
+        if not any(key in shape for shape in PROFILE_SHAPES):
+            raise InvalidSources(f"chave fora da lista do profile: {key}")
+    if keys not in PROFILE_SHAPES:
+        raise InvalidSources("chaves do profile fora das formas aceitas")
     lines = [f"[profile {name}]"]
     for key, value in pairs:
-        if key not in PROFILE_KEYS:
-            raise InvalidSources(f"chave fora da lista do profile: {key}")
-        if not matches(PROFILE_VALUE, value):
+        if key == "credential_process":
+            if value != session_process(name):
+                raise InvalidSources("credential_process diferente do ajudante das sessões do nó")
+        elif not matches(PROFILE_VALUE, value):
             raise InvalidSources(f"valor de {key} fora do formato")
         lines.append(f"{key} = {value}")
     return "\n".join(lines)
 
 
-def profile_pairs(source, static_keys=False):
+def profile_pairs(source, host_sessions=False):
     account = source["accountId"]
-    retry = (
-        ("region", source["region"]),
-        ("retry_mode", "standard"),
-        ("max_attempts", "10"),
-    )
-    if static_keys:
-        return retry
+    if host_sessions:
+        return (
+            ("credential_process", session_process(profile_name(account))),
+            ("region", source["region"]),
+            ("retry_mode", "standard"),
+            ("max_attempts", "10"),
+        )
     return (
         ("role_arn", f"arn:aws:iam::{account}:{READER_ROLE}"),
         ("web_identity_token_file", TOKEN_FILE),
@@ -684,18 +849,18 @@ def profile_pairs(source, static_keys=False):
     )
 
 
-def render_aws_config(sources, static_keys=False):
+def render_aws_config(sources, host_sessions=False):
     blocks = [
-        format_profile(profile_name(source["accountId"]), profile_pairs(source, static_keys)) for source in sources
+        format_profile(profile_name(source["accountId"]), profile_pairs(source, host_sessions)) for source in sources
     ]
     return "\n\n".join(blocks) + "\n" if blocks else ""
 
 
-def static_keys_mode():
-    """VERAX_AWS_STATIC_KEYS=1 (VM própria do cliente) liga o modo da chave de leitura; qualquer outro valor é recusado."""
-    value = os.environ.get(STATIC_KEYS_VARIABLE, "")
+def host_sessions_mode():
+    """VERAX_AWS_STATIC_KEYS=1 (fora da GCP) liga o modo das sessões do host; qualquer outro valor é recusado."""
+    value = os.environ.get(HOST_SESSIONS_VARIABLE, "")
     if value not in ("", "0", "1"):
-        raise InvalidSources(f"{STATIC_KEYS_VARIABLE} deve ser 0 ou 1")
+        raise InvalidSources(f"{HOST_SESSIONS_VARIABLE} deve ser 0 ou 1")
     return value == "1"
 
 
@@ -775,6 +940,39 @@ def read_agents_settings():
     if not ENROLLMENT_FORMAT.match(password):
         raise InvalidAgentsConfig("a senha de registro deve ter de 32 a 64 letras e dígitos")
     return fragment, agent_conf, password
+
+
+def check_alerts_only(text):
+    """Para (RawLogConfig) se o ossec.conf gravaria evento que não virou alerta ou o mandaria para outro destino.
+
+    O texto pode ter mais de um `<ossec_config>` (o base e o do módulo aws-s3): vale o conjunto, e um bloco seguinte não
+    pode religar o que o anterior desligou.
+    """
+    try:
+        root = ElementTree.fromstring(f"<verax>{text}</verax>")
+    except ElementTree.ParseError:
+        raise RawLogConfig("ossec.conf ilegível") from None
+    blocks = [child for config in root.findall("ossec_config") for child in config]
+    unknown = sorted({block.tag for block in blocks} - ALLOWED_BLOCKS)
+    if unknown:
+        raise RawLogConfig(f"bloco fora da lista (destino novo de eventos?): {', '.join(unknown)}")
+    wodles = sorted({block.get("name") or "" for block in blocks if block.tag == "wodle"} - ALLOWED_WODLES)
+    if wodles:
+        raise RawLogConfig(f"módulo fora da lista (comando ou destino novo?): {', '.join(wodles) or 'sem nome'}")
+    settings = {}
+    for block in blocks:
+        for child in block:
+            settings.setdefault(f"{block.tag}/{child.tag}", []).append((child.text or "").strip().lower())
+    for name in GLOBAL_MUST_BE_NO:
+        values = settings.get(f"global/{name}", [])
+        if not values or any(value != "no" for value in values):
+            raise RawLogConfig(f"<{name}> precisa estar escrito como no")
+    for name in GLOBAL_NEVER_YES:
+        if any(value != "no" for value in settings.get(f"global/{name}", [])):
+            raise RawLogConfig(f"<{name}> precisa ser no")
+    levels = settings.get("alerts/log_alert_level", [])
+    if not levels or any(not level.isdigit() or int(level) < ALERT_LEVEL_CUT for level in levels):
+        raise RawLogConfig(f"<log_alert_level> precisa estar escrito, de {ALERT_LEVEL_CUT} para cima")
 
 
 def bundle_rules(rules_dir):
@@ -910,8 +1108,79 @@ def rollback(config_dir, aws_dir):
     return 0
 
 
+def read_effective(root, relative, limit):
+    """Um arquivo do manager, para a conferência: o conteúdo, ou None se <root>/<relative> não está lá como arquivo
+    comum de até <limit> bytes, por pastas que não são links. Nenhum link é seguido (nem no arquivo, nem numa pasta do
+    caminho), e um cano ou um arquivo enorme no lugar dele nunca é aberto: a pasta é do manager, que processa log de
+    fora como root, e um link para a configuração gerada (montada no mesmo job) faria a conferência comparar a gerada
+    com ela mesma."""
+    path = root
+    parts = relative.split(os.sep)
+    try:
+        for part in parts[:-1]:
+            path = os.path.join(path, part)
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                return None
+        path = os.path.join(path, parts[-1])
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        return None
+    # O_NOFOLLOW: um link posto no lugar do arquivo entre o lstat e a abertura também não é seguido.
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(descriptor, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            return None
+        return file.read(limit + 1)
+
+
+def effective(config_dir, effective_dir):
+    """Imprime o hash do que o manager lê: os arquivos da configuração gerada, como estão em <effective_dir>/etc.
+
+    A senha de registro fica de fora, como no hash da gerada (nem é lida). O arquivo que falta, ou que não está lá como
+    arquivo comum, não entra na conta: o hash sai diferente do da gerada. Sai com 1 só quando não há o que conferir (sem
+    a configuração gerada ou sem a pasta do manager) ou um arquivo não pôde ser lido: aí não se sabe o que o manager lê.
+    """
+    generated = read_tree(config_dir)
+    if not generated:
+        print("ERRO: não há configuração gerada para conferir.", file=sys.stderr)
+        return 1
+    if not os.path.isdir(os.path.join(effective_dir, "etc")):
+        print("ERRO: a pasta etc do manager não está montada na conferência.", file=sys.stderr)
+        return 1
+    found, wrong = {}, []
+    for relative in sorted(generated, key=lambda path: path.replace(os.sep, "/")):
+        if relative == AUTHD_PASS:
+            continue
+        name = relative.replace(os.sep, "/")
+        try:
+            content = read_effective(effective_dir, relative, len(generated[relative]))
+        except OSError as error:
+            # Sem ler, não há o que comparar: a conferência falha, em vez de dizer que a configuração é outra.
+            print(f"ERRO: {name} do manager ilegível ({type(error).__name__}).", file=sys.stderr)
+            return 1
+        if content is not None:
+            found[relative] = content
+        if content != generated[relative]:
+            wrong.append(name)
+    print(tree_hash(found))
+    if wrong:
+        listed = ", ".join(wrong[:10]) + (" e outros" if len(wrong) > 10 else "")
+        print(f"O manager não lê a configuração gerada: {len(wrong)} arquivo(s) diferente(s) ou ausente(s) ({listed}).",
+              file=sys.stderr)
+    else:
+        print("O manager lê a configuração gerada.", file=sys.stderr)
+    return 0
+
+
 def remove_credentials_file(aws_dir):
-    """Os profiles não usam o arquivo `credentials`: se um sobrou de outra versão, ele sai (só ele; o token fica)."""
+    """Os profiles não usam o arquivo `credentials`: se um sobrou de outra versão, ele sai (só ele).
+
+    Em nenhum modo ele pode ficar: o botocore o lê antes do `credential_process` e do token, e a sessão que estivesse
+    nele valeria para a execução inteira do módulo, sem renovar. O token do Google e o arquivo das sessões do host, na
+    mesma pasta, ficam como o host os deixou.
+    """
     try:
         os.unlink(os.path.join(aws_dir, "credentials"))
         print("Arquivo credentials antigo removido da pasta da AWS.", file=sys.stderr)
@@ -925,8 +1194,7 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
     try:
         sources = validate(sys.stdin.read().strip() or "[]")
         ips = node_egress_ips()
-        static_keys = static_keys_mode()
-        aws_config = render_aws_config(sources, static_keys)
+        aws_config = render_aws_config(sources, host_sessions_mode())
         rules = bundle_rules(rules_dir) if rules_dir else None
         reader_rules = render_reader_rules(rules[1], ips) if rules else None
     except InvalidSources as error:
@@ -943,8 +1211,18 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
         print(f"ERRO: agentes: {error}", file=sys.stderr)
         return 1
 
+    ossec_conf = base.rstrip("\n") + "\n" + render_wodle(sources)
+    try:
+        check_alerts_only(ossec_conf)
+    except RawLogConfig as error:
+        print(f"ERRO: sem cópia de log bruto: {error}", file=sys.stderr)
+        return 1
+
     current = read_tree(config_dir)
-    files = {OSSEC_CONF: (base.rstrip("\n") + "\n" + render_wodle(sources)).encode("utf-8")}
+    files = {
+        OSSEC_CONF: ossec_conf.encode("utf-8"),
+        LOCAL_INTERNAL_OPTIONS: LOCAL_INTERNAL_OPTIONS_TEXT.encode("utf-8"),
+    }
     if rules:
         # Regras não são segredo (estão no repositório), e o analysisd as lê como o usuário wazuh.
         for name, content in rules[0].items():
@@ -966,9 +1244,8 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
             keep_previous(config_dir, current, read_optional(os.path.join(config_dir, PROFILES_RECORD)))
         install_tree(config_dir, files, current)
     install_profiles(config_dir, aws_dir, aws_config.encode("utf-8"))
-    # Na VM própria, o arquivo credentials é o do host (as sessões da chave de leitura): fica.
-    if not static_keys:
-        remove_credentials_file(aws_dir)
+    # Depois dos profiles: até aqui, o profile de antes (de uma versão que lia o `credentials`) ainda o acha.
+    remove_credentials_file(aws_dir)
     # A raiz do volume nasce 0755; fechada, para só o root listar o diretório. Num diretório, o bit x é o de
     # entrar nele: 0700 (só o dono) é o mais restrito que funciona, ao contrário do que a regra supõe para arquivos.
     os.chmod(aws_dir, 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
@@ -984,4 +1261,9 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == [EFFECTIVE_FLAG]:
+        if len(sys.argv) != 4:
+            print(f"Uso: render-manager-config.py {EFFECTIVE_FLAG} <config> <efetiva>", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(effective(sys.argv[2], sys.argv[3]))
     sys.exit(main(*sys.argv[1:5]))

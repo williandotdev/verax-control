@@ -15,6 +15,8 @@ import {
   AWS_READER_ROLE_TAGS,
   AWS_READER_TEMPLATE_FILE,
   AWS_READER_TEMPLATE_VERSION,
+  AWS_READER_ACCOUNT_LOG_GROUPS_VERSION,
+  awsReaderLogGroupScope,
   type AwsReaderCapability,
   AwsReaderPrefillError,
   type AwsReaderPrefillProblem,
@@ -290,7 +292,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
         '    Audience=https://control.veraxsistemas.com.br/aws-reader \\',
         '    ReadAwsServiceLogs=true \\',
         '    ReadSecurityFindings=true \\',
-        '    ReadTaggedLogGroups=true \\',
+        '    ReadLogGroups=true \\',
         '    ReadRuntimeHealth=true \\',
         '    LogBucketArns=arn:aws:s3:::trilha-111122223333,arn:aws:s3:::guardduty-111122223333',
       ].join('\n'),
@@ -317,7 +319,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
         '    NodeEgressIps=203.0.113.10/32 \\',
         '    ReadAwsServiceLogs=true \\',
         '    ReadSecurityFindings=true \\',
-        '    ReadTaggedLogGroups=true \\',
+        '    ReadLogGroups=true \\',
         '    ReadRuntimeHealth=true \\',
         '    LogBucketArns=""',
       ].join('\n'),
@@ -377,7 +379,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
     const all = [
       '    ReadAwsServiceLogs=true \\',
       '    ReadSecurityFindings=true \\',
-      '    ReadTaggedLogGroups=true \\',
+      '    ReadLogGroups=true \\',
       '    ReadRuntimeHealth=true \\',
     ];
     expect(command()).toEqual(all);
@@ -385,19 +387,19 @@ describe('papel de leitura sem chave (PR-V3)', () => {
     expect(command(['discovery', 'findings'])).toEqual([
       '    ReadAwsServiceLogs=false \\',
       '    ReadSecurityFindings=true \\',
-      '    ReadTaggedLogGroups=false \\',
+      '    ReadLogGroups=false \\',
       '    ReadRuntimeHealth=false \\',
     ]);
     expect(command(['runtime'])).toEqual([
       '    ReadAwsServiceLogs=false \\',
       '    ReadSecurityFindings=false \\',
-      '    ReadTaggedLogGroups=false \\',
+      '    ReadLogGroups=false \\',
       '    ReadRuntimeHealth=true \\',
     ]);
     expect(command([])).toEqual([
       '    ReadAwsServiceLogs=false \\',
       '    ReadSecurityFindings=false \\',
-      '    ReadTaggedLogGroups=false \\',
+      '    ReadLogGroups=false \\',
       '    ReadRuntimeHealth=false \\',
     ]);
     // Um texto qualquer na lista não entra no comando: só os nomes conhecidos contam.
@@ -405,7 +407,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
     expect(hostile).toEqual([
       '    ReadAwsServiceLogs=false \\',
       '    ReadSecurityFindings=false \\',
-      '    ReadTaggedLogGroups=true \\',
+      '    ReadLogGroups=true \\',
       '    ReadRuntimeHealth=false \\',
     ]);
   });
@@ -475,7 +477,7 @@ describe('papel de leitura sem chave (PR-V3)', () => {
       `Audience=${AWS_READER_AUDIENCE}`,
       'ReadAwsServiceLogs=false',
       'ReadSecurityFindings=true',
-      'ReadTaggedLogGroups=false',
+      'ReadLogGroups=false',
       'ReadRuntimeHealth=false',
       'LogBucketArns=arn:aws:s3:::trilha-111122223333',
     ]) {
@@ -550,9 +552,33 @@ describe('papel de leitura sem chave (PR-V3)', () => {
   });
 });
 
+describe('modelo 6: os grupos do CloudWatch Logs da conta inteira', () => {
+  it('lê todos os grupos só do modelo 6 em diante; antes, ou sem saber a versão, só os etiquetados', () => {
+    expect(AWS_READER_ACCOUNT_LOG_GROUPS_VERSION).toBe(6);
+    const all = ['discovery', 'service-logs', 'findings', 'log-groups', 'runtime'] as const;
+    expect(awsReaderLogGroupScope(6, all)).toBe('account');
+    expect(awsReaderLogGroupScope(7, ['discovery', 'log-groups'])).toBe('account');
+    expect(awsReaderLogGroupScope(5, all)).toBe('tagged');
+    expect(awsReaderLogGroupScope(2, ['discovery', 'log-groups'])).toBe('tagged');
+    // A versão que não é um número, ou as etiquetas não lidas: a regra mais estreita.
+    expect(awsReaderLogGroupScope(null, all)).toBe('tagged');
+    expect(awsReaderLogGroupScope(6, null)).toBe('tagged');
+    expect(awsReaderLogGroupScope(null, null)).toBe('tagged');
+    // Sem a autorização dos grupos, nenhum.
+    expect(awsReaderLogGroupScope(6, ['discovery', 'findings'])).toBeNull();
+    expect(awsReaderLogGroupScope(5, ['discovery'])).toBeNull();
+  });
+
+  it('o parâmetro dos grupos de log é o ReadLogGroups (o ReadTaggedLogGroups saiu do template)', () => {
+    expect(AWS_READER_CAPABILITY_PARAMETERS['log-groups']).toBe('ReadLogGroups');
+    expect(AWS_READER_PREFILLED_PARAMETERS).toContain('ReadLogGroups');
+    expect(AWS_READER_PREFILLED_PARAMETERS).not.toContain('ReadTaggedLogGroups');
+  });
+});
+
 describe('modelo 4 do papel de leitura: versão, capacidades e etiquetas', () => {
   it('as constantes são as do template: a versão, as capacidades na ordem da etiqueta e o parâmetro de cada autorização', () => {
-    expect(AWS_READER_TEMPLATE_VERSION).toBe(5);
+    expect(AWS_READER_TEMPLATE_VERSION).toBe(6);
     // A capacidade nova entra no fim: a ordem da etiqueta dos papéis que já existem não muda.
     expect(AWS_READER_CAPABILITIES).toEqual([
       'discovery',
@@ -565,7 +591,7 @@ describe('modelo 4 do papel de leitura: versão, capacidades e etiquetas', () =>
     expect(AWS_READER_CAPABILITY_PARAMETERS).toEqual({
       'service-logs': 'ReadAwsServiceLogs',
       findings: 'ReadSecurityFindings',
-      'log-groups': 'ReadTaggedLogGroups',
+      'log-groups': 'ReadLogGroups',
       runtime: 'ReadRuntimeHealth',
     });
     expect(AWS_READER_ROLE_TAGS).toEqual({
@@ -578,12 +604,17 @@ describe('modelo 4 do papel de leitura: versão, capacidades e etiquetas', () =>
     expect(isAwsReaderCapability('Findings')).toBe(false);
   });
 
-  it('o template diz o mesmo: os parâmetros, a etiqueta dos grupos de log e as etiquetas do papel', () => {
+  it('o template diz o mesmo: os parâmetros, os grupos de log da conta inteira e as etiquetas do papel', () => {
     const template = readerTemplate();
     for (const parameter of Object.values(AWS_READER_CAPABILITY_PARAMETERS)) {
       expect(template).toContain(`  ${parameter}:\n    Type: String\n    Description: >-\n`);
     }
-    expect(template).toContain(`aws:ResourceTag/${AWS_LOG_GROUP_TAG.key}: ${AWS_LOG_GROUP_TAG.value}\n`);
+    // Modelo 6: nenhuma condição de etiqueta no template, e o parâmetro antigo saiu.
+    expect(template).not.toContain('aws:ResourceTag/');
+    expect(template).not.toContain('ReadTaggedLogGroups');
+    expect(template).toContain(
+      "              Resource: !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'\n",
+    );
     expect(template).toContain(
       [
         '      Tags:',
@@ -797,7 +828,7 @@ describe('template preenchido do botão "Conectar com AWS"', () => {
       'Audience',
       'ReadAwsServiceLogs',
       'ReadSecurityFindings',
-      'ReadTaggedLogGroups',
+      'ReadLogGroups',
       'ReadRuntimeHealth',
       'LogBucketArns',
     ]);
@@ -1019,7 +1050,7 @@ describe('template preenchido do botão "Conectar com AWS"', () => {
       vazio: '',
       'uma página de erro': '<!doctype html><title>404</title>',
       'outro template': "Parameters:\n  Outro:\n    Type: String\n    Default: 'x'\n",
-      'sem um dos parâmetros': template.replace('  ReadTaggedLogGroups:\n', '  OutroNome:\n'),
+      'sem um dos parâmetros': template.replace('  ReadLogGroups:\n', '  OutroNome:\n'),
       'um parâmetro repetido': template.replace('  ReadAwsServiceLogs:\n', '  Audience:\n'),
       'um parâmetro sem o tipo': template.replace(
         '  NodeEgressIps:\n    Type: String\n',

@@ -36,6 +36,20 @@
     política do bucket, as ACLs, os grupos de segurança e os snapshots vêm como objeto: o padrão olha o evento inteiro,
     como o módulo aws-s3 o entrega (as listas de um item já viram o próprio item);
   - o limite do Wazuh para o conteúdo de um elemento do XML é de 2.047 caracteres: o scripts/test-rules.sh confere.
+
+  Regras do consenso de mercado (100325 a 100350, dezembro de 2026): os eventos de CloudTrail que mais se repetem entre
+  as fontes públicas de regras e que o produto ainda não tinha (trilha e seletores, Config, flow logs, usuário, senha e
+  chave no IAM, MFA, KMS, bloqueio de acesso público do S3, user data, SAML, segredos e Bedrock). A lógica é escrita a
+  partir da semântica dos eventos da AWS (nome, serviço e campos documentados), sem texto de regra de terceiros. Várias
+  não estão na lista aws-eventnames (UpdateTrail, PutEventSelectors, DeleteFlowLogs, GetSecretValue, ScheduleKeyDeletion,
+  as do Bedrock): só chegam aqui por serem filhas da 80200.
+
+  Três contagens (100342, 100344 e 100350) usam frequency e same_field, o que a decisão de 04/12/2026 deixa para o
+  correlacionador do produto. A base delas (100341, 100343 e 100349, nível 3) fica abaixo do corte do nó de propósito:
+  cada leitura de segredo e cada invocação de modelo é evento comum, e guardá-lo seria guardar o log bruto. Sem chegar ao
+  indexer, só o motor conta, até o coletor próprio do CloudTrail (docs/ARQUITETURA.md, "Correlação no produto", e
+  docs/inventario-do-motor.md, seção 1.1, onde elas estão listadas com o destino). Nenhuma usa ignore: o ignore cala a
+  regra para todos os clientes do nó.
 -->
 <group name="verax_aws_critical,">
 
@@ -390,6 +404,407 @@
     <description>Verax Control: Regras do WAF alteradas ($(aws.eventName)).</description>
     <mitre>
       <id>T1562.007</id>
+    </mitre>
+  </rule>
+
+  <!-- Consenso de mercado: registro e detecção alterados. A trilha alterada (UpdateTrail muda o bucket, as regiões, a
+       validação ou a cifra; PutEventSelectors muda o que ela grava) é nível 10; os seletores que deixam de gravar os
+       eventos de gerenciamento (includeManagementEvents false, ou seletores avançados sem a categoria Management) ou as
+       escritas (readWriteType ReadOnly) são nível 12, como a trilha parada. Com mais de um seletor básico, um só sem
+       gerenciamento já casa (risco anotado no docs/STATUS.md).
+       Nos seletores avançados, a procura pela categoria Management fica só dentro do valor de advancedEventSelectors (o
+       objeto ou a lista, com chaves e colchetes balanceados; um texto igual a "Management" em qualquer ponto dele basta
+       para não casar): todo evento de gerenciamento traz também o "eventCategory": "Management" do próprio registro,
+       fora do pedido, e uma procura até o fim do evento sempre o acharia. -->
+
+  <rule id="100325" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^cloudtrail\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:UpdateTrail|PutEventSelectors)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: CloudTrail alterado ($(aws.eventName)).</description>
+    <mitre>
+      <id>T1562.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="100326" level="12">
+    <if_sid>100325</if_sid>
+    <field name="aws.eventName" type="pcre2">^PutEventSelectors$</field>
+    <regex type="pcre2">(?i)"includeManagementEvents"\s*:\s*false|"readWriteType"\s*:\s*"ReadOnly"|"advancedEventSelectors"\s*:\s*(?=\[?\s*\{)(\[(?:[^\[\]{}"]++|"(?!Management")(?:[^"\\]|\\.)*+"|(?1))*+\]|\{(?:[^\[\]{}"]++|"(?!Management")(?:[^"\\]|\\.)*+"|(?1))*+\})</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: CloudTrail deixou de gravar eventos de gerenciamento ou de escrita (seletores de eventos).</description>
+    <mitre>
+      <id>T1562.008</id>
+    </mitre>
+  </rule>
+
+  <!-- O AWS Config (gravador parado ou apagado, canal de entrega apagado) e os flow logs da VPC apagados. -->
+
+  <rule id="100327" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^config\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:StopConfigurationRecorder|DeleteConfigurationRecorder|DeleteDeliveryChannel)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: AWS Config parado ou apagado ($(aws.eventName)).</description>
+    <mitre>
+      <id>T1562.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="100328" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^ec2\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^DeleteFlowLogs$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Flow logs da VPC apagados.</description>
+    <mitre>
+      <id>T1562.008</id>
+    </mitre>
+  </rule>
+
+  <!-- Um plano de proteção ou uma fonte de dados do GuardDuty desligada no detector (feature com status DISABLED,
+       dataSources com enable false). O detector inteiro desligado é a 100312, de nível mais alto. -->
+  <rule id="100329" level="7">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^guardduty\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^UpdateDetector$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <regex type="pcre2">(?i)"status"\s*:\s*"DISABLED"|"enable"\s*:\s*false</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Proteção do GuardDuty reduzida (plano ou fonte de dados desligado).</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+  <!-- IAM: identidades e credenciais novas. Usuário criado (7); senha de console criada ou trocada pelo administrador
+       (8; a troca da própria senha é ChangePassword, outro evento); chave de acesso criada para outro usuário (8): o
+       pedido nomeia um usuário e quem chama não é esse mesmo usuário IAM (a própria chave fica de fora, e a da root é a
+       100303). A comparação é no evento inteiro, com o userName da identidade antes do pedido, como o CloudTrail grava. -->
+
+  <rule id="100330" level="7">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^CreateUser$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Usuário IAM criado ($(aws.requestParameters.userName)).</description>
+    <mitre>
+      <id>T1136.003</id>
+    </mitre>
+  </rule>
+
+  <rule id="100331" level="8">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:CreateLoginProfile|UpdateLoginProfile)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Senha de console criada ou trocada para um usuário IAM ($(aws.eventName) para $(aws.requestParameters.userName)).</description>
+    <mitre>
+      <id>T1098.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="100332" level="8">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^CreateAccessKey$</field>
+    <field name="aws.userIdentity.type" type="pcre2">^(?!Root$)</field>
+    <field name="aws.requestParameters.userName" type="pcre2">.</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <regex type="pcre2">^(?!.*?"userIdentity"\s*:\s*\{[^{}]*?"type"\s*:\s*"IAMUser"[^{}]*?"userName"\s*:\s*"((?:[^"\\]|\\.)*)".*"requestParameters"\s*:\s*\{[^{}]*?"userName"\s*:\s*"\1")\{</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Chave de acesso criada para outro usuário IAM ($(aws.requestParameters.userName)).</description>
+    <mitre>
+      <id>T1098.001</id>
+    </mitre>
+  </rule>
+
+  <!-- Política inline posta direto num usuário ou num grupo (7). A de administrador é a 100306, de nível mais alto; a do
+       papel fica de fora (as ferramentas de infraestrutura como código criam políticas inline de papel o tempo todo). -->
+  <rule id="100333" level="7">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:PutUserPolicy|PutGroupPolicy)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Política inline posta em usuário ou grupo IAM ($(aws.eventName)).</description>
+    <mitre>
+      <id>T1098.003</id>
+    </mitre>
+  </rule>
+
+  <!-- MFA desativado (10); pela conta root, 12. No empate com a 100324 (root alterando a conta, nível 10), esta vale por
+       vir antes no arquivo. -->
+  <rule id="100334" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^DeactivateMFADevice$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: MFA desativado ($(aws.requestParameters.serialNumber)).</description>
+    <mitre>
+      <id>T1556.006</id>
+    </mitre>
+  </rule>
+
+  <rule id="100335" level="12">
+    <if_sid>100334</if_sid>
+    <field name="aws.userIdentity.type" type="pcre2">^Root$</field>
+    <options>no_full_log</options>
+    <description>Verax Control: MFA desativado pela conta root ($(aws.requestParameters.serialNumber)).</description>
+    <mitre>
+      <id>T1556.006</id>
+    </mitre>
+  </rule>
+
+  <!-- Provedor SAML do IAM criado ou com os metadados trocados: quem controla o provedor entra nos papéis que confiam
+       nele. -->
+  <rule id="100336" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:CreateSAMLProvider|UpdateSAMLProvider)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Provedor SAML do IAM criado ou alterado ($(aws.eventName)).</description>
+    <mitre>
+      <id>T1484.002</id>
+    </mitre>
+  </rule>
+
+  <!-- Chave do KMS agendada para exclusão ou desligada: o que ela cifra fica ilegível (de 7 a 30 dias para cancelar a
+       exclusão). -->
+  <rule id="100337" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^kms\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:ScheduleKeyDeletion|DisableKey)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Chave do KMS agendada para exclusão ou desligada ($(aws.eventName) em $(aws.requestParameters.keyId)).</description>
+    <mitre>
+      <id>T1485</id>
+    </mitre>
+  </rule>
+
+  <!-- Bloqueio de acesso público do S3 apagado, ou posto com alguma das quatro opções em false: na conta inteira (10) e
+       num bucket (7; um bucket de site publicado pode ter isso de propósito). O bucket de fato aberto é a 100314. -->
+
+  <rule id="100338" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^s3\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:DeleteAccountPublicAccessBlock|PutAccountPublicAccessBlock)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <regex type="pcre2">"eventName"\s*:\s*"DeleteAccountPublicAccessBlock"|(?i:"(?:BlockPublicAcls|IgnorePublicAcls|BlockPublicPolicy|RestrictPublicBuckets)"\s*:\s*"?false)</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Bloqueio de acesso público do S3 desligado na conta ($(aws.eventName)).</description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+  </rule>
+
+  <rule id="100339" level="7">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^s3\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:DeleteBucketPublicAccessBlock|PutBucketPublicAccessBlock)$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <regex type="pcre2">"eventName"\s*:\s*"DeleteBucketPublicAccessBlock"|(?i:"(?:BlockPublicAcls|IgnorePublicAcls|BlockPublicPolicy|RestrictPublicBuckets)"\s*:\s*"?false)</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Bloqueio de acesso público de bucket S3 desligado ou afrouxado ($(aws.requestParameters.bucketName)).</description>
+    <mitre>
+      <id>T1562</id>
+    </mitre>
+  </rule>
+
+  <!-- User data da instância trocado: o script roda como root na próxima partida (o CloudTrail grava o campo sem o
+       conteúdo). -->
+  <rule id="100340" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^ec2\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^ModifyInstanceAttribute$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <regex type="pcre2">"userData"\s*:</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: User data de instância EC2 alterado ($(aws.requestParameters.instanceId)).</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+  </rule>
+
+  <!-- Leitura de segredos em massa, por pessoa ou por chave de longa duração: usuário IAM (chave AKIA ou console), root,
+       usuário federado, sessão do IAM Identity Center ou sessão aberta no console. As cargas de trabalho (papel de
+       instância, de tarefa, de função) leem segredos o tempo todo e ficam de fora; a credencial delas usada fora do
+       lugar é achado do próprio GuardDuty. Também ficam de fora a chamada que um serviço da AWS faz em nome de alguém
+       (invokedBy) e a negada.
+       - 100341 e 100342: GetSecretValue do Secrets Manager (o BatchGetSecretValue também grava um GetSecretValue por
+         segredo). A contagem pede 10 leituras em 5 min, da mesma conta e da mesma identidade, e NÃO conta segredos
+         distintos (o Wazuh 4.x não sabe contar valores distintos): o different_field só exige que as 9 leituras
+         anteriores sejam de um secretId diferente do da leitura que completa a contagem. Por isso 2 segredos bastam: 9
+         leituras de um e 1 de outro alertam, e um script que lê um segredo sem parar alerta a cada leitura de um segundo
+         segredo que venha depois de mais 9 leituras do primeiro; dois segredos alternados alertam a partir de 18
+         leituras e três em ciclo a partir de 14. Ler um segredo só, em laço, nunca conta (conferido no wazuh-logtest). A contagem de segredos distintos fica para o coletor
+         próprio do CloudTrail; até lá, o que segura o ruído é a identidade só de pessoa ou de chave de longa duração;
+       - 100343 e 100344: GetParameter, GetParameters, GetParametersByPath e GetParameterHistory do Parameter Store com
+         withDecryption true. A contagem pede 20 leituras em 5 min, da mesma conta e da mesma identidade (os nomes vêm em
+         campos diferentes conforme a chamada, e cada página do GetParametersByPath traz até 10).
+       Toda contagem do Wazuh grava no alerta, em previous_output, o log inteiro de até 10 eventos de base que somaram, e
+       o Wazuh 4.x não tem opção para não gravar. As bases não viraram alerta e não podem ser guardadas (regra "sem
+       cópia de log bruto"): o pipeline dos alertas no indexer tira o previous_output antes de gravar
+       (scripts/configure-indexer.sh, conferido no scripts/ci-test.sh). Ele continua no alerts.json do manager, o
+       arquivo de passagem que o filebeat lê, e nos diários compactados dele (até 3 dias). -->
+
+  <rule id="100341" level="3">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^secretsmanager\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^GetSecretValue$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:</match>
+    <regex type="pcre2">"type"\s*:\s*"(?:IAMUser|Root|FederatedUser)"|:assumed-role/AWSReservedSSO_|"sessionCredentialFromConsole"\s*:\s*"true"</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Segredo lido do Secrets Manager ($(aws.requestParameters.secretId)).</description>
+  </rule>
+
+  <rule id="100342" level="10" frequency="10" timeframe="300">
+    <if_matched_sid>100341</if_matched_sid>
+    <same_field>aws.aws_account_id</same_field>
+    <same_field>aws.userIdentity.arn</same_field>
+    <different_field>aws.requestParameters.secretId</different_field>
+    <options>no_full_log</options>
+    <description>Verax Control: Muitas leituras de segredos em pouco tempo ($(aws.userIdentity.arn), Secrets Manager).</description>
+    <mitre>
+      <id>T1555</id>
+    </mitre>
+  </rule>
+
+  <rule id="100343" level="3">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^ssm\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:GetParameter|GetParameters|GetParametersByPath|GetParameterHistory)$</field>
+    <field name="aws.requestParameters.withDecryption" type="pcre2">^true$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:</match>
+    <regex type="pcre2">"type"\s*:\s*"(?:IAMUser|Root|FederatedUser)"|:assumed-role/AWSReservedSSO_|"sessionCredentialFromConsole"\s*:\s*"true"</regex>
+    <options>no_full_log</options>
+    <description>Verax Control: Parâmetro cifrado lido do Parameter Store ($(aws.eventName)).</description>
+  </rule>
+
+  <rule id="100344" level="10" frequency="20" timeframe="300">
+    <if_matched_sid>100343</if_matched_sid>
+    <same_field>aws.aws_account_id</same_field>
+    <same_field>aws.userIdentity.arn</same_field>
+    <options>no_full_log</options>
+    <description>Verax Control: Muitos parâmetros cifrados lidos em pouco tempo ($(aws.userIdentity.arn), Parameter Store).</description>
+    <mitre>
+      <id>T1555</id>
+    </mitre>
+  </rule>
+
+  <!-- Bedrock (LLMjacking: credencial vazada usada para revender ou consumir modelos na conta da vítima). Contam as
+       credenciais de usuário fora do console: a identidade IAMUser ou FederatedUser sem o "sessionCredentialFromConsole":
+       "true" que o CloudTrail põe na sessão do console. Entram a chave de acesso (AKIA), a credencial temporária tirada
+       dela (ASIA, do sts:GetSessionToken; o sts:GetFederationToken vira FederatedUser), que o atacante pede com a própria
+       chave roubada, e a chave de API do Bedrock, que chega sem accessKeyId e com callWithBearerToken. Fica de fora só a
+       sessão do console do usuário.
+       - 100345 (12): as chamadas de liberação de acesso aos modelos, feitas pela tela do console, vindas de credencial de
+         usuário fora do console;
+       - 100346 (10): o registro das invocações apagado; 100347 (7): guardrail apagado;
+       - 100348 (8): chave de API do Bedrock criada (credencial específica do serviço, que não expira por padrão);
+       - 100349 e 100350: invocações (InvokeModel, InvokeModelWithResponseStream, Converse e ConverseStream, eventos de
+         gerenciamento de leitura) por credencial de usuário fora do console, abaixo do corte, e a contagem: 200 em
+         10 min da mesma conta e da mesma identidade (um uso de 20 por minuto, sustentado). "IP novo" pede memória por
+         chave e fica para o coletor próprio do CloudTrail. -->
+
+  <rule id="100345" level="12">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:PutUseCaseForModelAccess|GetUseCaseForModelAccess|CreateFoundationModelAgreement|ListFoundationModelAgreementOffers|PutFoundationModelEntitlement|GetFoundationModelAvailability)$</field>
+    <field name="aws.userIdentity.type" type="pcre2">^(?:IAMUser|FederatedUser)$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"sessionCredentialFromConsole"\s*:\s*"true"</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Liberação de modelos do Bedrock com credencial de usuário fora do console ($(aws.eventName) por $(aws.userIdentity.arn)).</description>
+    <mitre>
+      <id>T1496</id>
+    </mitre>
+  </rule>
+
+  <rule id="100346" level="10">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^DeleteModelInvocationLoggingConfiguration$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Registro das invocações do Bedrock desligado.</description>
+    <mitre>
+      <id>T1562.008</id>
+    </mitre>
+  </rule>
+
+  <rule id="100347" level="7">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^DeleteGuardrail$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Guardrail do Bedrock apagado ($(aws.requestParameters.guardrailIdentifier)).</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="100348" level="8">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^iam\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^CreateServiceSpecificCredential$</field>
+    <field name="aws.requestParameters.serviceName" type="pcre2">^bedrock[a-z-]*\.amazonaws\.com$</field>
+    <match type="pcre2" negate="yes">"errorCode"\s*:</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Chave de API do Bedrock criada ($(aws.requestParameters.userName)).</description>
+    <mitre>
+      <id>T1098.001</id>
+    </mitre>
+  </rule>
+
+  <rule id="100349" level="3">
+    <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>
+    <field name="aws.source" type="pcre2">^cloudtrail$</field>
+    <field name="aws.eventSource" type="pcre2">^bedrock\.amazonaws\.com$</field>
+    <field name="aws.eventName" type="pcre2">^(?:InvokeModel|InvokeModelWithResponseStream|Converse|ConverseStream)$</field>
+    <field name="aws.userIdentity.type" type="pcre2">^(?:IAMUser|FederatedUser)$</field>
+    <match type="pcre2" negate="yes">"(?:errorCode|invokedBy)"\s*:|"sessionCredentialFromConsole"\s*:\s*"true"</match>
+    <options>no_full_log</options>
+    <description>Verax Control: Modelo do Bedrock invocado com credencial de usuário fora do console ($(aws.requestParameters.modelId)).</description>
+  </rule>
+
+  <rule id="100350" level="10" frequency="200" timeframe="600">
+    <if_matched_sid>100349</if_matched_sid>
+    <same_field>aws.aws_account_id</same_field>
+    <same_field>aws.userIdentity.arn</same_field>
+    <options>no_full_log</options>
+    <description>Verax Control: Muitas invocações do Bedrock em pouco tempo com credencial de usuário fora do console ($(aws.userIdentity.arn)).</description>
+    <mitre>
+      <id>T1496</id>
     </mitre>
   </rule>
 

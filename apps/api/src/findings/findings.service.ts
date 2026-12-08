@@ -42,6 +42,7 @@ import { wafEvidenceSchema } from '../waf-insights/evidence.js';
 import { webEvidenceSchema } from '../weblogs/evidence.js';
 import { isVulnerabilityFinding, notVulnerabilityFindingWhere } from '../cases/vulnerability-finding.js';
 import { findingWhere } from './finding-filters.js';
+import { storedAlertEvent } from '../alerts/alert-event.js';
 import { RAW_EVENT_READER, type RawEventReader } from './raw-events.js';
 
 /** O detalhe mostra os 500 comentários mais recentes, o limite do contrato; a contagem traz o total. */
@@ -80,6 +81,7 @@ const detailSelect = {
   closeReason: true,
   source: true,
   rawEventId: true,
+  alertEvent: true,
   ruleId: true,
   ruleLevel: true,
   mitreTechniques: true,
@@ -479,13 +481,15 @@ export class FindingsService {
       ruleLevel: row.ruleLevel,
       mitreTechniques: row.mitreTechniques,
       comments: row.comments.map(toComment).reverse(),
-      rawEvent: await this.readRawEvent(row),
+      rawEvent: storedAlertEvent(row.alertEvent) ?? (await this.readRawEvent(row)),
     };
   }
 
   /**
-   * Falha do indexer não derruba o detalhe: o achado aparece sem o evento bruto, e o erro vai para o log. Achado sem
-   * ID do alerta (GCP) não tem evento bruto guardado.
+   * O evento do alerta do indexer, só no achado gravado antes do `alertEvent` (o evento enxuto e mascarado guardado com o
+   * achado, que o detalhe mostra sem consulta nenhuma), e só enquanto o índice o tem (7 dias). Falha do indexer não
+   * derruba o detalhe: o achado aparece sem o evento, e o erro vai para o log. Achado sem ID do alerta (GCP) não tem
+   * evento guardado.
    */
   private async readRawEvent(row: DetailRow): Promise<Record<string, unknown> | null> {
     if (row.rawEventId === null) return null;
