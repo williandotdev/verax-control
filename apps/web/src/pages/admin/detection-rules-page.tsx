@@ -24,6 +24,7 @@ import {
   type DetectionUaSelector,
   mitreTacticsOfTechnique,
   routeGlobOfSuggestion,
+  type SharedIntelStatus,
 } from '@verax/shared';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
@@ -31,9 +32,10 @@ import { type Column, DataTable } from '@/components/data-table';
 import { EmptyState } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
 import { Sheet } from '@/components/ui/sheet';
-import { ToneBadge } from '@/components/ui/status';
+import { Tag, ToneBadge } from '@/components/ui/status';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { AdminShell, ConfirmButton, FormError, SelectInput, TextAreaField } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
@@ -64,6 +66,7 @@ import {
   useDetectionListEntries,
   useDetectionLists,
   useDetectionRules,
+  useSharedIntel,
   useUpdateDetectionRule,
 } from '@/features/detection-rules/detection-rules-api';
 import {
@@ -105,6 +108,7 @@ export function DetectionRulesPage() {
   const canWrite = me?.permissions.includes('tenants:write') === true;
   const rules = useDetectionRules(scoped && reader);
   const lists = useDetectionLists(scoped && reader);
+  const sharedIntel = useSharedIntel(scoped && reader);
   const coverage = useDetectionCoverage(scoped && reader);
   // O nó do cliente ainda numa versão sem a cobertura (404): aviso, não erro; os exclusivos seguem.
   const unavailable = isCoverageUnavailable(coverage.error);
@@ -238,6 +242,9 @@ export function DetectionRulesPage() {
           />
         )}
       </section>
+      {sharedIntel.data !== undefined && sharedIntel.data.state !== 'off' && (
+        <SharedIntelCard status={sharedIntel.data} />
+      )}
       <section aria-labelledby="casos-exclusivos" className="space-y-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -319,6 +326,54 @@ export function DetectionRulesPage() {
         {scenario !== undefined && <ScenarioDetail scenario={scenario} />}
       </Sheet>
     </AdminShell>
+  );
+}
+
+const SHARED_INTEL_STATE = {
+  on: { tone: 'ok', label: 'Ligada' },
+  waiting: { tone: 'progress', label: 'Ligada, esperando a primeira lista' },
+  // Não aparece: com `off`, a tela não mostra o quadro.
+  off: { tone: 'idle', label: 'Desligada' },
+} as const satisfies Record<SharedIntelStatus['state'], { tone: 'ok' | 'progress' | 'idle'; label: string }>;
+
+/**
+ * A proteção compartilhada da Verax: a lista de IOCs gerenciada pela Verax (indicadores de atacantes confirmados em
+ * incidentes de outros clientes, sem dizer de qual), usada nas regras de IOC. Ninguém edita aqui: só a situação. Só
+ * aparece com a proteção ligada pela Verax (`off` não mostra o quadro: o painel não fala de um compartilhamento que
+ * ainda não existe).
+ */
+function SharedIntelCard({ status }: { status: SharedIntelStatus }) {
+  const state = SHARED_INTEL_STATE[status.state];
+  return (
+    <Card aria-labelledby="protecao-compartilhada">
+      <CardHeader>
+        <div className="space-y-1">
+          <CardTitle id="protecao-compartilhada">Proteção compartilhada da Verax</CardTitle>
+          <CardDescription>
+            Endereços confirmados como atacantes em incidentes de outros clientes da Verax, sem identificar de
+            onde vieram. O tráfego do balanceador e a origem dos alertas são comparados com eles: quando um
+            aparece, a severidade do alerta sobe um degrau e, se o endereço foi confirmado em mais de um
+            cliente, sai também o alerta “Indicador visto em outro cliente da Verax”.
+          </CardDescription>
+        </div>
+        <Tag>Gerenciada pela Verax</Tag>
+      </CardHeader>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
+        {status.state === 'on' && (
+          <span>
+            {status.indicators.toLocaleString('pt-BR')}{' '}
+            {status.indicators === 1 ? 'indicador em vigor' : 'indicadores em vigor'}
+          </span>
+        )}
+        {status.updatedAt !== null && <span>Lista publicada {formatRelative(status.updatedAt)}</span>}
+        {status.contributing && (
+          <span className="text-muted-foreground">
+            Este servidor também contribui com os incidentes confirmados dele.
+          </span>
+        )}
+      </div>
+    </Card>
   );
 }
 

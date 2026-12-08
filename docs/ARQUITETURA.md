@@ -577,6 +577,7 @@ A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 médi
 | 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória                                                                         |
 | 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                                                                                    |
 | 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601), num alerta (990602) e JA4 no WAF (990603)                                                           |
+| 990604 e 990605 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Inteligência compartilhada (lista gerenciada pela Verax): indicador no ALB (990604) e num alerta de outra fonte (990605)                                                                      |
 | 990700 a 990709 | Worker, sem Wazuh (`apps/api/src/waf-insights/rules.ts`)                | O log do WAF lido de passagem, por consultas agregadas na conta do cliente (seção "Log do WAF de passagem")                                                                                   |
 | 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                                                                                              |
 | 990201 a 990299 | Não usada                                                               | Era a do primeiro coletor do CloudTrail (o subconjunto crítico virou a 100300); candidata às do coletor e do Sigma, a decidir                                                                 |
@@ -4870,6 +4871,9 @@ listas (valores colados, um por linha); o administrador do cliente só lê.
 **Diferença de versão.** O nó de antes ignora as tabelas; o painel de antes não tem a entrada (as rotas novas não mudam
 nenhuma resposta de antes). O painel novo num nó de antes recebe 404 nas rotas novas e mostra o erro da lista.
 
+**A lista gerenciada pela Verax:** a inteligência compartilhada entra no mesmo detector do `ioc_match` como mais uma regra
+de IOC, que o cliente não edita (990604 e 990605; seção "Inteligência compartilhada").
+
 **Depois desta fatia:** as listas `ja4` passaram a valer nas regras `ioc_match` (990603, no log do WAF lido de passagem), e
 os registros liberados, o User-Agent e o JA4 do WAF são lidos por consultas agregadas (seção seguinte). **Ainda fora:** primeira
 vez, sequência e correlação entre regras, ASN e VPN, a saúde da
@@ -5004,6 +5008,128 @@ aparece com a permissão que falta.
 **Diferença de versão.** O painel de antes recebe a evidência versão 2 e mostra o erro só nessa chamada, no achado do WAF lido
 de passagem; o resto da tela abre. O painel novo num nó de antes recebe 404 em `GET /v1/plan/analyzed` e não mostra o quadro. A
 imagem anterior do nó ignora a tabela nova e voltaria a mandar o grupo do WAF autorizado para o Wazuh.
+
+## Inteligência compartilhada (`apps/api/src/shared-intel/` e `apps/control-plane/src/shared-intel/`)
+
+_(Fase 1. Aprovada pelo responsável em 04/12/2026: o indicador de um atacante **confirmado** num incidente de um cliente
+passa a proteger os outros, sem identificar de onde veio. Exige a linha nova nos Termos e no DPA: o rascunho está em
+`docs/rascunhos/inteligencia-compartilhada-termos-dpa.md`. Nasce desligada no plano de controle.)_
+
+**Como funciona, de ponta a ponta.** O nó manda os indicadores dos incidentes confirmados pelo canal que já existe
+(`POST /v1/node-sync`, capacidade `shared_intel`); o plano de controle junta os de todos os clientes, tira o que nunca
+deve acusar ninguém e publica uma lista assinada (Ed25519), igual para todos; o nó confere a assinatura com a chave
+fixada no código e usa a lista como uma lista de IOCs gerenciada pela Verax. O contrato está em
+`packages/shared/src/shared-intel.ts`.
+
+- **O critério de "confirmado"** (`apps/api/src/shared-intel/indicators.ts`), alerta por alerta: o alerta está num
+  incidente (só nasce quando alguém com `incidents:write` promove alertas; na taxonomia do produto, incidente é "ameaça
+  confirmada") **e** foi resolvido (`resolved`) com o desfecho de ataque, `true_positive` ou `contained`. Estar no
+  incidente não basta: a promoção leva todos os alertas pendentes do caso, e os casos de trilha (CloudTrail, auditoria da
+  GCP e do Cloudflare) juntam por regra e ator, com qualquer IP, inclusive o do escritório do próprio cliente; o alerta
+  aberto ou em análise ninguém revisou. Ficam de fora também o legítimo e os motivos `false_positive`, `expected` e
+  `duplicate`; os alertas de postura e de vulnerabilidade (as fontes de detecção são as do IOC e o balanceador); os mais
+  velhos que 30 dias; e os da própria inteligência compartilhada (990604 e 990605), para o que veio de outro cliente não
+  voltar como confirmação deste.
+- **O que sai do nó, e só isso:** o endereço de origem do alerta (o IPv4 como /32, o IPv6 pela rede /64), as famílias
+  de ferramenta de ataque que a evidência do balanceador viu (as do grupo `tool`: `sqlmap`, `nuclei`...) e os dias (UTC,
+  sem hora) da primeira e da última vez. Nunca o id do cliente, a conta, o usuário, a chave, o recurso, a rota, o host,
+  o horário ou o evento. No máximo 300 por chamada (os mais recentes), e só quando a última resposta do plano de controle
+  pediu (`contribute`). O nó não manda os endereços das faixas reservadas e de CGNAT (`isSharedIntelExcluded`), dos
+  grandes provedores de nuvem e CDN (AWS, Google, Microsoft, Cloudflare, Akamai, Fastly, Oracle e Alibaba, pelo ASN da
+  tabela de reputação embutida; as hospedagens menores, onde quem ataca aluga máquina, continuam), das redes de
+  operadora móvel e residencial (possível CGNAT, `isLikelySharedIp`) e das listas de isenção (`allow`) do próprio cliente
+  (no IPv6, também a rede /64 que contém uma faixa isenta mais estreita).
+- **Quem contribui:** só o nó dedicado gerenciado de cliente (`contributesSharedIntel`: `NODE_PLATFORM=gcp` e `PLAN`
+  diferente de `interno`), e o plano de controle só aceita a contribuição de quem chega com a identidade da GCP
+  (`gcp_identity`). O nó na VM do cliente (`node_key`) só recebe a lista: o cliente tem a chave do nó e o banco, e
+  poderia mandar endereços à escolha dele, que virariam detecção nos outros clientes; o que ele mandar é descartado (e o
+  documento de antes, apagado). O nó da própria Verax (`PLAN=interno`, onde a equipe simula ataques) também só recebe.
+  No log de cada sincronização, por cliente, `sharedIntelIndicators`, `sharedIntelNew` (os que não estavam na
+  contribuição anterior, para notar um nó inundando a lista) e `sharedIntelAccepted`.
+- **Por que não identifica o cliente:** a lista publicada diz de cada indicador só quantos clientes o confirmaram e os
+  dias, nunca quais; ela é a mesma para todos os nós; e o que chega a cada nó exclui o que só ele mandou (o indicador com
+  um cliente só, quando é um dos valores que o plano de controle aceitou deste nó, `sharedIntelReported`), para o alerta
+  "visto em outro cliente" nunca apontar para o próprio cliente. O plano de controle sabe de qual nó veio cada
+  contribuição (precisa disso para contar clientes e para trocar a contribuição de um nó pela mais nova), e guarda isso
+  sob o cliente, onde a exclusão do cliente apaga junto.
+- **Plano de controle** (`shared-intel-publisher.ts`, `shared-intel.ts`, no cp-worker, sem agendador próprio):
+  - na sincronização de um nó que anuncia `shared_intel`, ligada: responde `enabled: true`; do nó gerenciado, grava o que
+    ele mandou em `tenants/{id}/nodeSync/sharedIntel` (só quando muda) e responde `contribute: true`; do nó na VM do
+    cliente, descarta e responde `contribute: false`. Desligada, apaga o documento e responde `enabled: false`; na
+    primeira sincronização depois de desligar (uma vez por processo), apaga também `sharedIntel/current` e o documento
+    de todos os clientes, em qualquer estado (`shared_intel_retired` no log);
+  - a lista é refeita quando a publicada passa de 1 h ou saiu com outra configuração (`configHash`: a chave e
+    `SHARED_INTEL_EXCLUDED_CIDRS`; a retirada de emergência de um indicador é pôr o endereço ali e fazer o deploy): lê
+    o que cada nó gerenciado de cliente ativo mandou (os estados com nó; o documento de um cliente com o nó na VM dele
+    fica de fora) e os IPs
+    de saída dos nós (`nodeSync/state`, que são da Verax), junta por tipo e valor (quantos clientes, cada nó conta uma
+    vez; o primeiro e o último dia; as ferramentas mais citadas, até 4), tira o vencido (o último dia mais 30 antes de
+    hoje), o do futuro, as faixas reservadas e de CGNAT, os IPs de saída dos nós e o que cai em
+    `SHARED_INTEL_EXCLUDED_CIDRS` (os endereços da Verax e a lista de permissão), e leva até 1.000 (os confirmados por
+    mais clientes, depois os mais recentes). Cada indicador vale até o último dia mais 30 (`expiresOn`), e a lista inteira
+    7 dias (`notAfter`): o nó que não recebe outra nesse prazo deixa de usá-la;
+  - assina os bytes do JSON em base64url (o texto assinado dispensa forma canônica), grava `sharedIntel/current` numa
+    transação que confere se outra chamada já publicou, e manda a lista só ao nó que tem outra versão (`listVersion`). A
+    lista vai inteira no esqueleto da resposta (teto de 240 mil caracteres), e as fontes e os usuários ficam com o resto
+    do limite de 1 MB;
+  - configuração (só o cp-worker): `SHARED_INTEL_ENABLED` (padrão `false`; ligada, exige `SHARED_INTEL_SIGNING_KEY`, a
+    chave privada Ed25519, no SSM `/verax-cp/worker/`) e `SHARED_INTEL_EXCLUDED_CIDRS`. A chave cuja parte pública não
+    está fixada no código do nó dá `shared_intel_key_not_pinned` no log (os nós recusariam toda lista). No log da
+    publicação, só contagens (`shared_intel_published`).
+- **No nó** (`control-plane-sync.ts`, `signed-list.ts`, `managed-list.ts`):
+  - a tarefa `control-plane-sync` anuncia `shared_intel` em todo nó que sincroniza (com a volta de 1 h sem ela, como a do
+    `cloudflare_oauth`, quando um plano de controle anterior recusa a capacidade); a seção do pedido leva a versão da lista
+    guardada e, se o plano de controle pediu e este nó contribui, os indicadores;
+  - a resposta com `enabled: false` apaga na hora a lista guardada, a versão e o que o nó tinha mandado
+    (`ControlPlaneSync.sharedIntelEnabled` fica falso): desligar retira a proteção sem esperar o `notAfter`, e nenhuma
+    lista vale enquanto a última resposta disser desligada;
+  - a lista que chega só é guardada (`ControlPlaneSync.sharedIntel` e `sharedIntelVersion`) se abrir: a chave do
+    `keyId` está entre as fixadas no código (`SHARED_INTEL_PUBLIC_KEYS`, nunca baixada; a troca de chave é uma versão
+    com as duas), a assinatura confere com os bytes, o conteúdo segue o contrato e está na validade, e ela é mais nova
+    que a guardada (nunca volta para uma mais velha). Recusada, fica a anterior e um aviso (`shared_intel_<motivo>`);
+  - a cada leitura (na memória por versão, 1 min), a assinatura é conferida de novo e saem os vencidos, os que só este
+    nó mandou, os das grandes nuvens e das redes possivelmente compartilhadas (a tabela deste nó pode ser mais nova) e,
+    por cliente, os que têm algum endereço em comum com as listas de isenção dele. O próprio nó não conta para o limite
+    do alerta: o indicador com dois clientes, um deles este nó, vale como confirmado em um outro.
+- **O que a lista faz** (o mesmo detector do `ioc_match`, `loadTenantDetections` com a lista como mais uma regra de IOC,
+  sempre alertando, sem contagem nem observação). Os alertas só saem do indicador confirmado em pelo menos
+  `SHARED_INTEL_ALERT_MIN_CUSTOMERS` (2) outros clientes: o que um cliente só mandou (um cliente mal-intencionado com
+  objetos de log forjados no próprio bucket, ou um erro de triagem) não cria detecção nos outros, só eleva a severidade:
+  - **990604** "Indicador visto em outro cliente da Verax, no tráfego do balanceador" (nível 8, médio): uma requisição de
+    cliente direto do indicador. A fonte confiável do cliente cala (o pentest ou o monitor que ele declarou podem ter sido
+    acusados em outro cliente);
+  - **990605** "Indicador visto em outro cliente da Verax, em outro alerta" (nível 10, alto): acompanha o alerta de outra
+    fonte de detecção, como o 990602, com o recurso `detection:verax-shared-intel`; as exceções do cliente valem;
+  - **severidade**, com qualquer número de clientes: o alerta de origem (das fontes de detecção e do balanceador) ganha o
+    sinal `ip_seen_elsewhere`, que eleva um degrau, fraco (no máximo até alto), com o texto "O IP de origem foi
+    confirmado como atacante num incidente de outro cliente da Verax (proteção compartilhada)";
+  - **casos:** a família `ioc` (a lista e a rede, de qualquer fonte), como as listas do cliente. **Cobertura:** cenário
+    SC-0038, sem técnica do MITRE fixa (o indicador diz quem atacou outro cliente, não o que vai fazer aqui).
+- **Painel:** `GET /v1/shared-intel` (`cloud_accounts:read`; o service recusa com 403 quem não administra, como as regras
+  de detecção) dá a situação, sem nenhum indicador: `on` (lista válida, com quantos indicadores valem para o cliente da
+  sessão e quando foi publicada), `waiting` (a Verax ligou, na última resposta do plano de controle, e o nó ainda não tem
+  lista válida) ou `off` (nenhuma chamada aceita pelo plano de controle nas últimas 24 h, ou a Verax não ligou), e se
+  este nó contribui. Na tela "Regras de detecção do cliente", o quadro "Proteção compartilhada da Verax", com a marca
+  "Gerenciada pela Verax", só com `on` ou `waiting`: desligada, a tela não fala de um compartilhamento que ainda não
+  existe (o mock da demonstração responde `off`). Ninguém edita a lista (ela não está nas tabelas das regras do
+  cliente).
+- **Retenção:** no plano de controle, o que cada nó mandou é trocado a cada chamada e sai com o cliente; a lista publicada
+  é uma só, trocada a cada hora. Desligada, as duas coisas são apagadas. No nó, a última lista aceita (uma linha),
+  apagada quando o plano de controle diz desligada. Nenhum log bruto: só o indicador e os dias.
+- **Diferença de versão:** o contrato só acrescenta (a capacidade nova, a seção opcional do pedido e da resposta, o sinal
+  novo da severidade); o plano de controle sobe antes. O nó de antes não anuncia a capacidade. O plano de controle de
+  antes recusa o pedido com ela (400), e o nó refaz sem ela. Migration `20261209120000_shared_intel`: cinco colunas em
+  `ControlPlaneSync`, com padrão ou nulas. O painel novo num nó de antes recebe 404 em `/v1/shared-intel` e não mostra o
+  quadro; o painel aberto de antes num nó novo recusa a avaliação de um alerta com o motivo `ip_seen_elsewhere` até a
+  aba ser recarregada (como os motivos `ip_*` da reputação).
+- **Limites desta fase:** o nó na AWS (`NODE_PLATFORM=aws`) não sincroniza com o plano de controle (o plano de controle
+  não tem a identidade dele): até essa identidade existir, ele não manda nem recebe a lista (a assinatura é o que permite
+  levá-la por outro canal depois). A chave fixada no código está vazia até o responsável gerar o par
+  (`docs/runbooks/inteligencia-compartilhada.md`). O filtro de "só este nó confirmou" usa o que o nó mandou na última
+  chamada: o indicador que ele deixa de mandar (o alerta reaberto ou fechado como falso positivo) volta a contar este nó
+  como outro cliente até a lista seguinte (até 1 h). Confirmado só por este nó, isso só eleva a severidade (com um
+  cliente, nenhum alerta sai); com este nó e mais um cliente, o alerta sai nessa janela. Fora: o JA4 (o contrato já aceita; nenhuma fonte o tem ainda), o bloqueio automático pela lista, a lista de
+  permissão editável no console e o recurso de o cliente sair da contribuição.
 
 ## Bloqueios do WAF (`apps/api/src/waf-blocks/`)
 
@@ -6647,7 +6773,9 @@ dois lados); os envelopes da credencial e da senha, em `packages/vault-envelope`
   resultado, o código da falha, a credencial vigente, só metadados, e a situação da conta) e com cada pedido de usuário
   (a conta criada, com a situação de agora, em todas as chamadas: ativa, convidada ou desativada, o MFA e se ainda está
   na senha temporária; ou a recusa, com o código). Capacidades anunciadas: `log_sources` e `users` (também com
-  `CONTROL_PLANE_USERS=false`, para o console mostrar o motivo de cada recusa). Sem seguir redirecionamento, em até
+  `CONTROL_PLANE_USERS=false`, para o console mostrar o motivo de cada recusa) e `shared_intel` (a inteligência
+  compartilhada, seção "Inteligência compartilhada": a versão da lista guardada e, quando o plano de controle pede, os
+  indicadores dos incidentes confirmados). Sem seguir redirecionamento, em até
   20 s, lendo no máximo 1 MB da resposta, conferida pelo contrato estrito. O corpo inteiro cabe em
   `NODE_SYNC_REQUEST_MAX_BYTES` (256 KiB, o limite da rota no `cp-public`): vão antes os relatos que mudaram desde o
   último aceito (o SHA-256 dele fica no `ControlPlaneSyncItem`) e, entre os outros, os aceitos há mais tempo, para os
@@ -7311,7 +7439,10 @@ request}` (a VM do cliente). O cp-public escolhe a rota pelo formato do `Authori
   - `logSourceSecrets/{id}` e `nodeUserSecrets/{id}` (console cria, cp-worker apaga): só o envelope cifrado para a chave
     do cofre do nó, com a impressão digital e o `nodeTenantId` dela, e o TTL de `expiresAt` (7 dias; o do usuário, 1
     dia depois de `notAfter`) como rede de segurança (`firestore.tf`);
-  - `logSourceReports/{id}` e `nodeUserReports/{id}` (cp-worker): o último relato, regravado só quando muda.
+  - `logSourceReports/{id}` e `nodeUserReports/{id}` (cp-worker): o último relato, regravado só quando muda;
+  - `nodeSync/sharedIntel` (cp-worker, só com a inteligência compartilhada ligada): os indicadores confirmados que o nó
+    mandou, regravados quando mudam; a lista publicada fica fora do cliente, em `sharedIntel/current` (seção
+    "Inteligência compartilhada").
 - **O que o cp-worker faz:** grava relatos só dos ids que existem sob o cliente da credencial (os outros são ignorados e
   contados no log); apaga o envelope da fonte quando o relato mostra aquela revisão da credencial aplicada ou recusada
   de vez (`credential_unreadable`, `credential_rejected_*`, `credential_kind_not_allowed`, `vault_disabled`), quando a

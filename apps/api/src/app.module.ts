@@ -19,6 +19,7 @@ import { buildLoggerParams, type LoggerParamsOptions } from './common/logger/log
 import { PrismaModule } from './common/prisma/prisma.module.js';
 import { DetectionCoverageModule } from './detection-coverage/detection-coverage.module.js';
 import { DetectionRulesModule } from './detection-rules/detection-rules.module.js';
+import { SharedIntelModule } from './shared-intel/shared-intel.module.js';
 import { WafBlocksModule } from './waf-blocks/waf-blocks.module.js';
 import { DetectionsModule } from './detections/detections.module.js';
 import { EscalationModule } from './escalation/escalation.module.js';
@@ -73,6 +74,7 @@ export class AppModule {
         ExportModule,
         DetectionRulesModule,
         DetectionCoverageModule,
+        SharedIntelModule,
         WafBlocksModule,
         CasesModule,
         PostureModule,

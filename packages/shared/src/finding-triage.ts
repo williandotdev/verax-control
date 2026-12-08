@@ -42,6 +42,8 @@ export type SeveritySignalDirection = (typeof SEVERITY_SIGNAL_DIRECTIONS)[number
  * - `ip_blocklisted`: o IP de um alerta de ataque está numa lista pública de redes criminosas (`ip-reputation.ts`).
  * - `ip_tor`: o IP de um alerta de ataque era uma saída da rede Tor na data da tabela.
  * - `ip_shared`: o IP de um alerta de ataque é de operadora móvel ou residencial (possível CGNAT); só informa.
+ * - `ip_seen_elsewhere`: o IP de origem foi confirmado como atacante num incidente de outro cliente da Verax (a
+ *   inteligência compartilhada, `shared-intel.ts`).
  */
 export const SEVERITY_SIGNALS = [
   'waf_blocked',
@@ -60,6 +62,7 @@ export const SEVERITY_SIGNALS = [
   'ip_blocklisted',
   'ip_tor',
   'ip_shared',
+  'ip_seen_elsewhere',
 ] as const;
 export type SeveritySignalCode = (typeof SEVERITY_SIGNALS)[number];
 

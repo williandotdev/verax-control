@@ -1667,19 +1667,32 @@ model ControlPlaneSyncItem {
 /// controle recusa a repetida); `generation`, a última geração do estado desejado recebida. A próxima chamada e as
 /// falhas seguidas guardam a espera entre uma partida e outra do worker. Só o worker grava.
 model ControlPlaneSync {
-  id              String    @id @default("node") @db.VarChar(16)
-  sequence        BigInt    @default(0)
-  generation      Int?
-  lastAttemptAt   DateTime? @db.Timestamptz(3)
-  lastSuccessAt   DateTime? @db.Timestamptz(3)
-  lastErrorCode   String?   @db.VarChar(64)
+  id                    String    @id @default("node") @db.VarChar(16)
+  sequence              BigInt    @default(0)
+  generation            Int?
+  lastAttemptAt         DateTime? @db.Timestamptz(3)
+  lastSuccessAt         DateTime? @db.Timestamptz(3)
+  lastErrorCode         String?   @db.VarChar(64)
   /// Chamadas seguidas que falharam (a espera crescente com o plano de controle fora do ar).
-  failures        Int       @default(0)
+  failures              Int       @default(0)
   /// A próxima chamada (o `pollAfterSeconds` da resposta ou a espera depois de uma falha).
-  nextAttemptAt   DateTime? @db.Timestamptz(3)
+  nextAttemptAt         DateTime? @db.Timestamptz(3)
   /// A última configuração do "Conectar com Cloudflare" (o app, sem segredo) que o plano de controle mandou; null,
   /// desligado. Conferida pelo contrato ao gravar e ao ler.
-  cloudflareOauth Json?
+  cloudflareOauth       Json?
+  /// Inteligência compartilhada (`shared-intel/`): a última lista assinada aceita (`sharedIntelSignedListSchema`, como
+  /// veio: a assinatura é conferida de novo a cada leitura) e a versão dela; null, nenhuma.
+  sharedIntel           Json?
+  sharedIntelVersion    String?   @db.VarChar(26)
+  /// A Verax ligou a inteligência compartilhada (a última resposta do plano de controle). Desligada, a lista é apagada e o
+  /// painel não mostra o quadro. Falso até o plano de controle dizer que está ligada.
+  sharedIntelEnabled    Boolean   @default(false)
+  /// O plano de controle pediu os indicadores dos incidentes confirmados deste nó (a última resposta), e este nó
+  /// contribui (só o gerenciado de cliente). Falso até ele pedir.
+  sharedIntelContribute Boolean   @default(false)
+  /// Os indicadores (só os valores) que o plano de controle aceitou na última chamada: o que o próprio nó mandou sozinho
+  /// não volta como "visto em outro cliente".
+  sharedIntelReported   String[]  @default([])
 }
 
 /// Estado do agente do Wazuh, como o manager do nó informa.

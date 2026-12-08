@@ -438,7 +438,15 @@ describe('loadConfig (CP-01)', () => {
 
   it('ROLE_ONLY cobre os cinco segredos do Terraform e só os de um papel', () => {
     const secrets = [...ROLE_ONLY.public.secrets, ...ROLE_ONLY.worker.secrets].sort();
-    expect(secrets).toEqual(['CLOUDFLARE_API_TOKEN', 'COOKIE_KEY', 'SMTP_PASSWORD', 'STRIPE_WEBHOOK_SECRET']);
+    // A chave da inteligência compartilhada vem do SSM da AWS (`/verax-cp/worker/SHARED_INTEL_SIGNING_KEY`); o Terraform
+    // da GCP (descontinuada) não tem o cofre dela.
+    expect(secrets).toEqual([
+      'CLOUDFLARE_API_TOKEN',
+      'COOKIE_KEY',
+      'SHARED_INTEL_SIGNING_KEY',
+      'SMTP_PASSWORD',
+      'STRIPE_WEBHOOK_SECRET',
+    ]);
     // A chave da Stripe é lida pelos dois papéis: nunca pode entrar na lista de um só.
     expect(secrets).not.toContain('STRIPE_SECRET_KEY');
     // O console (admin) só recebe como variável os cofres do login fora da GCP (CP_PLATFORM=aws); na GCP, ele os lê

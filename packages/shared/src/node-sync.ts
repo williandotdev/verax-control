@@ -19,6 +19,7 @@ import {
   type NodePlatform,
 } from './cloud-credentials.js';
 import { cloudflareOauthConfigSchema } from './cloudflare-oauth.js';
+import { nodeSyncSharedIntelRequestSchema, nodeSyncSharedIntelResponseSchema } from './shared-intel.js';
 import { TENANT_ROLES, USER_STATUSES, userCreateSchema } from './users.js';
 
 /**
@@ -48,9 +49,10 @@ export const NODE_SYNC_PATH = '/v1/node-sync' as const;
  * O que o nó sabe aplicar: é a lista que o plano de controle aceita, e cada nó anuncia só o que usa. Uma capacidade entra
  * aqui antes de algum nó a anunciar, porque o plano de controle anterior recusa a chamada inteira com uma que não
  * conhece: o plano de controle sobe antes. `cloudflare_oauth` (a seção `cloudflareOauth`) ainda não é anunciada por nó
- * nenhum. A próxima prevista é `plan_limits`.
+ * nenhum. `shared_intel` (a seção `sharedIntel` do pedido e da resposta, `shared-intel.ts`): a inteligência
+ * compartilhada, os indicadores confirmados do nó e a lista assinada da Verax. A próxima prevista é `plan_limits`.
  */
-export const NODE_SYNC_CAPABILITIES = ['log_sources', 'users', 'cloudflare_oauth'] as const;
+export const NODE_SYNC_CAPABILITIES = ['log_sources', 'users', 'cloudflare_oauth', 'shared_intel'] as const;
 export type NodeSyncCapability = (typeof NODE_SYNC_CAPABILITIES)[number];
 
 /**
@@ -289,34 +291,41 @@ export const nodeSyncUserReportSchema = z
 export type NodeSyncUserReport = z.infer<typeof nodeSyncUserReportSchema>;
 
 /** Corpo do `POST /v1/node-sync`. */
-export const nodeSyncRequestSchema = z.strictObject({
-  protocol: z.literal(NODE_SYNC_PROTOCOL),
-  /** Cresce a cada chamada (guardado no banco do nó): o plano de controle recusa repetição (`stale_sequence`). */
-  sequence: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-  sentAt: instantSchema,
-  capabilities: z
-    .array(z.enum(NODE_SYNC_CAPABILITIES))
-    .max(NODE_SYNC_MAX_CAPABILITIES)
-    .refine(
-      unique((capability: string) => capability),
-      { error: 'capacidade repetida' },
-    ),
-  node: nodeSyncNodeSchema,
-  sources: z
-    .array(nodeSyncSourceReportSchema)
-    .max(NODE_SYNC_MAX_SOURCES)
-    .refine(
-      unique((source: { id: string }) => source.id),
-      { error: 'fonte repetida' },
-    ),
-  users: z
-    .array(nodeSyncUserReportSchema)
-    .max(NODE_SYNC_MAX_USERS)
-    .refine(
-      unique((user: { requestId: string }) => user.requestId),
-      { error: 'pedido repetido' },
-    ),
-});
+export const nodeSyncRequestSchema = z
+  .strictObject({
+    protocol: z.literal(NODE_SYNC_PROTOCOL),
+    /** Cresce a cada chamada (guardado no banco do nó): o plano de controle recusa repetição (`stale_sequence`). */
+    sequence: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    sentAt: instantSchema,
+    capabilities: z
+      .array(z.enum(NODE_SYNC_CAPABILITIES))
+      .max(NODE_SYNC_MAX_CAPABILITIES)
+      .refine(
+        unique((capability: string) => capability),
+        { error: 'capacidade repetida' },
+      ),
+    node: nodeSyncNodeSchema,
+    sources: z
+      .array(nodeSyncSourceReportSchema)
+      .max(NODE_SYNC_MAX_SOURCES)
+      .refine(
+        unique((source: { id: string }) => source.id),
+        { error: 'fonte repetida' },
+      ),
+    users: z
+      .array(nodeSyncUserReportSchema)
+      .max(NODE_SYNC_MAX_USERS)
+      .refine(
+        unique((user: { requestId: string }) => user.requestId),
+        { error: 'pedido repetido' },
+      ),
+    /** Só com a capacidade `shared_intel`: a versão da lista que o nó tem e os indicadores confirmados dele. */
+    sharedIntel: nodeSyncSharedIntelRequestSchema.optional(),
+  })
+  .refine(
+    (request) => (request.sharedIntel !== undefined) === request.capabilities.includes('shared_intel'),
+    { error: 'a seção sharedIntel vai junto com a capacidade shared_intel', path: ['sharedIntel'] },
+  );
 export type NodeSyncRequest = z.infer<typeof nodeSyncRequestSchema>;
 
 /** A credencial desejada de uma fonte, cifrada para o cofre do nó. */
@@ -389,5 +398,7 @@ export const nodeSyncResponseSchema = z.strictObject({
    * não derruba as conexões já feitas. Sem a seção, o nó não anunciou a capacidade.
    */
   cloudflareOauth: cloudflareOauthConfigSchema.nullable().optional(),
+  /** Só com a capacidade `shared_intel`: se o nó deve mandar os indicadores dele e a lista assinada mais nova. */
+  sharedIntel: nodeSyncSharedIntelResponseSchema.optional(),
 });
 export type NodeSyncResponse = z.infer<typeof nodeSyncResponseSchema>;
