@@ -342,11 +342,16 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(page, { choice: 'aberto' });
-    await open(page, `/?alerta=${FINDING}`);
-    await expect(band(page).getByRole('button', { name: /^Mostrar/ })).toBeVisible();
-    const detail = page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' });
+    // O detalhe abre numa janela modal, que tira o resto da tela da árvore de acessibilidade: a faixa se confere depois
+    // de fechar.
+    await page.goto(`/?alerta=${FINDING}`);
+    const detail = page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' });
     await expect(detail).toBeVisible();
     expect((await detail.boundingBox())?.y ?? 900).toBeLessThan(450);
+    await page.keyboard.press('Escape');
+    await expect(detail).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Detecções' })).toBeVisible();
+    await expect(band(page).getByRole('button', { name: /^Mostrar/ })).toBeVisible();
     await open(page);
     await expect(band(page).getByRole('button', { name: /^Recolher/ })).toBeVisible();
   });

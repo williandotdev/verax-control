@@ -3521,7 +3521,7 @@ Uma pessoa trata muitos alertas de uma vez, com desfazer. Uma operação é um `
 
 ### A tela dos casos (`apps/web/src/features/cases/`)
 
-_(a visão na tela Detecções, o detalhe no painel ao lado, a triagem em massa e o histórico; `pages/detections-page.tsx` só
+_(a visão na tela Detecções, o detalhe numa janela modal, a triagem em massa e o histórico; `pages/detections-page.tsx` só
 encaixa as peças)_
 
 - **Quem decide é a API:** o painel pergunta `GET /v1/cases/status` uma vez por visita (vale por 5 min). `off`, 404 (nó de
@@ -3529,8 +3529,8 @@ encaixa as peças)_
   Verax ganha as visões, só de leitura, e o padrão continua nos alertas. `on`: os casos são a visão padrão.
 - **Endereço:** `visao=casos|alertas|incidentes|vulnerabilidades` e `caso=<id>`. Com `on`, sem `visao`, são os casos, menos no
   endereço com `status`, que só a lista de alertas tem (os atalhos da Torre e os favoritos de antes). `/achados` e
-  `visao=achados` são os alertas. `alerta`, `achado` e `incidente` abrem o painel sobre qualquer lista; com `caso` junto, o
-  painel ganha "Voltar ao caso". Enquanto a situação não chega, a lista padrão espera: pedir os alertas para trocar em seguida
+  `visao=achados` são os alertas. `alerta`, `achado` e `incidente` abrem a janela do detalhe sobre qualquer lista; com `caso`
+  junto, a janela ganha "Voltar ao caso". Enquanto a situação não chega, a lista padrão espera: pedir os alertas para trocar em seguida
   seria à toa.
 - **Filas:** "Casos" tem a fila de detecção (o padrão) e a de postura. "Vulnerabilidades" tem a dela, agrupada por pacote (o
   padrão), recurso ou conta, que a API agrupa, ou sem agrupar (a lista corrida, com todas as situações). Cada grupo abre os
@@ -3555,7 +3555,7 @@ encaixa as peças)_
   pessoa (quem pediu algo nos últimos 30 dias, lido ao abrir) e, para quem administra, desfazer tudo de uma pessoa (nome digitado e motivo). Só se relê sozinha enquanto há operação
   andando (3 s; 1,5 s no diálogo). Quando uma termina, as listas, o detalhe e a Torre são relidos.
 - **Detalhe:** resumo, o que os alertas têm em comum em português, o que foge do padrão, linha do tempo, subgrupos, alertas por
-  cursor (um que não vale mais recomeça e avisa), casos anteriores, incidentes e operações. O alerta abre no mesmo painel e
+  cursor (um que não vale mais recomeça e avisa), casos anteriores, incidentes e operações. O alerta abre na mesma janela e
   volta com o filtro e o foco. `analysis: null`, `complete: false` e o 503 da linha do tempo não derrubam o resto. No alerta, a
   trilha das operações em massa (`GET /v1/findings/:id/triage`).
 - **Texto do evento** (amostras, partes da chave, subgrupos, nomes, motivos) é sempre texto do React: quebrado ou cortado na
@@ -4587,6 +4587,25 @@ sempre à vista. O que mudou é a apresentação:
   o link direto abre na aba, perto do topo, sem rolar. A tática do MITRE volta para a lista filtrada. No Resumo, "Baixar
   o relatório do período" abre a impressão do navegador só com o Resumo (o navegador salva em PDF); os CSVs continuam.
   No MITRE, a tabela completa fica atrás de "Ver tabela completa"; o gráfico e a lista ao lado, à vista.
+- **Detalhe numa janela** (pedido do responsável de 04/12/2026, `features/detections/detail-modal.tsx`): o caso, o alerta
+  e o incidente abrem numa janela modal grande (até 56 rem de largura e 60 rem de altura, a mesma altura em todo item), em
+  qualquer largura, por cima da tela: o radar, a situação, a lista e a análise aberta ficam onde estão, por trás. Antes, no
+  computador, o detalhe tomava o lugar do radar (ou uma coluna ao lado da lista) e, abaixo de 1280 px, uma gaveta. É o
+  `Dialog` do Radix, sem o `Dialog.Overlay` (a CSP recusa o `<style>` dele; a trava de rolagem é a regra `data-sheet` do
+  `index.css`): o foco vai para o título ao abrir e fica preso na janela; Esc ou o X fecham; o foco volta ao item da
+  lista ou ao ponto do radar que abriu (um `<g>` do SVG) e, sem ele, à lista. Um clique no fundo não fecha (07/12/2026):
+  o comentário, o porquê da decisão e o motivo da exceção ficam só na tela até serem enviados, e um clique fora os
+  perderia. No celular, a janela ocupa a tela inteira. O endereço não muda: `?alerta=`, `?caso=` e `?incidente=` abrem
+  a janela (o link direto, o e-mail, o tour), e fechar tira o parâmetro; o ponto do radar não tira mais a análise
+  aberta. Com o item na página da lista que está na tela, venha ele da lista, do radar ou de um link, "Anterior" e
+  "Próximo" (no rodapé, com "N de M" para o leitor de tela) passam ao vizinho sem fechar (`detail-neighbors.ts`; os
+  casos dizem a ordem pela `onRows` da lista). Sem eles quando o item não está nessa página: a lista agrupada das
+  vulnerabilidades, o alerta aberto de dentro do caso, um item de outra página. O item decidido que sai da lista relida
+  (a fila "a validar", os casos pendentes) guarda o lugar que ocupava (07/12/2026): o rodapé diz "Fora da lista", e
+  "Próximo" leva ao que ocupou o lugar dele, para a triagem seguir em sequência. Depois de passar, fechar devolve o foco
+  ao item aberto por último. A lista não esconde mais colunas por causa do detalhe (só abaixo de 1280 px ou ao lado do
+  radar). As janelas que nascem dentro do detalhe (promover a incidente, Bloquear IP, exceção, triagem em massa) abrem
+  por cima dela.
 - **Painel do alerta:** um quadro só, "O que você decide?", logo abaixo dos selos (no alerta do balanceador, antes da
   evidência), com "É uma ameaça real" (o diálogo de promover de sempre), "É esperado (falso positivo)" (legítimo, com a
   oferta da exceção) e "Ainda não sei" (em análise), nenhuma em destaque; "Mais opções" guarda anexar, resolver e

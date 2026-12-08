@@ -107,7 +107,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('incidente-resumo')],
     permission: 'incidents:read',
     title: 'Detalhe do incidente',
-    body: 'O detalhe abre na coluna ao lado da lista, no lugar do resumo: a severidade e a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados (com "Remover do incidente") e os ativos envolvidos. O X volta ao resumo.',
+    body: 'O detalhe abre numa janela por cima da tela, com o radar e a lista por trás: a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados e os ativos. Com o item na lista, "Anterior" e "Próximo" passam ao vizinho; Esc ou o X fecham.',
   },
   {
     id: 'alerta-validacao',
@@ -116,7 +116,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('alerta-validacao'), tour('achado-triagem')],
     permission: 'findings:triage',
     title: 'Validar o alerta',
-    body: 'No detalhe do alerta, "O que você decide?": "É uma ameaça real" abre um incidente, com os relacionados já marcados; "É esperado" marca como legítimo, e o painel oferece uma exceção para alertas iguais; "Ainda não sei" deixa em análise. Anexar a um incidente aberto e resolver ficam em "Mais opções".',
+    body: 'Na janela do alerta, "O que você decide?": "É uma ameaça real" abre um incidente, com os relacionados já marcados; "É esperado" marca como legítimo e oferece uma exceção para alertas iguais; "Ainda não sei" deixa em análise. Anexar a um incidente aberto e resolver ficam em "Mais opções".',
   },
   {
     id: 'deteccoes-analise',
