@@ -51,6 +51,10 @@ const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const TRAIL_COPY_NOTE = '20261209170000_aws_source_note_covered_by_trail';
 /** A nota que ela acrescenta ao CHECK. */
 const TRAIL_COPY_NOTE_VALUE = 'covered_by_trail';
+/** A dos ataques web pelos logs do ALB, que criou o CHECK de `WebRoute` (`web-logs-migration.test.ts`). */
+const WEB_LOGS = '20261130120000_web_logs';
+/** A rota declarada `sensitive`: troca o CHECK de `WebRoute` pelo mesmo, com o tipo a mais. */
+const WEB_ROUTE_SENSITIVE = '20261209180000_web_route_sensitive';
 
 /**
  * As exceções à regra de que, desta em diante, toda migration só acrescenta: as que, de propósito, trocam algo que já
@@ -69,6 +73,8 @@ const NOT_ADDITIVE: readonly string[] = [
   READER_RUNTIME,
   // Troca o CHECK da descoberta pelo mesmo, com a nota da cópia da trilha a mais (o teste dela, abaixo).
   TRAIL_COPY_NOTE,
+  // Troca o CHECK de `WebRoute` pelo mesmo, com o tipo `sensitive` a mais (o teste dela, abaixo).
+  WEB_ROUTE_SENSITIVE,
 ];
 /** O que não é só acrescentar: apagar, reescrever linhas ou mudar uma coluna. */
 const REWRITES = /\bDROP\b|DELETE FROM|^\s*UPDATE\b|\bTRUNCATE\b|ALTER COLUMN/im;
@@ -137,6 +143,25 @@ describe(`migration ${MIGRATION}`, () => {
       .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
     expect(statements).toEqual([
       'ALTER TABLE "AwsSource" ADD COLUMN     "lastProbeRequestAt" TIMESTAMPTZ(3);',
+    ]);
+  });
+
+  it('a da rota sensível só troca o CHECK de WebRoute pelo mesmo, com o tipo a mais, numa transação', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening = 'ALTER TABLE "WebRoute" ADD CONSTRAINT "WebRoute_values_check" CHECK (';
+    const original = statements(WEB_LOGS);
+    const from = original.indexOf(opening);
+    const check = original.slice(from, original.indexOf(');', from) + 1);
+    expect(check.length).toBeGreaterThan(5);
+    // Uma constraint sai e a mesma volta, com `sensitive`: nenhuma tabela, coluna ou linha é tocada.
+    expect(statements(WEB_ROUTE_SENSITIVE)).toEqual([
+      'BEGIN;',
+      'ALTER TABLE "WebRoute" DROP CONSTRAINT "WebRoute_values_check";',
+      ...check.map((line) => line.replace("'api_token', 'ignore')", "'api_token', 'ignore', 'sensitive')")),
+      'COMMIT;',
     ]);
   });
 

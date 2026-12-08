@@ -40,6 +40,7 @@ describe('menu (R-09)', () => {
         '/correcoes',
         '/postura',
         '/relatorio-executivo',
+        '/riscos',
       ].sort(),
     );
   });

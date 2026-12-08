@@ -31,7 +31,14 @@ export const DEMO_INCIDENTS = {
   /** Desfeito (alertas a validar desde 17/11/2026): o id fica só para os links de antes. */
   betaWaf: '018f2c1e-0000-7000-8000-0000000b0001',
   betaLogin: '018f2c1e-0000-7000-8000-0000000b0002',
+  /** Crítico resolvido sem a orientação da Verax: o prazo de 4 horas úteis venceu (prazo de orientação, 08/12/2026). */
+  rootSemOrientacao: '018f2c1e-0000-7000-8000-0000000a0007',
+  /** Crítico resolvido com a orientação registrada dentro do prazo. */
+  guardDutyOrientado: '018f2c1e-0000-7000-8000-0000000a0008',
 } as const;
+
+/** Há quanto tempo (min) chegaram os alertas dos dois críticos resolvidos do prazo de orientação. */
+export const DEMO_GUIDANCE_MINUTES_AGO = { atrasado: 9 * 24 * 60, cumprido: 13 * 24 * 60 } as const;
 
 /** Um alerta fictício, com o tempo contado para trás a partir de agora. */
 export interface DemoFindingTemplate {
@@ -584,6 +591,42 @@ const ALFA_FINDINGS: DemoFindingTemplate[] = [
         minutesAgo: 41 * 24 * 60 - 90,
       },
     ],
+  },
+  // Os dois críticos resolvidos do prazo de orientação (08/12/2026): um sem orientação (atrasado), um orientado no prazo.
+  {
+    title: 'Chave de acesso criada para o usuário root',
+    source: 'cloudtrail',
+    severity: 'critical',
+    status: 'resolved',
+    minutesAgo: DEMO_GUIDANCE_MINUTES_AGO.atrasado,
+    ruleId: '80260',
+    ruleLevel: 12,
+    eventName: 'CreateAccessKey',
+    region: 'us-east-1',
+    user: 'root',
+    userType: 'Root',
+    ip: '203.0.113.45',
+    tactics: ['Persistence'],
+    techniques: ['T1098.001'],
+    incident: DEMO_INCIDENTS.rootSemOrientacao,
+  },
+  {
+    title: 'Detector do GuardDuty apagado',
+    source: 'cloudtrail',
+    severity: 'critical',
+    status: 'resolved',
+    minutesAgo: DEMO_GUIDANCE_MINUTES_AGO.cumprido,
+    ruleId: '80261',
+    ruleLevel: 12,
+    eventName: 'DeleteDetector',
+    region: 'sa-east-1',
+    resource: 'arn:aws:guardduty:sa-east-1:111122223333:detector/demo0guardduty0alfa',
+    user: 'ops-temporario',
+    userType: 'IAMUser',
+    ip: '203.0.113.46',
+    tactics: ['Defense Evasion'],
+    techniques: ['T1562.001'],
+    incident: DEMO_INCIDENTS.guardDutyOrientado,
   },
 ];
 
