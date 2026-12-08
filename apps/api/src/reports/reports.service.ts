@@ -6,9 +6,15 @@ import {
   exceptionKey,
   entitiesFold,
   exceptionsFold,
+  type ExecutiveReport,
+  type ExecutivePeriodKind,
+  executiveReport,
+  executiveWindow,
   type FindingsFold,
   incidentsReport,
   type MitreCount,
+  PERIOD_BEYOND_HISTORY_CODE,
+  previousPeriodStart,
   type MitreReport,
   mitreReportFromCounts,
   type ReportFinding,
@@ -21,6 +27,7 @@ import {
   type SummaryReport,
 } from '@verax/shared';
 import { caseOutcomes, mitreWithCases } from '../cases/case-summary-store.js';
+import { ApiError } from '../common/http/api-error.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
@@ -185,6 +192,48 @@ export class ReportsService {
       orderBy: [{ firstSeenAt: 'desc' }, { id: 'desc' }],
     });
     return rows.map(toReportIncident);
+  }
+
+  /**
+   * O relatório executivo da semana ou do mês: o resumo do período e o do anterior, os incidentes e o MITRE do período,
+   * com os mesmos cálculos dos outros relatórios. `assertWithinHistory` recusa o período fora do histórico do plano; o
+   * anterior fora dele vem null.
+   */
+  async executive(
+    kind: ExecutivePeriodKind,
+    start: string,
+    now: Date,
+    { cases, assertWithinHistory }: { cases: boolean; assertWithinHistory: (from: string) => Promise<void> },
+  ): Promise<ExecutiveReport> {
+    const { inProgress, end, ...window } = executiveWindow(kind, start, now);
+    await assertWithinHistory(window.from);
+    const previous = executiveWindow(kind, previousPeriodStart(kind, start), now);
+    const previousWindow: ReportWindow = { period: 'custom', from: previous.from, to: previous.to };
+    // Só a recusa do histórico tira o período anterior; qualquer outro erro sobe.
+    const previousAllowed = await assertWithinHistory(previousWindow.from).then(
+      () => true,
+      (error: unknown) => {
+        if (error instanceof ApiError && error.code === PERIOD_BEYOND_HISTORY_CODE) return false;
+        throw error;
+      },
+    );
+    const from = new Date(window.from);
+    // O nome do cliente da sessão, para a capa do PDF.
+    const tenant = await this.prisma.db().tenant.findUnique({
+      where: { id: this.prisma.scopeTenantId() },
+      select: { name: true },
+    });
+    return executiveReport({
+      tenantName: tenant?.name ?? '',
+      kind,
+      start,
+      end,
+      inProgress,
+      current: await this.summary(window, cases),
+      previous: previousAllowed ? await this.summary(previousWindow, cases) : null,
+      incidents: incidentsReport(await this.incidentsSince(from), window),
+      mitre: await this.mitre(window),
+    });
   }
 
   /** O relatório pedido, na janela do pedido (um período até agora ou um intervalo personalizado). */

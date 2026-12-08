@@ -38,6 +38,7 @@ describe('menu (R-09)', () => {
         '/cadastros/regras',
         '/cadastros/usuarios',
         '/postura',
+        '/relatorio-executivo',
         '/riscos',
       ].sort(),
     );
