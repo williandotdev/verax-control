@@ -109,6 +109,28 @@ test.describe('relatório executivo (modo mock)', () => {
           expect(labels).toContain(label);
         }
       }
+      // Na folha de impressão: o corpo de cada página começa abaixo do título (corpo alto demais subia por cima dele) e
+      // nenhum número grande passa da largura do cartão.
+      await page.emulateMedia({ media: 'print' });
+      const problems = await page.evaluate(() =>
+        [...document.querySelectorAll('.exec-doc .exec-page')].flatMap((sheet, index) => {
+          const found: string[] = [];
+          const head = sheet.querySelector('.exec-subtitle') ?? sheet.querySelector('.exec-title');
+          const first = sheet.querySelector('.exec-body > :first-child');
+          if (head && first && first.getBoundingClientRect().top < head.getBoundingClientRect().bottom) {
+            found.push(`página ${index + 1}: o corpo cobre o título`);
+          }
+          for (const number of sheet.querySelectorAll<HTMLElement>('.exec-number')) {
+            if (number.scrollWidth > number.clientWidth + 1) {
+              found.push(`página ${index + 1}: "${number.textContent ?? ''}" passa do cartão`);
+            }
+          }
+          return found;
+        }),
+      );
+      // `null` desliga a emulação: com 'screen', o page.pdf() usaria a folha da tela.
+      await page.emulateMedia({ media: null });
+      expect(problems).toEqual([]);
       const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
       const { count, boxes } = pdfPages(pdf);
       expect(count).toBe(sections);

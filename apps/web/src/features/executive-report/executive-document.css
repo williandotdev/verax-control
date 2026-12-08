@@ -130,11 +130,12 @@
   color: var(--exec-light-muted);
 }
 
+/* `safe`: corpo mais alto que o espaço transborda para baixo (cortado pela página), nunca por cima do título. */
 .exec-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: 14pt;
   min-height: 0;
 }
@@ -156,6 +157,19 @@
 
 .exec-cards--3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.exec-cards--compact .exec-card {
+  padding: 12pt 16pt;
+}
+
+.exec-cards--compact .exec-number {
+  font-size: 30pt;
+}
+
+.exec-cards--compact .exec-caption {
+  margin-top: 4pt;
+  font-size: 11pt;
 }
 
 .exec-card {

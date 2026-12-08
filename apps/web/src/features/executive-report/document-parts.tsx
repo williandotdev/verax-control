@@ -11,8 +11,21 @@ export interface DocumentPage {
   body: ReactNode;
 }
 
-export function Cards({ children, columns }: { children: ReactNode; columns: number }) {
-  return <div className={`exec-cards exec-cards--${columns}`}>{children}</div>;
+/** `compact`: cartões mais baixos e número menor, para a página que leva também uma tabela. */
+export function Cards({
+  children,
+  columns,
+  compact = false,
+}: {
+  children: ReactNode;
+  columns: number;
+  compact?: boolean;
+}) {
+  return (
+    <div className={`exec-cards exec-cards--${columns}${compact ? ' exec-cards--compact' : ''}`}>
+      {children}
+    </div>
+  );
 }
 
 export function NumberCard({ label, value, caption }: { label: string; value: ReactNode; caption: string }) {
