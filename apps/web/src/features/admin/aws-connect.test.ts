@@ -14,16 +14,12 @@ import {
   awsConsoleRegion,
   awsDeployCommand,
   awsKmsKeyPolicyStatement,
-  awsLogGroupTagCommand,
   awsReaderPrincipalArn,
   awsStackFileName,
   awsStackValues,
   capabilitiesOfChoice,
   DOWNLOAD_REVOKE_DELAY_MS,
   downloadTextFile,
-  LOG_GROUP_ARN_PLACEHOLDER,
-  logGroupArnOf,
-  logGroupResourceArn,
   openInNewTab,
   prefilledReaderTemplate,
 } from './aws-connect';
@@ -121,7 +117,7 @@ describe('escolha das autorizações', () => {
     ).toEqual([
       { authorization: 'service-logs', parameter: 'ReadAwsServiceLogs', value: 'true' },
       { authorization: 'findings', parameter: 'ReadSecurityFindings', value: 'false' },
-      { authorization: 'log-groups', parameter: 'ReadTaggedLogGroups', value: 'true' },
+      { authorization: 'log-groups', parameter: 'ReadLogGroups', value: 'true' },
       { authorization: 'runtime', parameter: 'ReadRuntimeHealth', value: 'false' },
     ]);
   });
@@ -139,7 +135,7 @@ describe('escolha das autorizações', () => {
     const command = awsDeployCommand(withBucket, choice);
     expect(command).toContain('ReadAwsServiceLogs=true');
     expect(command).toContain('ReadSecurityFindings=false');
-    expect(command).toContain('ReadTaggedLogGroups=true');
+    expect(command).toContain('ReadLogGroups=true');
     expect(command).toContain('ReadRuntimeHealth=true');
     expect(command).toContain('LogBucketArns=arn:aws:s3:::exemplo-trilha');
     expect(command).toContain('--capabilities CAPABILITY_NAMED_IAM');
@@ -280,32 +276,6 @@ describe('gravação do arquivo e abertura do console', () => {
 });
 
 describe('comandos e trechos que o cliente copia', () => {
-  it('a etiqueta do grupo de logs: o ARN conferido, entre aspas; fora do formato, o marcador', () => {
-    const arn = 'arn:aws:logs:sa-east-1:111111111111:log-group:/aws/lambda/loja-checkout';
-    expect(logGroupResourceArn(arn)).toBe(arn);
-    expect(logGroupResourceArn(`${arn}:*`)).toBe(arn);
-    expect(logGroupArnOf('111111111111', 'sa-east-1', '/aws/lambda/loja-checkout')).toBe(arn);
-    expect(awsLogGroupTagCommand(arn)).toBe(
-      `aws logs tag-resource --resource-arn '${arn}' --tags verax-control=leitura`,
-    );
-    for (const bad of [
-      undefined,
-      'arn:aws:logs:sa-east-1:111111111111:log-group:nome; rm -rf /',
-      "arn:aws:logs:sa-east-1:111111111111:log-group:nome' --tags outra=coisa",
-      'arn:aws:logs:sa-east-1:111111111111:log-group:nome:stream:outro',
-      'arn:aws:logs:regiao:111111111111:log-group:nome',
-      'arn:aws:logs:sa-east-1:1111:log-group:nome',
-      'arn:aws:s3:::bucket',
-      'arn:aws:logs:sa-east-1:111111111111:log-group:$(whoami)',
-    ]) {
-      expect(logGroupResourceArn(bad), String(bad)).toBeNull();
-    }
-    expect(logGroupArnOf('111111111111', 'sa-east-1', 'nome com espaço')).toBeNull();
-    expect(awsLogGroupTagCommand(null)).toBe(
-      `aws logs tag-resource --resource-arn ${LOG_GROUP_ARN_PLACEHOLDER} --tags verax-control=leitura`,
-    );
-  });
-
   it('a declaração da chave KMS: só o Decrypt, só para quem lê a conta e só pelo S3', () => {
     const role = awsReaderPrincipalArn('111111111111', 'role');
     expect(role).toBe('arn:aws:iam::111111111111:role/verax/verax-control-reader');

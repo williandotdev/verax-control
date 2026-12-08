@@ -109,7 +109,7 @@ describe('textos do onboarding da AWS: todo código do contrato tem o texto dele
     expect(AWS_ONBOARDING_STATE_TEXTS.awaiting_authorization.label).toBe('Aguardando autorização na AWS');
     expect(AWS_ONBOARDING_STATE_TEXTS.authenticated.label).toBe('Autenticação validada');
     expect(AWS_ONBOARDING_STATE_TEXTS.discovering.label).toBe('Descoberta em andamento');
-    expect(AWS_ONBOARDING_STATE_TEXTS.awaiting_sources.label).toBe('Aguardando autorização de fontes');
+    expect(AWS_ONBOARDING_STATE_TEXTS.awaiting_sources.label).toBe('Nenhuma fonte na leitura');
     expect(AWS_ONBOARDING_STATE_TEXTS.configuring.label).toBe('Configurando coletores');
     expect(AWS_ONBOARDING_STATE_TEXTS.collecting.label).toBe('Coletando eventos');
     expect(AWS_ONBOARDING_STATE_TEXTS.partial.label).toBe('Parcialmente operacional');
@@ -607,7 +607,7 @@ describe('o que o cliente autoriza em linhas com rótulo (E-10)', () => {
       findings:
         'Permite ler os achados do GuardDuty, do Security Hub, do Inspector e do IAM Access Analyzer. Não liga nenhum desses serviços (ligar tem custo na AWS, e a decisão é sua) e não altera, arquiva nem apaga achado nenhum.',
       'log-groups':
-        'Permite ler só os grupos de logs em que você puser a etiqueta verax-control = leitura, um a um. Sem a etiqueta, o Verax vê o nome e o tamanho do grupo, nunca o conteúdo. Logs de aplicação podem conter dados pessoais: por isso a escolha é sua, grupo a grupo.',
+        'Permite ler todos os grupos de logs da conta, sem etiqueta e sem comando na AWS. O que fica fora da leitura você escolhe aqui no painel, grupo a grupo. O log bruto: o Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica. O dado mascarado na AWS continua mascarado. Logs de aplicação podem conter dados pessoais: cada grupo tem "Remover da leitura", com o registro de quem mudou.',
     } as const;
     // As três de antes do modelo 4; a saúde da operação já nasceu em linhas (abaixo).
     for (const authorization of ['service-logs', 'findings', 'log-groups'] as const) {
