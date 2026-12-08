@@ -576,7 +576,8 @@ A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 médi
 | 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)                                                                              |
 | 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória                                                                         |
 | 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                                                                                    |
-| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)                                                                            |
+| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601), num alerta (990602) e JA4 no WAF (990603)                                                           |
+| 990700 a 990709 | Worker, sem Wazuh (`apps/api/src/waf-insights/rules.ts`)                | O log do WAF lido de passagem, por consultas agregadas na conta do cliente (seção "Log do WAF de passagem")                                                                                   |
 | 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                                                                                              |
 | 990201 a 990299 | Não usada                                                               | Era a do primeiro coletor do CloudTrail (o subconjunto crítico virou a 100300); candidata às do coletor e do Sigma, a decidir                                                                 |
 | 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                                                                                       |
@@ -1986,12 +1987,13 @@ Wazuh, cada evento é um documento, pesado demais para o manager. **O roteamento
 existir** (`awsLogGroupReader`, `AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): a categoria que o leitor de passagem desta
 versão lê sai da lista do `wazuh-sources` e da saúde que a tarefa `wazuh-config` grava, e entra na leitura por padrão;
 a que ele ainda não lê continua com o Wazuh, como antes do modelo 6, e fica fora da leitura por padrão
-(`no_passthrough_reader`). Nesta versão a lista está vazia: o leitor do log do WAF vem no PR `feat/waf-de-passagem`, que
-acrescenta `waf`; o dos outros pesados (aplicação, ECS, API Gateway, flow logs no CloudWatch, Route 53, Lambda), depois.
+(`no_passthrough_reader`). Nesta versão a lista tem só `waf`: o leitor do log do WAF é a tarefa `waf-insights` (seção
+"Log do WAF de passagem"); o dos outros pesados (aplicação, ECS, API Gateway, flow logs no CloudWatch, Route 53,
+Lambda), depois.
 Assim nenhum grupo que o Wazuh lê hoje fica sem leitor: as regras dos logs das aplicações (`verax_app_rules.xml`, 100500
 a 100504, a injeção de SQL do cenário SC-0025) e os decoders do Wazuh (sshd, sudo, PAM) continuam valendo no grupo de
 aplicação que o cliente lê, e o leitor de passagem dessa categoria, quando vier, precisa aplicá-las. O grupo gravado
-antes das categorias, sem nenhuma, continua com o Wazuh. As categorias novas: `containers` (`/ecs/…`, `/aws/ecs/…` e o
+antes das categorias, sem nenhuma, continua com o Wazuh (menos o do WAF, que sai pelo nome). As categorias novas: `containers` (`/ecs/…`, `/aws/ecs/…` e o
 Container Insights que não é `/performance`) e `codebuild` (`/aws/codebuild/…`).
 
 **A troca de leitor de um grupo:**
@@ -2002,7 +2004,8 @@ Container Insights que não é `/performance`) e `codebuild` (`/aws/codebuild/�
   `AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): o grupo dela que o Wazuh já lia sai da lista do manager, e a saúde que a
   tarefa `wazuh-config` gravou nele deixa de ser verdade. Quem acrescenta a categoria traz a passagem desses grupos (uma
   migration só de dado que os devolve a `authorized`/`awaiting_collector`, com a trilha, ou o leitor assumindo a saúde
-  deles). Esta versão não muda o leitor de nenhum grupo.
+  deles). No log do WAF, o leitor assume a saúde: a tarefa `waf-insights` lê o grupo em qualquer estado ativo
+  (`AWS_SOURCE_ACTIVE_STATES`) e grava a saúde dele, sem migration de dado, e a tarefa `wazuh-config` deixa de tocá-lo.
 
 **No painel:** "Fontes autorizadas" mostra "Lida por padrão" na fonte que a descoberta pôs na leitura e "Lida de
 passagem" só no grupo cuja categoria o leitor de passagem já lê, e o botão "Remover da leitura" (com a confirmação); em
@@ -2325,6 +2328,10 @@ conhece e ainda aceita a lista simples de antes (a que uma API de versão anteri
 - **O grupo de logs lido de passagem não existe para o Wazuh:** do grupo do CloudWatch Logs, entra na lista o que o
   leitor de passagem do worker não lê (`awsSourceCollector`); a categoria que ele lê sai do Wazuh quando ele existe
   ("O modelo 6: a conta inteira").
+- **O log do WAF no CloudWatch Logs nunca vai para o Wazuh:** a categoria `waf` é a que o leitor de passagem já lê, e o
+  grupo `aws-waf-logs-*` na leitura é do worker (seção "Log do WAF de passagem"). A busca da lista e o plano o deixam de
+  fora também pelo nome (a AWS só entrega o log do WAF em grupo com esse prefixo), inclusive o grupo gravado antes das
+  categorias, e ele não entra na prova do dono dos alertas do CloudWatch Logs.
 - **Os tipos do worker não existem para o Wazuh:** a busca da lista e o plano só conhecem os tipos dele
   (`AWS_WAZUH_SOURCE_KINDS`). Com qualquer número de balanceadores autorizados, a lista é, byte a byte, a de sem nenhum (e
   a lista é a única entrada do gerador), a conta que só tem deles não entra, e a saúde, a conferência de fonte parada e o
@@ -3620,14 +3627,16 @@ e o alerta que traz algo nunca visto ganha o motivo "novo para este cliente" na 
   deste cliente desde que o tipo começou a aprender, e nos últimos 90 dias".
 - **Tipos** (`baseline-kinds.ts`, CHECK no banco):
 
-  | Tipo             | De onde                                                                | Guardado             | Sinal                |
-  | ---------------- | ---------------------------------------------------------------------- | -------------------- | -------------------- |
-  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country` |
-  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`     |
-  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`    |
-  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`   |
+  | Tipo             | De onde                                                                | Guardado             | Sinal                  |
+  | ---------------- | ---------------------------------------------------------------------- | -------------------- | ---------------------- |
+  | `login_country`  | Login no console com sucesso (CloudTrail, 100300 a 100302), IP externo | O país do IP (`BR`)  | `first_seen_country`   |
+  | `login_asn`      | O mesmo login, com a rede do IP (só com a reputação de IP, parte 2)    | `AS64500`            | `first_seen_asn`       |
+  | `external_actor` | Alerta do CloudTrail com usuário e IP externo (fora `AWSService`)      | Resumo do usuário    | `first_seen_user`      |
+  | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent | `first_seen_agent`     |
+  | `waf_ja4`        | As impressões JA4 do log do WAF lido de passagem (não os alertas)      | Resumo da impressão  | (regras 990702/990703) |
 
-  O resumo é SHA-256 do cliente, do tipo e do valor normalizado, cortado em 32 hexadecimais: o mesmo usuário em dois clientes
+  O `waf_ja4` é o único tipo que não sai dos alertas: quem o lê e grava é a tarefa `waf-insights`, com aprendizado próprio de
+  7 dias (seção "Log do WAF de passagem"). O resumo é SHA-256 do cliente, do tipo e do valor normalizado, cortado em 32 hexadecimais: o mesmo usuário em dois clientes
   dá dois valores, e o valor nunca é guardado. Normalização: o papel assumido perde o nome da sessão (cada sessão seria
   "nova"); o User-Agent fica minúsculo, sem versões (cada número vira `0`) e sem espaços repetidos (sem amostra, as famílias
   reconhecidas). IP externo: fora das faixas privadas, de loopback, link-local, CGNAT e multicast (o `AWS Internal` e os nomes de
@@ -4823,9 +4832,140 @@ listas (valores colados, um por linha); o administrador do cliente só lê.
 **Diferença de versão.** O nó de antes ignora as tabelas; o painel de antes não tem a entrada (as rotas novas não mudam
 nenhuma resposta de antes). O painel novo num nó de antes recebe 404 nas rotas novas e mostra o erro da lista.
 
-**Fora desta fatia:** a leitura dos registros liberados e dos cabeçalhos do WAF, o JA4, a leitura do CloudWatch Logs pelo
-worker (com contagem e valores distintos), primeira vez, sequência e correlação entre regras, ASN e VPN, a saúde da
+**Depois desta fatia:** as listas `ja4` passaram a valer nas regras `ioc_match` (990603, no log do WAF lido de passagem), e
+os registros liberados, o User-Agent e o JA4 do WAF são lidos por consultas agregadas (seção seguinte). **Ainda fora:** primeira
+vez, sequência e correlação entre regras, ASN e VPN, a saúde da
 aplicação pelas métricas, a sincronização das regras pelo console e o template do CloudFormation.
+
+## Log do WAF de passagem (`apps/api/src/waf-insights/`)
+
+_(04/12/2026. Migration `20261209150000_waf_insights`: cria a tabela do volume analisado e troca o CHECK dos tipos da linha
+de base pelo mesmo, com o `waf_ja4` a mais. Regra do responsável: a Verax nunca guarda nem faz
+backup do log bruto do cliente; só o alerta, o incidente, o risco e a evidência mínima que o explica.)_
+
+O log do WAF é onde o ataque às APIs aparece: a impressão TLS (`ja4Fingerprint`, `ja3Fingerprint`), o User-Agent, a rota, o
+país, a regra que terminou (`terminatingRuleId`), a ação e os rótulos das regras gerenciadas. O log do ALB não tem nada disso. E
+é grande: num cliente piloto, de 9 a 20 GB por dia (picos de 168 GB), contra um plano de uns 7 GB por dia. Copiar esse log para
+o nó (pelo Wazuh, que cria um documento por evento) estouraria o plano e o disco, e seria uma cópia do log do cliente.
+
+**O desenho: consultas agregadas na conta do cliente.** O grupo `aws-waf-logs-*` do CloudWatch Logs na leitura
+(`cloudwatch_log_group`, categoria `waf`: entra na leitura por padrão, porque tem leitor, e o cliente pode tirá-lo) é lido pela tarefa `waf-insights` do worker com o CloudWatch Logs Insights:
+`StartQuery` e `GetQueryResults` sobre o intervalo novo, com o papel de leitura do cliente. A consulta roda na AWS do cliente e
+só devolve agregados (`stats ... by`); nenhuma linha de log sai de lá. Alternativas avaliadas:
+
+| Alternativa                                      | Por que não                                                                                                |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Wazuh lendo o grupo (como os outros grupos)      | Um documento por requisição no nó: 20 GB/dia no plano, no disco e no indexer; cópia do log                 |
+| `GetLogEvents`/`FilterLogEvents` e agregar no nó | Toda linha atravessa a internet até o nó (transferência de saída da AWS, US$ 0,09/GB, na conta do cliente) |
+| Assinatura do grupo (Firehose, Lambda)           | Cria recurso e custo fixo na conta do cliente e muda a promessa de só leitura                              |
+| **Consultas agregadas do Logs Insights (esta)**  | Custo por GB varrido (US$ 0,005/GB) na conta do cliente, só agregados saem; latência de 10 a 15 min        |
+
+O WAF que grava no S3 (o tipo `waf`, lido pelo Wazuh) continua como está; para ele, a alternativa futura é a leitura de
+passagem do objeto, em fluxo, com agregação em memória (como o motor do ALB), sem guardar linha.
+
+**As janelas** (`waf-insights-job.ts`). A cada 2 min, sob a concessão `SyncState('waf-insights')`, cada grupo anda em janelas
+de 5 min, consultadas 10 min depois do fim delas (o atraso de entrega do WAF ao CloudWatch Logs), até 3 por execução, a partir
+do cursor (`CollectorCursor`, fluxo `waf_insights_<resumo do nome>`). Entram na execução só os grupos que estão na hora (sem
+cursor, ou com a próxima leitura já chegada), o que espera há mais tempo primeiro, até 20; o resto fica para a próxima
+(`deferred`). O grupo em recuo (sem a permissão, com falha) não ocupa vaga: 20 grupos recusados não deixam o 21º, que tem
+permissão, sem leitura. A primeira janela é de no máximo 1 h antes (sem
+histórico). Atrasada mais de 6 h, a fonte pula para agora, e as janelas do meio são contadas como puladas. O filtro exato da
+janela está na própria consulta (o `StartQuery` pede segundos inteiros, com o fim incluído): nenhuma requisição conta duas vezes.
+
+**As consultas** (`queries.ts`, texto fixo, sem nada do cliente: o grupo vai no parâmetro e a janela são dois números), duas
+por janela, ao mesmo tempo:
+
+| Consulta                | Agrupa por                                                                    | Devolve                                                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Impressões (até 10.000) | `ja4`                                                                         | Requisições, liberadas, endereços, User-Agents e países distintos, primeira e última, o último endereço e o último User-Agent |
+| Rotas (até 10.000)      | `ja4`, rota mascarada, ação, primeira palavra do User-Agent, regra gerenciada | Requisições, endereços e identificadores distintos, primeira e última, o último endereço e o último User-Agent                |
+
+A consulta das rotas só olha o que importa às regras: cliente de script ou sem User-Agent, caminho de administração, de sonda,
+de autenticação ou sensível (palavras genéricas, sem nada de um cliente), caminho com identificador e requisição com rótulo de
+regra gerenciada de ataque ou de reputação. A rota sai mascarada da própria consulta (o UUID e o token longo primeiro, depois o
+número como segmento inteiro: `/2fa` fica) e passa pela máscara do nó (`weblogs/path.ts`) antes de qualquer evidência. O
+identificador contado cobre os formatos que a máscara troca: número de 2 algarismos ou mais, UUID, hexadecimal de 24 a 64
+(ObjectId) e ULID. O rótulo da regra gerenciada vem de dois `parse`: o de ataque (os grupos de ataque e, do conjunto básico, só
+as regras de ataque, sem `NoUserAgent_Header` e `SizeRestrictions_*`, que o cliente costuma deixar em contagem) vale antes do
+de reputação; assim o rótulo ruidoso ou de reputação que vem antes na requisição não esconde o de ataque. Nenhuma consulta lê
+a query string, o corpo ou outro cabeçalho além do User-Agent. O teto de linhas é o da AWS (10.000; a AWS cobra o volume
+varrido, e não as linhas). Chegou nele, as contagens são piso (`counts_are_floor`), a janela conta em `truncated` no relatório
+e a fonte fica com o código `waf_rows_capped`.
+
+**A trava.** O cliente das consultas (`insights-client.ts`) só deixa passar `StartQuery`, `GetQueryResults` e `StopQuery`
+(esta só para parar a consulta da Verax que passou de 90 s, ou que ficou para trás quando a execução foi cancelada no meio:
+o deploy, a concessão perdida; o `StopQuery` passa mesmo com a execução cancelada, com 5 s de prazo; sem a permissão, a AWS
+para sozinha). Qualquer outro comando é recusado antes da rede.
+
+**As regras** (`detections.ts`, por janela de 5 min; os limites ficam em `WAF_THRESHOLDS`):
+
+| Regra  | Nível      | O que acusa                                                                                                                                                                                                                                                                                                                              | MITRE                          |
+| ------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 990700 | 7 a 10     | Cliente de script (python, httpx, curl, Go, Node.js, undici, okhttp, Java...) ou sem User-Agent com 20 requisições liberadas em rota da aplicação; ferramenta de ataque, 1 basta. De impressão estabelecida também; só a biblioteca de app móvel (okhttp, Dart) com impressão já conhecida, sem impressão ou no aprendizado fica de fora | Reconnaissance, T1595          |
+| 990701 | 10         | Caminho de segredo (`.env`, `.git`, chaves, dumps) liberado, ou 3 rotas (ou 10 requisições) de administração ou sonda liberadas; a impressão estabelecida só isenta sem script de programa ou ferramenta (a equipe no navegador)                                                                                                         | Reconnaissance, T1595.003      |
+| 990702 | 10         | A mesma JA4 em 30 endereços ou mais com até 1,5 requisição por endereço (proxies residenciais), ou com 10 User-Agents ou mais e pelo menos um para cada duas requisições; estabelecida, os limites valem 3 vezes                                                                                                                         | Command and Control, T1090.002 |
+| 990703 | 7 a 10     | JA4 nova para o cliente (fora da linha de base) com 5 requisições ou 3 endereços numa rota de autenticação ou sensível; alta com 50 liberadas ou na rota sensível                                                                                                                                                                        | Credential Access, T1110       |
+| 990704 | 10, 12     | 30 identificadores distintos liberados na mesma rota com parâmetro, pelo menos um por duas requisições: de até 3 endereços ou com 10 identificadores por endereço; da multidão, só de JA4 nova depois do aprendizado ou de script; 300 é crítico                                                                                         | Collection, T1119              |
+| 990705 | 7, 10      | Regra gerenciada de ataque da AWS que casou (o rótulo `awswaf:managed:aws:...`) numa requisição liberada: está em contagem; as de reputação, com 50 requisições. `SizeRestrictions_*` e `NoUserAgent_Header` ficam de fora (sem diferenciar maiúsculas)                                                                                  | Initial Access, T1190          |
+| 990603 | o da regra | A JA4 de uma lista `ja4` de finalidade `ioc` de uma regra `ioc_match` do cliente (com "procurar no tráfego")                                                                                                                                                                                                                             | o da regra                     |
+
+No máximo 10 achados por regra e janela (os mais graves e de mais requisições). O User-Agent acusa e descreve, e sozinho nunca
+isenta. A impressão estabelecida nunca cala o script de programa nem a ferramenta: a JA4 do python-requests ou do Go é a mesma
+para todo programa da mesma biblioteca, e o atacante ativo por dias a deixaria estabelecida. A integração legítima de script
+entra como exceção do cliente. A biblioteca de app móvel (okhttp, Dart) é o caso à parte na 990700: o app do próprio cliente,
+com a impressão TLS do celular; só com a impressão nova depois do aprendizado acusa (`mobile_app_library`), e aprende. Sem
+impressão (o WAF que não grava a JA4), não dá para dizer que é nova, e não acusa.
+
+**A linha de base das impressões** (`ja4-baseline.ts`, o tipo `waf_ja4` de `TenantBaseline`): cada janela lê o que o cliente
+já viu das impressões dela (o resumo SHA-256 com o cliente, nunca a impressão) e só depois de gravar os achados aprende as da
+janela, fora as que geraram achado de ator (990700 de script, 990701, 990702, 990704, 990603, também as além do teto por
+regra e as de IOC em observação): o ataque que dura dias não vira impressão conhecida. O achado que virou exceção aprende; a
+990703 e a 990705 não seguram (a JA4 nova legítima precisa deixar de ser nova, e a regra gerenciada acusa o conteúdo). **Estabelecida:** vista em 48 horas diferentes, há 3 dias ou mais, e na última semana. **Nova:** nunca vista, vista pela
+primeira vez há menos de um dia, ou sumida há 7 dias (volta como nova). Nos primeiros 7 dias do cliente, nenhuma é nova. Teto
+de 20 mil por cliente; expurgo de 90 dias, como os outros tipos.
+
+**O achado** (`draft.ts`): fonte `waf` (a mesma dos alertas do WAF lidos pelo Wazuh), sistema `aws`, título fixo, chave
+`aws/<conta>/wafq:<resumo>` (regra, grupo, impressão, família, rota na 990704, regra gerenciada, nível) com a versão na hora cheia,
+como no ALB. O recurso é o grupo (`waf-logs:<grupo>`; na 990603, `detection:<regra do cliente>`), e o endereço só vai no achado
+quando a detecção é de um endereço só: a de muitos não vira bloqueio de IP. Exceção, caso, aviso, IOC de endereço (990602) e
+severidade ajustada são os do `FindingStore`, com a autorização da fonte conferida na transação de cada achado.
+
+**A evidência** (versão 2 do `FindingEvidence`, `evidence.ts` e `findingWafEvidenceSchema` em `@verax/shared`): a janela, o
+grupo, a JA4, a rota mascarada e o tipo dela, a regra gerenciada, as contagens, as famílias de sonda, até 10 rotas com a ação, as
+famílias e uma amostra mascarada do User-Agent, o que a linha de base sabia, até 5 amostras (rota, ação, último endereço),
+até 5 ponteiros (o grupo e o minuto, na conta do cliente), o volume varrido e as notas. Até 16 KB. As amostras, os ponteiros e a
+amostra do User-Agent saem em 30 dias pelo mesmo expurgo do ALB; as contagens ficam com o achado.
+
+**O volume analisado** (`AnalyzedUsageDay`, `analyzed-usage.ts`): por fonte e dia de Brasília, os bytes varridos, os eventos
+analisados, as consultas e as janelas (e as puladas). O volume varrido entra logo depois das consultas, numa transação
+própria, com ou sem resultado (a consulta que falhou, a que passou do tempo, a cancelada no meio, a janela cujas detecções
+falharam): foi cobrado, e conta no teto do dia. A janela conta na transação que avança o cursor (uma vez só). **Não entra no
+`IngestUsage` nem no `IngestUsageDay`** (decisão do responsável): não conta no volume do plano nem na franquia. Fica 400 dias.
+As transações que gravam o que a AWS já cobrou têm a folga das outras tarefas do worker (10 s para pegar a conexão, 30 s para
+terminar); depois do cancelamento, a gravação é a melhor possível (2 s e 5 s).
+
+**O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
+WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
+dia. **Teto:** 400 GB varridos por fonte e dia (uns US$ 2), para caber o pico (uns 336 GB varridos): o dia do ataque é o que
+mais importa ver. Passado dele, as janelas do resto do dia são puladas, contadas, e a fonte fica com o código
+`waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`, quadro "Analisado de
+passagem") e em cada evidência.
+
+**A saúde da fonte** (a mesma das fontes lidas por API, `finding-health.ts`): `collecting` com a última janela lida;
+`permission_error` com a ação negada (`logs:StartQuery`: o papel ainda sem a permissão das consultas, que vem com a atualização
+da pilha; recuo de 15 min a 6 h, cada tentativa é uma linha no CloudTrail do cliente); `source_missing` sem o grupo; e
+`ingestion_error` na terceira falha seguida (`throttled`, `query_rejected`, `query_timeout` ou o nome do erro), com recuo de 5 min
+a 1 h. A falha depois das consultas (as detecções, os achados, a linha de base, o cursor: `detect_failed`) e a das listas de
+IOCs do cliente, que são lidas antes das consultas (`ioc_lists_failed`: sem elas a janela nem é consultada), seguem o mesmo
+caminho: o cursor não anda e recua, e a janela é consultada de novo depois. A mudança de estado entra na trilha do cliente.
+
+**O papel de leitura.** Esta fatia não muda o template: o `logs:StartQuery`, o `logs:GetQueryResults` (e, recomendado, o
+`logs:StopQuery`) e a leitura do grupo sem a etiqueta vêm com a leitura da conta toda (outra fatia). Até lá, o grupo autorizado
+aparece com a permissão que falta.
+
+**Diferença de versão.** O painel de antes recebe a evidência versão 2 e mostra o erro só nessa chamada, no achado do WAF lido
+de passagem; o resto da tela abre. O painel novo num nó de antes recebe 404 em `GET /v1/plan/analyzed` e não mostra o quadro. A
+imagem anterior do nó ignora a tabela nova e voltaria a mandar o grupo do WAF autorizado para o Wazuh.
 
 ## Bloqueios do WAF (`apps/api/src/waf-blocks/`)
 

@@ -2,6 +2,7 @@ import { Calculator } from 'lucide-react';
 import { useState } from 'react';
 import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { useVersion, useVersions } from '@/features/versions/queries';
 import { DraftForm } from '@/form/draft-form';
 import { ErrorSummary } from '@/form/error-summary';
@@ -116,11 +117,14 @@ export function SimulatorPage() {
     <div className="space-y-6">
       <header className="max-w-3xl space-y-1">
         <h1 className="text-page">Simulador de DRE</h1>
-        <p className="text-sm text-muted-foreground">
-          A DRE por cliente e por mês de uma configuração: receita bruta, deduções, custos variáveis, margem
-          de contribuição, custos fixos rateados e resultado. Os números vêm da tabela de preços e do modelo
-          de custos escolhidos, e não são gravados.
-        </p>
+        <p className="text-sm text-muted-foreground">A DRE por cliente e por mês de uma configuração.</p>
+        <Explainer about="Simulador de DRE">
+          <p>
+            Receita bruta, deduções, custos variáveis, margem de contribuição, custos fixos rateados e
+            resultado. Os números vêm da tabela de preços e do modelo de custos escolhidos, e não são
+            gravados.
+          </p>
+        </Explainer>
       </header>
 
       {(tables.isError || models.isError) && <ErrorState error={tables.error ?? models.error} />}
@@ -207,7 +211,7 @@ export function SimulatorPage() {
       {error !== undefined && <ErrorState error={error} />}
       <div aria-live="polite">
         {result?.contactUs === true && (
-          <section className="rounded-xl border bg-surface p-4">
+          <section className="glass rounded-panel p-5">
             <h2 className="text-base font-semibold">Sob consulta</h2>
             <p className="text-sm">
               Esta configuração não tem preço na hora: {CONTACT_REASON_LABELS[result.reason]}. No site, ela

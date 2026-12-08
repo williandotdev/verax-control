@@ -199,8 +199,8 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       expect(await violations(page)).toEqual([]);
 
       // O que ficou fora da leitura, com o motivo: o que pede permissão, o que não está ligado na AWS, o que ainda não é
-      // coletado, o log do WAF no CloudWatch (volume alto, à espera do leitor de passagem) e o grupo de métricas, que
-      // nasce fora (e o cliente liga, se quiser).
+      // coletado, o log do ECS no CloudWatch (volume alto, à espera do leitor de passagem) e o grupo de métricas, que
+      // nasce fora (e o cliente liga, se quiser). O log do WAF tem o leitor de passagem: não fica fora.
       await showTab(sheet, 'Fora da leitura');
       const sources = sheet.getByRole('region', { name: 'Fontes de log' });
       await expect(sources.getByRole('region', { name: /^Precisam de permissão adicional/ })).toBeVisible();
@@ -210,7 +210,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       await expect(sources.getByRole('region', { name: /^Ainda não coletadas/ })).toBeVisible();
       const groups = sources.getByRole('region', { name: /^Grupos do CloudWatch Logs/ });
       await expect(groups).toContainText('Logs de aplicação podem conter dados pessoais.');
-      await groups.getByLabel('Buscar grupo de logs').fill('aws-waf-logs');
+      await groups.getByLabel('Buscar grupo de logs').fill('/ecs/loja-web');
       await expect(groups.getByRole('status')).toContainText('Mostrando 1 de 1 grupo.');
       await expect(groups).toContainText('fora da leitura por padrão: volume alto');
       await expect(groups).toContainText('até o Verax ter o leitor de passagem deste tipo de grupo');
@@ -227,8 +227,8 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       // Lido, ele sai de "Fora da leitura".
       await expect(sources.getByRole('button', { name: /^Ler: .*\/performance$/ })).toHaveCount(0);
 
-      // As lidas: a trilha, o GuardDuty e o grupo do banco por padrão (o Wazuh do nó o lê); o log do WAF no CloudWatch
-      // não está entre elas.
+      // As lidas: a trilha, o GuardDuty e o grupo do banco por padrão (o Wazuh do nó o lê), e o log do WAF no CloudWatch,
+      // lido de passagem (a tarefa waf-insights do worker).
       await showTab(sheet, 'Fontes lidas');
       const monitor = sheet.getByRole('region', { name: 'Fontes autorizadas' });
       await expect(monitor.getByRole('rowheader', { name: /management-events/ })).toContainText(
@@ -238,7 +238,9 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
       await expect(database).toContainText('Lida por padrão');
       await expect(database).toContainText('Sensível');
       await expect(database).not.toContainText('Lida de passagem');
-      await expect(monitor.getByRole('rowheader', { name: /aws-waf-logs-loja-api/ })).toHaveCount(0);
+      const waf = monitor.getByRole('rowheader', { name: /aws-waf-logs-loja-api/ });
+      await expect(waf).toContainText('Lida por padrão');
+      await expect(waf).toContainText('Lida de passagem');
       // O grupo ligado pelo cliente não é "lido por padrão": alguém o pôs na leitura.
       await expect(monitor.getByRole('rowheader', { name: /\/performance/ })).not.toContainText(
         'Lida por padrão',

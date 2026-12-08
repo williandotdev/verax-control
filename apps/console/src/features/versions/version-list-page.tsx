@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { CurrentBadge, LegacyBadge, StatusBadge } from '@/components/badges';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { Explainer } from '@/components/ui/explainer';
 import { formatDateTime } from '@/lib/format';
 import type { KindConfig } from './kinds';
 import { useVersions } from './queries';
@@ -19,7 +20,10 @@ export function VersionListPage({ config }: { config: KindConfig }) {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl space-y-1">
           <h1 className="text-page">{config.title}</h1>
-          <p className="text-sm text-muted-foreground">{config.description}</p>
+          <p className="text-sm text-muted-foreground">{config.summary}</p>
+          <Explainer about={config.title}>
+            <p>{config.description}</p>
+          </Explainer>
         </div>
         <Link to={`${config.basePath}/novo`} className={buttonVariants()}>
           <FilePlus2 aria-hidden />
@@ -49,7 +53,7 @@ export function VersionListPage({ config }: { config: KindConfig }) {
         />
       )}
       {versions.data !== undefined && versions.data.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border bg-surface">
+        <div className="overflow-x-auto rounded-field border bg-surface">
           <table className="w-full text-sm">
             <caption className="sr-only">{`Versões: ${config.title.toLowerCase()}`}</caption>
             <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">

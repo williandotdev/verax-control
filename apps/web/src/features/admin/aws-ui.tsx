@@ -24,7 +24,7 @@ export function Section({
     <section
       id={id}
       aria-labelledby={`${id}-titulo`}
-      className={cn('space-y-3 rounded-md border p-3', className)}
+      className={cn('space-y-3 rounded-field border p-3', className)}
     >
       <h3 id={`${id}-titulo`} className="text-sm font-semibold">
         {title}
@@ -60,7 +60,7 @@ export function ScrollTable({
       aria-label={`Tabela: ${caption}`}
       tabIndex={0}
       className={cn(
-        'overflow-x-auto rounded-md border focus-visible:outline-2 focus-visible:outline-ring',
+        'overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring',
         className,
       )}
     >

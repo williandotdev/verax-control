@@ -12,6 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { type Column, DataTable } from '@/components/data-table';
 import { EmptyState } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { Field } from '@/components/ui/field';
 import { SelectField } from '@/components/ui/select-field';
 import { Notice, Tag } from '@/components/ui/status';
@@ -224,10 +225,15 @@ export function WafBlocksPage() {
       <header className="space-y-1">
         <h1 className="text-page">Bloqueios</h1>
         <p className="text-sm text-muted-foreground">
-          O que o WAF da sua conta AWS já barra: os IPs e as impressões digitais de TLS (JA4/JA3) das listas
-          usadas por regras de bloqueio, de onde cada lista vem e desde quando cada valor está nela. Só
-          leitura: a Verax não altera as suas regras nem as suas listas.
+          O que o WAF da sua conta AWS já barra. Só leitura: a Verax não altera as suas regras nem as suas
+          listas.
         </p>
+        <Explainer about="Bloqueios">
+          <p>
+            Os IPs e as impressões digitais de TLS (JA4/JA3) das listas usadas por regras de bloqueio, de onde
+            cada lista vem e desde quando cada valor está nela.
+          </p>
+        </Explainer>
       </header>
       {accounts.map((account) => (
         <AccountNotice key={account.accountId} account={account} />
@@ -329,7 +335,7 @@ export function WafBlocksPage() {
         }
       />
       {overview.data !== undefined && overview.data.lists.length > 0 && (
-        <details className="rounded-md border p-3 text-sm">
+        <details className="rounded-field border p-3 text-sm">
           <summary className="cursor-pointer font-medium">
             Listas e regras lidas ({overview.data.lists.length})
           </summary>

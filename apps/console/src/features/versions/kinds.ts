@@ -10,6 +10,9 @@ export interface KindConfig {
   singular: string;
   /** Rota da lista. */
   basePath: string;
+  /** Uma linha à vista, embaixo do título. */
+  summary: string;
+  /** A explicação inteira, em "Como funciona". */
   description: string;
   /** O que a publicação faz, dito antes do botão. */
   publishNote: string;
@@ -23,6 +26,7 @@ export const COST_MODELS: KindConfig = {
   title: 'Modelos de custo',
   singular: 'modelo de custos',
   basePath: '/modelos-de-custo',
+  summary: 'Os custos da operação e as metas de margem. Confidencial.',
   description:
     'Câmbio, a célula compartilhada do SIEM Cloud, o nó por porte, a ingestão por GB/dia, tarifas, impostos, suporte por plano, custos fixos e as metas de margem. Confidencial: fica só no Firestore e neste console. Publicar muda as simulações e os alertas de margem, nunca o preço de ninguém.',
   publishNote:
@@ -36,6 +40,7 @@ export const PRICING_TABLES: KindConfig = {
   title: 'Tabelas de preço',
   singular: 'tabela de preços',
   basePath: '/tabelas-de-preco',
+  summary: 'Os preços dos três planos por volume de logs (GB/dia).',
   description:
     'Os três planos por volume de logs em GB/dia (SIEM Cloud, SIEM Dedicado e SIEM + vCISO), a regra de porte e o lookup_key da Stripe de cada preço. A versão publicada é a que o site cota; uma versão nova nunca muda assinaturas existentes. Versões do modelo de preço anterior aparecem só na lista.',
   publishNote:

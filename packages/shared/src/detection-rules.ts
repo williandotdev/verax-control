@@ -17,7 +17,7 @@ import { hasPermission, type Role } from './permissions.js';
  * - `route_rate`: requisições a uma rota nos logs de acesso do ALB, contadas por endereço do cliente (o IPv4, ou o /64 do
  *   IPv6) ou pela família do User-Agent, numa janela de 1 a 60 min; passou do limite, achado 990600;
  * - `ioc_match`: endereço de uma lista de IOCs (`ip_cidr`, finalidade `ioc`) no tráfego do ALB (990601) ou num achado de
- *   outra fonte (990602).
+ *   outra fonte (990602); impressão JA4 de uma lista `ja4` de finalidade `ioc` no log do WAF lido de passagem (990603).
  */
 
 // --- Os tipos e os tetos ---
@@ -409,9 +409,12 @@ export type RouteRateSpec = z.infer<typeof routeRateSpecSchema>;
 export const iocMatchSpecSchema = z
   .strictObject({
     specVersion: z.literal(1),
-    /** Listas `ip_cidr` de finalidade `ioc`. */
+    /** Listas de finalidade `ioc`: `ip_cidr` (endereços) ou `ja4` (impressões do TLS). */
     listIds: listIdsSchema(1),
-    /** Procurar no tráfego dos balanceadores (990601). */
+    /**
+     * Procurar no tráfego: os endereços nos logs dos balanceadores (990601) e as impressões JA4 no log do WAF lido de
+     * passagem (990603).
+     */
     albTraffic: z.boolean(),
     /** Procurar no endereço de origem dos achados das outras fontes (990602). */
     findings: z.boolean(),
@@ -425,15 +428,38 @@ export const DETECTION_RULE_SPEC_SCHEMAS = {
 } as const;
 export type DetectionRuleSpec = RouteRateSpec | IocMatchSpec;
 
-/** As listas que uma configuração cita, com o tipo e a finalidade que cada uma tem de ter. */
-export function detectionSpecLists(
-  kind: DetectionRuleKind,
-  spec: DetectionRuleSpec,
-): { id: string; kind: DetectionListKind; purpose: DetectionListPurpose }[] {
+/** Uma lista que a configuração cita: os tipos que ela pode ter e a finalidade. */
+export interface DetectionListNeed {
+  id: string;
+  kinds: readonly DetectionListKind[];
+  purpose: DetectionListPurpose;
+}
+
+/**
+ * Os tipos de lista de cada uso: a isenção da regra de limite é de endereços; a lista de IOCs é de endereços ou de
+ * impressões JA4 (procuradas no log do WAF lido de passagem, 990603).
+ */
+const ALLOW_LIST_KINDS: readonly DetectionListKind[] = ['ip_cidr'];
+const IOC_LIST_KINDS: readonly DetectionListKind[] = ['ip_cidr', 'ja4'];
+
+/** As listas que uma configuração cita, com os tipos e a finalidade que cada uma tem de ter. */
+export function detectionSpecLists(kind: DetectionRuleKind, spec: DetectionRuleSpec): DetectionListNeed[] {
   if (kind === 'route_rate') {
-    return (spec as RouteRateSpec).allowListIds.map((id) => ({ id, kind: 'ip_cidr', purpose: 'allow' }));
+    return (spec as RouteRateSpec).allowListIds.map((id) => ({
+      id,
+      kinds: ALLOW_LIST_KINDS,
+      purpose: 'allow',
+    }));
   }
-  return (spec as IocMatchSpec).listIds.map((id) => ({ id, kind: 'ip_cidr', purpose: 'ioc' }));
+  return (spec as IocMatchSpec).listIds.map((id) => ({ id, kinds: IOC_LIST_KINDS, purpose: 'ioc' }));
+}
+
+/** A lista serve ao que a configuração pede: um dos tipos e a finalidade. */
+export function detectionListFits(
+  need: Pick<DetectionListNeed, 'kinds' | 'purpose'>,
+  list: { kind: string; purpose: string },
+): boolean {
+  return (need.kinds as readonly string[]).includes(list.kind) && list.purpose === need.purpose;
 }
 
 // --- As regras ---

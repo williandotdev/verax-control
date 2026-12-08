@@ -540,11 +540,48 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
     const plan = (rows: WazuhSourceRow[], features?: typeof reader) =>
       planWazuhSources([account(rows)], features);
 
-    it('sem o leitor de passagem (esta versão), o grupo pesado que o cliente pôs na leitura continua com o Wazuh', () => {
-      // Nenhum grupo sai do Wazuh antes de existir quem o leia: a detecção dele não fica sem ninguém.
+    it('sem o leitor de passagem da categoria (esta versão), o grupo pesado que o cliente pôs na leitura continua com o Wazuh', () => {
+      // Nenhum grupo sai do Wazuh antes de existir quem o leia: a detecção dele não fica sem ninguém. O do WAF já tem o
+      // leitor dele (a tarefa `waf-insights`), e é o único pesado que sai.
+      const names = plan([...standard, ...heavy]).list.accounts[0]?.logGroups.flatMap((entry) => entry.names);
+      expect(names).toHaveLength(standard.length - 1 + heavy.length - 1);
+      expect(names).not.toContain('aws-waf-logs-loja');
+      expect(names).toContain('/app/api');
+    });
+
+    it('o grupo do log do WAF é sempre da tarefa waf-insights: fora da lista do manager e da saúde do Wazuh', () => {
+      const waf = group('aws-waf-logs-loja', { details: { logGroup: 'aws-waf-logs-loja', category: 'waf' } });
+      // Gravado antes das categorias, sem nenhuma: o nome basta.
+      const old = group('aws-waf-logs-antigo', { state: 'collecting', stateCode: null });
+      // Mesmo com uma lista de categorias informada que não tem o WAF.
+      const noReader = { webLogs: false, passthroughLogGroups: [] } as const;
+      const variants: Parameters<typeof planWazuhSources>[1][] = [undefined, noReader, reader];
+      for (const features of variants) {
+        const result = planWazuhSources([account([...standard, waf, old])], features);
+        expect(result.list.accounts[0]?.logGroups.flatMap((entry) => entry.names).sort()).toEqual([
+          '/aws/eks/loja/cluster',
+          '/aws/rds/instance/banco/postgresql',
+        ]);
+        // Nem de fora, com um código (`no_passthrough_reader` ou outro): a saúde da tarefa wazuh-config não o toca.
+        expect(result.sources.map(({ row }) => row.name).sort()).toEqual(
+          standard.map((row) => row.name).sort(),
+        );
+        expect(serializeWazuhSources(result.list)).toBe(
+          serializeWazuhSources(planWazuhSources([account(standard)], features).list),
+        );
+      }
+      // A conta que só tem o grupo do WAF não entra na lista.
+      expect(plan([waf, old]).list.accounts).toEqual([]);
+      // O bucket do WAF (o tipo `waf`, lido de S3) continua com o Wazuh.
       expect(
-        plan([...standard, ...heavy]).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
-      ).toHaveLength(standard.length - 1 + heavy.length);
+        plan([
+          source({
+            kind: 'waf',
+            resourceId: 'painel',
+            details: { bucket: 'aws-waf-logs-painel', webAclName: 'painel', webAclScope: 'REGIONAL' },
+          }),
+        ]).list.accounts[0]?.s3.map((entry) => entry.type),
+      ).toEqual(['waf']);
     });
 
     it('com o leitor da categoria, o Wazuh nem sabe que o grupo existe, e ele não ocupa o teto do Wazuh', () => {

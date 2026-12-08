@@ -164,7 +164,7 @@ function CreateUserForm({
       noValidate
       aria-label="Criar usuário do cliente"
       onSubmit={(event) => void submit(event)}
-      className="space-y-3 rounded-lg border border-border-strong p-3"
+      className="space-y-3 rounded-field border border-border-strong p-3"
     >
       <div className="grid gap-3 sm:grid-cols-3">
         {field('name', 'Nome', ({ id, describedBy, invalid }) => (
@@ -217,7 +217,7 @@ function CreateUserForm({
         ))}
       </div>
       {generalError !== undefined && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {generalError}
         </div>
       )}

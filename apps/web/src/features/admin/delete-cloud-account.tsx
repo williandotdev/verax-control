@@ -65,7 +65,10 @@ export function DeleteCloudAccount({
   };
 
   return (
-    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 rounded-md border border-critical/40 p-3">
+    <section
+      aria-labelledby={`${ids}-titulo`}
+      className="space-y-3 rounded-field border border-critical/40 p-3"
+    >
       <h3 id={`${ids}-titulo`} className="text-sm font-semibold">
         Excluir conta
       </h3>
@@ -81,7 +84,7 @@ export function DeleteCloudAccount({
           role="group"
           aria-labelledby={`${ids}-confirmacao`}
           aria-describedby={`${ids}-efeitos`}
-          className="space-y-3 rounded-md border border-critical/40 bg-critical/5 p-3 text-sm"
+          className="space-y-3 rounded-field border border-critical/40 bg-critical/5 p-3 text-sm"
         >
           <p id={`${ids}-confirmacao`} className="font-semibold">
             Confirmar a exclusão de {account.accountId}

@@ -9,6 +9,7 @@ import { X } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { type Column, DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { SelectField } from '@/components/ui/select-field';
 import { AuditActorName } from '@/features/audit/audit-actor';
 import { useAuditEntries } from '@/features/audit/audit-api';
@@ -146,9 +147,20 @@ export function AuditPage() {
         <h1 className="text-page">Auditoria</h1>
         <p className="text-sm text-muted-foreground">
           {veraxTrail
-            ? 'Trilha da Verax: logins da equipe da Verax, o que ela faz sem tocar dados de um cliente (como cuidar dos usuários da Verax) e tentativas de login de quem não chegou a se identificar. O que a Verax faz num cliente, inclusive o cadastro dele, fica na trilha do cliente: escolha-o no seletor do topo.'
-            : 'Tudo o que foi feito no painel deste cliente: quem fez, o quê, quando e de onde. Os registros não podem ser alterados nem apagados.'}
+            ? 'Trilha da Verax: o que a equipe da Verax faz fora de um cliente.'
+            : 'Quem fez o quê no painel deste cliente, quando e de onde.'}
         </p>
+        <Explainer about="Auditoria">
+          {veraxTrail ? (
+            <p>
+              Logins da equipe da Verax, o que ela faz sem tocar dados de um cliente (como cuidar dos usuários
+              da Verax) e tentativas de login de quem não chegou a se identificar. O que a Verax faz num
+              cliente, inclusive o cadastro dele, fica na trilha do cliente: escolha-o no seletor do topo.
+            </p>
+          ) : (
+            <p>Os registros não podem ser alterados nem apagados.</p>
+          )}
+        </Explainer>
       </header>
       {actorId !== undefined && (
         <p className="flex flex-wrap items-center gap-2 text-sm">

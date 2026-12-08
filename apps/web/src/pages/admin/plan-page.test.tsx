@@ -1,6 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import {
+  type AnalyzedUsage,
+  analyzedUsageSchema,
   GB_BYTES,
   GIB_BYTES,
   PLAN_LIMIT_REACHED_CODE,
@@ -8,8 +10,9 @@ import {
   planLimitMessage,
   planUsageSchema,
   resolvePlan,
+  WAF_INSIGHTS_USD_PER_GB_SCANNED,
 } from '@verax/shared';
-import { http, HttpResponse } from 'msw';
+import { http, type HttpHandler, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -25,6 +28,7 @@ import {
   DEMO_PLAN,
   DEMO_PLATFORM_PLAN,
   DEMO_VOLUME_RATIO,
+  demoAnalyzedUsage,
   demoFranchise,
   demoPlanRefusal,
   demoPlanUsage,
@@ -41,8 +45,9 @@ afterAll(() => server.close());
 
 const [ALFA, BETA] = DEMO_TENANTS;
 
-function renderAt(path: string, state: MockState, plan?: PlanUsage) {
+function renderAt(path: string, state: MockState, plan?: PlanUsage, extra: HttpHandler[] = []) {
   server.use(
+    ...extra,
     ...(plan ? [http.get(`${API_URL}/v1/plan`, () => HttpResponse.json(plan))] : []),
     ...createHandlers(state),
   );
@@ -302,6 +307,80 @@ describe('Plano e uso', () => {
       expect(planUsageSchema.parse(body)).toEqual(body);
       // Um campo a mais (um valor em dinheiro, por exemplo) é recusado pelo contrato.
       expect(planUsageSchema.safeParse({ ...body, franchise: { ...demo, price: 1 } }).success).toBe(false);
+    });
+  });
+  describe('Analisado de passagem: o log do WAF, fora do plano', () => {
+    const analyzed = (bytesScanned: number, queries: number): AnalyzedUsage =>
+      analyzedUsageSchema.parse({
+        month: '2026-12',
+        totals: { bytesScanned, records: 1_000, queries },
+        days: queries === 0 ? [] : [{ day: '2026-12-04', bytesScanned, records: 1_000, queries }],
+        sources:
+          queries === 0
+            ? []
+            : [
+                {
+                  sourceId: '00000000-0000-7000-8000-00000000a1f0',
+                  accountId: '111111111111',
+                  region: 'us-east-1',
+                  logGroup: 'aws-waf-logs-demo',
+                  bytesScanned,
+                  records: 1_000,
+                  queries,
+                },
+              ],
+        usdPerGbScanned: WAF_INSIGHTS_USD_PER_GB_SCANNED,
+      });
+    const answering = (body: AnalyzedUsage, hits: { count: number }) => [
+      http.get(`${API_URL}/v1/plan/analyzed`, () => {
+        hits.count += 1;
+        return HttpResponse.json(body);
+      }),
+    ];
+    const card = 'Analisado de passagem (fora do plano)';
+
+    it('o volume varrido no mês, as consultas e a estimativa do custo na conta da AWS do cliente, por grupo', async () => {
+      const hits = { count: 0 };
+      renderAt(
+        '/cadastros/plano',
+        { me: demoMe('admin_cliente') },
+        undefined,
+        answering(analyzed(42 * 1000 ** 3, 576), hits),
+      );
+      await page();
+      const region = await screen.findByRole('region', { name: card });
+      expect(region).toHaveTextContent('nenhuma linha sai de lá, e este volume não conta no plano');
+      expect(region).toHaveTextContent('cerca de US$ 0,005 por GB varrido');
+      expect(region).toHaveTextContent('42 GB');
+      expect(region).toHaveTextContent('576 consultas');
+      expect(region).toHaveTextContent('cerca de US$ 0,21 na sua conta da AWS');
+      const groups = within(region).getByRole('list', { name: 'Grupos do log do WAF analisados' });
+      expect(groups).toHaveTextContent('aws-waf-logs-demo');
+      expect(groups).toHaveTextContent('conta 111111111111, us-east-1');
+      expect(groups).toHaveTextContent('42 GB · US$ 0,21');
+      // O volume do plano é outro: o analisado não aparece nele.
+      expect(tile('Volume do mês')).not.toHaveTextContent('42 GB');
+      expect(hits.count).toBe(1);
+    });
+
+    it('sem consulta no mês, o quadro não aparece', async () => {
+      const hits = { count: 0 };
+      renderAt(
+        '/cadastros/plano',
+        { me: demoMe('admin_cliente') },
+        undefined,
+        answering(analyzed(0, 0), hits),
+      );
+      await page();
+      await waitFor(() => expect(hits.count).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByRole('region', { name: card })).not.toBeInTheDocument();
+    });
+
+    it('a demonstração devolve o mesmo schema estrito da API', () => {
+      const demo = demoAnalyzedUsage(new Date('2026-12-04T15:00:00Z'));
+      expect(analyzedUsageSchema.parse(demo)).toEqual(demo);
+      expect(demo.sources.every((source) => source.accountId === '111111111111')).toBe(true);
     });
   });
 });

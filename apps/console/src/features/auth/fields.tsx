@@ -103,7 +103,7 @@ export function FormAlert({ message }: { message: string | undefined }) {
       ref={ref}
       tabIndex={-1}
       role="alert"
-      className="flex items-start gap-2 rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm focus:outline-none"
+      className="flex items-start gap-2 rounded-field border border-critical/40 bg-critical/5 p-3 text-sm focus:outline-none"
     >
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-critical" />
       <span>{message}</span>

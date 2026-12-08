@@ -121,7 +121,7 @@ export function SuspectOrigins({
     <section
       aria-labelledby={titleId}
       data-suspect-origins
-      className="space-y-3 rounded-lg border p-3 sm:p-4"
+      className="space-y-3 rounded-field border p-3 sm:p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-60">
@@ -181,7 +181,7 @@ function Choice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex flex-wrap rounded-md border p-0.5">
+    <div role="group" aria-label={label} className="inline-flex flex-wrap rounded-field border p-0.5">
       {options.map((option) => (
         <button
           key={option.value}
@@ -214,7 +214,7 @@ function OriginList({ data }: { data: WebSuspectOrigins }) {
   }
   return (
     <div className="space-y-2">
-      <ol className="divide-y rounded-md border">
+      <ol className="divide-y rounded-field border">
         {data.origins.map((origin) => (
           <li key={origin.origin}>
             <OriginItem origin={origin} canExpect={can('cloud_accounts:write')} />
@@ -413,7 +413,7 @@ function ExpectForm({ origin }: { origin: WebSuspectOrigin }) {
     );
   };
   return (
-    <form onSubmit={submit} className="space-y-2 rounded-md border p-3" noValidate>
+    <form onSubmit={submit} className="space-y-2 rounded-field border p-3" noValidate>
       <p className="text-sm font-medium">Marcar {origin.origin} como esperado</p>
       <p className="text-xs text-muted-foreground">
         Vira uma fonte confiável de todos os balanceadores{RANGE_TEXTS[origin.kind]}. {SILENCED_TEXT}

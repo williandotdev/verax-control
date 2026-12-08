@@ -84,7 +84,7 @@ export function CatalogPage() {
             {SEVERITIES.map((severity) => {
               const { label, icon: Icon, tone } = SEVERITY_STYLES[severity];
               return (
-                <li key={severity} className="rounded-lg border bg-surface p-3">
+                <li key={severity} className="rounded-field border bg-surface p-3">
                   <div className={cn('h-10 rounded-md', SEVERITY_SWATCH[severity])} />
                   <p className="mt-2 flex items-center gap-1.5 text-sm font-medium">
                     <Icon aria-hidden className={cn('size-4', tone)} />
@@ -100,8 +100,8 @@ export function CatalogPage() {
         <CatalogSection title="Cores de base">
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {BASE_TOKENS.map(([token, label, swatch]) => (
-              <li key={token} className="rounded-lg border bg-surface p-3">
-                <div className={cn('h-10 rounded-md border', swatch)} />
+              <li key={token} className="rounded-field border bg-surface p-3">
+                <div className={cn('h-10 rounded-field border', swatch)} />
                 <p className="mt-2 text-sm font-medium">{label}</p>
                 <p className="font-mono text-xs text-muted-foreground">--{token}</p>
               </li>

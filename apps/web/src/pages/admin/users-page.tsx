@@ -285,7 +285,7 @@ function UserAccess({ user, isSelf, canWrite }: { user: User; isSelf: boolean; c
           {user.status === 'disabled' ? 'Reativar acesso' : 'Desativar acesso'}
         </Button>
       </div>
-      <section aria-labelledby="senha-temporaria" className="space-y-2 rounded-md border p-3">
+      <section aria-labelledby="senha-temporaria" className="space-y-2 rounded-field border p-3">
         <h3 id="senha-temporaria" className="text-sm font-semibold">
           Senha temporária
         </h3>
