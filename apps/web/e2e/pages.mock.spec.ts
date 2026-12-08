@@ -293,7 +293,7 @@ test.describe('revisão de UX (modo mock)', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
 
-    await page.getByLabel('Cliente').selectOption({ label: 'Cliente Novo Delta' });
+    await page.getByLabel('Cliente', { exact: true }).selectOption({ label: 'Cliente Novo Delta' });
     const menu = page.getByRole('navigation', { name: 'Menu principal' });
     await menu.getByRole('link', { name: 'Postura cloud' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Postura cloud' })).toBeVisible();
