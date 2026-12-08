@@ -79,7 +79,10 @@ GCP do cliente: sink de log ──► tópico do Pub/Sub no projeto do nó (sem 
   - pelo módulo `aws-s3` do Wazuh, dos buckets S3: CloudTrail, VPC Flow Logs (só o tráfego rejeitado), log do WAF
     (só BLOCK e COUNT; ALLOW é descartado, por causa do volume) e os findings do GuardDuty exportados (o export exige
     SSE-KMS);
-  - pelo mesmo módulo, os grupos do CloudWatch Logs que o cliente marcar com a tag `verax-control = leitura`;
+  - pelo mesmo módulo, os grupos do CloudWatch Logs de eventos de segurança em volume que ele aguenta (CloudTrail, bancos,
+    EKS); do modelo 6 da pilha de leitura, o papel lê todos os grupos da conta, e os pesados (o log do WAF, os de
+    aplicação, do ECS e da API, os VPC Flow Logs) saem do Wazuh categoria a categoria, quando o leitor de passagem do
+    worker existe para ela; até lá, ficam fora da leitura por padrão (seção "O modelo 6");
   - pelo worker, sem o Wazuh, os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer, pela API
     de cada serviço.
 
@@ -98,9 +101,10 @@ GCP do cliente: sink de log ──► tópico do Pub/Sub no projeto do nó (sem 
   com a identidade da VM e aplica regras próprias, como no nó da Verax (roteiro em
   `docs/runbooks/onboarding-cliente.md`, seção 5).
 - **Cloudflare:** coletor nativo no worker (seção "Logs do Cloudflare").
-- **Retenção:** o índice do Wazuh guarda 30 dias (alertas a partir do nível 5, 1 shard). Os achados ficam no Postgres
-  pelo prazo do plano (90 ou 365 dias), com os campos do evento; só o evento bruto do detalhe expira em 30 dias. O
-  expurgo diário do Postgres está na seção "Expurgo do histórico".
+- **Retenção:** o índice do Wazuh guarda 7 dias (alertas a partir do nível 5, 1 shard): é só a fila de passagem da
+  sincronização. Os achados ficam no Postgres pelo prazo do plano (90 ou 365 dias), com os campos do evento e o evento do
+  alerta enxuto e mascarado; o log bruto nunca é guardado (seção "Sem cópia de log bruto"). O expurgo diário do Postgres
+  está na seção "Expurgo do histórico".
 - **Região:** os nós de clientes ficam em São Paulo (southamerica-east1). A leitura dos buckets sai da AWS pela
   internet, com custo na conta do cliente (seção "Custo por nó").
 - **Acesso:**
@@ -564,20 +568,20 @@ nó novo nunca o manda a um plano de controle que não o conheça.
 Cada regra tem um ID numa faixa própria, e o ID vai para o achado (`ruleId`), para as exceções e para os relatórios.
 A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 média e abaixo disso baixa.
 
-| Faixa           | Onde roda                                                               | O quê                                                                                                                          |
-| --------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 80200 a 80499   | Wazuh do nó (`0350-amazon_rules.xml`, do próprio Wazuh)                 | CloudTrail, GuardDuty e WAF; as correlações 80252, 80255 e 80443 sobrescritas para contar por conta (`verax_aws_rules.xml`)    |
-| 100200 a 100299 | Wazuh do nó (`verax_reader_rules.xml`, gerado do modelo com o IP do nó) | O papel de leitura da Verax no CloudTrail do cliente (PR-V4', passo "Coletar")                                                 |
-| 100300 a 100399 | Wazuh do nó (`verax_aws_critical_rules.xml`)                            | Regras críticas da AWS no CloudTrail do cliente (PR-V7): root, administrador, CloudTrail, GuardDuty, S3, grupo de segurança... |
-| 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)               |
-| 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória          |
-| 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                     |
-| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)             |
-| 990603 e 990604 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Inteligência compartilhada (lista gerenciada pela Verax): indicador no ALB (990603) e num alerta de outra fonte (990604)       |
-| 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                               |
-| 990201 a 990299 | Não usada                                                               | Era a do primeiro coletor do CloudTrail (o subconjunto crítico virou a 100300); candidata às do coletor e do Sigma, a decidir  |
-| 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                        |
-| 990501 a 990599 | Worker, sem Wazuh (`apps/api/src/aws/findings/finding-rules.ts`)        | Achados da AWS lidos pela API: Security Hub, Inspector e Access Analyzer (o GuardDuty pela API leva a regra 8030x do Wazuh)    |
+| Faixa           | Onde roda                                                               | O quê                                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 80200 a 80499   | Wazuh do nó (`0350-amazon_rules.xml`, do próprio Wazuh)                 | CloudTrail, GuardDuty e WAF; as correlações 80252, 80255 e 80443 sobrescritas para contar por conta (`verax_aws_rules.xml`)                                                                   |
+| 100200 a 100299 | Wazuh do nó (`verax_reader_rules.xml`, gerado do modelo com o IP do nó) | O papel de leitura da Verax no CloudTrail do cliente (PR-V4', passo "Coletar")                                                                                                                |
+| 100300 a 100399 | Wazuh do nó (`verax_aws_critical_rules.xml`)                            | Regras críticas da AWS no CloudTrail do cliente (PR-V7): root, administrador, CloudTrail, GuardDuty, S3, grupo de segurança...; e as do consenso de mercado (100325 a 100350, seção seguinte) |
+| 100400 a 100499 | Wazuh do nó (`verax_aws_flow_rules.xml`)                                | Correlações dos flow logs da VPC: a varredura (100400) e a insistência em porta de administração remota (100401)                                                                              |
+| 100500 a 100509 | Wazuh do nó (`verax_app_rules.xml`)                                     | Logs das aplicações pelo CloudWatch Logs: erro de SQL, coluna desconhecida, rejeições não tratadas, Redis sem memória                                                                         |
+| 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                                                                                    |
+| 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)                                                                            |
+| 990603 e 990604 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Inteligência compartilhada (lista gerenciada pela Verax): indicador no ALB (990603) e num alerta de outra fonte (990604)                                                                      |
+| 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                                                                                              |
+| 990201 a 990299 | Não usada                                                               | Era a do primeiro coletor do CloudTrail (o subconjunto crítico virou a 100300); candidata às do coletor e do Sigma, a decidir                                                                 |
+| 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                                                                                       |
+| 990501 a 990599 | Worker, sem Wazuh (`apps/api/src/aws/findings/finding-rules.ts`)        | Achados da AWS lidos pela API: Security Hub, Inspector e Access Analyzer (o GuardDuty pela API leva a regra 8030x do Wazuh)                                                                   |
 
 **O título do achado é fixo e em português.** Nas regras do worker, é o da tabela de regras. Nas do Wazuh, a
 descrição cita campos do evento (o nome da chamada, o IP, o bucket) e, nas regras do próprio Wazuh, é em inglês: o
@@ -591,6 +595,101 @@ usar.
 **Os números desta tabela são IDs Verax** (decisão de 04/12/2026, "Independência do motor de detecção"): o ID que vai
 para o achado é do produto, congelado como está, mesmo nas faixas que hoje coincidem com o ID da regra no Wazuh. O ID no
 motor vira referência guardada no catálogo, e uma regra nova pode ter, no motor, um ID diferente do ID Verax.
+
+### Regras de CloudTrail do consenso de mercado (07/12/2026)
+
+**De onde veio a lista.** A pesquisa interna de 04/12/2026 cruzou as regras de CloudTrail de 12 fontes públicas (Sigma,
+Elastic, Splunk, Sentinel, Chronicle, Panther, Falco, Wazuh, Tailpipe, Sumo Logic, StreamAlert e FalconFriday) e contou em
+quantas cada evento aparece. Entraram os eventos citados em 4 fontes ou mais que o produto ainda não tinha, e ficaram de
+fora os que só dão bom sinal com memória por identidade (abaixo). O que já existia foi conferido e não mudou: CloudTrail
+parado ou apagado (100310), GuardDuty desligado ou silenciado (100311 a 100313), snapshot e AMI públicos (100319), conta
+saindo da organização (100321), permissão de administrador (100305 a 100307), bucket público (100314), grupo de segurança
+aberto (100315 a 100318), root e login sem MFA.
+
+**Licenças.** A lógica de cada regra é escrita a partir da semântica dos eventos da AWS (nome, serviço e campos
+documentados pela própria AWS); nenhum texto de regra de terceiros foi copiado ou portado (o Sigma exige a autoria pela
+DRL 1.1, e a Elastic License 2.0 não permite o uso como serviço gerenciado). Por isso não há arquivo de avisos de
+terceiros para estas regras; se uma regra futura portar lógica de fonte Apache 2.0 ou MIT, a atribuição vai para um.
+
+| Regras         | Eventos (`eventSource`: `eventName`)                                                                                                             | Nível   | ATT&CK               | Cenário |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------------------- | ------- |
+| 100325, 100326 | `cloudtrail`: `UpdateTrail`, `PutEventSelectors`; 12 quando os seletores deixam de gravar gerenciamento ou escrita                               | 10 e 12 | T1562.008            | SC-0006 |
+| 100327         | `config`: `StopConfigurationRecorder`, `DeleteConfigurationRecorder`, `DeleteDeliveryChannel`                                                    | 10      | T1562.008            | SC-0006 |
+| 100328         | `ec2`: `DeleteFlowLogs`                                                                                                                          | 10      | T1562.008            | SC-0006 |
+| 100329         | `guardduty`: `UpdateDetector` com plano (`features`) ou fonte de dados desligada                                                                 | 7       | T1562.001            | SC-0007 |
+| 100330         | `iam`: `CreateUser`                                                                                                                              | 7       | T1136.003            | SC-0005 |
+| 100331         | `iam`: `CreateLoginProfile`, `UpdateLoginProfile`                                                                                                | 8       | T1098.001            | SC-0005 |
+| 100332         | `iam`: `CreateAccessKey` para um usuário que não é quem chama (fora a root, que é a 100303)                                                      | 8       | T1098.001            | SC-0005 |
+| 100333         | `iam`: `PutUserPolicy`, `PutGroupPolicy` (a de administrador continua na 100306)                                                                 | 7       | T1098.003            | SC-0032 |
+| 100334, 100335 | `iam`: `DeactivateMFADevice`; 12 quando é a root                                                                                                 | 10 e 12 | T1556.006            | SC-0003 |
+| 100336         | `iam`: `CreateSAMLProvider`, `UpdateSAMLProvider`                                                                                                | 10      | T1484.002            | SC-0005 |
+| 100337         | `kms`: `ScheduleKeyDeletion`, `DisableKey`                                                                                                       | 10      | T1485                | SC-0011 |
+| 100338, 100339 | `s3`: bloqueio de acesso público apagado ou com alguma opção em `false`, na conta (10) e num bucket (7)                                          | 10 e 7  | T1562                | SC-0010 |
+| 100340         | `ec2`: `ModifyInstanceAttribute` com `userData`                                                                                                  | 10      | T1059                | SC-0031 |
+| 100341, 100342 | `secretsmanager`: `GetSecretValue`, 10 leituras em 5 min, a última de um segredo diferente das 9 anteriores (base no nível 3)                    | 3 e 10  | T1555                | SC-0029 |
+| 100343, 100344 | `ssm`: `GetParameter`, `GetParameters`, `GetParametersByPath`, `GetParameterHistory` com `withDecryption`, 20 em 5 min                           | 3 e 10  | T1555                | SC-0029 |
+| 100345         | `bedrock`: as chamadas de liberação de acesso aos modelos (as da tela do console) com credencial de usuário fora do console                      | 12      | T1496                | SC-0030 |
+| 100346, 100347 | `bedrock`: `DeleteModelInvocationLoggingConfiguration` (10), `DeleteGuardrail` (7)                                                               | 10 e 7  | T1562.008, T1562.001 | SC-0030 |
+| 100348         | `iam`: `CreateServiceSpecificCredential` para o Bedrock (chave de API)                                                                           | 8       | T1098.001            | SC-0030 |
+| 100349, 100350 | `bedrock`: `InvokeModel`, `InvokeModelWithResponseStream`, `Converse`, `ConverseStream` com credencial de usuário fora do console, 200 em 10 min | 3 e 10  | T1496                | SC-0030 |
+
+- **Só o que aconteceu**, como as outras regras do arquivo: o evento com `errorCode` não casa. As de leitura (segredos e
+  Bedrock) também deixam de fora a chamada que um serviço da AWS faz em nome de alguém (`invokedBy`).
+- **Quem conta nas leituras de segredo:** pessoa ou chave de longa duração (usuário IAM, com chave ou pelo console, root,
+  usuário federado, sessão do IAM Identity Center ou sessão aberta no console). As cargas de trabalho (papel de instância,
+  de tarefa, de função, de pod) leem segredos o tempo todo e ficam de fora; a credencial delas usada fora do lugar é achado
+  do próprio GuardDuty (`InstanceCredentialExfiltration`).
+- **Credencial de usuário fora do console, no Bedrock:** a identidade `IAMUser` ou `FederatedUser` sem o
+  `"sessionCredentialFromConsole": "true"` que o CloudTrail põe na sessão do console. Contam a chave de acesso (AKIA), a
+  credencial temporária que se tira dela (ASIA do `sts:GetSessionToken`; o `sts:GetFederationToken` vira `FederatedUser`),
+  que o atacante pede com a própria chave roubada, e a chave de API do Bedrock (que chega sem `accessKeyId` e com
+  `additionalEventData.callWithBearerToken`). Só a sessão do console do usuário fica de fora; até 07/12/2026 a regra
+  descartava todo `accessKeyId` ASIA, e uma chamada a mais ao STS a evitava.
+- **As contagens** (100342, 100344 e 100350) contam pela chegada ao analysisd, da mesma conta e da mesma identidade
+  (`aws.userIdentity.arn`), sem `ignore` (que calaria a regra para todos os clientes do nó): a contagem recomeça depois de
+  cada alerta, e uma rajada longa dá um alerta a cada N eventos. A base delas fica no nível 3, abaixo do corte do nó: cada
+  leitura e cada invocação é evento comum e não vira alerta. É a exceção declarada à regra "correlação nova nasce no
+  produto" (seção "O que não fazer"), até o coletor próprio do CloudTrail.
+- **A 100342 não conta segredos distintos:** o Wazuh 4.x não conta valores distintos, e o `different_field` só exige que
+  as 9 leituras anteriores sejam de um `secretId` diferente do da leitura que completa a contagem. Dois segredos bastam:
+  9 leituras de um e 1 de outro alertam; um script que lê um segredo sem parar alerta a cada leitura de um segundo
+  segredo que venha depois de mais 9 do primeiro; dois segredos alternados alertam na 18ª leitura. Ler um segredo só, em
+  laço, nunca conta. Tudo conferido no wazuh-logtest (`test-rules.sh`). A contagem de segredos distintos de fato
+  (`value_count`) vai com o coletor próprio do CloudTrail; até lá, o ruído é segurado pela identidade (só pessoa ou chave
+  de longa duração).
+- **Os eventos de base não vão para o indexer:** todo alerta de contagem do Wazuh (estas três, e também as correlações
+  por conta, os flow logs, os logs das aplicações e o WAF) traz em `previous_output` o log inteiro de até 10 eventos de
+  base, e o Wazuh 4.x não tem opção para não gravá-lo (as opções de regra da 4.14.9 e da 4.14.11 são só
+  `alert_by_email`, `no_email_alert`, `no_log`, `no_full_log` e `no_counter`). Desde 07/12/2026 o `configure-indexer.sh`
+  troca o pipeline que o filebeat usa (`filebeat-7.10.2-wazuh-alerts-pipeline`) por um invólucro que roda o pipeline do
+  módulo, copiado da imagem do manager, e tira o `previous_output`. O `final_pipeline` do índice não serviria: o
+  pipeline do módulo redireciona o documento para o índice do dia, e o OpenSearch 2.19.6 não roda `final_pipeline`
+  depois de um redirecionamento (conferido num indexer avulso da imagem 4.14.9; a 4.14.11 do manager traz o mesmo
+  pipeline do módulo e o mesmo filebeat 7.10.2). O filebeat não sobrescreve um pipeline que já existe, e o `ci-test.sh`
+  confere o caminho inteiro (alerta com `previous_output` no `alerts.json`, indexado sem ele). O que fica: o
+  `alerts.json` do manager, o arquivo de passagem que o filebeat lê, guarda o campo, e os diários compactados dele
+  também, até a limpeza do `verax-wazuh-alerts.timer` (mais de 3 dias); os documentos indexados antes da mudança saem
+  com a retenção do índice deles (7 dias; 30 nos índices de antes de 04/12/2026).
+- **ATT&CK:** só técnicas que o banco MITRE do Wazuh 4.14.9 e da 4.14.11 conhece (o ATT&CK de 2023): T1555 no lugar da
+  T1555.006 (Cloud Secrets Management Stores) e T1496 no lugar da T1496.004 (Cloud Service Hijacking), que ele não tem;
+  e as T1562.x da numeração anterior à de 2026 (T1685.x), como o resto do arquivo.
+- **Ficaram de fora, com o motivo:** `GetCallerIdentity` (toda ferramenta chama; só serve com memória por chave),
+  `DeleteLogGroup` (implantação de função e infraestrutura como código apagam grupos o tempo todo), política inline ou
+  anexada em papel sem ser de administrador (`PutRolePolicy`, `AttachRolePolicy`: infraestrutura como código),
+  `CreateNetworkAclEntry`, `ModifyDBInstance`, `DeleteRule` e `DisableRule` do EventBridge, `CreateVirtualMFADevice`,
+  `GetPasswordData`, snapshot, AMI ou chave do KMS compartilhados com outra conta (pedem a lista de contas da organização do
+  cliente) e "IP novo" nas invocações do Bedrock (pede memória por chave). Esses vão para o coletor próprio do CloudTrail,
+  com a linha de base por identidade.
+- **Explicação do alerta:** os serviços novos (Config, Secrets Manager, Parameter Store, Bedrock, flow logs) ficam com a
+  explicação genérica, que cita o título da regra; o `ModifyInstanceAttribute` não cai mais na família de snapshot (a
+  heurística pelo nome do evento passou a ser a lista exata dos quatro eventos de compartilhamento).
+- **Riscos conhecidos:** com mais de um seletor básico, um só sem eventos de gerenciamento já dá a 100326; nos seletores
+  avançados, a 100326 procura o texto `"Management"` só dentro do valor de `advancedEventSelectors` (o registro inteiro
+  sempre traz o `eventCategory` dele), e um texto igual em qualquer ponto desse valor, até no nome de um seletor, basta
+  para não casar; o seletor avançado de gerenciamento que só grava leituras (`readOnly` igual a `true`) ainda não casa; a
+  100332 compara o `userName` da identidade com o do pedido no texto do evento, na ordem em que o CloudTrail grava (a
+  identidade antes do pedido); a exceção ampla continua proibida só nas 100300 a 100324 (o CHECK do banco), e as regras
+  novas aceitam a ampla como qualquer outra.
 
 ### Cobertura de detecção: o catálogo de cenários (UC-1)
 
@@ -870,15 +969,18 @@ lê em execução.
 O inventário (seção 1) separa os usos de `if_*` e das contagens nas regras XML da Verax em quatro tipos, e cada um tem um
 destino:
 
-| Tipo no XML                                                                                                   | Regras                                                  | Destino no produto                                                                       |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Cadeia de mães sem estado (`if_sid` 80200, 80202, 80203, 80250, 80251, 80253 e 80254)                         | 26 (1002xx e 1003xx)                                    | Some: a regra fica autocontida ("evento do CloudTrail"); no avaliador próprio, é a fonte |
-| Refinamento do mesmo evento (`if_sid` de uma regra da Verax ou do bloqueio do WAF)                            | 7: 100301, 100304, 100316 a 100318, 100510 e 100511     | Regra autocontida, mais `supersedes`                                                     |
-| Silêncio (`level="0"`, dentro da cadeia)                                                                      | 2: 100200 e 100201 (as leituras do próprio nó)          | `kind: suppression`, aplicada pelo coletor antes de avaliar                              |
-| Contagem e sequência (`frequency`, `timeframe`, `if_matched_sid`, `if_matched_group`, `same_field`, `ignore`) | 7: 80252, 80255, 80443, 100400, 100401, 100503 e 100512 | Correlacionador do produto                                                               |
+| Tipo no XML                                                                                                                      | Regras                                                                           | Destino no produto                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Cadeia de mães sem estado (`if_sid` 80200, 80202, 80203, 80250, 80251, 80253 e 80254)                                            | 47 (1002xx e 1003xx)                                                             | Some: a regra fica autocontida ("evento do CloudTrail"); no avaliador próprio, é a fonte |
+| Refinamento do mesmo evento (`if_sid` de uma regra da Verax ou do bloqueio do WAF)                                               | 9: 100301, 100304, 100316 a 100318, 100326, 100335, 100510 e 100511              | Regra autocontida, mais `supersedes`                                                     |
+| Silêncio (`level="0"`, dentro da cadeia)                                                                                         | 2: 100200 e 100201 (as leituras do próprio nó)                                   | `kind: suppression`, aplicada pelo coletor antes de avaliar                              |
+| Contagem e sequência (`frequency`, `timeframe`, `if_matched_sid`, `if_matched_group`, `same_field`, `different_field`, `ignore`) | 10: 80252, 80255, 80443, 100342, 100344, 100350, 100400, 100401, 100503 e 100512 | Correlacionador do produto                                                               |
 
 As outras quatro regras XML da Verax (100500, 100501, 100502 e 100504) não usam `if_*`: casam pelo `<location>` do módulo
-da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Nenhuma regra da Verax usa `different_*`.
+da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Só a 100342 (segredos lidos em massa) usa
+`different_*`: no Wazuh, `different_field` quer dizer "as leituras anteriores com um valor diferente do da leitura que
+completa a contagem", e não "valores distintos" (2 segredos bastam: 9 leituras de um e 1 de outro alertam); o
+correlacionador do produto, com `value_count`, conta os distintos de fato, e a diferença é medida na sombra.
 
 **As correlações de fábrica dos agentes.** A tabela acima é só das regras XML da Verax, mas nos agentes a força bruta
 também é correlação do motor (seção 4.5 do inventário). Das 57 regras de falha de login que viram achado e decidem o
@@ -924,7 +1026,8 @@ migração).
     sync, sobre os documentos do indexer antes da deduplicação, pediria estado entre as rodadas (a janela de 10 min
     atravessa rodadas) e seria jogado fora com o coletor;
   - **bases abaixo do corte do nó** (80251, nível 3, para a 80252, que na 4.14.9 nem dispara; 80402, nível 4, para a
-    100400 e a 100401; 80442, nível 3, para a 80443; 100502, nível 3, para a 100503): elas nunca chegam ao indexer,
+    100400 e a 100401; 80442, nível 3, para a 80443; 100502, nível 3, para a 100503; e as do consenso de CloudTrail,
+    100341, 100343 e 100349, nível 3, para a 100342, a 100344 e a 100350): elas nunca chegam ao indexer,
     então a contagem só sai do motor junto com o coletor próprio daquela fonte, em memória e por janela, como a contagem
     do ALB (`weblogs/tally.ts`). Até lá, a correlação continua no XML, e o adaptador só traduz o alerta para o ID Verax.
     Baixar o corte do nó para trazer as bases ao indexer não é opção: seria guardar o volume que o corte existe para
@@ -1052,7 +1155,12 @@ Regra para todo PR, enquanto o Wazuh for o motor:
 - leitura de `wazuh-alerts-*` ou de campo do motor (`rule.*`, `agent.*`, `data.*`, `decoder.*`, `location`, `full_log`)
   fora do adaptador, ou tabela nova de IDs do motor no código (vai para o catálogo);
 - regra nova que dependa de `if_matched_sid`, `if_matched_group`, `frequency`, `timeframe`, `same_*` ou `different_*`: a
-  correlação nova nasce no produto;
+  correlação nova nasce no produto. A única exceção aberta até aqui são as três contagens do consenso de CloudTrail
+  (100342, 100344 e 100350, de 07/12/2026): a base delas é evento comum (leitura de segredo, invocação de modelo) que
+  não pode ser guardado, fica abaixo do corte e só o motor vê até o coletor próprio do CloudTrail (passo 6), para onde
+  elas vão. O alerta delas carrega os eventos de base no `previous_output`, que o pipeline dos alertas tira antes de
+  gravar no indexer (seção "Regras de CloudTrail do consenso de mercado"). Exceção nova pede a mesma justificativa, no
+  inventário;
 - plano que conte com migração dos dados do indexer 4.x para a 5.0, que não existe: o histórico de referência é o
   Postgres;
 - versão de teste (RC) da 5.0 em nó de cliente;
@@ -1454,7 +1562,10 @@ regional`, `retry_mode = standard`, `max_attempts = 10`), nunca `credential_proc
      alterado, com MITRE e o título em português do dicionário (seção "Regras de detecção"). Só o que aconteceu (sem
      `errorCode`); filhas da mesma cadeia do CloudTrail das regras do papel. O papel de leitura só lê, e nenhuma delas
      casa leitura: as leituras do nó seguem no nível 0. Uma alteração crítica vale sobre a regra do papel (o Wazuh tenta
-     primeiro a irmã de nível mais alto).
+     primeiro a irmã de nível mais alto). Desde 07/12/2026, o mesmo arquivo tem as regras do consenso de mercado
+     (100325 a 100350, seção "Regras de CloudTrail do consenso de mercado"); as leituras de segredo que elas contam são
+     só de pessoa ou de chave de longa duração, as invocações do Bedrock só de credencial de usuário fora do console, e o
+     papel de leitura do nó não entra nelas.
 3. **Conferir (PR-V5', feito):** o worker, o único contêiner com metadata, pede o próprio token, assume o papel e
    confere a conta e a leitura de cada bucket: é a `WebIdentityAwsConnectionChecker`
    (`apps/api/src/aws/web-identity-checker.ts`), no lugar da `UnavailableAwsConnectionChecker` do PR-V3'. Toda chamada
@@ -1646,7 +1757,9 @@ protege a entrada nele continuam os da seção "Por que papel sem chave"; esta s
 - **Logs no S3:** o papel lê, em qualquer bucket, só os objetos em `AWSLogs/<conta>/` (e, na trilha de organização,
   `AWSLogs/o-…/<conta>/`). O cliente não digita bucket.
 - **CloudWatch Logs:** o papel lê só os grupos que o cliente marcar com a tag `verax-control = leitura`. A descoberta
-  lista todos (só metadados), e a escolha no painel é grupo a grupo.
+  lista todos (só metadados), e a escolha no painel é grupo a grupo. _(Mudou em 04/12/2026, no modelo 6: o papel lê
+  todos os grupos da conta, sem etiqueta, e toda fonte descoberta é lida por padrão, com "Remover da leitura" no
+  painel. Ver "O modelo 6: a conta inteira".)_
 - **Nós dedicados primeiro.** Na célula compartilhada, a coleta da AWS ainda não existe (CE-11 e CE-12), e a
   descoberta fica desligada; o código novo não supõe um cliente por nó (toda linha tem `tenantId`, e as credenciais
   passam por `AwsReaderCredentials`).
@@ -1688,14 +1801,17 @@ protege a entrada nele continuam os da seção "Por que papel sem chave"; esta s
   byte dele (para provar a chave KMS), e nada é guardado. Dos erros da AWS, só o nome (nunca a mensagem).
 - **Isolamento por cliente:** o painel só alcança a conta e as fontes do cliente da sessão (o resto é 404), e o banco
   recusa a linha de um cliente na conta de outro. Os argumentos, ponto a ponto, estão em "Isolamento entre clientes".
-- **Fontes sensíveis:** um grupo do CloudWatch Logs pode trazer dado de aplicação. Só é lido com a tag
-  `verax-control = leitura` (posta pelo cliente) e só é autorizado citado um a um na confirmação
-  (`sensitiveSourceIds`): não existe "autorizar tudo" para eles.
+- **Fontes sensíveis:** um grupo do CloudWatch Logs pode trazer dado de aplicação. Até o modelo 5, só era lido com a
+  tag `verax-control = leitura` (posta pelo cliente); do 6, o papel lê todos, a descoberta os põe na leitura por padrão
+  (fora os de métricas e de build) e o cliente tira cada um no painel. A autorização pelo painel continua citando o
+  grupo um a um (`sensitiveSourceIds`), e o Verax nunca guarda o log bruto: lê de passagem e guarda o alerta e a
+  evidência mínima.
 - **Toda escrita é auditada** na trilha do cliente, com quem, quando e o quê: `cloud_account.aws_connect` e
   `aws_verify` (com a escolha das autorizações, antes e depois), `aws_discovery_request`, `aws_source_authorized`,
-  `aws_source_revoked` e `aws_source_retry` (pelo usuário); `aws_check`, `aws_template`, `aws_discovery` e
-  `aws_source_collection` (pelo sistema). Na conta que a Verax cadastrou pelo console, o
-  cadastro continua do console (409 `CONSOLE_MANAGED`), e conectar, descobrir e autorizar são do cliente.
+  `aws_source_revoked` e `aws_source_retry` (pelo usuário); `aws_check`, `aws_template`, `aws_discovery`,
+  `aws_source_read_by_default` (do modelo 6, a leitura por padrão) e `aws_source_collection` (pelo sistema). Na conta
+  que a Verax cadastrou pelo console, o cadastro continua do console (409 `CONSOLE_MANAGED`), e conectar, descobrir e
+  autorizar são do cliente.
 
 ### O template v2 e as três autorizações
 
@@ -1793,6 +1909,114 @@ recarregada. O painel novo num nó de antes: o "Conectar com AWS" e o "Verificar
 recusa (400) até ser atualizado. O nó de antes lê um papel do modelo 4 sem erro (ignora `runtime` e não o acha
 desatualizado). Voltar a imagem do nó deixa os CHECK aceitando `runtime`, e o código de antes o ignora
 (`accountCapabilities` e `parseChosenCapabilities`).
+
+### O modelo 6: a conta inteira (decisão de 04/12/2026)
+
+_(Do responsável: "Liberei a conta, tem que ler a conta toda, e tem um botão para remover se eu quiser. Tudo dentro da
+Verax, sem rodar comando na AWS do cliente." Num cliente piloto, os 66 grupos descobertos ficaram sem permissão, entre
+eles o do log do WAF e os da API. A etiqueta `verax-control:template` passa a `6`: a pilha de antes aparece como de um
+modelo anterior, com "Atualize a pilha", e o cliente atualiza uma vez. Uma migration acrescenta a nota
+`covered_by_trail` ao CHECK da descoberta, abaixo.)_
+
+**A pilha** (`infra/cloudformation/verax-control-reader.yaml`; as declarações, no README da pasta):
+
+- O parâmetro `ReadTaggedLogGroups` vira `ReadLogGroups` (padrão `true`, a mesma capacidade `log-groups`). A
+  declaração `LerGruposDeLog` libera `logs:DescribeLogStreams`, `logs:FilterLogEvents`, `logs:GetLogEvents`,
+  `logs:StartQuery` e `logs:GetQueryResults` em `arn:aws:logs:*:<esta conta>:log-group:*` (o `*` do fim cobre o grupo
+  com `:*` e os streams), sem a condição da etiqueta; a `PararConsulta`, só o `logs:StopQuery`, em `*` (a ação não tem
+  recurso no IAM). Grupo de outra conta (a conta de monitoramento do CloudWatch, por exemplo) continua fora.
+- **Continua negado:** o `logs:Unmask` (o dado mascarado pela proteção de dados segue mascarado) e toda escrita nos logs
+  (`NuncaAlterarLogs`: gravar, criar, apagar, etiquetar, assinar e exportar). O cfn-guard confere as duas declarações
+  exatas (`grupos_de_log_so_desta_conta`) e a negação com o `logs:Unmask` e as escritas, sem condição que a estreite
+  (`logs_sem_unmask_nem_escrita`). O usuário de leitura da VM própria ganha as mesmas declarações (`read-keys.ts`).
+- **Tamanho:** a maior política (dez buckets e dez chaves, todos os opcionais) fica em 5.619 dos 6.144 caracteres; o
+  template, em 48.680 bytes, com o pior caso preenchido a mais de 2.000 bytes do limite do `TemplateBody`.
+- **Quem está no modelo 5** continua lendo só os grupos etiquetados (`awsReaderLogGroupScope`: a etiqueta só conta do
+  modelo 5 para trás, ou sem saber a versão), e a fonte sem a etiqueta pede "Atualize a pilha", não mais o comando da
+  etiqueta. No console do CloudFormation, o parâmetro novo entra com o valor do arquivo do painel.
+
+**A leitura por padrão** (`aws/discovery/discovery-store.ts`, `awsSourceReadByDefault`): a descoberta grava já lida, a
+partir do dia de hoje e sem histórico, a fonte que o nó coleta, existe e o papel lê (`granted`), a menos que um motivo
+a ponha de fora (`awsSourceDefaultOutReason`, que o painel mostra na linha da fonte; o cliente a liga com "Ler"):
+
+- `not_security_events`: o grupo de ruído (`noise`: métricas e saída de build, com a nota `not_security_events`);
+- `repeats_other_reading`: o export do GuardDuty com a API dele já lida (`covered_by_api`), o bucket que o cadastro
+  manual já lê (`covered_by_legacy`) e o grupo com a cópia de uma trilha que o Verax lê pelo bucket (`covered_by_trail`:
+  a trilha integrada ao CloudWatch Logs, como pede o CIS, entraria duas vezes no nó, e a cópia nem chega com as regras
+  do CloudTrail; com o bucket da trilha sem leitura, a trilha de organização sem a política ou a chave negada, o grupo
+  é o caminho, e entra);
+- `volume_estimate`: o balanceador (`elb_logs`): o volume dele conta no plano e pede a ciência da estimativa, a cada um;
+- `no_passthrough_reader`: o grupo pesado (tabela abaixo) cuja categoria ainda não tem o leitor de passagem: lido
+  agora, iria para o Wazuh, um documento por evento, no volume do plano;
+- `high_volume`: o que o Wazuh leria em volume alto: o log do WAF e os VPC Flow Logs de bucket (um evento por
+  requisição ou por conexão) e toda fonte com a nota `high_volume` (a auditoria grande do EKS, a trilha com eventos de
+  dados). Fonte pesada nunca entra no Wazuh por padrão: o "Ler" dela mostra o aviso de volume.
+
+Vale para a fonte nova e para a conhecida que nunca foi lida nem tirada da leitura (a de antes desta regra, a que ganhou
+a permissão com a pilha atualizada). A que o cliente tirou não volta sozinha. Ela fica `authorized`
+(`awaiting_collector`), com `authorizedBy` vazio (quem a pôs foi o sistema), e a trilha ganha
+`cloud_account.aws_source_read_by_default` (ator sistema, a execução e a lista das fontes, até 200 e 12 KB, com o
+total em `count` e o que passou da lista em `unlisted`). Cabe nos mesmos tetos da autorização pelo painel: 200 fontes de
+bucket, 50 grupos lidos pelo Wazuh e 200 lidos de passagem (`AWS_MAX_PASSTHROUGH_LOG_GROUPS`), ocupados pela ordem de
+valor para a segurança (`readPriority`: no Wazuh, a trilha antes dos bancos e do EKS; de passagem, o log do WAF, os flow
+logs, a API e o DNS antes dos de aplicação, e a Lambda e o Amplify, um grupo por função, no fim; nos buckets, a trilha e
+o export do GuardDuty primeiro), e não pela ordem alfabética da listagem, que poria `/aws/lambda/…` antes de
+`aws-waf-logs-…`. A que não cabe fica disponível, com o motivo "fora pelo teto de leitura" na linha e um aviso na seção;
+a trilha guarda quantas ficaram de fora (`outsideLimits`), e o "Ler" dela é recusado (`SOURCE_LIMIT_REACHED`) até o
+cliente tirar outra. Uma conta que já estava conectada passa por isso na descoberta
+seguinte (a diária, ou "Descobrir de novo"); a pilha atualizada já pede uma descoberta, quando a etiqueta do papel muda.
+O "Tentar de novo" de uma fonte (`applySourceReading`) segue a mesma regra: a fonte nunca decidida que a sondagem viu
+poder ser lida (a SCP corrigida, a chave KMS liberada) entra na leitura ali mesmo, com a trilha (`trigger: probe`).
+
+**"Remover da leitura" e "Voltar a ler"** são a revogação e a autorização de sempre (`…/sources/:sourceId/revoke` e
+`…/sources/authorize` com a fonte só), na linha de cada fonte, com a trilha de quem mudou e quando
+(`aws_source_revoked` e `aws_source_authorized`).
+
+**O peso de cada grupo e quem o lê** (`AWS_LOG_GROUP_CATEGORY_WEIGHT`, em `packages/shared/src/aws-onboarding.ts`),
+pela categoria, que sai do nome (estável: o grupo não troca de leitor a cada descoberta):
+
+| Peso       | Categorias                                                                                   | Quem lê                                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `standard` | `cloudtrail`, `rds`, `eks`                                                                   | O módulo `aws-cloudwatchlogs` do Wazuh do nó                                                                          |
+| `heavy`    | `waf`, `vpc_flow_logs`, `api_gateway`, `route53`, `lambda`, `amplify`, `containers`, `other` | O leitor de passagem do worker, na categoria que ele já lê; sem ele, ninguém por padrão (o Wazuh, se o cliente ligar) |
+| `noise`    | `metrics` (Container Insights `/performance`, Lambda Insights, `RDSOSMetrics`), `codebuild`  | Ninguém, por padrão; ligado pelo cliente, o mesmo leitor do pesado                                                    |
+
+Os pesados são um documento por requisição ou por conexão (o WAF, o API Gateway, os flow logs e as consultas do
+Route 53) ou logs de aplicação (ECS, Lambda, Amplify e os grupos de nome próprio, que na prática são de aplicação); no
+Wazuh, cada evento é um documento, pesado demais para o manager. **O roteamento é por categoria e depende do leitor
+existir** (`awsLogGroupReader`, `AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): a categoria que o leitor de passagem desta
+versão lê sai da lista do `wazuh-sources` e da saúde que a tarefa `wazuh-config` grava, e entra na leitura por padrão;
+a que ele ainda não lê continua com o Wazuh, como antes do modelo 6, e fica fora da leitura por padrão
+(`no_passthrough_reader`). Nesta versão a lista está vazia: o leitor do log do WAF vem no PR `feat/waf-de-passagem`, que
+acrescenta `waf`; o dos outros pesados (aplicação, ECS, API Gateway, flow logs no CloudWatch, Route 53, Lambda), depois.
+Assim nenhum grupo que o Wazuh lê hoje fica sem leitor: as regras dos logs das aplicações (`verax_app_rules.xml`, 100500
+a 100504, a injeção de SQL do cenário SC-0025) e os decoders do Wazuh (sshd, sudo, PAM) continuam valendo no grupo de
+aplicação que o cliente lê, e o leitor de passagem dessa categoria, quando vier, precisa aplicá-las. O grupo gravado
+antes das categorias, sem nenhuma, continua com o Wazuh. As categorias novas: `containers` (`/ecs/…`, `/aws/ecs/…` e o
+Container Insights que não é `/performance`) e `codebuild` (`/aws/codebuild/…`).
+
+**A troca de leitor de um grupo:**
+
+- **Pela categoria** (`readerHandoff`, na descoberta): o grupo que troca de leitor porque a categoria mudou (a trilha ou
+  o flow log deixou de gravar nele, ou passou a gravar) volta a esperar o coletor novo.
+- **Quando uma categoria ganha o leitor de passagem** (a versão que a acrescenta em
+  `AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`): o grupo dela que o Wazuh já lia sai da lista do manager, e a saúde que a
+  tarefa `wazuh-config` gravou nele deixa de ser verdade. Quem acrescenta a categoria traz a passagem desses grupos (uma
+  migration só de dado que os devolve a `authorized`/`awaiting_collector`, com a trilha, ou o leitor assumindo a saúde
+  deles). Esta versão não muda o leitor de nenhum grupo.
+
+**No painel:** "Fontes autorizadas" mostra "Lida por padrão" na fonte que a descoberta pôs na leitura e "Lida de
+passagem" só no grupo cuja categoria o leitor de passagem já lê, e o botão "Remover da leitura" (com a confirmação); em
+"Fontes de log", cada fonte fora da leitura tem "Ler" (a que nasceu fora) ou "Voltar a ler" (a que alguém tirou), com
+uma confirmação na linha, que avisa do volume na fonte pesada; cada uma diz por que está fora ("removido da leitura",
+"sem permissão de leitura", "fora da leitura por padrão" com o motivo, "fora pelo teto de leitura"), e a seção avisa
+quantas ficaram fora pelo teto (`awsSourceOutReason`, em `features/admin/aws-sources.ts`, conta pelo que a API manda).
+Sai o comando da etiqueta: a correção do `tag_missing` é atualizar a pilha.
+
+**Diferença de versão:** o painel de antes num nó novo recusa, no esquema estrito, uma categoria nova (`containers`,
+`codebuild`) e a nota nova (`covered_by_trail`), e mostra o erro até a aba ser recarregada. O nó de antes lê um papel do modelo 6 sem erro, mas só sonda o
+grupo etiquetado. O comando da CLI do painel novo leva `ReadLogGroups`, que a pilha de antes não conhece: o arquivo
+baixado é sempre o do modelo atual.
 
 ### Modelo de dados
 
@@ -1935,7 +2159,8 @@ novo, uma a uma, em `sensitiveSourceIds`: não existe "autorizar tudo" para elas
 
 **Desautorizar (`POST …/aws/sources/:sourceId/revoke`).** A fonte sai da coleta na execução seguinte do coletor dela,
 e a linha fica, com quem tinha autorizado. Vale também com a conta desativada: tirar uma fonte nunca é bloqueado.
-Nada é apagado na origem.
+Nada é apagado na origem. No painel é o "Remover da leitura" (do modelo 6, a descoberta põe na leitura por padrão o que
+o papel lê; ver "O modelo 6: a conta inteira").
 
 **A descoberta nunca apaga nem muda em silêncio uma fonte autorizada:** a que some (num escopo que a execução leu por
 inteiro) fica `source_missing`; a que perde a permissão, `permission_error`; a revogada fica revogada. As linhas dos
@@ -2098,6 +2323,9 @@ conhece e ainda aceita a lista simples de antes (a que uma API de versão anteri
 - **A fonte que perde a permissão ou some** (`permission_error` e `source_missing`, que a descoberta grava) sai da
   lista até voltar, e a revogada sai de vez. Uma mudança da lista só reinicia o manager quando a configuração dele
   muda.
+- **O grupo de logs lido de passagem não existe para o Wazuh:** do grupo do CloudWatch Logs, entra na lista o que o
+  leitor de passagem do worker não lê (`awsSourceCollector`); a categoria que ele lê sai do Wazuh quando ele existe
+  ("O modelo 6: a conta inteira").
 - **Os tipos do worker não existem para o Wazuh:** a busca da lista e o plano só conhecem os tipos dele
   (`AWS_WAZUH_SOURCE_KINDS`). Com qualquer número de balanceadores autorizados, a lista é, byte a byte, a de sem nenhum (e
   a lista é a única entrada do gerador), a conta que só tem deles não entra, e a saúde, a conferência de fonte parada e o
@@ -2241,7 +2469,7 @@ contagem; por isso o achado não é do registro:
 - **O título** é o fixo do dicionário ("Possível varredura de rede vinda do mesmo endereço" e "Insistência em porta de
   administração remota vinda do mesmo endereço"), a severidade vem do nível (média e alta), o MITRE vem da regra, o IP
   do achado é o endereço de origem, e o recurso é a interface do registro que fechou a contagem. O destino e a porta
-  ficam no evento bruto do detalhe.
+  ficam no evento do alerta do detalhe.
 - O alerta de um registro sozinho só existiria com o corte do nó abaixo de 5; se chegar, a chave dele é a identidade
   do registro (a interface, a janela, a origem, o destino, o protocolo e a ação).
 
@@ -2430,7 +2658,8 @@ revogada sai na execução seguinte. Uma fonte com falha nunca para as outras.
   então a regra de fábrica é reproduzida (`finding-keys.ts`): 80303 se o texto da severidade tem 7, 8 ou 9; senão 80302
   se tem 4, 5 ou 6; senão 80301; e 80305 a 80307 na sondagem de porta, que vira um achado por IP e porta. A comparação
   é por trecho do texto, como no Wazuh (a severidade 10 cai na 80301, e 3,7 na 80303); a severidade do achado não
-  depende da regra. O achado lido só pela API não tem evento bruto no detalhe (o evento bruto fica no indexer do Wazuh).
+  depende da regra. O achado lido só pela API não tem o evento do alerta no detalhe (ele só vem do indexer do Wazuh,
+  `Finding.alertEvent`).
 - **Security Hub sem repetir o GuardDuty e o Inspector, e sem perder nada:** o Security Hub também recebe os achados
   desses serviços. O registro dele só é pulado quando a fonte própria do serviço (`guardduty` ou `inspector`), na
   conta e na região do achado, está de fato sendo coletada, isto é, com a autorização valendo e no estado `collecting`
@@ -2512,12 +2741,12 @@ descartado e nenhuma fonte deixa de poder ser autorizada. O que contém o volume
 | Controle                         | Quanto                                                                                                                                                                  | Onde                                                                                     |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Sem histórico                    | A coleta de cada fonte começa no dia da autorização; nos achados, 24 h antes dele                                                                                       | `collectFrom` (o `only_logs_after` do Wazuh; a primeira janela dos coletores de achados) |
-| Grupos do CloudWatch Logs        | 50 autorizados por conta                                                                                                                                                | A autorização (409 `SOURCE_LIMIT_REACHED`) e, de novo, a lista do Wazuh (`source_limit`) |
+| Grupos do CloudWatch Logs        | Por conta, 50 lidos pelo Wazuh do nó e 200 lidos de passagem; a leitura por padrão os ocupa pela ordem de valor para a segurança                                        | A autorização (409 `SOURCE_LIMIT_REACHED`) e, de novo, a lista do Wazuh (`source_limit`) |
 | Fontes de bucket                 | 200 autorizadas por conta                                                                                                                                               | Idem                                                                                     |
 | Fontes por pedido de autorização | 50                                                                                                                                                                      | O contrato da rota                                                                       |
 | Tráfego aceito dos flow logs     | Descartado no módulo: só o rejeitado chega ao analysisd                                                                                                                 | `discard_regex` na configuração do manager                                               |
 | Requisições liberadas do WAF     | Descartadas no módulo                                                                                                                                                   | Idem                                                                                     |
-| Aviso de volume                  | Antes de autorizar flow logs e grupos de logs, e nas fontes marcadas `high_volume`                                                                                      | O painel, na confirmação                                                                 |
+| Aviso de volume                  | No "Ler" e na autorização em lote do log do WAF, dos flow logs, dos grupos de logs e das fontes `high_volume`; a leitura por padrão não lê nenhuma delas pelo Wazuh     | O painel, na confirmação                                                                 |
 | Descoberta                       | Uma execução por vez por conta; a manual, uma a cada 5 min; 500 flow logs, 500 grupos, 200 Web ACLs e 100 load balancers por região                                     | A rota e a tarefa `aws-discovery`                                                        |
 | "Tentar de novo" numa fonte      | Um pedido a cada 30 s por fonte                                                                                                                                         | 429 `SOURCE_RETRY_RATE_LIMITED`                                                          |
 | Coletores de achados             | A cada 5 min; 2 contas ao mesmo tempo; 4 chamadas por conta; 10 páginas por fonte por execução; 200 detalhes do Access Analyzer; um registro acima de 512 KB é recusado | A tarefa `aws-findings`                                                                  |
@@ -3092,7 +3321,8 @@ Na dúvida, o alerta não é de ninguém: vai para a fila sem dono, que só `adm
   IP (`data.srcip`) e o usuário (`srcuser`, `dstuser` ou o `targetUserName` do Windows), conferidos no formato e
   usados só para mostrar e agrupar. A chave única é `wazuh/agent:<id>/alert:<id do alerta>:<regra>`: o log da
   instância não tem um id próprio em todas as fontes, e o id do alerta é o mesmo a cada releitura do documento (reler
-  a janela não duplica). O detalhe busca o evento bruto no indexer pelo id do alerta, saneado como os outros.
+  a janela não duplica). O detalhe mostra o evento do alerta guardado no achado, enxuto e mascarado como os outros
+  (seção "Sem cópia de log bruto").
 - **O mesmo tratamento dos outros achados:** exceção do cliente (por regra e usuário, IP ou recurso, como
   `host:web-01`) e agrupamento em incidente (os achados da mesma instância se juntam pelo recurso), na mesma transação,
   pelo `FindingStore` de sempre. A cobertura das contas (último evento, conta silenciosa) não muda: agente não é conta.
@@ -3110,9 +3340,13 @@ Na dúvida, o alerta não é de ninguém: vai para a fila sem dono, que só `adm
 
 ## Evento bruto no detalhe do achado (`apps/api/src/alerts/raw-alert.ts` e `raw-url-mask.ts`)
 
-O detalhe relê o alerta no indexer (30 dias) e o devolve saneado. Nada disto muda o que o indexer guarda.
+O saneamento do evento do alerta. Desde 04/12/2026 ele roda na chegada, antes da redução que vai para o achado
+(`Finding.alertEvent`, seção seguinte); no achado gravado antes, o detalhe ainda relê o alerta no indexer e o devolve
+saneado, enquanto o índice o tiver (7 dias). Nada disto muda o que o indexer guarda.
 
-- **Sai inteiro:** `full_log`, `previous_output`, as chaves de protótipo e o que passa da profundidade.
+- **Sai inteiro:** `full_log`, `previous_output`, as chaves de protótipo e o que passa da profundidade. O
+  `previous_output` não chega mais ao indexer desde 07/12/2026 (o pipeline dos alertas o tira, `configure-indexer.sh`);
+  a remoção aqui continua para os documentos de antes e como defesa.
 - **Cabeçalhos:** o valor dos de credencial (`authorization`, `cookie`, `x-api-key`...) e dos com nome de segredo ou de
   dado pessoal (`x-auth-token`, `x-forwarded-email`), no objeto do WAF lido do bucket e na lista `{ name, value }` do
   WAF lido do CloudWatch Logs.
@@ -3127,6 +3361,106 @@ O detalhe relê o alerta no indexer (30 dias) e o devolve saneado. Nada disto mu
 - **Limites:** é redução de exposição, e não prova de que nada pessoal sobra. Nome de pessoa, endereço ou segredo curto
   num parâmetro de nome neutro não tem como ser visto; um id aleatório que não é segredo e um número de 11 ou 14 dígitos
   saem mascarados. A lista completa está no começo de `raw-url-mask.ts`.
+
+## Sem cópia de log bruto (04/12/2026)
+
+**Regra do responsável:** a Verax nunca guarda nem faz backup do log bruto do cliente. Só alerta, incidente, risco e a
+evidência mínima que explica o alerta (campos escolhidos e poucas amostras, mascarados). A fonte é lida de passagem; o
+log bruto fica na conta do cliente. O que o nó guarda, onde e por quanto tempo:
+
+| O quê                                     | Onde                               | Prazo                                                |
+| ----------------------------------------- | ---------------------------------- | ---------------------------------------------------- |
+| O achado e o evento do alerta enxuto      | banco do nó (`Finding.alertEvent`) | o histórico do plano, com o achado                   |
+| A evidência dos ataques web               | banco do nó (`FindingEvidence`)    | contagens com o achado; amostras mascaradas, 30 dias |
+| O alerta do Wazuh (fila da sincronização) | índice do Wazuh no nó              | 7 dias (teto; `ALERT_RETENTION_DAYS`)¹               |
+| O alerta do Wazuh em arquivo (o filebeat) | disco do manager (`logs/alerts`)   | o arquivo do dia; os compactados, 3 dias             |
+| Evento que não virou alerta               | em lugar nenhum                    | nunca gravado                                        |
+| Backup                                    | bucket do nó (`pg_dump`)           | só o banco: nunca o indexer nem os volumes do Wazuh  |
+
+¹ Os índices que já existiam na atualização seguem a retenção com que nasceram (30 dias) até sair; ver abaixo.
+
+- **O evento do alerta no achado (`apps/api/src/alerts/alert-event.ts`):** na chegada, os três syncs que leem o indexer
+  (contas AWS, agentes e CloudWatch Logs) gravam em `Finding.alertEvent` o evento reduzido: o horário, a regra (id, nível,
+  descrição, grupos e MITRE), o agente (id e nome), o decoder, a origem (`location`), os campos decodificados (`data`) e,
+  no alerta de integridade de arquivo (FIM) dos agentes, os campos escolhidos do `syscheck` da raiz (o caminho, o
+  evento, o modo, os atributos que mudaram, o antes e o depois de tamanho, permissão, dono, data, inode e hashes, a
+  chave do registro do Windows e quem mudou, o `audit` do whodata). Primeiro o saneamento da seção anterior (URLs,
+  queries e cabeçalhos); depois, pelo nome do campo (`sensitiveField`, com a lista de nomes de segredo e de dado pessoal
+  da máscara das URLs, `sensitiveName`), o valor sai em qualquer nível: senha (`password`, `senha`, `secret_key`), token,
+  chave, sessão, credencial, assinatura, cookie, e-mail, telefone, CPF, nascimento. Ficam os nomes que só identificam ou
+  descrevem o segredo (`accessKeyId`, `secretArn`, `keyName`, `tokenType`), os códigos que não são segredo
+  (`errorCode`, `httpStatusCode`), o SID do Windows (`subjectUserSid`), o objeto que só reúne campos (`sessionContext`,
+  `accessKeyDetails`, aberto e visto campo a campo) e todo valor verdadeiro ou falso. O par `{ name, value }` (as
+  variáveis de ambiente, as tags) é visto pelo nome que carrega, e o `key` ao lado do `bucketName` (o objeto no S3) fica.
+  Em todo texto, o JWT e os documentos (CPF, CNPJ, cartão e celular, `maskDocuments`) saem; um pedaço hexadecimal (um
+  hash, o id de um recurso) não é visto por dentro. O e-mail fora de um campo de dado pessoal fica: é quem agiu (no ARN
+  da sessão), e o achado já o guarda em `actorUser`. Os campos entram dos mais rasos para os mais fundos (o nome do
+  evento, a origem e o erro antes dos parâmetros), com texto de até 256 caracteres, listas de até 10 itens (na ordem de
+  origem), até 80 campos e 6 KiB; o que ficou de fora é contado em `_excerpt.omitted` (o painel mostra quantos), e nada
+  do valor dele fica. Nunca o `full_log` (a linha inteira), o `previous_output` nem o `diff` do FIM (o conteúdo do
+  arquivo). O CHECK do banco (`Finding_alertEvent_check`) recusa o que não é objeto ou passa de 8 KiB; o
+  `alertEventExcerpt` sempre cabe nele, e o `findingRow` ainda confere antes de gravar (um evento acima do teto deixaria o
+  alerta de fora). Do evento da AWS fica o `log_info` (o bucket e o objeto): é por ele que o cliente acha o log bruto na
+  conta dele. O achado de IOC de outra fonte (990602) leva o mesmo evento do alerta que o originou.
+- **O detalhe não depende do indexer:** mostra o `alertEvent`. Os achados gravados antes da coluna ganham o evento pela
+  tarefa `alert-event-backfill` do worker (`alerts/alert-event-backfill.ts`): uma passada por partida, pelos achados do
+  Wazuh dos últimos 31 dias com o id do alerta e sem o evento, em lotes de 100 (uma consulta `terms` ao indexer por
+  lote), gravando só onde o evento ainda é nulo e sem mexer no `updatedAt`; o relatório no log diz quantos foram
+  preenchidos e quantos o índice já não tinha. Enquanto um achado antigo não tem o evento, o detalhe o relê no indexer e
+  mostra o mesmo formato enxuto (`IndexerRawEvents` usa o `alertEventExcerpt`): o painel nunca mostra mais do que a
+  Verax guardaria.
+- **O índice do Wazuh é a fila de passagem da sincronização:** a política ISM apaga cada índice diário com 7 dias, o teto
+  que o `configure-indexer.sh` aceita (e o Terraform do EC2). O worker lê a cada poucos minutos, com o cursor e a
+  sobreposição de 10 minutos; os 7 dias são a folga para um worker parado voltar sem perder alerta (um fim de semana
+  prolongado). Na atualização de um nó que já tinha a política, só os índices novos nascem com a versão de 7 dias: os que
+  já existem seguem a versão com que nasceram (30 dias) até sair, sem `change_policy`. É o prazo para o preenchimento
+  acima gravar o evento dos achados de antes; trocar a versão deles apagaria, na rodada seguinte do ISM, os índices de 8
+  a 30 dias antes disso. Em até 30 dias depois da atualização, nenhum índice passa de 7 dias. Sem snapshot: o
+  `configure-indexer.sh` apaga os snapshots que uma versão anterior criou, depois a política `verax-diario` (que, até lá,
+  continua expirando os antigos), de novo os snapshots (um que ela tenha criado no meio) e o registro do repositório
+  `verax-snapshots`; uma falha só avisa, e a partida seguinte tenta de novo. O bootstrap do EC2 tira a cópia diária para
+  o S3. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, para a
+  troca de versão não mexer na partida do indexer; saem num PR seguinte.
+- **O manager:** o `ossec.conf` tem `logall`, `logall_json` e `alerts_log` em `no` e o corte `log_alert_level` em 5. O
+  analysisd ainda abre todo dia `logs/archives/<ano>/<mês>/ossec-archive-<dia>.log` e
+  `logs/firewall/<ano>/<mês>/ossec-firewall-<dia>.log` (e o monitord os compacta na virada): é o padrão da imagem, e com
+  `logall` desligado o arquivo do archives fica vazio. É por isso que o volume de logs de um nó antigo tinha
+  `archives/2026` e `firewall/2026` com arquivos. O do firewall, não: o `analysisd.log_fw` nasce ligado e grava ali
+  todo evento decodificado como firewall (o iptables do kernel, o ASA, o firewall do Windows), com ou sem alerta
+  (conferido na 4.14.9: um evento de firewall sem regra de nível 5 entrou no `firewall.log` e em nenhum alerta). O
+  `render-manager-config.py` passou a escrever `etc/local_internal_options.conf` com `analysisd.log_fw=0`, que o init da
+  imagem copia por cima do padrão a cada partida; com ele, o mesmo evento não deixa rastro em `/var/ossec/logs` nem em
+  `/var/ossec/queue`. A limpeza diária (`infra/node/bin/wazuh-alerts-cleanup.sh`, timer `verax-wazuh-alerts`) apaga em
+  `archives` e `firewall` tudo o que não é o arquivo do dia (o que tem dois nomes), esvazia o do dia se tiver alguma coisa
+  (e avisa no log) e, em `alerts`, os compactados e os `.sum` com mais de 3 dias, a folga para reenviar à mão um dia que o
+  indexer perdeu (o filebeat só lê o `alerts.json` do dia).
+- **A guarda:** antes de escrever qualquer coisa, o gerador roda `check_alerts_only` no `ossec.conf` final (com os agentes,
+  se houver) e para sem escrever se: `logall`, `logall_json` ou `alerts_log` não estiverem escritos como `no` (o
+  `alerts_log` nasce ligado); `email_notification` estiver ligado; o `log_alert_level` faltar ou ficar abaixo de 5; ou
+  houver um bloco de primeiro nível fora da lista (`ALLOWED_BLOCKS`: um destino novo como `<integration>`,
+  `<syslog_output>`, `<database_output>`, `<email_alerts>`, `<reports>` ou `<socket>` precisa entrar nela num PR
+  revisado) ou um módulo fora de `ALLOWED_WODLES` (`aws-s3` e `syscollector`: o `<wodle name="command">` rodaria um
+  comando no manager, que poderia copiar os logs para fora). O `infra/wazuh/tests/test_raw_log_guard.py`, que roda em todo PR, confere tudo isso no `ossec.conf` do
+  repositório (sozinho e com os agentes) e cada desvio recusado; que o filebeat só grava em `wazuh-alerts-*` (nunca
+  `wazuh-archives-*`); o teto de 7 dias do indexer; a ausência de snapshot; os 3 dias do manager; e que nenhum script de
+  `infra/` cita o caminho no host de um volume de dados do Wazuh (`_indexer-data`, `_indexer-snapshots`,
+  `_manager-logs`, `_manager-queue`, `_filebeat-var`) nem a pasta `indexer-snapshots/` num bucket. O teste de ponta a
+  ponta (`infra/wazuh/scripts/ci-test.sh`) manda pela fila do analysisd um evento de firewall sem alerta e uma falha de
+  login no sshd (nível 5): só o segundo aparece, e só no `alerts.json`; e confere a limpeza de um nó de antes (snapshot,
+  política e repositório apagados; retenção acima de 7 dias recusada).
+- **Migração e restauração:** só o banco (o `pg_dump` do `backup.sh`), os segredos e o marcador de leitura do módulo da
+  AWS saem do nó; os volumes do Wazuh (indexer, snapshots, logs, fila) nunca. O marcador são os dois arquivos SQLite de
+  `/var/ossec/wodles/aws` (`s3_cloudtrail.db` e `aws_services.db`), só com o que já foi lido: o bucket, a conta, a
+  região, o nome do objeto (ou o grupo, o stream e o ponto de continuação) e as datas, sem conteúdo de log. Sem ele, o
+  manager novo relê tudo desde o `only_logs_after` de cada fonte, que é o dia do onboarding (`ingestFrom` e
+  `collectFrom`, gravados uma vez): meses de leitura cobrada na conta do cliente, carga no analysisd, o medidor de uso
+  inflado e achados repetidos (o que o histórico do plano expurgou volta como novo, e a chave sem id nativo usa o id do
+  alerta, que muda na releitura). Sem o marcador, a saída é avançar o início da coleta para a véspera da virada,
+  aceitando a lacuna. O índice do nó novo começa vazio, e o detalhe vem do banco. O roteiro está em
+  `docs/runbooks/no-verax.md`, "Migração e restauração de um nó".
+- **Fora daqui (pendências do responsável):** o snapshot diário do disco da VM (7 dias, perfil `standard`) inclui os
+  volumes do Wazuh, então o alerta do indexer pode viver até 7 dias a mais nele; e cópias dos volumes do Wazuh feitas
+  fora do repositório numa migração (o resgate da GCP) precisam ser apagadas à mão.
 
 ## O alerta explicado: "O que aconteceu" (26/11/2026)
 
@@ -3162,7 +3496,7 @@ um por um.
   O que está no banco passa pelo schema antes de sair; fora do formato (outra versão), vira `null` e o aviso vai para o log.
 - **Painel (`apps/web/src/features/findings/finding-explanation.tsx`):** a explicação sai de `explainFinding`
   (`packages/shared/src/finding-explanation.ts`), no painel, com a alteração da rota. Num nó de antes (404) ou num alerta
-  gravado antes da coluna, a mesma redução roda sobre o evento bruto do detalhe; sem nenhum dos dois, a explicação usa só os
+  gravado antes da coluna, a mesma redução roda sobre o evento do alerta do detalhe; sem nenhum dos dois, a explicação usa só os
   campos do alerta e avisa. Tudo é texto (nunca HTML).
 - **Famílias:** WAF (listas de IPs, Web ACL, grupos de regras, apagar, desassociar, log), IAM (chave de acesso, políticas
   anexadas e embutidas, versão de política, papel e confiança, usuário, senha de console, grupo, MFA), grupos de segurança
@@ -4458,7 +4792,7 @@ fixada no código e usa a lista como uma lista de IOCs gerenciada pela Verax. O 
     sinal `ip_seen_elsewhere`, que eleva um degrau, fraco (no máximo até alto), com o texto "O IP de origem foi
     confirmado como atacante num incidente de outro cliente da Verax (proteção compartilhada)";
   - **casos:** a família `ioc` (a lista e a rede, de qualquer fonte), como as listas do cliente. **Cobertura:** cenário
-    SC-0029, sem técnica do MITRE fixa (o indicador diz quem atacou outro cliente, não o que vai fazer aqui).
+    SC-0033, sem técnica do MITRE fixa (o indicador diz quem atacou outro cliente, não o que vai fazer aqui).
 - **Painel:** `GET /v1/shared-intel` (`cloud_accounts:read`; o service recusa com 403 quem não administra, como as regras
   de detecção) dá a situação, sem nenhum indicador: `on` (lista válida, com quantos indicadores valem para o cliente da
   sessão e quando foi publicada), `waiting` (a Verax ligou, na última resposta do plano de controle, e o nó ainda não tem
@@ -5278,9 +5612,11 @@ As telas não prometem mais do que o banco guarda. Os filtros de período de ach
   o plano chegar, em vez de pedir outro antes.
 - **Postura:** a evolução da nota segue o histórico do plano, até 365 pontos (`postureHistoryDays`): 90 no Essencial,
   365 no Profissional; sem limite ou acima de 365 dias, os últimos 365.
-- **Textos:** o detalhe do achado diz "Evento bruto do log disponível por 30 dias" (`RAW_EVENT_RETENTION_DAYS`, a
-  retenção do índice do Wazuh) e, com o plano conhecido, quantos dias os dados do achado ficam; "Plano e uso" diz o que
-  o histórico guarda, que a trilha fica ao menos 13 meses e o evento bruto 30 dias. Os prazos para a Privacidade e o
+- **Textos:** o detalhe do achado chama a seção de "Evento do alerta" e diz que ela traz só os campos que explicam o
+  alerta, mascarados, que o log bruto fica na conta de origem, quantos campos ficaram de fora e, com o plano conhecido,
+  quantos dias o alerta fica; "Plano e uso" diz o que o histórico guarda, que a trilha fica ao menos 13 meses, que o log
+  bruto nunca é guardado e que as amostras mascaradas dos ataques web ficam 30 dias (`RAW_EVENT_RETENTION_DAYS`, nome de
+  antes de 04/12/2026). Os prazos para a Privacidade e o
   DPA do site estão em [`retencao-de-dados.md`](retencao-de-dados.md).
 
 ## Expurgo do histórico
@@ -5293,7 +5629,7 @@ e o `PLAN_HISTORY_DAYS`: 90 dias no Essencial, 365 no Profissional, sem limite n
 sem plano fica fora do expurgo do histórico e da auditoria (o inventário, os avisos e as tabelas de operação seguem
 regras que não dependem do plano). Uma vez por dia o worker apaga o que passou do prazo. O expurgo só mexe no
 Postgres do nó: nada na nuvem do cliente, nos buckets dele, nos logs na origem nem no índice do Wazuh, que tem a
-retenção própria de 30 dias (política ISM, `infra/wazuh/README.md`).
+retenção própria de 7 dias (política ISM, `infra/wazuh/README.md`).
 
 - **Agenda:** depois das 04:00 UTC (01:00 de Brasília), no máximo uma vez por dia (`SyncState('retention')`), com a
   concessão do banco (uma réplica por vez), em lotes de 500 linhas por transação, com pausa entre eles e no máximo
@@ -5764,7 +6100,7 @@ deixaria de valer. Por isso a célula tem calendário próprio e backups de 85 d
 | D (cancelamento)       | `canceled`: sessões revogadas, login recusado, toda coleta do cliente parada, conta de serviço desativada. A célula exporta cada tabela do cliente (NDJSON compactado, sem segredo) para o bucket de exportações da célula e avisa `export.ready`                                                                         |
 | D+1 (com a exportação) | `tenant.purge`, com a confirmação do subdomínio: `purging`, e os dados do cliente saem do banco da célula em lotes, pela função `verax_purge_tenant` (a auditoria e os comentários só saem com o cliente em `purging`, conferido no banco); depois, a conta de serviço, os cofres, os tópicos, o DNS e o site do Firebase |
 | até D+30               | O responsável gera um link de 24 h para **aquela** exportação; o ciclo de vida do bucket (31 dias) é o limite, e o plano de controle a apaga em D+30                                                                                                                                                                      |
-| até cerca de D+95      | O último backup com o cliente é de D+1: 85 dias de retenção, 7 de exclusão reversível e o assíncrono do ciclo de vida. Os snapshots (7 dias), o índice do Wazuh (30 dias, com a coleta parada em D) e o Pub/Sub (7 dias) saem antes                                                                                       |
+| até cerca de D+95      | O último backup com o cliente é de D+1: 85 dias de retenção, 7 de exclusão reversível e o assíncrono do ciclo de vida. Os snapshots (7 dias), o índice do Wazuh (7 dias, com a coleta parada em D) e o Pub/Sub (7 dias) saem antes                                                                                        |
 | D+97                   | Com a chave do cofre por cliente (CE-22), as versões dela são destruídas                                                                                                                                                                                                                                                  |
 
 Restaurar um cliente só, a partir de um backup da célula, vem com a ferramenta de mudança de célula (CE-24); até lá,
@@ -7083,6 +7419,28 @@ instala versão assinada pela chave de release, que não está no plano de contr
 reescreve as chaves do Terraform; e toda chamada fica nos logs de auditoria de atividade do Compute (sempre ligados).
 A alternativa estudada, o pedido num objeto do Cloud Storage lido pela VM, não daria esse poder ao cp-worker, mas
 pediria uma concessão por nó num bucket do projeto do plano de controle, que o `cp-terraform` não alcança hoje.
+
+## CI dos PRs _(07/12/2026)_
+
+Os PRs rodam o `ci.yml`, o `security.yml` e o `iac.yml`. O ruleset da `main` exige 18 checks pelo nome exato; nenhum
+nome muda sem mudar o ruleset junto.
+
+- **Testes de navegador em 4 partes.** O job `e2e-parte` (matriz de 4) roda o `test:e2e` do painel com
+  `--shard=N/4`: o Playwright divide os testes, na ordem dele, em quatro blocos com o mesmo número de testes. As três
+  suítes pequenas ficam uma por parte: a 2 com a API real (`pnpm build` e o PostgreSQL), a 3 com o build único em dois
+  sites e a 4 com o console. O check obrigatório "Testes de navegador" é o job `e2e`, que roda sempre (`always()`) e
+  só passa com as 4 partes aprovadas, ou puladas num PR só de documentação. Parte que falha, cancelada ou pulada sem
+  motivo derruba o check. O relatório de falha sai por parte (`playwright-relatorios-parte-N`).
+- **PR só de documentação.** O job "Mudanças do PR", no `ci.yml` e no `iac.yml`, compara o merge de teste do PR com
+  o primeiro pai (`git diff --no-renames`). O `scripts/ci-mudancas.sh` decide: só `docs/**` e `*.md` fora de
+  `detections/` contam como documentação. A pasta `detections/` fica de fora porque o `catalog.test.ts` lê todo
+  arquivo dela. Num PR assim, Testes, Build, as duas imagens, as partes do navegador, Terraform, Pacote do nó, Wazuh,
+  Prowler e CloudFormation ficam pulados pelo `if` do job. O GitHub conta job pulado assim como sucesso no check
+  obrigatório ("Using conditions to control job execution", na documentação do GitHub Actions). Continuam sempre o
+  Lint, formatação e tipos (o Prettier confere o Markdown), todo o `security.yml` e o Checkov.
+- **O que roda tudo:** push na `main`, `workflow_call` (o `deploy.yml`) e o agendamento do `security.yml`. Se a
+  detecção falhar, a saída fica vazia e os jobs pesados rodam, porque só `pesados=false` os pula. O "Testes de
+  navegador" falha junto, para o defeito aparecer.
 
 ## Ordem de execução
 

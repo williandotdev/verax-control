@@ -2,6 +2,12 @@ import { AWS_READER_AUDIENCE, awsBlockerRoleArn } from '@verax/shared';
 import { type Logger, pino } from 'pino';
 import { WazuhAgentsSync } from './agents/agents-sync.js';
 import { AgentAlertSync } from './alerts/agent-alert-sync.js';
+import {
+  ALERT_EVENT_BACKFILL,
+  ALERT_EVENT_BACKFILL_BUDGET_MS,
+  ALERT_EVENT_BACKFILL_INTERVAL_MS,
+  AlertEventBackfill,
+} from './alerts/alert-event-backfill.js';
 import { AlertSync } from './alerts/alert-sync.js';
 import { CLOUDWATCH_ALERT_SYNC, CloudWatchAlertSync } from './alerts/cloudwatch-alert-sync.js';
 import { ScopedExceptionSource } from './alerts/scoped-exception-match.js';
@@ -363,7 +369,16 @@ async function main(): Promise<void> {
       if (source === 'wazuh') {
         const indexerConfig = loadIndexerConfig();
         const indexer = new IndexerClient(indexerConfig, indexerSecretsFor(indexerConfig));
+        // O evento enxuto dos achados de antes do `alertEvent` (sem cópia de log bruto): uma passada por partida, com o
+        // cursor na memória da instância.
+        const backfill = new AlertEventBackfill(prisma, indexer);
         return [
+          {
+            name: ALERT_EVENT_BACKFILL,
+            intervalMs: ALERT_EVENT_BACKFILL_INTERVAL_MS,
+            budgetMs: ALERT_EVENT_BACKFILL_BUDGET_MS,
+            run: (signal) => backfill.runOnce(signal),
+          },
           {
             name: 'wazuh',
             intervalMs,

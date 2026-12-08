@@ -205,7 +205,7 @@ Resources:
             Value: !If [HasName, !Sub 'verax-control-node-${NodeName}', verax-control-node],
           }
 
-  # --- Bucket do nó: backup do banco, snapshots do indexer, relatórios do Prowler e flow logs ---
+  # --- Bucket do nó: backup do banco, relatórios do Prowler e flow logs (nunca cópia do Wazuh: sem log bruto) ---
 
   # Exceção à regra AWS-0132 do Trivy: cifra do S3 (SSE-S3) em vez de chave própria do KMS, que custaria mais uma
   # chave por nó e exigiria liberar a entrega dos flow logs na política dela. O bucket é privado e só do nó.
@@ -321,7 +321,6 @@ Resources:
                 Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
                 Resource:
                   - !Sub '${BackupBucket.Arn}/db/*'
-                  - !Sub '${BackupBucket.Arn}/indexer-snapshots/*'
                   - !Sub '${BackupBucket.Arn}/prowler/*'
               # Token do túnel do Cloudflare, gravado pela Verax como SecureString depois de criado o stack.
               - Sid: ParametrosDoNo
@@ -739,7 +738,7 @@ Outputs:
     Description: VM do nó. Acesso só pelo Session Manager.
     Value: !Ref Instance
   BackupBucketName:
-    Description: Bucket do nó (backups, snapshots do indexer, relatórios do Prowler e flow logs).
+    Description: Bucket do nó (backups do banco, relatórios do Prowler e flow logs).
     Value: !Ref BackupBucket
   TunnelTokenParameter:
     Description: Grave aqui o token do túnel do Cloudflare, como SecureString (README).

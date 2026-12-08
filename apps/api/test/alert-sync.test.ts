@@ -136,6 +136,35 @@ describe('sync de alertas para achados (T5.3)', () => {
     expect(account.connection).toBe('connected');
   });
 
+  it('o achado guarda o evento do alerta enxuto e mascarado, nunca o log inteiro (sem log bruto, 04/12/2026)', async () => {
+    const alert = trailAlertA(25, {
+      sourceIp: '198.51.100.8',
+      requestParameters: { userName: 'ana', password: 'nao-fica-no-banco' },
+    });
+    await syncFor(new FakeIndexer([alert])).runOnce();
+    const { alertEvent } = await prisma.finding.findUniqueOrThrow({
+      where: byKey(alert),
+      select: { alertEvent: true },
+    });
+    expect(alertEvent).toMatchObject({
+      rule: { id: '80254', level: 5 },
+      decoder: { name: 'json' },
+      data: {
+        aws: {
+          eventName: 'ConsoleLogin',
+          sourceIPAddress: '198.51.100.8',
+          requestParameters: { userName: 'ana', password: '[removido]' },
+        },
+      },
+      _excerpt: { version: 1, omitted: 0 },
+    });
+    const text = JSON.stringify(alertEvent);
+    expect(text).not.toContain('full_log');
+    expect(text).not.toContain('{"conteudo":"bruto"}');
+    expect(text).not.toContain('evento anterior de outra conta');
+    expect(text).not.toContain('nao-fica-no-banco');
+  });
+
   it('reler a janela não duplica e não desfaz a triagem', async () => {
     const alert = trailAlertA(15);
     const indexer = new FakeIndexer([alert]);

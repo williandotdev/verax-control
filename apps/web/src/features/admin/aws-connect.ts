@@ -1,5 +1,4 @@
 import {
-  AWS_LOG_GROUP_TAG,
   AWS_READER_AUDIENCE,
   AWS_READER_AUTHORIZATIONS,
   AWS_READER_CAPABILITY_PARAMETERS,
@@ -14,7 +13,6 @@ import {
   type AwsReaderStackValues,
   awsReaderUserArn,
   type CloudAccount,
-  isAwsRegion,
   logBucketNames,
   prefillReaderTemplate,
 } from '@verax/shared';
@@ -241,67 +239,6 @@ export function awsConsoleRegion(account: Pick<CloudAccount, 'regions'>): string
 /** Abre o endereço em outra aba, sem dar à página aberta acesso a esta (`noopener`). */
 export function openInNewTab(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-function isDigit(code: number): boolean {
-  return code >= 48 && code <= 57;
-}
-
-function isAsciiLetter(code: number): boolean {
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-}
-
-/** Os caracteres que a AWS aceita no nome de um grupo de logs: letras, números e `_ - / . #`. */
-function isLogGroupNameChar(code: number, char: string): boolean {
-  return isDigit(code) || isAsciiLetter(code) || '_-/.#'.includes(char);
-}
-
-function every(value: string, accept: (code: number, char: string) => boolean): boolean {
-  if (value.length === 0) return false;
-  for (let index = 0; index < value.length; index += 1) {
-    if (!accept(value.charCodeAt(index), value.charAt(index))) return false;
-  }
-  return true;
-}
-
-const AWS_PARTITIONS = ['aws', 'aws-cn', 'aws-us-gov'] as const;
-const LOG_GROUP_RESOURCE = 'log-group';
-
-/**
- * O ARN de um grupo de logs, conferido por partes: `arn:<partição>:logs:<região>:<conta>:log-group:<nome>`. O `:*` do
- * fim (como algumas respostas da AWS trazem) sai. Null fora desse formato: o que vai para um comando que o cliente cola
- * no terminal nunca é texto livre.
- */
-export function logGroupResourceArn(arn: string | undefined): string | null {
-  if (arn === undefined) return null;
-  const trimmed = arn.endsWith(':*') ? arn.slice(0, -2) : arn;
-  const [prefix, partition = '', service, region = '', account = '', resource, ...name] = trimmed.split(':');
-  // O nome não tem dois-pontos: um a mais é outro formato.
-  if (prefix !== 'arn' || service !== 'logs' || resource !== LOG_GROUP_RESOURCE || name.length !== 1) {
-    return null;
-  }
-  if (!(AWS_PARTITIONS as readonly string[]).includes(partition) || !isAwsRegion(region)) return null;
-  if (account.length !== 12 || !every(account, isDigit)) return null;
-  const [groupName = ''] = name;
-  if (groupName.length > 512 || !every(groupName, isLogGroupNameChar)) return null;
-  return trimmed;
-}
-
-/** O ARN do grupo pelo nome, pela região e pela conta, quando a descoberta não o trouxe; null fora do formato. */
-export function logGroupArnOf(accountId: string, region: string, name: string): string | null {
-  return logGroupResourceArn(`arn:aws:logs:${region}:${accountId}:${LOG_GROUP_RESOURCE}:${name}`);
-}
-
-/** No comando, no lugar do ARN que a tela não tem num formato conferido. */
-export const LOG_GROUP_ARN_PLACEHOLDER = 'ARN_DO_GRUPO_DE_LOGS';
-
-/**
- * O comando de uma linha que põe a etiqueta de leitura num grupo de logs (`verax-control = leitura`). O ARN entra entre
- * aspas simples e só depois de conferido; fora do formato, vai o marcador.
- */
-export function awsLogGroupTagCommand(arn: string | null): string {
-  const resource = arn === null ? LOG_GROUP_ARN_PLACEHOLDER : `'${arn}'`;
-  return `aws logs tag-resource --resource-arn ${resource} --tags ${AWS_LOG_GROUP_TAG.key}=${AWS_LOG_GROUP_TAG.value}`;
 }
 
 /** Quem lê a conta: o papel sem chave ou, na VM própria do cliente, o usuário IAM de leitura. */

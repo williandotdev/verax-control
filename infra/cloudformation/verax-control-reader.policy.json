@@ -161,15 +161,22 @@
         ]
       },
       {
-        "Sid": "LerGruposDeLogEtiquetados",
+        "Sid": "LerGruposDeLog",
         "Effect": "Allow",
-        "Action": ["logs:DescribeLogStreams", "logs:FilterLogEvents", "logs:GetLogEvents"],
-        "Resource": ["arn:aws:logs:*:111111111111:log-group:*", "arn:aws:logs:*:111111111111:log-group:*:*"],
-        "Condition": {
-          "StringEquals": {
-            "aws:ResourceTag/verax-control": "leitura"
-          }
-        }
+        "Action": [
+          "logs:DescribeLogStreams",
+          "logs:FilterLogEvents",
+          "logs:GetLogEvents",
+          "logs:GetQueryResults",
+          "logs:StartQuery"
+        ],
+        "Resource": "arn:aws:logs:*:111111111111:log-group:*"
+      },
+      {
+        "Sid": "PararConsulta",
+        "Effect": "Allow",
+        "Action": "logs:StopQuery",
+        "Resource": "*"
       },
       {
         "Sid": "LerSaudeDaOperacao",

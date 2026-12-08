@@ -5,10 +5,12 @@
 # curinga no StringLike ou no StringEquals, uma chave ou um operador a mais). Do modelo 2: a exceção do Deny de IP para o
 # serviço que age em nome do papel, tirada, invertida ou trocada; cada autorização do cliente fora do interruptor dela;
 # cada declaração de uma autorização afrouxada (o bucket inteiro, a pasta de outra conta, a listagem sem o separador, o
-# Decrypt sem o S3, um grupo de log sem a etiqueta, uma escrita entre os achados); e as etiquetas do papel trocadas. Do
+# Decrypt sem o S3, uma escrita entre os achados); e as etiquetas do papel trocadas. Do
 # modelo 4: cada declaração da confiança fora do Fn::If dela, a do nó na AWS sem o ExternalId, sem o IP ou com outro
 # principal, as regras e os parâmetros das identidades afrouxados, e a saúde da operação com a definição das tarefas do
-# ECS, uma escrita, um curinga ou uma ação dela fora da declaração.
+# ECS, uma escrita, um curinga ou uma ação dela fora da declaração. Do modelo 6: os grupos de log de toda a conta (sem
+# etiqueta), com a etiqueta de volta, de qualquer conta, com uma leitura a mais ou com o que tira a máscara do dado, o
+# StopQuery com outra ação no "*", e a negação dos logs sem o logs:Unmask ou estreitada por uma condição.
 - name: modelo (o mínimo do template, como o cfn-guard o lê)
   input:
     Parameters:
@@ -22,7 +24,7 @@
       Audience: { Type: String, Default: 'https://control.veraxsistemas.com.br/aws-reader' }
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       EnableAlbAccessLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'false' }
     Rules:
@@ -42,7 +44,7 @@
       HasAwsNode: { Fn::Not: [{ Fn::Equals: [{ Ref: NodeRoleArn }, ''] }] }
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
       ManagesAlbLogs: { Fn::Equals: [{ Ref: EnableAlbAccessLogs }, 'true'] }
     Resources:
@@ -125,13 +127,23 @@
                   - { Ref: AWS::NoValue }
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
                     Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-                    Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
               - Fn::If:
                   - ReadsRuntimeHealth
@@ -190,6 +202,19 @@
                 Condition:
                   NotIpAddress: { aws:SourceIp: { Fn::Split: [',', { Ref: NodeEgressIps }] } }
                   Bool: { aws:ViaAWSService: 'false' }
+              - Sid: NuncaAlterarLogs
+                Effect: Deny
+                Resource: '*'
+                Action:
+                  - logs:Associate*
+                  - logs:Create*
+                  - logs:Delete*
+                  - logs:Disassociate*
+                  - logs:Put*
+                  - logs:Tag*
+                  - logs:Unmask
+                  - logs:Untag*
+                  - logs:Update*
       ReaderRole:
         Type: AWS::IAM::Role
         Properties:
@@ -199,7 +224,7 @@
           PermissionsBoundary: { Ref: ReaderPolicy }
           ManagedPolicyArns: [{ Ref: ReaderPolicy }, { Ref: GuardrailsPolicy }]
           Tags:
-            - { Key: 'verax-control:template', Value: '5' }
+            - { Key: 'verax-control:template', Value: '6' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -261,7 +286,8 @@
       primeiro_nivel_so_com_o_separador: PASS
       decrypt_dos_logs_so_pelo_s3: PASS
       achados_so_com_leitura: PASS
-      grupos_de_log_so_com_a_etiqueta: PASS
+      grupos_de_log_so_desta_conta: PASS
+      logs_sem_unmask_nem_escrita: PASS
       saude_da_operacao_so_metadados: PASS
       etiquetas_do_papel: PASS
       escrita_do_alb_exata: PASS
@@ -1843,12 +1869,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1867,12 +1893,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'false' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1891,12 +1917,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false', 'sim'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1915,12 +1941,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'false'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'false'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1939,12 +1965,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1968,12 +1994,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -1984,30 +2010,40 @@
             Statement:
               - Fn::If:
                   - ReadsFindings
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
                     Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-                    Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsFindings
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
   expectations:
     rules:
       autorizacoes_sao_interruptores: FAIL
-      grupos_de_log_so_com_a_etiqueta: PASS
+      grupos_de_log_so_desta_conta: PASS
 
 - name: declaração de uma autorização sob a condição dos buckets adicionais (valeria com a autorização desligada)
   input:
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -2034,12 +2070,12 @@
     Parameters:
       ReadAwsServiceLogs: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadSecurityFindings: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
-      ReadTaggedLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
+      ReadLogGroups: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
       ReadRuntimeHealth: { Type: String, AllowedValues: ['true', 'false'], Default: 'true' }
     Conditions:
       ReadsServiceLogs: { Fn::Equals: [{ Ref: ReadAwsServiceLogs }, 'true'] }
       ReadsFindings: { Fn::Equals: [{ Ref: ReadSecurityFindings }, 'true'] }
-      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadTaggedLogGroups }, 'true'] }
+      ReadsLogGroups: { Fn::Equals: [{ Ref: ReadLogGroups }, 'true'] }
       ReadsRuntimeHealth: { Fn::Equals: [{ Ref: ReadRuntimeHealth }, 'true'] }
     Resources:
       ReaderPolicy:
@@ -2351,7 +2387,7 @@
 
 # --- Grupos do CloudWatch Logs ---
 
-- name: grupos de log sem a condição da etiqueta (todo grupo da conta)
+- name: grupos de log de toda a conta, sem etiqueta, e o StopQuery no "*" (o modelo 6, passa)
   input:
     Resources:
       ReaderPolicy:
@@ -2362,18 +2398,31 @@
             Statement:
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
                     Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
   expectations:
     rules:
-      grupos_de_log_so_com_a_etiqueta: FAIL
+      leitura_so_le: PASS
+      conteudo_so_nos_recursos_informados: PASS
+      grupos_de_log_so_desta_conta: PASS
 
-- name: grupos de log com qualquer valor na etiqueta
+- name: grupos de log com a etiqueta do modelo 5 de volta (o cliente teria de etiquetar grupo a grupo)
   input:
     Resources:
       ReaderPolicy:
@@ -2384,40 +2433,28 @@
             Statement:
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
                     Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-                    Condition: { StringLike: { aws:ResourceTag/verax-control: '*' } }
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                    Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
                   - { Ref: AWS::NoValue }
-  expectations:
-    rules:
-      grupos_de_log_so_com_a_etiqueta: FAIL
-
-- name: grupos de log com a etiqueta opcional (StringEqualsIfExists passa sem etiqueta)
-  input:
-    Resources:
-      ReaderPolicy:
-        Type: AWS::IAM::ManagedPolicy
-        Properties:
-          ManagedPolicyName: VeraxControlReader
-          PolicyDocument:
-            Statement:
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: PararConsulta
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
-                    Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-                    Condition: { StringEqualsIfExists: { aws:ResourceTag/verax-control: leitura } }
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
   expectations:
     rules:
-      grupos_de_log_so_com_a_etiqueta: FAIL
+      grupos_de_log_so_desta_conta: FAIL
 
 - name: grupos de log de qualquer conta
   input:
@@ -2430,17 +2467,28 @@
             Statement:
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
-                    Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
                     Resource: '*'
-                    Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
   expectations:
     rules:
-      grupos_de_log_so_com_a_etiqueta: FAIL
+      grupos_de_log_so_desta_conta: FAIL
 
-- name: grupos de log com a consulta do Logs Insights (leria por outro caminho)
+- name: grupos de log de qualquer conta por curinga no lugar da conta
   input:
     Resources:
       ReaderPolicy:
@@ -2451,19 +2499,283 @@
             Statement:
               - Fn::If:
                   - ReadsLogGroups
-                  - Sid: LerGruposDeLogEtiquetados
+                  - Sid: LerGruposDeLog
                     Effect: Allow
                     Action:
-                      [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents, logs:StartQuery]
-                    Resource:
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                      - Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-                    Condition: { StringEquals: { aws:ResourceTag/verax-control: leitura } }
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
+                    Resource: { Fn::Sub: 'arn:${AWS::Partition}:logs:*:*:log-group:*' }
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
                   - { Ref: AWS::NoValue }
   expectations:
     rules:
-      grupos_de_log_so_com_a_etiqueta: FAIL
+      grupos_de_log_so_desta_conta: FAIL
+
+- name: grupos de log com o registro inteiro do evento e o Live Tail (leituras a mais)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: LerGruposDeLog
+                    Effect: Allow
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
+                      - logs:GetLogRecord
+                      - logs:StartLiveTail
+                    Resource:
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      grupos_de_log_so_desta_conta: FAIL
       leitura_so_le: FAIL
+
+- name: grupos de log com o que tira a máscara do dado (logs:Unmask)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: LerGruposDeLog
+                    Effect: Allow
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
+                      - logs:Unmask
+                    Resource:
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      grupos_de_log_so_desta_conta: FAIL
+      leitura_so_le: FAIL
+
+- name: grupos de log com um curinga de leitura no lugar das ações exatas
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: LerGruposDeLog
+                    Effect: Allow
+                    Action:
+                      - logs:Get*
+                      - logs:FilterLogEvents
+                      - logs:DescribeLogStreams
+                      - logs:StartQuery
+                    Resource:
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: logs:StopQuery
+                    Resource: '*'
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      grupos_de_log_so_desta_conta: FAIL
+
+- name: o StopQuery com outra ação ao lado no "*" (leria qualquer grupo por ali)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: LerGruposDeLog
+                    Effect: Allow
+                    Action:
+                      - logs:DescribeLogStreams
+                      - logs:FilterLogEvents
+                      - logs:GetLogEvents
+                      - logs:GetQueryResults
+                      - logs:StartQuery
+                    Resource:
+                      Fn::Sub: 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+                  - { Ref: AWS::NoValue }
+              - Fn::If:
+                  - ReadsLogGroups
+                  - Sid: PararConsulta
+                    Effect: Allow
+                    Action: [logs:StopQuery, logs:FilterLogEvents]
+                    Resource: '*'
+                  - { Ref: AWS::NoValue }
+  expectations:
+    rules:
+      grupos_de_log_so_desta_conta: FAIL
+
+- name: o StartQuery fora da autorização dos grupos (numa declaração da descoberta)
+  input:
+    Resources:
+      ReaderPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlReader
+          PolicyDocument:
+            Statement:
+              - Sid: DescobrirFontes
+                Effect: Allow
+                Resource: '*'
+                Action: [logs:DescribeLogGroups, logs:StartQuery]
+  expectations:
+    rules:
+      leitura_so_le: PASS
+      conteudo_so_nos_recursos_informados: FAIL
+
+- name: a negação dos logs com o logs:Unmask e as escritas (passa)
+  input:
+    Resources:
+      GuardrailsPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlGuardrails
+          PolicyDocument:
+            Statement:
+              - Sid: NuncaAlterarLogs
+                Effect: Deny
+                Resource: '*'
+                Action:
+                  - logs:Associate*
+                  - logs:Create*
+                  - logs:Delete*
+                  - logs:Disassociate*
+                  - logs:Put*
+                  - logs:Tag*
+                  - logs:Unmask
+                  - logs:Untag*
+                  - logs:Update*
+  expectations:
+    rules:
+      logs_sem_unmask_nem_escrita: PASS
+
+- name: a negação dos logs sem o logs:Unmask (o dado mascarado seria lido)
+  input:
+    Resources:
+      GuardrailsPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlGuardrails
+          PolicyDocument:
+            Statement:
+              - Sid: NuncaAlterarLogs
+                Effect: Deny
+                Resource: '*'
+                Action:
+                  - logs:Associate*
+                  - logs:Create*
+                  - logs:Delete*
+                  - logs:Disassociate*
+                  - logs:Put*
+                  - logs:Tag*
+                  - logs:Untag*
+                  - logs:Update*
+  expectations:
+    rules:
+      logs_sem_unmask_nem_escrita: FAIL
+
+- name: a negação dos logs sem o logs:Put* (gravaria e assinaria grupos)
+  input:
+    Resources:
+      GuardrailsPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlGuardrails
+          PolicyDocument:
+            Statement:
+              - Sid: NuncaAlterarLogs
+                Effect: Deny
+                Resource: '*'
+                Action:
+                  - logs:Associate*
+                  - logs:Create*
+                  - logs:Delete*
+                  - logs:Disassociate*
+                  - logs:Tag*
+                  - logs:Unmask
+                  - logs:Untag*
+                  - logs:Update*
+  expectations:
+    rules:
+      logs_sem_unmask_nem_escrita: FAIL
+
+- name: a negação dos logs estreitada por uma condição
+  input:
+    Resources:
+      GuardrailsPolicy:
+        Type: AWS::IAM::ManagedPolicy
+        Properties:
+          ManagedPolicyName: VeraxControlGuardrails
+          PolicyDocument:
+            Statement:
+              - Sid: NuncaAlterarLogs
+                Effect: Deny
+                Resource: '*'
+                Condition: { Bool: { aws:ViaAWSService: 'false' } }
+                Action:
+                  - logs:Associate*
+                  - logs:Create*
+                  - logs:Delete*
+                  - logs:Disassociate*
+                  - logs:Put*
+                  - logs:Tag*
+                  - logs:Unmask
+                  - logs:Untag*
+                  - logs:Update*
+  expectations:
+    rules:
+      logs_sem_unmask_nem_escrita: FAIL
 
 # --- Conteúdo fora das autorizações e a leitura do próprio papel ---
 
@@ -2582,7 +2894,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '5' }
+            - { Key: 'verax-control:template', Value: '6' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -2625,7 +2937,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '5' }
+            - { Key: 'verax-control:template', Value: '6' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:
@@ -2647,7 +2959,7 @@
         Properties:
           RoleName: verax-control-reader
           Tags:
-            - { Key: 'verax-control:template', Value: '5' }
+            - { Key: 'verax-control:template', Value: '6' }
             - Key: 'verax-control:capabilities'
               Value:
                 Fn::Join:

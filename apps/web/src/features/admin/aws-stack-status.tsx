@@ -63,8 +63,8 @@ function updateReason(onboarding: AwsOnboarding): UpdateReason {
 
 const REASON_TEXTS: Readonly<Record<UpdateReason, { role: string; key: string }>> = {
   outdated: {
-    role: 'A pilha desta conta foi criada com o modelo anterior. Atualize-a com o arquivo abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações e a saúde da operação).',
-    key: 'O usuário de leitura desta conta foi criado com as políticas do modelo anterior. Atualize-as com os passos abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações e a saúde da operação).',
+    role: 'A pilha desta conta foi criada com o modelo anterior. Atualize-a com o arquivo abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações, a saúde da operação e a leitura de todos os grupos do CloudWatch Logs da conta, sem etiqueta).',
+    key: 'O usuário de leitura desta conta foi criado com as políticas do modelo anterior. Atualize-as com os passos abaixo: o modelo atual traz o que o Verax usa hoje (a descoberta de todas as fontes de log, as autorizações, a saúde da operação e a leitura de todos os grupos do CloudWatch Logs da conta, sem etiqueta).',
   },
   unreadable: {
     role: 'O Verax não conseguiu identificar a versão do modelo desta pilha. Atualize a pilha com o arquivo abaixo para as informações dela serem gravadas de novo.',

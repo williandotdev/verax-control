@@ -230,14 +230,14 @@ export function AwsOnboardingSection({
             <AwsSourceMonitor account={account} onboarding={onboarding} canWrite={canWrite} retry={retry} />
           ) : (
             <p className="text-sm text-muted-foreground">
-              Nenhuma fonte autorizada ainda. As que a descoberta encontrou estão em &ldquo;Para
-              autorizar&rdquo;.
+              Nenhuma fonte na leitura ainda. As que a descoberta encontrou estão em &ldquo;Fora da
+              leitura&rdquo;, com o motivo.
             </p>
           ),
       },
       {
         value: 'autorizar',
-        label: 'Para autorizar',
+        label: 'Fora da leitura',
         count: groups.available.length,
         content: listed ? (
           <AwsSourceGroups account={account} onboarding={onboarding} canWrite={canWrite} retry={retry} />

@@ -18,7 +18,13 @@ import {
   SourceLocation,
   SourceRegion,
 } from '@/features/admin/aws-source-parts';
-import { awsAuthorizedSourceAnchor, groupAwsSources, isFirstOfKind } from '@/features/admin/aws-sources';
+import {
+  awsAuthorizedSourceAnchor,
+  groupAwsSources,
+  isFirstOfKind,
+  isPassthroughSource,
+  isReadByDefault,
+} from '@/features/admin/aws-sources';
 import { awsConnectionErrorHint } from '@/features/admin/labels';
 import { ScrollTable, Section, Tag, ToneBadge } from '@/features/admin/aws-ui';
 import { webAttacksAnchor } from '@/features/web-attacks/anchors';
@@ -69,10 +75,12 @@ function Volume({ source }: { source: AwsSource }) {
 }
 
 /**
- * "Fontes autorizadas": a tabela do acompanhamento, uma linha por fonte com a autorização valendo. O estado, o último
- * evento, a última leitura e o atraso são os que a API mandou (os coletores os gravam); sem medida, a célula diz que
- * não há, em vez de um valor inventado. As ações: retirar a autorização (com confirmação) e tentar de novo. As fontes
- * dos buckets cadastrados manualmente aparecem aqui e mudam só no cadastro dos buckets.
+ * "Fontes autorizadas": a tabela do acompanhamento, uma linha por fonte com a leitura valendo, a que o cliente autorizou
+ * e a que a descoberta pôs na leitura por padrão ("Lida por padrão"). O estado, o último evento, a última leitura e o
+ * atraso são os que a API mandou (os coletores os gravam); sem medida, a célula diz que não há, em vez de um valor
+ * inventado. As ações: "Remover da leitura" (com confirmação; a fonte vai para "Fontes de log", com o "Voltar a ler") e
+ * tentar de novo. O grupo de logs lido de passagem pelo worker diz isso. As fontes dos buckets cadastrados manualmente
+ * aparecem aqui e mudam só no cadastro dos buckets.
  *
  * Cada linha tem um `id` (`awsAuthorizedSourceAnchor`): as conferências da conexão apontam para ele a fonte que as
  * deixa pendentes ou com falha. A linha apontada (o alvo do endereço) fica em destaque, com um contorno e a marca
@@ -97,8 +105,9 @@ export function AwsSourceMonitor({
   return (
     <Section id="aws-autorizadas" title="Fontes autorizadas">
       <p className="text-sm text-muted-foreground">
-        O que o Verax coleta desta conta, com a situação de cada fonte. A coleta de cada uma começou no dia da
-        autorização.
+        O que o Verax lê desta conta, com a situação de cada fonte. A leitura de cada uma começou no dia em
+        que ela entrou, sem histórico. Para tirar uma fonte, use &ldquo;Remover da leitura&rdquo; na linha
+        dela.
       </p>
       <RetryError retry={retry} sources={authorized} />
       {revoke.error ? (
@@ -157,6 +166,8 @@ export function AwsSourceMonitor({
                     </p>
                     <p className="flex flex-wrap gap-1">
                       {legacy && <Tag>Cadastrada manualmente</Tag>}
+                      {isReadByDefault(source) && <Tag>Lida por padrão</Tag>}
+                      {isPassthroughSource(source) && <Tag>Lida de passagem</Tag>}
                       {source.sensitive && <SensitiveTag />}
                     </p>
                     <SourceLocation source={source} />
@@ -219,12 +230,12 @@ export function AwsSourceMonitor({
                           <RetryButton source={source} retry={retry} label="Tentar de novo" />
                         )}
                         <ConfirmButton
-                          label="Revogar"
-                          ariaLabel={`Revogar: ${label}`}
+                          label="Remover da leitura"
+                          ariaLabel={`Remover da leitura: ${label}`}
                           size="sm"
-                          confirmLabel="Confirmar revogação"
+                          confirmLabel="Confirmar a remoção"
                           busy={revoke.isPending}
-                          warning="O Verax para de ler esta fonte. O que já foi coletado continua no histórico, e você pode autorizar de novo depois (a coleta recomeça no dia da nova autorização)."
+                          warning="O Verax para de ler esta fonte, e ela não volta sozinha. Os alertas e incidentes já abertos continuam. Para voltar, use Voltar a ler, em Fontes de log (a leitura recomeça nesse dia, sem histórico)."
                           onConfirm={() => revoke.mutate(source.id)}
                         />
                       </>

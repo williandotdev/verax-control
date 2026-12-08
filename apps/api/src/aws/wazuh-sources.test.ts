@@ -504,6 +504,86 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
     ]);
   });
 
+  describe('o grupo de logs lido de passagem', () => {
+    const standard = [
+      trail(),
+      group('/aws/rds/instance/banco/postgresql', {
+        details: { logGroup: '/aws/rds/instance/banco/postgresql', category: 'rds' },
+      }),
+      // O grupo gravado antes das categorias fica com o Wazuh, como era.
+      group('/aws/eks/loja/cluster'),
+    ];
+    const heavy = (
+      [
+        ['aws-waf-logs-loja', 'waf'],
+        ['/ecs/loja-api', 'containers'],
+        ['API-Gateway-Execution-Logs_abc/prod', 'api_gateway'],
+        ['/aws/vpc/fluxo', 'vpc_flow_logs'],
+        ['/app/api', 'other'],
+        ['RDSOSMetrics', 'metrics'],
+        ['/aws/codebuild/projeto', 'codebuild'],
+      ] as const
+    ).map(([name, category]) => group(name, { details: { logGroup: name, category } }));
+    /** O nó com o leitor de passagem de todas essas categorias. */
+    const reader = {
+      webLogs: false,
+      passthroughLogGroups: [
+        'waf',
+        'containers',
+        'api_gateway',
+        'vpc_flow_logs',
+        'other',
+        'metrics',
+        'codebuild',
+      ],
+    } as const;
+    const plan = (rows: WazuhSourceRow[], features?: typeof reader) =>
+      planWazuhSources([account(rows)], features);
+
+    it('sem o leitor de passagem (esta versão), o grupo pesado que o cliente pôs na leitura continua com o Wazuh', () => {
+      // Nenhum grupo sai do Wazuh antes de existir quem o leia: a detecção dele não fica sem ninguém.
+      expect(
+        plan([...standard, ...heavy]).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
+      ).toHaveLength(standard.length - 1 + heavy.length);
+    });
+
+    it('com o leitor da categoria, o Wazuh nem sabe que o grupo existe, e ele não ocupa o teto do Wazuh', () => {
+      const withReader = plan([...standard, ...heavy], reader);
+      // A lista e a geração são, byte a byte, as de sem os grupos de passagem.
+      expect(serializeWazuhSources(withReader.list)).toBe(serializeWazuhSources(plan(standard, reader).list));
+      expect(withReader.list.accounts[0]?.logGroups.flatMap((entry) => entry.names).sort()).toEqual([
+        '/aws/eks/loja/cluster',
+        '/aws/rds/instance/banco/postgresql',
+      ]);
+      // Nem de fora, com um código: a saúde gravada pela tarefa wazuh-config não os toca.
+      expect(withReader.sources.map(({ row }) => row.name).sort()).toEqual(
+        standard.map((row) => row.name).sort(),
+      );
+      // A conta que só tem grupos de passagem não entra na lista.
+      expect(plan(heavy, reader).list.accounts).toEqual([]);
+      expect(plan(heavy, reader).accounts).toEqual([]);
+      // 50 grupos do Wazuh entram, com qualquer número de grupos de passagem.
+      const many = Array.from({ length: AWS_MAX_AUTHORIZED_LOG_GROUPS }, (_, index) =>
+        group(`/aws/rds/instance/banco-${String(index).padStart(2, '0')}/postgresql`),
+      );
+      expect(
+        plan([...heavy, ...many], reader).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
+      ).toHaveLength(AWS_MAX_AUTHORIZED_LOG_GROUPS);
+      // A categoria pesada que o leitor não conhece continua com o Wazuh.
+      const partial = { webLogs: false, passthroughLogGroups: ['waf'] } as const;
+      expect(
+        planWazuhSources([account([...standard, ...heavy])], partial)
+          .list.accounts[0]?.logGroups.flatMap((entry) => entry.names)
+          .includes('aws-waf-logs-loja'),
+      ).toBe(false);
+      expect(
+        planWazuhSources([account([...standard, ...heavy])], partial)
+          .list.accounts[0]?.logGroups.flatMap((entry) => entry.names)
+          .includes('/app/api'),
+      ).toBe(true);
+    });
+  });
+
   it('a conta sem região ou sem o início da coleta fica de fora', () => {
     expect(toWazuhSources([account([trail()], { regions: [] })]).accounts).toEqual([]);
     expect(toWazuhSources([account([trail()], { ingestFrom: null })]).accounts).toEqual([]);

@@ -1,27 +1,16 @@
 {
   "id": "SC-0029",
-  "title": "Indicador visto em outro cliente da Verax",
-  "goal": "Detectar a chegada de um atacante já confirmado em incidentes de outros clientes da Verax (a proteção compartilhada, lista gerenciada pela Verax e assinada, sem dizer de qual cliente veio; o alerta só sai do indicador confirmado em pelo menos dois outros clientes, e com um só ele apenas eleva a severidade): no tráfego do balanceador e como origem de um alerta de qualquer outra fonte.",
-  "logSources": [
-    "alb",
-    "cloudtrail",
-    "guardduty",
-    "waf",
-    "vpc_flow",
-    "cloudwatch_logs",
-    "gcp_audit",
-    "cloudflare_audit",
-    "cloudflare_waf",
-    "wazuh_agent"
-  ],
-  "rules": ["990603", "990604"],
+  "title": "Leitura de segredos em massa",
+  "goal": "Detectar a mesma identidade lendo segredos em massa em pouco tempo: 10 leituras do Secrets Manager em 5 minutos, a última de um segredo diferente das 9 anteriores, ou 20 leituras de parâmetros cifrados do Parameter Store em 5 minutos. A contagem do Secrets Manager não conta segredos distintos (o motor não sabe): 2 segredos bastam, como 9 leituras de um e 1 de outro, e ler um segredo só, em laço, nunca conta. Vale para pessoa ou chave de longa duração (usuário IAM, root, usuário federado, sessão do IAM Identity Center ou do console); as cargas de trabalho, que leem segredos o tempo todo, ficam de fora. É o passo seguinte a uma chave vazada: juntar senhas e tokens para ir adiante.",
+  "logSources": ["cloudtrail"],
+  "rules": ["100342", "100344"],
   "providerDetection": false,
   "mitre": {
     "tactics": [],
-    "techniques": []
+    "techniques": ["T1555"]
   },
   "severity": "high",
-  "expectedResponse": "Ver o que o endereço fez aqui (o alerta de origem e as requisições), conferir se houve acesso com sucesso e bloquear a origem. Se for um parceiro, um monitor ou um pentest do cliente, cadastrar como fonte confiável ou numa lista de isenção: a lista compartilhada deixa de valer para ele neste cliente.",
+  "expectedResponse": "Confirmar com o dono da identidade se a leitura era esperada (um script ou uma migração). Se não era: desativar a chave ou encerrar a sessão, trocar os segredos lidos na janela do alerta e revisar no CloudTrail o que a identidade fez antes e depois.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
   "quietExpected": true,

@@ -9,14 +9,14 @@ apps/api         API NestJS (auth, RBAC, isolamento por cliente)
 apps/web         Front React + Vite
 packages/shared  Tipos e schemas compartilhados
 infra/           Terraform, CloudFormation e Wazuh
-docs/            PLANO.md (backlog) e STATUS.md (execução)
+docs/            PLANO.md (backlog), status/ (execução, um arquivo por entrada) e STATUS.md (histórico)
 ```
 
 ## Requisitos
 
 - Node.js 24 (`.nvmrc`)
 - pnpm 11
-- Docker (PostgreSQL local)
+- Docker só para subir a API com o PostgreSQL local (`pnpm dev`); para testar, não (veja `pnpm test:unit`)
 
 ## Primeira execução
 
@@ -32,7 +32,8 @@ pnpm db:deploy        # aplica as migrations no banco de desenvolvimento
 ```bash
 pnpm dev        # API + front em modo desenvolvimento
 pnpm build
-pnpm test       # inclui testes de integração com o banco verax_test (precisa do docker compose)
+pnpm test:unit  # testes sem banco e sem Docker: o que se roda na máquina de desenvolvimento
+pnpm test       # tudo, com os testes da API no banco verax_test: roda no CI, com o Postgres do job
 pnpm lint
 pnpm typecheck
 pnpm db:migrate # cria uma migration nova a partir do schema.prisma (desenvolvimento)

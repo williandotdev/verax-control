@@ -1,0 +1,18 @@
+{
+  "id": "SC-0031",
+  "title": "Código de inicialização de instância alterado",
+  "goal": "Detectar a troca do user data de uma instância EC2: o script novo roda como root na próxima partida, um caminho conhecido para executar comandos e manter acesso sem entrar na máquina.",
+  "logSources": ["cloudtrail"],
+  "rules": ["100340"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": [],
+    "techniques": ["T1059"]
+  },
+  "severity": "high",
+  "expectedResponse": "Confirmar com o dono da instância se a troca era esperada. Se não era: restaurar o user data anterior antes da próxima partida, verificar se a instância já reiniciou com o script novo e revisar quem fez a troca.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

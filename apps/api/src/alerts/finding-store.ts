@@ -18,7 +18,8 @@ import { reputationSignals } from '../reputation/reputation-signals.js';
 import { type ContainmentSource, containmentSignal } from './containment.js';
 import type { ActiveException } from './exception-match.js';
 import type { FindingDraft } from './finding-draft.js';
-import { type EvidenceOutcome, saveFindingEvidence } from './finding-evidence.js';
+import { MAX_ALERT_EVENT_BYTES } from './alert-event.js';
+import { evidenceBytes, type EvidenceOutcome, saveFindingEvidence } from './finding-evidence.js';
 import {
   type ActiveScopedException,
   matchingScopedException,
@@ -133,6 +134,12 @@ export function findingRow(
       change: draft.change.data as Prisma.InputJsonObject,
       changeSubject: draft.change.subject,
     }),
+    // Só com o evento do alerta (lido do indexer). Acima do teto do CHECK, que derrubaria a transação e com ela o alerta,
+    // o achado entra sem ele: o `alertEventExcerpt` nunca passa do teto, e isto é só a última barreira.
+    ...(draft.alertEvent !== undefined &&
+      evidenceBytes(draft.alertEvent) <= MAX_ALERT_EVENT_BYTES && {
+        alertEvent: draft.alertEvent as Prisma.InputJsonObject,
+      }),
   };
 }
 

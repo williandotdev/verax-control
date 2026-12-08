@@ -254,6 +254,28 @@ describe('achados (T5.4 e T5.5)', () => {
       });
     });
 
+    it('com o evento guardado no achado, o detalhe o mostra e não consulta o indexer (sem log bruto, 04/12/2026)', async () => {
+      const alertEvent = {
+        rule: { id: '80202', level: 10 },
+        data: { aws: { eventName: 'StopLogging', sourceIPAddress: '198.51.100.23' } },
+        _excerpt: { version: 1, omitted: 0 },
+      };
+      const finding = await insertFinding(tenantA, { alertEvent });
+      const before = rawEvents.reads;
+      const detail = findingDetailSchema.parse(
+        (await call(readerA).get(`/v1/findings/${finding.id}`).expect(200)).body,
+      );
+      expect(detail.rawEvent).toEqual(alertEvent);
+      expect(rawEvents.reads).toBe(before);
+      // O de outro cliente continua invisível, com ou sem evento guardado.
+      await call(analystB).get(`/v1/findings/${finding.id}`).expect(404);
+    });
+
+    it('o banco recusa evento guardado que não é objeto ou passa de 8 KiB', async () => {
+      await expect(insertFinding(tenantA, { alertEvent: ['lista'] })).rejects.toThrow();
+      await expect(insertFinding(tenantA, { alertEvent: { texto: 'x'.repeat(8200) } })).rejects.toThrow();
+    });
+
     it('acima de 500 comentários, o detalhe traz os 500 mais recentes, em ordem cronológica', async () => {
       const finding = await insertFinding(tenantA);
       const start = Date.now() - 1000 * 60_000;

@@ -3,7 +3,8 @@ name: Infraestrutura como código
 # Valida o Terraform e o CloudFormation sem tocar na AWS: nenhum job tem credencial, `init` roda com `-backend=false` e nada de
 # plan/apply acontece aqui (o deploy é o deploy.yml, desligado até a conta ser configurada).
 # Sem filtro de caminho de propósito: estes checks são obrigatórios no ruleset e um filtro deixaria PRs que não
-# mexem em infra esperando para sempre. O workflow inteiro leva menos de 2 minutos.
+# mexem em infra esperando para sempre. Num PR só de documentação (scripts/ci-mudancas.sh), os jobs daqui, menos o
+# Checkov, ficam pulados pelo `if` do job, o que conta como sucesso no check obrigatório (o mesmo do ci.yml).
 
 on:
   pull_request:
@@ -31,8 +32,40 @@ env:
   TF_INPUT: '0'
 
 jobs:
+  # Igual ao do ci.yml (os cenários do classificador rodam lá): só `pesados == 'false'` pula; com a detecção falhando,
+  # a saída fica vazia e tudo roda. Push na main e workflow_call (deploy.yml) rodam tudo.
+  mudancas:
+    name: Mudanças do PR (só documentação?)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pesados: ${{ steps.classificar.outputs.pesados }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # O merge de teste do PR e os dois pais (o diff contra o primeiro é o que o PR muda na base).
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classificar
+        id: classificar
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT_NAME != pull_request ]]; then
+            echo "Evento $EVENT_NAME: roda tudo."
+            echo 'pesados=true' >>"$GITHUB_OUTPUT"
+          elif ! git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+            echo 'O checkout não é o merge de teste do PR: roda tudo.'
+            echo 'pesados=true' >>"$GITHUB_OUTPUT"
+          else
+            git diff -z --no-renames --name-only 'HEAD^1' HEAD >"$RUNNER_TEMP/mudancas"
+            bash scripts/ci-mudancas.sh <"$RUNNER_TEMP/mudancas" >>"$GITHUB_OUTPUT"
+          fi
+
   terraform:
     name: Terraform (formatação, validação e lint)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -162,6 +195,8 @@ jobs:
 
   node:
     name: Pacote do nó (scripts e compose)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -640,6 +675,8 @@ jobs:
 
   wazuh:
     name: Wazuh (scripts, compose e teste de ponta a ponta)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -725,6 +762,8 @@ jobs:
 
   prowler:
     name: Prowler (entrypoint e imagem)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -763,6 +802,8 @@ jobs:
 
   cloudformation:
     name: CloudFormation (cfn-lint e testes do conector)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -795,6 +836,7 @@ jobs:
       - name: Testes do diagnóstico somente leitura
         run: python3 -m unittest discover -b -s infra/diagnostico/tests -v
 
+  # Scanner de segurança: roda sempre, sem depender da detecção de mudanças.
   checkov:
     name: Checkov (políticas de segurança da infra)
     runs-on: ubuntu-24.04
