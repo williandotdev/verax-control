@@ -31,6 +31,8 @@ export interface ListPage<T> {
   error: unknown;
   onRetry: () => void;
   onPageChange: (page: number) => void;
+  /** Com ele, a paginação oferece o tamanho da página ("Por página"). */
+  onPageSizeChange?: ((pageSize: number) => void) | undefined;
   emptyTitle: string;
   emptyDescription: string;
   /** Com o painel aberto ao lado, a tabela esconde as colunas que se repetem no detalhe. */
@@ -173,13 +175,14 @@ export function Frame<T>({
       )}
     >
       {body}
-      {/* E-11: no celular, os botões da paginação com 44 px. */}
-      <div className="in-data-[fill=true]:mt-auto in-data-[fill=true]:border-t in-data-[fill=true]:px-3 in-data-[fill=true]:py-2 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
+      {/* E-11: no celular, os botões e o "Por página" da paginação com 44 px. */}
+      <div className="in-data-[fill=true]:mt-auto in-data-[fill=true]:border-t in-data-[fill=true]:px-3 in-data-[fill=true]:py-2 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_select]:h-11">
         <Pagination
           page={page.page}
           pageSize={page.pageSize}
           total={page.total}
           onPageChange={page.onPageChange}
+          onPageSizeChange={page.onPageSizeChange}
           busy={page.loading}
         />
       </div>

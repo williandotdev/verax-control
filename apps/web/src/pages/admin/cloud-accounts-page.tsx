@@ -74,6 +74,7 @@ import { ConnectCloudflareButton } from '@/features/cloudflare/connect-button';
 import { CloudflareZoneHealth } from '@/features/cloudflare/zone-health';
 import { useMe } from '@/features/session/session';
 import { formatRelative } from '@/lib/format';
+import { pageSizeFrom, withPaging } from '@/lib/use-client-page';
 
 const NEW = 'nova';
 const PROVIDER_OPTIONS = CLOUD_PROVIDERS.map((provider) => ({
@@ -139,7 +140,8 @@ export function CloudAccountsPage() {
   const cloudflareOauth = useCloudflareConnectMode(scope !== null) === 'oauth';
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
-  const list = useCloudAccountList(page, scope !== null);
+  const pageSize = pageSizeFrom(params, ADMIN_PAGE_SIZE);
+  const list = useCloudAccountList({ page, pageSize }, scope !== null);
   const attention = useCloudAccountSourceAttention(scope !== null);
   const open = params.get('conta');
   const setOpen = (value: string | null) =>
@@ -255,9 +257,10 @@ export function CloudAccountsPage() {
         rows={list.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={ADMIN_PAGE_SIZE}
+        pageSize={pageSize}
         total={list.data?.total ?? 0}
-        onPageChange={(next) => setParams({ pagina: String(next) })}
+        onPageChange={(next) => setParams((previous) => withPaging(previous, { page: next }))}
+        onPageSizeChange={(size) => setParams((previous) => withPaging(previous, { pageSize: size }))}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}

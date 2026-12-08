@@ -1,6 +1,7 @@
 import { Tabs } from 'radix-ui';
 import { type ReactNode, useCallback, useEffect, useRef } from 'react';
 import { type AwsAccountTab, isAwsAccountTab } from '@/features/admin/aws-account-view';
+import { ANCHOR_PREFIX_ATTRIBUTE } from '@/features/admin/aws-ui';
 
 /**
  * As abas do detalhe da conta AWS já conectada (E-04 da auditoria de UX). O conteúdo de hoje só muda de lugar: cada aba
@@ -21,6 +22,18 @@ export interface AwsAccountTabItem {
 /** O `id` do painel de uma aba: os links internos acham a aba pelo ancestral com este atributo. */
 const PANEL_ATTRIBUTE = 'data-aws-tab';
 
+/**
+ * A seção que guarda o alvo quando ele não está na tela: a linha de uma fonte em outra página da tabela das autorizadas
+ * (`ANCHOR_PREFIX_ATTRIBUTE`). A própria seção ouve o link e abre a página da linha; aqui, basta achar a aba dela.
+ */
+function holderOf(root: HTMLElement | null, id: string): Element | null {
+  for (const holder of root?.querySelectorAll(`[${ANCHOR_PREFIX_ATTRIBUTE}]`) ?? []) {
+    const prefix = holder.getAttribute(ANCHOR_PREFIX_ATTRIBUTE);
+    if (prefix && id.startsWith(prefix)) return holder;
+  }
+  return null;
+}
+
 export function AwsAccountTabs({
   tab,
   onTabChange,
@@ -37,12 +50,15 @@ export function AwsAccountTabs({
   /** Abre a aba que guarda o alvo (um `id`); devolve se achou o alvo dentro das abas. */
   const reveal = useCallback(
     (id: string): boolean => {
-      const target = id === '' ? null : root.current?.querySelector(`[id="${CSS.escape(id)}"]`);
+      if (id === '') return false;
+      const found = root.current?.querySelector(`[id="${CSS.escape(id)}"]`) ?? null;
+      const target = found ?? holderOf(root.current, id);
       const panel = target?.closest(`[${PANEL_ATTRIBUTE}]`);
       const owner = panel?.getAttribute(PANEL_ATTRIBUTE) ?? null;
       if (!target || !isAwsAccountTab(owner)) return false;
       if (owner === tab) {
-        target.scrollIntoView({ block: 'start' });
+        // A linha em outra página: a seção que a guarda rola até ela depois de abrir a página.
+        found?.scrollIntoView({ block: 'start' });
         return true;
       }
       pending.current = id;

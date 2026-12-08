@@ -226,6 +226,24 @@ describe('a lista de casos', () => {
     expect(casePath('/v1/cases/status')).toHaveLength(1);
   });
 
+  it('"Por página" vai à API e fica na URL, nos casos e nos grupos de vulnerabilidades', async () => {
+    const router = renderAt('/?por_pagina=50');
+    const table = await casesTable();
+    const asked = (path: string, size: number) =>
+      casePath(path).some(
+        (request) => new URL(request.slice(4), API_URL).searchParams.get('pageSize') === `${size}`,
+      );
+    await waitFor(() => expect(asked('/v1/cases?', 50)).toBe(true));
+    const frame = table.closest('[data-list-frame]') as HTMLElement;
+    const nav = within(frame).getByRole('navigation', { name: 'Paginação' });
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '10');
+    await waitFor(() => expect(search(router).get('por_pagina')).toBe('10'));
+    await waitFor(() => expect(asked('/v1/cases?', 10)).toBe(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Vulnerabilidades' }));
+    await groupsTable();
+    await waitFor(() => expect(asked('/v1/cases/groups', 10)).toBe(true));
+  });
+
   it('as contas batem com a lista de alertas', async () => {
     renderAt('/');
     await casesTable();

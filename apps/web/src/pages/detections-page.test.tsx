@@ -325,6 +325,30 @@ describe('Detecções: a lista', () => {
     await waitFor(() => expect(search(router).get('pagina')).toBe('2'));
   });
 
+  it('"Por página": o tamanho vai à API e fica na URL, o mesmo nas listas; a troca volta à primeira página', async () => {
+    const asked: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      const url = new URL(request.url);
+      const route = ['/v1/findings', '/v1/detections'].find((path) => url.pathname.endsWith(path));
+      if (route) asked.push(`${route} ${url.searchParams.get('page')}/${url.searchParams.get('pageSize')}`);
+    });
+    const router = renderAt('/?pagina=2&por_pagina=10');
+    await rows();
+    await waitFor(() => expect(asked).toContain('/v1/findings 2/10'));
+    const nav = screen.getByRole('navigation', { name: 'Paginação' });
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    await waitFor(() => expect(search(router).get('por_pagina')).toBe('50'));
+    expect(search(router).get('pagina')).toBeNull();
+    await waitFor(() => expect(asked).toContain('/v1/findings 1/50'));
+    // A visão Incidentes leva o mesmo tamanho.
+    await userEvent.click(screen.getByRole('button', { name: 'Incidentes' }));
+    await waitFor(() => expect(asked).toContain('/v1/detections 1/50'));
+    expect(
+      within(screen.getByRole('navigation', { name: 'Paginação' })).getByLabelText('Por página'),
+    ).toHaveValue('50');
+    server.events.removeAllListeners();
+  });
+
   it('admin_verax sem cliente escolhido é orientado a escolher um', async () => {
     renderAt('/', { me: demoMe('admin_verax', { activeTenantId: null, scopeTenantId: null }) });
     expect(await screen.findByText('Escolha um cliente')).toBeInTheDocument();

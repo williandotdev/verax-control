@@ -39,6 +39,7 @@ import { SituationStrip } from '@/features/detections/situation-strip';
 import { useMitreBandPreference, useStripPreference } from '@/features/detections/strip-preference';
 import {
   ANALYSIS_SLUGS,
+  DETECTION_PAGE_SIZE,
   DETECTION_PARAMS,
   type DetectionAnalysis,
   MOVED_ANALYSES,
@@ -60,8 +61,6 @@ import { SIDE_PANEL_QUERY, useMediaQuery, WIDE_LIST_QUERY } from '@/lib/use-medi
 import { errorMessage } from '@/lib/errors';
 import { cn } from '@/lib/cn';
 import { plural } from '@/lib/format';
-
-const PAGE_SIZE = 20;
 
 /** O nome do arquivo do CSV de cada visão. */
 const EXPORT_FILES: Readonly<Record<DetectionView, string>> = {
@@ -229,7 +228,7 @@ function DetectionsContent({
       ...(state.sort === 'severity' && { sort: 'severity' as const }),
       kind: 'incident',
       page: state.page,
-      pageSize: PAGE_SIZE,
+      pageSize: state.pageSize,
     },
     ready && listing && view === 'incidents',
   );
@@ -242,7 +241,7 @@ function DetectionsContent({
     ...(findingType !== undefined && { type: findingType }),
   };
   const findings = useFindings(
-    { ...findingFilters, ...findingExtras, page: state.page, pageSize: PAGE_SIZE },
+    { ...findingFilters, ...findingExtras, page: state.page, pageSize: state.pageSize },
     ready && decided && listing && view === 'alerts' && canFindings,
   );
 
@@ -344,6 +343,8 @@ function DetectionsContent({
             : 'Os alertas das contas conectadas aparecem aqui assim que chegam, para validar.',
         };
   const onPageChange = (page: number) => update({ page: String(page) }, { keepPage: true });
+  // "Por página" (o mesmo nas quatro listas): fica na URL, e a troca volta à primeira página.
+  const onPageSizeChange = (pageSize: number) => update({ pageSize: String(pageSize) });
 
   const range: ReportRange =
     state.periodChoice === 'custom' && filters.from && filters.to
@@ -439,7 +440,9 @@ function DetectionsContent({
       <ExportButton
         run={() =>
           casesShown
-            ? exportCases(caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: PAGE_SIZE }))
+            ? exportCases(
+                caseListQuery({ view, filters, cases: caseState, page: 1, pageSize: DETECTION_PAGE_SIZE }),
+              )
             : view === 'incidents'
               ? exportIncidents(filters, state.sort)
               : exportFindings(filters, findingExtras)
@@ -455,11 +458,12 @@ function DetectionsContent({
           rows: periods.waiting ? undefined : incidents.data?.items,
           total: incidents.data?.total ?? 0,
           page: state.page,
-          pageSize: PAGE_SIZE,
+          pageSize: state.pageSize,
           loading: incidents.isFetching && incidents.isPlaceholderData,
           error: incidents.error,
           onRetry: () => void incidents.refetch(),
           onPageChange,
+          onPageSizeChange,
           compact,
           dense,
           ...empty,
@@ -477,11 +481,12 @@ function DetectionsContent({
           rows: periods.waiting || cases.loading ? undefined : findings.data?.items,
           total: findings.data?.total ?? 0,
           page: state.page,
-          pageSize: PAGE_SIZE,
+          pageSize: state.pageSize,
           loading: findings.isFetching && findings.isPlaceholderData,
           error: findings.error,
           onRetry: () => void findings.refetch(),
           onPageChange,
+          onPageSizeChange,
           compact,
           dense,
           ...empty,
@@ -496,12 +501,14 @@ function DetectionsContent({
       filters={filters}
       cases={caseState}
       page={state.page}
+      pageSize={state.pageSize}
       ready={ready}
       compact={compact}
       dense={dense}
       selection={selection}
       onOpen={open}
       onPageChange={onPageChange}
+      onPageSizeChange={onPageSizeChange}
       onRows={setCaseOrder}
     />
   ) : (

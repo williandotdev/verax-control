@@ -24,7 +24,6 @@ import { caseCount, severityApplies } from './labels';
 import { useListSelection } from './use-list-selection';
 import { VulnerabilityGroups } from './vulnerability-groups';
 
-const PAGE_SIZE = 20;
 /** Com o menu lateral, a lista fica estreita até esta largura: as colunas que não cabem vão para baixo do título. */
 const NARROW_LIST_QUERY = '(max-width: 64rem)';
 /** Quanto tempo um alerta pode esperar por um caso antes de a tela avisar. */
@@ -34,6 +33,8 @@ interface ViewProps {
   filters: DetectionFilters;
   cases: CaseUrlState;
   page: number;
+  /** O tamanho da página ("Por página", na URL). */
+  pageSize: number;
   /** O período ainda espera o histórico do plano: nada é pedido. */
   ready: boolean;
   compact: boolean;
@@ -41,6 +42,7 @@ interface ViewProps {
   selection: DetectionSelection;
   onOpen: OpenItem;
   onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: number) => void;
   /**
    * Os casos da página na tela, na ordem da lista, para o "Anterior" e o "Próximo" do detalhe. Agrupada (as vulnerabilidades
    * por pacote, recurso ou conta), a lista não tem uma ordem só: nenhum.
@@ -123,17 +125,19 @@ function ListView({
   filters,
   cases,
   page,
+  pageSize,
   ready,
   compact,
   dense,
   selection,
   onOpen,
   onPageChange,
+  onPageSizeChange,
   onRows,
 }: ViewProps & { view: 'cases' | 'vulnerabilities' }) {
   const { canTriage, openBulk, mode } = useCasesContext();
   const [params] = useSearchParams();
-  const query = caseListQuery({ view, filters, cases, page, pageSize: PAGE_SIZE });
+  const query = caseListQuery({ view, filters, cases, page, pageSize });
   const { page: _page, pageSize: _pageSize, sort: _sort, ...filter } = query;
   const list = useCases(query, ready);
   useRecheckMode(list.error);
@@ -163,11 +167,12 @@ function ListView({
     rows,
     total,
     page,
-    pageSize: PAGE_SIZE,
+    pageSize,
     loading: list.isFetching && list.isPlaceholderData,
     error: list.error,
     onRetry: () => void list.refetch(),
     onPageChange,
+    onPageSizeChange,
     compact,
     dense,
     ...emptyTexts(view, cases, hasFilters),
@@ -237,13 +242,23 @@ function ListView({
   );
 }
 
-function GroupedView({ filters, cases, page, ready, selection, onOpen, onPageChange }: ViewProps) {
+function GroupedView({
+  filters,
+  cases,
+  page,
+  pageSize,
+  ready,
+  selection,
+  onOpen,
+  onPageChange,
+  onPageSizeChange,
+}: ViewProps) {
   const { canTriage, openBulk } = useCasesContext();
   const by = cases.grouping === 'none' ? 'package' : cases.grouping;
   const state = groupedState(cases);
   const own = { state, severity: filters.severity, accountId: filters.accountId } as const;
   const groups = useCaseGroups(
-    { queue: 'vulnerability', by, ...own, q: filters.q, page: casePage(page), pageSize: PAGE_SIZE },
+    { queue: 'vulnerability', by, ...own, q: filters.q, page: casePage(page), pageSize },
     ready,
   );
   useRecheckMode(groups.error);
@@ -263,11 +278,12 @@ function GroupedView({ filters, cases, page, ready, selection, onOpen, onPageCha
           rows: groups.data?.items,
           total: groups.data?.total ?? 0,
           page,
-          pageSize: PAGE_SIZE,
+          pageSize,
           loading: groups.isFetching && groups.isPlaceholderData,
           error: groups.error,
           onRetry: () => void groups.refetch(),
           onPageChange,
+          onPageSizeChange,
           // As colunas da tabela de grupos cabem em qualquer largura.
           dense: true,
           ...emptyTexts('vulnerabilities', cases, hasFilters),

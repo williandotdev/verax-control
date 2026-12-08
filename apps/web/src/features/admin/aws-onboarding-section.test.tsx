@@ -1048,6 +1048,69 @@ describe('conferências e o "tentar de novo" de cada uma', () => {
     }
   });
 
+  it('muitas fontes autorizadas: a tabela vem em páginas, e o link da conferência abre a página da fonte e a marca', async () => {
+    // 30 grupos lidos; o 28º parou (a conferência aponta para ele, na segunda página).
+    const sources = Array.from({ length: 30 }, (_, index) => {
+      const name = `/app/grupo-${String(index + 1).padStart(2, '0')}`;
+      return index === 27
+        ? authorizedSourceFixture('cloudwatch_log_group', 'stalled', { name, stateCode: 'no_progress' })
+        : authorizedSourceFixture('cloudwatch_log_group', 'collecting', { name });
+    });
+    const stalled = sources[27];
+    if (!stalled) throw new Error('fonte parada não criada');
+    open(
+      state('collecting', {
+        sources,
+        checks: checksFixture({
+          assume_role: { status: 'ok' },
+          identity: { status: 'ok' },
+          template: { status: 'ok' },
+          discovery: { status: 'ok' },
+          permission: { status: 'ok' },
+          collector_config: { status: 'ok' },
+          events: { status: 'failed', code: 'no_progress', sourceIds: [stalled.id] },
+        }),
+      }),
+    );
+    await banner();
+    const monitor = screen.getByRole('region', { name: 'Fontes autorizadas' });
+    const table = within(monitor).getByRole('table', { name: 'Saúde da coleta de cada fonte autorizada' });
+    const nav = within(monitor).getByRole('navigation', { name: 'Paginação' });
+    expect(nav).toHaveTextContent('1–25 de 30');
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(25);
+    expect(within(table).queryByRole('rowheader', { name: /grupo-28/ })).not.toBeInTheDocument();
+    // A nota de como o tipo é coletado: uma vez em cada página, na primeira linha do tipo.
+    const note = /aparecem com pelo menos 10 minutos de atraso/;
+    expect(within(table).getAllByText(note)).toHaveLength(1);
+
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const link = within(checkItem('Chegada de eventos')).getByRole('link', { name: /grupo-28/ });
+    expect(link).toHaveAttribute('href', `#aws-autorizada-${stalled.id}`);
+    await userEvent.click(link);
+    const row = (await within(table).findByRole('rowheader', { name: /grupo-28/ })).closest(
+      'tr',
+    ) as HTMLElement;
+    expect(row).toHaveAttribute('id', `aws-autorizada-${stalled.id}`);
+    expect(row).toHaveTextContent('Apontada pela conferência');
+    expect(nav).toHaveTextContent('26–30 de 30');
+    await waitFor(() => expect(scrolled.mock.contexts).toContain(row));
+    // Só a linha apontada tem a marca; a nota do tipo volta na primeira linha da página.
+    expect(within(table).getAllByText('Apontada pela conferência')).toHaveLength(1);
+    expect(within(table).getAllByText(note)).toHaveLength(1);
+
+    // De volta à primeira página, o mesmo link (o mesmo endereço, sem troca do `#`) leva de novo à fonte.
+    await userEvent.click(within(nav).getByRole('button', { name: 'Página anterior' }));
+    expect(within(table).queryByRole('rowheader', { name: /grupo-28/ })).not.toBeInTheDocument();
+    await userEvent.click(link);
+    expect(await within(table).findByRole('rowheader', { name: /grupo-28/ })).toBeInTheDocument();
+
+    // "Por página": todas numa página só.
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    expect(within(table).getAllByRole('rowheader')).toHaveLength(30);
+    expect(nav).toHaveTextContent('1–30 de 30');
+    window.location.hash = '';
+  });
+
   it('muitas fontes na mesma conferência: as cinco primeiras pelo nome, e as outras pelo número', async () => {
     const sources = Array.from({ length: 7 }, (_, index) =>
       authorizedSourceFixture('cloudwatch_log_group', 'authorized', { name: `/app/grupo-${index + 1}` }),
