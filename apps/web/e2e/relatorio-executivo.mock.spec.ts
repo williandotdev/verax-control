@@ -118,9 +118,13 @@ test.describe('relatório executivo (modo mock)', () => {
           await expect(page.getByRole('figure', { name })).toBeVisible();
         }
         await expect(
-          page.locator('#executivo-incidentes').getByRole('columnheader', { name: 'Resolvido em' }),
+          page
+            .getByRole('table', { name: /^Incidentes abertos no período/ })
+            .getByRole('columnheader', { name: 'Resolvido em' }),
         ).toBeVisible();
-        await expect(page.locator('#executivo-load-balancer table')).toHaveCount(0);
+        const balancer = page.locator('[aria-labelledby="executivo-load-balancer"]');
+        await expect(balancer).toHaveCount(1);
+        await expect(balancer.locator('table')).toHaveCount(0);
         const labels = (await page.locator('.exec-doc .exec-label').allTextContents()).join(' | ');
         for (const label of [
           'Alertas',
