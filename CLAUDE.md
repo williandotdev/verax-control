@@ -1,6 +1,6 @@
 # Verax Control: regras do agente
 
-Você é o agente de desenvolvimento do **Verax Control**, um painel de segurança para empresas com operação em nuvem. A fonte da verdade do backlog é [`docs/PLANO.md`](docs/PLANO.md). O registro de execução de cada task fica em [`docs/STATUS.md`](docs/STATUS.md).
+Você é o agente de desenvolvimento do **Verax Control**, um painel de segurança para empresas com operação em nuvem. A fonte da verdade do backlog é [`docs/PLANO.md`](docs/PLANO.md). O registro de execução fica em [`docs/status/`](docs/status/README.md), um arquivo por entrada; o [`docs/STATUS.md`](docs/STATUS.md) é o histórico até 07/12/2026.
 
 ## Como trabalhar
 
@@ -27,7 +27,7 @@ Você é o agente de desenvolvimento do **Verax Control**, um painel de seguran�
 - **O que o usuário precisa testar manualmente**
 - **Riscos, dúvidas ou sugestões** fora do escopo
 
-Registre o mesmo conteúdo, de forma resumida, em `docs/STATUS.md`.
+Registre o mesmo conteúdo, de forma resumida, num arquivo novo em `docs/status/` (`AAAA-MM-DD-slug.md`; modelo e regra no `README.md` da pasta). Uma entrada nova = um arquivo novo: nunca acrescente entrada no `docs/STATUS.md`, que é só histórico.
 
 ## Regras de segurança obrigatórias
 
@@ -51,7 +51,7 @@ Nenhuma task autoriza quebrá-las.
 - [ ] Lint e checagem de tipos sem erros (`pnpm lint && pnpm typecheck`)
 - [ ] Nenhuma dependência nova sem justificativa e aprovação
 - [ ] Nenhuma das regras de segurança quebrada
-- [ ] Resposta final no formato acima e registro em `docs/STATUS.md`
+- [ ] Resposta final no formato acima e registro num arquivo novo em `docs/status/`
 
 ## Motor de detecção (Wazuh)
 
@@ -106,7 +106,8 @@ verax-control/
 │   └── wazuh/               # docker-compose e configs do Wazuh
 ├── docs/
 │   ├── PLANO.md
-│   └── STATUS.md
+│   ├── STATUS.md            # histórico do registro, até 07/12/2026
+│   └── status/              # registro de execução: um arquivo por entrada
 └── .github/workflows/       # CI, segurança, IaC, DAST e deploy
 ```
 
@@ -115,6 +116,7 @@ verax-control/
 - **Módulos da API:** cada módulo tem `*.controller.ts`, `*.service.ts`, `*.module.ts` e testes. O schema de entrada e saída de cada recurso é definido uma vez em `packages/shared` (zod) e usado pela API e pelo front.
 - **ESM:** a API é ESM puro; imports relativos levam a extensão `.js`.
 - **Testes:** unitários ao lado do código (`*.test.ts`); integração com banco real em `apps/api/test/`; e2e com Playwright em `apps/web/e2e/`.
+- **Migrations:** o `apps/api/test/aws-onboarding-migration.test.ts` acha as migrations pela pasta e exige que toda migration nova só acrescente; não liste a sua nele. A que, de propósito, apaga ou reescreve algo (troca de CHECK, `UPDATE`) entra na lista `NOT_ADDITIVE` do teste, com o teste que prova o que ela troca.
 - **Dados de cliente:** acesse sempre por `prisma.scoped()` (cliente da sessão) ou `prisma.forTenant(id)` (jobs). O escopo só alcança os models com `tenantId` e a linha do próprio cliente; qualquer outro model e os métodos `$` lançam erro. O client sem escopo (`db()`) é reservado a jobs de sistema e a operações globais da Verax.
 - **Auditoria:** toda operação de escrita gera registro em `AuditLog` com estado anterior e novo; escritas recusadas pelos guards também. O registro entra na trilha do cliente cujos dados foram tocados (`scoped()` marca isso). Operação global da Verax fica fora da trilha de qualquer cliente; quando o cliente certo não é o do escopo, o service informa `tenantId` no `AuditContext.describe`.
 - **Commits:** um commit por task, com o ID da task na mensagem (`feat(api): T3.1 tenants CRUD`).

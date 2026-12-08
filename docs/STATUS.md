@@ -1,5 +1,11 @@
 # Status de execução
 
+> **Entradas novas não entram mais aqui.** Desde 07/12/2026, cada entrada é um arquivo novo em
+> [`docs/status/`](status/README.md), com o nome `AAAA-MM-DD-slug.md` (a data do dia e o assunto), um título `#` com o
+> assunto e a data, e os itens de sempre: **Por quê**, **Arquivos**, **Dependências novas**, **Testes**, **Definição de
+> pronto**, **Teste manual** e **Riscos e pendências**. O modelo e a regra estão em
+> [`docs/status/README.md`](status/README.md). Este arquivo fica como histórico do que veio antes.
+
 Registro de cada task executada: arquivos, dependências, testes, definição de pronto, teste manual e riscos.
 O campo "Status" no `PLANO.md` só é marcado como concluído depois da confirmação do responsável pelo produto.
 

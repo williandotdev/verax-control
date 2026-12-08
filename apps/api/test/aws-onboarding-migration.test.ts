@@ -40,46 +40,32 @@ const OWNERSHIP = '20261124150000_cloudwatch_alert_ownership';
 const CHOSEN = '20261124160000_aws_chosen_capabilities';
 /** E a do número de sequência do sinal `applied` na prova do dono: uma coluna, com o CHECK dela. */
 const APPLIED_SEQ = '20261124170000_cloudwatch_ownership_applied_seq';
-/** As da conexão do Cloudflare por OAuth, de outro trabalho (`cloudflare-oauth-schema.test.ts`). */
-const CLOUDFLARE_OAUTH = '20261125120000_cloudflare_oauth';
-const CLOUDFLARE_OAUTH_CONNECT = '20261126120000_cloudflare_oauth_connect';
-/** A seguinte, de outro trabalho: a base dos casos (`alert-cases-migration.test.ts`). */
+/** A base dos casos, de outro trabalho (`alert-cases-migration.test.ts`). */
 const ALERT_CASES = '20261127120000_alert_cases';
-/** E, de outro trabalho, só índices: os alertas a validar da Torre e os e-mails ao contato de escalonamento na hora. */
-const UNTRIAGED_INDEX = '20261128120000_finding_untriaged_index';
-const NOTICE_INDEX = '20261128120000_notification_escalation_index';
-/** E a do autovacuum da tabela de alertas, que a atribuição dos casos atualiza (`case-assign.test.ts`). */
-const FINDING_AUTOVACUUM = '20261129120000_finding_autovacuum';
-/** E a dos ataques web pelos logs do ALB (`web-logs-migration.test.ts`). */
-const WEB_LOGS = '20261130120000_web_logs';
-/** E a dos contratos deles, com mais uma nota no CHECK da descoberta (`web-logs-contracts-migration.test.ts`). */
+/** A dos contratos dos ataques web, com mais uma nota no CHECK da descoberta (`web-logs-contracts-migration.test.ts`). */
 const WEB_CONTRACTS = '20261201120000_web_logs_contracts';
 const WEB_CONTRACTS_NOTE = 'aws_cost_alb_logs';
-/** O índice dos avisos de um caso. */
-const CASE_NOTICE_INDEX = '20261202120000_notification_case_index';
-/** E a das chaves de acesso nas amostras do caso. */
-const CASE_ACCESS_KEYS = '20261203120000_case_access_keys';
-/** E a das exceções amplas a partir de um caso (`scoped-exceptions-migration.test.ts`). */
-const SCOPED_EXCEPTIONS = '20261204120000_scoped_exceptions';
-/** Alerta-explicado: a alteração registrada no achado. */
-const FINDING_CHANGE = '20261205120000_finding_change';
-/** O log de acesso do ALB ligado pelo painel. */
-const WEB_ALB_LOGGING = '20261205130000_web_alb_logging';
-/** As regras de detecção por cliente (`detection-rules.test.ts`): três tabelas novas, nada mais. */
-const DETECTION_RULES = '20261206120000_detection_rules';
 /** O modelo 4 do papel de leitura: os dois CHECKs da conta com a autorização `runtime` a mais. */
 const READER_RUNTIME = '20261206140000_aws_reader_runtime';
-/** Os bloqueios do WAF (só leitura): três tabelas novas. */
-const WAF_BLOCKS = '20261207120000_waf_blocks';
-/** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
-const FINDING_OUTCOME = '20261207130000_finding_outcome';
-/** O bloqueio com aprovação: dois valores do enum dos avisos e três tabelas novas. */
-const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
-const WAF_BLOCKING = '20261208110000_waf_blocking';
-/** O histórico do cliente (a linha de base): duas tabelas novas, nada mais. */
-const TENANT_BASELINE = '20261208120000_tenant_baseline';
-// A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
-const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
+
+/**
+ * As exceções à regra de que, desta em diante, toda migration só acrescenta: as que, de propósito, trocam algo que já
+ * existe, cada uma com o teste que prova o que ela troca. As outras o teste acha sozinho, pela pasta: migration nova que
+ * só acrescenta não mexe neste arquivo. Migration nova que apaga ou reescreve quebra o teste até entrar aqui, com o
+ * teste dela.
+ */
+const NOT_ADDITIVE: readonly string[] = [
+  // Troca o CHECK da descoberta pelo mesmo, com uma nota a mais (o teste da nota dos flow logs, abaixo).
+  FLOW_NOTE,
+  // O `UPDATE` fica no corpo das funções dos contadores do caso; nada do que existe muda (o teste dela).
+  ALERT_CASES,
+  // Troca o CHECK da descoberta pelo mesmo, com mais uma nota (o teste dela).
+  WEB_CONTRACTS,
+  // Troca os dois CHECKs da conta pelos mesmos, com a autorização `runtime` a mais (o teste do modelo 4, abaixo).
+  READER_RUNTIME,
+];
+/** O que não é só acrescentar: apagar, reescrever linhas ou mudar uma coluna. */
+const REWRITES = /\bDROP\b|DELETE FROM|^\s*UPDATE\b|\bTRUNCATE\b|ALTER COLUMN/im;
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -122,61 +108,23 @@ function listedAfter(definition: string, marker: string): string[] {
 }
 
 describe(`migration ${MIGRATION}`, () => {
-  it('só acrescenta, ela e a do limite do "Tentar de novo", que vem depois: nada é apagado nem reescrito', () => {
-    expect(migrations.slice(migrations.indexOf(MIGRATION) + 1)).toEqual([
-      RETRY_LIMIT,
-      FLOW_NOTE,
-      OWNERSHIP,
-      CHOSEN,
-      APPLIED_SEQ,
-      CLOUDFLARE_OAUTH,
-      CLOUDFLARE_OAUTH_CONNECT,
-      ALERT_CASES,
-      UNTRIAGED_INDEX,
-      NOTICE_INDEX,
-      FINDING_AUTOVACUUM,
-      WEB_LOGS,
-      WEB_CONTRACTS,
-      CASE_NOTICE_INDEX,
-      CASE_ACCESS_KEYS,
-      SCOPED_EXCEPTIONS,
-      FINDING_CHANGE,
-      WEB_ALB_LOGGING,
-      DETECTION_RULES,
-      READER_RUNTIME,
-      WAF_BLOCKS,
-      FINDING_OUTCOME,
-      WAF_BLOCK_NOTICES,
-      WAF_BLOCKING,
-      TENANT_BASELINE,
-      SESSION_CONSOLE_MFA,
-    ]);
-    const additive = [
-      MIGRATION,
-      RETRY_LIMIT,
-      OWNERSHIP,
-      CHOSEN,
-      APPLIED_SEQ,
-      UNTRIAGED_INDEX,
-      NOTICE_INDEX,
-      CASE_NOTICE_INDEX,
-      CASE_ACCESS_KEYS,
-      SCOPED_EXCEPTIONS,
-      FINDING_CHANGE,
-      WEB_ALB_LOGGING,
-      DETECTION_RULES,
-      WAF_BLOCKS,
-      WAF_BLOCK_NOTICES,
-      WAF_BLOCKING,
-      TENANT_BASELINE,
-      SESSION_CONSOLE_MFA,
-    ];
+  it('só acrescenta, ela e todas as que vêm depois, fora as exceções: nada é apagado nem reescrito', () => {
+    expect(migrations).toContain(MIGRATION);
+    const later = migrations.slice(migrations.indexOf(MIGRATION) + 1);
+    // As duas que o banco existente, abaixo, aplica logo depois desta.
+    expect(later.slice(0, 2)).toEqual([RETRY_LIMIT, FLOW_NOTE]);
+    // Toda exceção existe e vem depois desta: uma renomeada ou apagada não fica esquecida na lista.
+    expect(NOT_ADDITIVE.filter((name) => !later.includes(name))).toEqual([]);
+    const additive = [MIGRATION, ...later.filter((name) => !NOT_ADDITIVE.includes(name))];
+    expect(additive).toContain(RETRY_LIMIT);
     for (const name of additive) {
       const sql = sqlOf(name);
-      expect(sql, name).not.toMatch(/\bDROP\b|DELETE FROM|^\s*UPDATE\b|\bTRUNCATE\b|ALTER COLUMN/im);
+      expect(sql, name).not.toMatch(REWRITES);
       // Os buckets cadastrados continuam nas colunas da conta.
       expect(sql, name).not.toMatch(/DROP COLUMN/i);
     }
+    // E cada exceção troca mesmo algo: a que só acrescentasse sairia da lista e voltaria para a regra.
+    for (const name of NOT_ADDITIVE) expect(sqlOf(name), name).toMatch(REWRITES);
     // A segunda é uma coluna só, sem valor obrigatório: as fontes que já existem ficam como estão.
     const statements = sqlOf(RETRY_LIMIT)
       .split('\n')
