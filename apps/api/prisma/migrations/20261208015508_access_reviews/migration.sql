@@ -91,7 +91,7 @@ ALTER TABLE "AccessReviewItem" ADD CONSTRAINT "AccessReviewItem_decision_check"
     CHECK ("decision" IS NULL OR "decision" IN ('keep', 'remove'));
 -- "Manter" sempre com justificativa; toda decisão com data e nome de quem decidiu.
 ALTER TABLE "AccessReviewItem" ADD CONSTRAINT "AccessReviewItem_keep_justified_check"
-    CHECK ("decision" IS DISTINCT FROM 'keep' OR char_length(btrim("justification")) >= 3);
+    CHECK ("decision" IS DISTINCT FROM 'keep' OR coalesce(char_length(btrim("justification")), 0) >= 3);
 ALTER TABLE "AccessReviewItem" ADD CONSTRAINT "AccessReviewItem_decided_check"
     CHECK (("decision" IS NULL) = ("decidedAt" IS NULL) AND ("decision" IS NULL) = ("decidedByName" IS NULL));
 

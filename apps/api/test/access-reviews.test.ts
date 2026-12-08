@@ -57,32 +57,33 @@ describe('revisão trimestral dos acessos privilegiados', () => {
 
   /** Uma revisão direto no banco (sem a API), para os testes que não dependem da foto. */
   async function seedReview(tenantId: string, status: 'in_progress' | 'completed', completedAt?: Date) {
-    return prisma.accessReview.create({
+    // A identidade vai à parte, com o cliente explícito: na criação aninhada o `tenantId` vem da chave composta da
+    // revisão e não é aceito no corpo.
+    const review = await prisma.accessReview.create({
       data: {
         tenantId,
         status,
         startedByName: 'Semente',
         ...(status === 'completed' && { completedAt: completedAt ?? new Date(), completedByName: 'Semente' }),
-        items: {
-          create: [
-            {
-              tenantId,
-              kind: 'aws_root',
-              accountId: ACCOUNT,
-              identifier: `arn:aws:iam::${ACCOUNT}:root`,
-              label: `Root da conta ${ACCOUNT}`,
-              reasons: ['root_account'],
-              ...(status === 'completed' && {
-                decision: 'remove',
-                decidedAt: new Date(),
-                decidedByName: 'Semente',
-              }),
-            },
-          ],
-        },
       },
-      include: { items: true },
     });
+    await prisma.accessReviewItem.create({
+      data: {
+        tenantId,
+        reviewId: review.id,
+        kind: 'aws_root',
+        accountId: ACCOUNT,
+        identifier: `arn:aws:iam::${ACCOUNT}:root`,
+        label: `Root da conta ${ACCOUNT}`,
+        reasons: ['root_account'],
+        ...(status === 'completed' && {
+          decision: 'remove',
+          decidedAt: new Date(),
+          decidedByName: 'Semente',
+        }),
+      },
+    });
+    return prisma.accessReview.findUniqueOrThrow({ where: { id: review.id }, include: { items: true } });
   }
 
   beforeAll(async () => {
@@ -290,6 +291,13 @@ describe('revisão trimestral dos acessos privilegiados', () => {
       prisma.accessReviewItem.update({
         where: { id: item.id },
         data: { decision: 'keep', justification: ' ', decidedAt: new Date(), decidedByName: 'X' },
+      }),
+    ).rejects.toThrow();
+    // Sem justificativa nenhuma (nulo) também: o CHECK não deixa o nulo passar.
+    await expect(
+      prisma.accessReviewItem.update({
+        where: { id: item.id },
+        data: { decision: 'keep', justification: null, decidedAt: new Date(), decidedByName: 'X' },
       }),
     ).rejects.toThrow();
   });
