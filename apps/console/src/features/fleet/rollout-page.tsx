@@ -52,7 +52,7 @@ export function RolloutPage() {
             Versões
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">
+        <h1 className="text-page">
           Rodada <span className="font-mono">{rollout.release}</span>
         </h1>
         <p className="text-sm text-muted-foreground">

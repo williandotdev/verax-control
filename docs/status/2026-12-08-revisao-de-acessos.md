@@ -2,7 +2,7 @@
 
 - **Por quê:** promessa do playbook comercial ("a cada trimestre: revisão dos acessos privilegiados") que o produto
   ainda não tinha.
-- **O que mudou:** tela "Acessos" (`/acessos`, grupo Operação) e módulo `apps/api/src/access-reviews/`. Uma campanha
+- **O que mudou:** tela "Acessos" (`/acessos`, grupo Gestão) e módulo `apps/api/src/access-reviews/`. Uma campanha
   por vez: no início, a foto das identidades privilegiadas; o administrador do cliente marca "manter" (com
   justificativa curta) ou "remover"; ao concluir, ficam quem concluiu e quando, e a próxima vence em 90 dias (aviso
   "Revisão vencida" e lembrete na tela). A Verax (`admin_verax`) acompanha só lendo. O produto só lê: "remover" é a
@@ -20,7 +20,9 @@
   `GET /v1/access-reviews/:id`, `POST /v1/access-reviews`, `PATCH /v1/access-reviews/:id/items/:itemId`,
   `POST /v1/access-reviews/:id/complete`. Ler: `users:read`; escrever: `users:write` e só `admin_cliente` (403 para o
   resto). Sem permissão nova no `/v1/me`.
-- **Migration:** `20261208015508_access_reviews` (só acrescenta: `AccessReview` e `AccessReviewItem`, CHECKs e índice
+- **Arquivos:** `apps/api/src/access-reviews/`, `packages/shared/src/access-reviews.ts`, `apps/web/src/pages/access-review-page.tsx`,
+  `apps/web/src/features/access-review/` e `apps/web/src/mocks/access-reviews-handlers.ts`.
+- **Dependências novas:** nenhuma. **Migration:** `20261208015508_access_reviews` (só acrescenta: `AccessReview` e `AccessReviewItem`, CHECKs e índice
   parcial único de uma em andamento por cliente).
 - **Modo demonstração:** uma revisão concluída há 100 dias (vencida) e uma em andamento, com identidades fictícias.
 - **Testes:** unidade das fontes (`privileged-identities.test.ts`), teste de banco (`test/access-reviews.test.ts`:
@@ -28,5 +30,6 @@
   `acessos.mock.spec.ts` (axe nos dois temas, 1280 e 360 px).
 - **Definição de pronto:** critérios de aceite ✔ (sem a ligação com o plano de correções, ver abaixo) · testes ✔ · lint
   ✔ · tipos ✔ · dependências n/a · regras de segurança ✔
-- **Riscos e pendências:** a ligação "remover" → ação de correção depende do PR do plano de correções; o menu "Operação"
-  passou a ter 5 entradas (o teste da R-09 aceita 5 só nele).
+- **Teste manual:** num cliente com conta AWS, iniciar a revisão em "Acessos", conferir a foto (root, usuários IAM com
+  risco, administradores do painel), decidir e concluir; com a Verax, conferir que só lê.
+- **Riscos e pendências:** a ligação "remover" → ação de correção depende do PR do plano de correções.

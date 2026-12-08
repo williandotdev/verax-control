@@ -17,7 +17,7 @@ export function TenantListPage() {
     <div className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl space-y-1">
-          <h1 className="text-2xl font-semibold">Clientes</h1>
+          <h1 className="text-page">Clientes</h1>
           <p className="text-sm text-muted-foreground">
             Os ambientes dos clientes: os que compraram pelo site e os de contrato direto, cadastrados aqui. O
             provisionamento é o mesmo para os dois; o detalhe mostra cada passo.

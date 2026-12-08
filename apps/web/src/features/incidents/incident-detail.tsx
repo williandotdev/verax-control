@@ -5,6 +5,7 @@ import { SeverityBadge } from '@/components/security/severity-badge';
 import { Timeline } from '@/components/security/timeline';
 import { SelectField } from '@/components/ui/select-field';
 import { FINDING_SOURCE_LABELS, findingOriginId } from '@/features/findings/labels';
+import { GuidanceSection } from '@/features/incidents/guidance';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
 import { selectionSearch } from '@/features/detections/url-state';
 import {
@@ -28,7 +29,16 @@ const NO_ASSIGNEE = '';
  * na mesma janela; para quem opera, "Editar alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE.
  * Numa coluna só, a mesma no celular, onde a janela ocupa a tela.
  */
-export function IncidentDetailView({ incident, canWrite }: { incident: IncidentDetail; canWrite: boolean }) {
+export function IncidentDetailView({
+  incident,
+  canWrite,
+  canGuide = false,
+}: {
+  incident: IncidentDetail;
+  canWrite: boolean;
+  /** A equipe da Verax registra a orientação do incidente crítico (`GUIDANCE_PERMISSION`). */
+  canGuide?: boolean;
+}) {
   const [params] = useSearchParams();
   const keys = parseKeys(incident.keys);
   const assets: [string, string[]][] = [
@@ -73,6 +83,8 @@ export function IncidentDetailView({ incident, canWrite }: { incident: IncidentD
           <strong>Primeiro passo:</strong> {incidentRecommendation(incident)}
         </p>
       </section>
+
+      <GuidanceSection incidentId={incident.id} canGuide={canGuide} />
 
       <StatusAndAssignee incident={incident} canWrite={canWrite} />
 

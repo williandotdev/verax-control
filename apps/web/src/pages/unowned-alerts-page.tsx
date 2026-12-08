@@ -118,7 +118,7 @@ export function UnownedAlertsPage() {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Alertas sem dono</h1>
+        <h1 className="text-page">Alertas sem dono</h1>
         {/* R-04: as duas frases que dizem a regra à vista; o resto, a um clique. */}
         <p className="text-sm text-muted-foreground">
           Alertas que não foram atribuídos a nenhum cliente. Quase sempre falta cadastrar uma conta ou um

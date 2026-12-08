@@ -58,6 +58,9 @@ const FAMILY_HINTS = [
   ['java', 'java'],
   ['node', 'node'],
   ['axios', 'node'],
+  // O `fetch` do Node usa o undici; o httpx é a biblioteca HTTP do Python (o padrão dele já diz `python-httpx`).
+  ['undici', 'node'],
+  ['httpx', 'python'],
   ['php', 'php'],
   ['postman', 'postman'],
   ['bot', 'other_bot'],

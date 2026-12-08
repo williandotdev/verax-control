@@ -50,7 +50,7 @@ export function CheckPanel({ version, blockedReason }: { version: string; blocke
           </label>
           <select
             id={`${ids}-modelo`}
-            className="h-9 min-w-56 rounded-md border border-border-strong bg-surface-raised px-2 text-sm"
+            className="h-9 min-w-56 rounded-field border border-border-strong bg-surface-raised px-2 text-sm"
             value={model}
             onChange={(event) => setModel(event.target.value)}
           >

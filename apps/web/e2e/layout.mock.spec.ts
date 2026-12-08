@@ -21,7 +21,8 @@ test.describe('estrutura e navegação (modo mock)', () => {
       'Bloqueios',
       'Postura cloud',
       'Ativos e identidades',
-      // Revisão de acessos (08/12/2026): só quem administra.
+      // Gestão (08/12/2026): o relatório executivo, para todos os papéis, e a revisão de acessos, só quem administra.
+      'Relatório executivo',
       'Acessos',
       // R-09: Fontes, Regras e Conta no lugar de "Administração"; Clientes no grupo da Verax.
       'Fontes',

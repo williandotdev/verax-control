@@ -1,7 +1,7 @@
 {
   "id": "SC-0002",
   "title": "Força bruta e adivinhação de senha",
-  "goal": "Detectar tentativas repetidas de login de um mesmo endereço ou espalhadas: no console da AWS, em porta de administração remota vista nos flow logs, nas rotas de login atrás do balanceador e do Cloudflare e nos logins das instâncias com agente. Inclui a falha seguida de sucesso, que pode indicar que a senha foi descoberta; quando o mesmo endereço passou pela recuperação de senha entre as falhas e o sucesso, nos logs do balanceador, o alerta desce dois degraus, porque parece alguém que esqueceu a senha.",
+  "goal": "Detectar tentativas repetidas de login de um mesmo endereço ou espalhadas: no console da AWS, em porta de administração remota vista nos flow logs, nas rotas de login atrás do balanceador (inclusive a força bruta lenta, somando todos os endereços em horas, contra o normal da rota) e do Cloudflare e nos logins das instâncias com agente. Inclui a falha seguida de sucesso, que pode indicar que a senha foi descoberta; quando o mesmo endereço passou pela recuperação de senha entre as falhas e o sucesso, nos logs do balanceador, o alerta desce dois degraus, porque parece alguém que esqueceu a senha.",
   "logSources": ["cloudtrail", "vpc_flow", "cloudflare_waf", "alb", "wazuh_agent"],
   "rules": [
     "80254",
@@ -11,6 +11,7 @@
     "990405",
     "990406",
     "990407",
+    "990408",
     "2502",
     "3357",
     "3651",

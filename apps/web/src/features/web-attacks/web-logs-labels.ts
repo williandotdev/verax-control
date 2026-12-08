@@ -61,6 +61,26 @@ export const WEB_RULE_TEXTS: Readonly<Record<string, RuleText>> = {
     title: 'Força bruta distribuída numa rota de login',
     what: 'Muitos endereços, cada um com poucas tentativas, atacaram a mesma rota de login ao mesmo tempo.',
   },
+  '990408': {
+    title: 'Força bruta lenta numa rota de login, somando todos os endereços',
+    what: 'Em 1, 6 ou 24 horas, a rota de login teve muito mais falhas que o normal dela para o horário, somando todos os endereços. É o ataque lento, ou espalhado por muitos endereços, que nenhum limite por endereço vê.',
+  },
+  '990409': {
+    title: 'Cliente de script com sucesso numa rota que exige credencial',
+    what: 'Um programa (curl, Python, Go, Node e parecidos), que esta rota nunca tinha atendido, recebeu respostas de sucesso numa rota que recusa quem não tem credencial. Pode ser uma credencial válida usada por automação. Confira se a integração é sua.',
+  },
+  '990410': {
+    title: 'Sondagem de rotas administrativas respondidas (sem 404)',
+    what: 'Rotas de administração, de filas ou de dinheiro (saque, repasse, estorno) que ninguém costumava pedir foram procuradas e responderam, em vez de dizer que não existem. Alguém está mapeando o que a aplicação tem de sensível.',
+  },
+  '990411': {
+    title: 'Enumeração distribuída de identificadores numa rota',
+    what: 'Muitos identificadores diferentes foram lidos com sucesso na mesma rota, por muitos endereços com poucas leituras cada, muito acima do normal dela. É a coleta em série de dados que escapa do limite por endereço.',
+  },
+  '990412': {
+    title: 'Rota sensível acessada fora do padrão',
+    what: 'Uma rota que você declarou como sensível (dinheiro ou gestão) respondeu com sucesso a um cliente de script ou a um país que ela nunca tinha atendido, ou num volume muito acima do normal dela.',
+  },
 };
 
 export function webRuleTitle(ruleId: string): string {
@@ -81,9 +101,13 @@ export function severityOfLevel(level: number): Exclude<Severity, 'ok'> {
   return level >= 7 ? 'medium' : 'low';
 }
 
-/** As regras que uma fonte confiável nunca cala, e as que ela cala. */
-export const NEVER_SILENCED_RULES = ['990403', '990406', '990407'] as const;
+/**
+ * As regras que uma fonte confiável nunca cala, as que ela cala (e conta o que calou) e as por rota, que nem contam o
+ * tráfego dela.
+ */
+export const NEVER_SILENCED_RULES = ['990403', '990406', '990407', '990408'] as const;
 export const SILENCED_RULES = ['990401', '990402', '990404', '990405'] as const;
+export const NOT_COUNTED_RULES = ['990409', '990410', '990411', '990412'] as const;
 
 // --- Modo ---
 
@@ -207,6 +231,10 @@ export const WEB_ROUTE_KIND_TEXTS: Readonly<Record<WebRouteKind, { label: string
     label: 'Não é login',
     hint: 'Só diz que a rota não é de login. Não cala sondagem, enumeração nem caminho sensível respondido.',
   },
+  sensitive: {
+    label: 'Sensível (dinheiro ou gestão)',
+    hint: 'Saldo, saque, conciliação, estorno, relatórios. Depois de 7 dias aprendendo o uso normal, o acesso fora do padrão (cliente de script, país novo, volume acima do normal) vira alerta.',
+  },
 };
 
 export const WEB_ROUTE_METHOD_LABELS: Readonly<Record<WebRouteMethod, string>> = {
@@ -253,6 +281,14 @@ const ENGINE_NOTE_TEXTS: Readonly<Record<string, { title: string; text: string }
   truncated: {
     title: 'As contagens são o mínimo.',
     text: 'Houve mais endereços ou caminhos do que cabe na memória da detecção. Os ataques maiores continuam aparecendo.',
+  },
+  api_truncated: {
+    title: 'A contagem por rota chegou ao limite de memória.',
+    text: 'As rotas com mais movimento deixaram de ser medidas por inteiro, e os números delas são o mínimo. As rotas quietas continuam medidas, para a leitura em série de identificadores aparecer nelas.',
+  },
+  api_baseline_full: {
+    title: 'O normal das rotas está no limite.',
+    text: 'Nas últimas 24 horas, alguma rota nova não pôde entrar no normal guardado (pode ser alguém inventando caminhos). As rotas com 7 dias de história nunca saem por isso. A que ficou de fora segue sem normal próprio, e nela as regras que dependem do normal só contam na observação.',
   },
 };
 

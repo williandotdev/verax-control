@@ -1054,7 +1054,7 @@ export class WebLogsCollector {
     const { item, source, reader, target } = pass;
     const engine = this.engineOf(item, target, backlogClock(index), Math.max(BACKLOG_SHARE, this.share));
     const stored = await this.storedState(source.sourceId, source.tenantId);
-    if (stored !== null) this.restore(engine, stored);
+    if (stored !== null) this.restore(engine, stored, pass.nowMs);
     const config = await loadSourceConfig(this.prisma, source, new Date(pass.nowMs));
     engine.configure({
       now: pass.nowMs,
@@ -1235,10 +1235,14 @@ export class WebLogsCollector {
     });
   }
 
-  /** O resumo do dia guardado volta para o motor; o que não serve é deixado de lado, e o dia recomeça. */
-  private restore(engine: WebLogEngine, stored: { version: number; state: unknown }): void {
-    const { digest } = readEngineState(stored.version, stored.state);
+  /**
+   * O resumo do dia e a linha de base do abuso de API guardados voltam para o motor; o que não serve é deixado de lado, e o
+   * dia (ou o aprendizado) recomeça.
+   */
+  private restore(engine: WebLogEngine, stored: { version: number; state: unknown }, now: number): void {
+    const { digest, api: baseline } = readEngineState(stored.version, stored.state);
     if (digest !== null) engine.restore(digest);
+    if (baseline !== null) engine.restoreHistory(baseline, now);
   }
 
   private async memoryOf(
@@ -1272,7 +1276,7 @@ export class WebLogsCollector {
       trusted: config.trusted,
       detections: config.detections,
     });
-    if (stored !== null) this.restore(engine, stored);
+    if (stored !== null) this.restore(engine, stored, now.getTime());
     const saved = readEngineState(stored?.version ?? 0, stored?.state);
     const memory: SourceMemory = {
       identity,
@@ -1299,6 +1303,7 @@ export class WebLogsCollector {
     if (memory.savedThrough !== null && closedThrough <= memory.savedThrough) return;
     const json = writeEngineState({
       digest: memory.live.engine.snapshot(),
+      api: memory.live.engine.historySnapshot(),
       observation: memory.observation.state(),
       suppressed: memory.suppressed,
       notes: memory.notes,

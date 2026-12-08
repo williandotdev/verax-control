@@ -1,4 +1,5 @@
 import { type AlbLine, parseAlbLine } from './alb/alb-line.js';
+import type { ApiSlot } from './api-watch.js';
 import type { ClientClass, ClientClassifier } from './client-class.js';
 import type { DetectionSlot } from './detections.js';
 import { methodOf, type WebMethod } from './evidence.js';
@@ -48,6 +49,21 @@ export interface LineObserver {
   readonly active: boolean;
   see(slot: Slot, input: ObservedLine): void;
   release(slot: Slot): void;
+}
+
+/** Vários observadores como um: a linha é montada uma vez, para os que têm o que contar. */
+export function combineObservers(observers: readonly LineObserver[]): LineObserver {
+  return {
+    get active() {
+      return observers.some((observer) => observer.active);
+    },
+    see(slot, input) {
+      for (const observer of observers) if (observer.active) observer.see(slot, input);
+    },
+    release(slot) {
+      for (const observer of observers) observer.release(slot);
+    },
+  };
 }
 
 /**
@@ -212,6 +228,8 @@ export class LoginCell {
   /** As três primeiras falhas e, da quarta em diante, a série de 10 s. */
   early: number[] = [];
   series = -1;
+  /** A 990405 apontou este cliente nesta rota: as falhas dele ficam fora da soma da 990408 (`api-history.ts`). */
+  pointed = false;
 
   get failures(): number {
     return this.open + this.blocked;
@@ -231,6 +249,14 @@ export interface LoginRoute {
   declaredCodes: boolean;
   multiplier: number;
   attempts: number;
+  /** Todas as falhas (as barradas pelo WAF também), de todos os clientes: a soma da 990408, que sobrevive aos tetos. */
+  failures: number;
+  /**
+   * As falhas e as tentativas das células apontadas pela 990405 que já saíram da lista (`LoginCell.pointed`): continuam
+   * fora da soma da 990408.
+   */
+  pointedFailures: number;
+  pointedAttempts: number;
   /** Recusas da aplicação que não são limite de taxa: provam que a rota distingue falha de sucesso. */
   hard: number;
   cells: Map<string, { client: ClientRef; cell: LoginCell }>;
@@ -313,6 +339,8 @@ export class Slot {
   trimmed = false;
   /** O que as regras por cliente contaram neste slot (`detections.ts`); null se nada. */
   detections: DetectionSlot | null = null;
+  /** O que o abuso de API contou neste slot, por rota (`api-watch.ts`); null se nada. */
+  api: ApiSlot | null = null;
 
   constructor(index: number, late: boolean) {
     this.index = index;
@@ -946,7 +974,8 @@ export class WebTally {
   private attemptOf(line: AlbLine, info: PathInfo, declared: CompiledRoute | null): LoginAttempt | null {
     const method = line.method ?? '';
     if (declared !== null) {
-      if (declared.route.kind === 'ignore') return null;
+      // Nem a que não é login nem a sensível (dinheiro, gestão) contam como tentativa de entrar.
+      if (declared.route.kind === 'ignore' || declared.route.kind === 'sensitive') return null;
       return {
         declared,
         failure: declared.failures.has(line.elbStatus),
@@ -989,6 +1018,7 @@ export class WebTally {
       });
     }
     route.attempts += 1;
+    if (failure) route.failures += 1;
     if (failure && !line.blocked && line.elbStatus !== 429) route.hard += 1;
     const cell = this.loginCell(slot, route, entry);
     cell.attempts += 1;
@@ -1045,6 +1075,9 @@ export class WebTally {
     const route: LoginRoute = {
       ...identity,
       attempts: 0,
+      failures: 0,
+      pointedFailures: 0,
+      pointedAttempts: 0,
       hard: 0,
       cells: new Map(),
       evicted: null,
@@ -1112,6 +1145,9 @@ export class WebTally {
 
   private absorb(slot: Slot, target: LoginRoute, source: LoginRoute): void {
     target.attempts += source.attempts;
+    target.failures += source.failures;
+    target.pointedFailures += source.pointedFailures;
+    target.pointedAttempts += source.pointedAttempts;
     target.hard += source.hard;
     this.absorbLedger(slot, target, source);
     for (const [key, item] of source.cells) {
@@ -1137,6 +1173,7 @@ export class WebTally {
     target.successes += source.successes;
     target.first = Math.min(target.first, source.first);
     target.last = Math.max(target.last, source.last);
+    target.pointed ||= source.pointed;
     target.lastSuccess = Math.max(target.lastSuccess, source.lastSuccess);
     if (source.firstSuccess !== NO_OFFSET) {
       target.firstSuccess =
@@ -1211,6 +1248,7 @@ export class WebTally {
         if (score === cut) left -= 1;
         route.cells.delete(key);
         this.loginCells -= 1;
+        keepPointed(route, cell);
         this.keepCount(slot, route, client, cell.failures);
       }
     }
@@ -1428,6 +1466,7 @@ export class WebTally {
         if (cell.open > 0) continue;
         route.cells.delete(key);
         this.loginCells -= 1;
+        keepPointed(route, cell);
       }
     }
   }
@@ -1442,6 +1481,13 @@ export class WebTally {
     this.observer?.release(slot);
     (slot.late ? this.late : this.slots).delete(slot.index);
   }
+}
+
+/** A célula apontada pela 990405 que sai da lista continua fora da soma da 990408. */
+function keepPointed(route: LoginRoute, cell: LoginCell): void {
+  if (!cell.pointed) return;
+  route.pointedFailures += cell.failures;
+  route.pointedAttempts += cell.attempts;
 }
 
 /** As contas por classe do slot e as marcas do resumo, quando a classe de um registro muda para uma indireta. */

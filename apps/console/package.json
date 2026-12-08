@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.105.0",
+    "@verax/ui-theme": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.66.0",

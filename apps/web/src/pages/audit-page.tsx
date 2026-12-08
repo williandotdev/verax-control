@@ -143,7 +143,7 @@ export function AuditPage() {
   return (
     <section className="space-y-4">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Auditoria</h1>
+        <h1 className="text-page">Auditoria</h1>
         <p className="text-sm text-muted-foreground">
           {veraxTrail
             ? 'Trilha da Verax: logins da equipe da Verax, o que ela faz sem tocar dados de um cliente (como cuidar dos usuários da Verax) e tentativas de login de quem não chegou a se identificar. O que a Verax faz num cliente, inclusive o cadastro dele, fica na trilha do cliente: escolha-o no seletor do topo.'

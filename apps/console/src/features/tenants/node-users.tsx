@@ -19,7 +19,7 @@ import { type AccessRow, OneTimeAccess } from './one-time-access';
 import { useInvalidateNodeSync, useNodeSync } from './queries';
 
 const INPUT =
-  'h-9 w-full rounded-md border border-border-strong bg-surface-raised px-3 text-sm placeholder:text-subtle-foreground aria-invalid:border-critical';
+  'h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 text-sm placeholder:text-subtle-foreground aria-invalid:border-critical';
 
 /** O e-mail no formato que vale (a API confere de novo). */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -202,7 +202,7 @@ function CreateUserForm({
         {field('role', 'Papel', ({ id, describedBy, invalid }) => (
           <select
             id={id}
-            className="h-9 rounded-md border border-border-strong bg-surface-raised px-2 text-sm"
+            className="h-9 rounded-field border border-border-strong bg-surface-raised px-2 text-sm"
             value={role}
             onChange={(event) => setRole(event.target.value as TenantRole)}
             aria-describedby={describedBy}

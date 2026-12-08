@@ -10,10 +10,15 @@ const groupsOf = (role: (typeof ROLES)[number]) =>
 
 describe('menu (R-09)', () => {
   it('três grupos curtos no lugar de "Administração", com os mesmos endereços', () => {
-    expect(NAVIGATION.map((group) => group.label)).toEqual(['Operação', 'Fontes e regras', 'Conta', 'Verax']);
-    // "Operação" tem uma entrada a mais desde a revisão de acessos (08/12/2026, pedido do responsável: a tela no menu).
+    expect(NAVIGATION.map((group) => group.label)).toEqual([
+      'Operação',
+      'Gestão',
+      'Fontes e regras',
+      'Conta',
+      'Verax',
+    ]);
     for (const group of visibleNavigation(permissionsOf('admin_verax'), 'admin_verax')) {
-      expect(group.items.length).toBeLessThanOrEqual(group.label === 'Operação' ? 5 : 4);
+      expect(group.items.length).toBeLessThanOrEqual(4);
     }
     const addresses = NAVIGATION.flatMap((group) => group.items.map((item) => item.to)).sort();
     expect(addresses).toEqual(
@@ -34,6 +39,7 @@ describe('menu (R-09)', () => {
         '/cadastros/regras',
         '/cadastros/usuarios',
         '/postura',
+        '/relatorio-executivo',
       ].sort(),
     );
   });

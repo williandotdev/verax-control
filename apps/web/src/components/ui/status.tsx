@@ -60,7 +60,7 @@ export function Notice({
 }: Omit<ComponentProps<'div'>, 'title'> & { tone: Tone; title?: ReactNode }) {
   return (
     <div
-      className={cn('flex gap-2 rounded-md border p-3 text-sm', TONE_STYLES[tone].surface, className)}
+      className={cn('flex gap-2.5 rounded-field border p-3.5 text-sm', TONE_STYLES[tone].surface, className)}
       {...props}
     >
       <ToneIcon tone={tone} className="mt-0.5" />

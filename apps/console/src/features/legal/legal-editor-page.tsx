@@ -148,7 +148,7 @@ function Editor({ config, version }: { config: LegalKindConfig; version: string 
       <header className="space-y-3">
         <BackLink />
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold">
+          <h1 className="text-page">
             {config.title}: <span className="font-mono">{data.version}</span>
           </h1>
           <StatusBadge status={data.status} />
@@ -241,7 +241,7 @@ function Editor({ config, version }: { config: LegalKindConfig; version: string 
           </label>
           <textarea
             id="campo-content"
-            className="min-h-[28rem] w-full rounded-md border border-border-strong bg-surface-raised p-3 font-mono text-sm leading-relaxed read-only:bg-surface aria-invalid:border-critical"
+            className="min-h-[28rem] w-full rounded-field border border-border-strong bg-surface-raised p-3 font-mono text-sm leading-relaxed read-only:bg-surface aria-invalid:border-critical"
             value={text}
             readOnly={!editable}
             spellCheck
@@ -392,7 +392,7 @@ function LegalPublishPanel({
             </label>
             <input
               id={`${ids}-confirmar`}
-              className="h-9 w-full rounded-md border border-border-strong bg-surface-raised px-3 font-mono text-sm"
+              className="h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm"
               type="text"
               autoComplete="off"
               spellCheck={false}
