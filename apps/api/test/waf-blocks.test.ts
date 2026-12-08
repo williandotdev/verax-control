@@ -196,6 +196,31 @@ describe('bloqueios do WAF: a leitura e a tela', () => {
     expect(await prisma.wafListEntry.count({ where: { tenantId: tenant, removedAt: null } })).toBe(9);
   });
 
+  it('a região fora da leitura (aba "Regiões") não é chamada na AWS', async () => {
+    const tenant = await createTenant(app, 'Cliente Demo A (WAF, região fora)');
+    const row = await prisma.cloudAccount.create({
+      data: {
+        tenantId: tenant,
+        provider: 'aws',
+        accountId: accountId(),
+        regions: ['us-east-1', 'sa-east-1'],
+        connection: 'connected',
+        ingestFrom: new Date('2026-11-01T00:00:00.000Z'),
+      },
+    });
+    await prisma.awsRegionExclusion.create({
+      data: { tenantId: tenant, cloudAccountId: row.id, region: 'sa-east-1', excludedBy: 'teste' },
+    });
+    const waf: FakeWafAccount = {
+      scopes: { 'REGIONAL:us-east-1': customerWaf(), 'REGIONAL:sa-east-1': customerWaf('sa-east-1') },
+    };
+    const { sync, fake } = setup([tenant], waf);
+    await sync.runOnce();
+    const regions = new Set(fake.calls.map((call) => call.region));
+    expect(regions.has('us-east-1')).toBe(true);
+    expect(regions.has('sa-east-1')).toBe(false);
+  });
+
   it('a sessão recusada é falha com recuo, sem apagar a leitura anterior', async () => {
     const tenant = await createTenant(app, 'Cliente Demo A (WAF, sessão)');
     const row = await account(tenant);

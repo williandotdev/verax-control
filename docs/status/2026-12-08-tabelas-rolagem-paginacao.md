@@ -16,8 +16,7 @@
     protegidos, agentes, ativos, postura, auditoria, correções, alertas sem dono, bloqueios, revisão de acessos, riscos)
     passa a usar o quadro, na tabela e nos cartões do celular.
   - **`ReportTable`** (as tabelas de relatório: load balancer e a aba Relatórios de Detecções): o quadro, a paginação no
-    navegador (25 por página; 10, 25 ou 50; só aparece quando passa de 10 linhas) e o CSV com todas as linhas. Saiu um
-    comentário que aparecia como texto em cima da tabela.
+    navegador (25 por página; 10, 25 ou 50; só aparece quando passa de 10 linhas) e o CSV com todas as linhas.
   - **Load balancer:** os principais IPs (até 50), as principais rotas, os erros 5xx por rota (até 50 cada) e os user
     agents (até 40) no quadro, paginados no navegador; trocar o período ou o balanceador volta à primeira página. As
     listas são limitadas pela API e a análise dos IPs usa o conjunto: sem paginação na API.
