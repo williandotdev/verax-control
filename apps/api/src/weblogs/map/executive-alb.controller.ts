@@ -11,6 +11,7 @@ import {
 } from '@verax/shared';
 import { RequirePermission } from '../../auth/decorators.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
+import { PlanService } from '../../plan/plan.service.js';
 import { WebLogsEnabledGuard } from '../settings/web-logs-enabled.guard.js';
 import { WebAddressReportService } from './address-report.service.js';
 
@@ -26,6 +27,7 @@ export class ExecutiveAlbController {
   constructor(
     private readonly addresses: WebAddressReportService,
     private readonly prisma: PrismaService,
+    private readonly plan: PlanService,
   ) {}
 
   @Get('executive/alb')
@@ -39,6 +41,9 @@ export class ExecutiveAlbController {
     if (isFuturePeriod(kind, start, now))
       throw new BadRequestException('O período do relatório ainda não começou');
     const window = executiveWindow(kind, start, now);
+    // A mesma regra do relatório: o período tem de caber no histórico do plano (o agregado guarda 35 dias; o menor
+    // histórico é de 30).
+    await this.plan.assertRangeWithinHistory(window.from, now);
     const summary = await this.addresses.periodSummary(this.prisma.scopeTenantId(), {
       from: new Date(window.from),
       to: new Date(window.to),

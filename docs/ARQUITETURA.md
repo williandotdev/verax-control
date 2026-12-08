@@ -5838,7 +5838,8 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   **Load balancer** (`alb-*.ts(x)`): `GET /v1/reports/executive/alb?kind=week|month&start=AAAA-MM-DD` (mesma query e
   mesma janela do relatório; o caminho tem dois segmentos depois de `reports`, então não cai no `:kind`), no
   `WebLogsModule` (`map/executive-alb.controller.ts`), com `findings:read` (a permissão dos relatórios do ALB) e o guard
-  dos ataques web: com os logs do balanceador desligados ou no nó de antes, 404 e a seção some. Lê só o agregado por
+  dos ataques web: com os logs do balanceador desligados ou no nó de antes, 404 e a seção some. O período tem de caber
+  no histórico do plano, como no relatório (o agregado guarda 35 dias; o menor histórico é de 30). Lê só o agregado por
   endereço e hora que já existe (`WebAddressHour`, 35 dias) por `WebAddressReportService.periodSummary`, recortado por
   `executiveAlb` em `@verax/shared` (`executive-alb.ts`, a mesma função na demonstração): os totais (requisições,
   barradas pelo WAF, endereços, fora do padrão), até 10 principais e até 10 fora do padrão com endereço, país, contagens,
