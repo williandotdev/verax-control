@@ -160,7 +160,7 @@ export function createHandlers(state: MockState) {
     ...createUnownedHandlers(state, admin, unowned),
     ...createAgentsHandlers(state),
     ...createPlanHandlers(state, admin),
-    ...createWebTrafficHandlers(state),
+    ...createWebTrafficHandlers(state, findings),
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
     ...createWafBlocksHandlers(state, findings),

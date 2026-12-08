@@ -557,8 +557,25 @@ export class WebTally {
     const probe = info?.probe ?? null;
     const isProbe = probe !== null && countsAsProbe(probe, line.elbStatus);
     if (traffic !== null) {
-      const flagged = isProbe || agent.info.tool !== null || attempt?.failure === true;
-      traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, flagged, line.timeMs);
+      // A suspeita é ataque (sonda ou ferramenta); a falha de login conta à parte. Cada linha tem um motivo só: a falha de
+      // login com ferramenta (a força bruta com hydra) é ataque. Assim, `flagged + loginFailures` é a conta de antes de
+      // 04/12/2026, a que o histórico do volume acima do normal soma (`baseline/volume-baseline.ts`).
+      const attack = isProbe || agent.info.tool !== null;
+      const loginFailure = attempt?.failure === true && !attack;
+      traffic.count(ref.country, ref.cls, line.elbStatus, line.blocked, attack, line.timeMs, loginFailure);
+      if ((attack || loginFailure) && ref.cls === 'direct') {
+        traffic.suspect({
+          key: ref.key,
+          country: ref.country,
+          probe: isProbe,
+          tool: agent.info.tool,
+          loginFailure,
+          blocked: line.blocked,
+          ambiguous: line.ambiguous,
+          timeMs: line.timeMs,
+          route: info === null ? null : this.maskedOf(info),
+        });
+      }
     }
     if (countOnly) return 'counted';
 

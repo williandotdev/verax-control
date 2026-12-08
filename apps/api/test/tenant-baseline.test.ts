@@ -345,8 +345,17 @@ describe('histórico do cliente (linha de base)', () => {
       return sourceId;
     }
 
-    /** O tráfego da mesma hora nos dias anteriores: `flagged[i]` é o dia `i + 1` atrás (em dois países, para somar). */
-    async function history(tenantId: string, sourceId: string, hour: Date, flagged: readonly number[]) {
+    /**
+     * O tráfego da mesma hora nos dias anteriores: `flagged[i]` é o dia `i + 1` atrás (em dois países, para somar). Com
+     * `split`, o segundo país tem a conta em `loginFailures` (a falha de login à parte, desde 04/12/2026).
+     */
+    async function history(
+      tenantId: string,
+      sourceId: string,
+      hour: Date,
+      flagged: readonly number[],
+      split = false,
+    ) {
       for (const [i, count] of flagged.entries()) {
         const at = new Date(hour.getTime() - (i + 1) * DAY_MS);
         const recent = i === 0;
@@ -360,7 +369,8 @@ describe('histórico do cliente (linha de base)', () => {
             blocked: 0n,
             clientErrors: 0n,
             serverErrors: 0n,
-            flagged: BigInt(count / 2),
+            flagged: split && country === 'US' ? 0n : BigInt(count / 2),
+            loginFailures: split && country === 'US' ? BigInt(count / 2) : 0n,
           };
           // O dia anterior ainda está nos intervalos de 5 minutos.
           if (recent)
@@ -450,6 +460,17 @@ describe('histórico do cliente (linha de base)', () => {
       const reasons = await reasonsOf(draft);
       expect(reasons).toMatchObject({ severity: 'medium', baseSeverity: 'medium' });
       expect(reasons.codes).toEqual(['volume_above_baseline:info']);
+    });
+
+    it('a falha de login à parte entra no histórico: ataque mais falha de login, como antes de 04/12', async () => {
+      const tenantId = await customer('volume com falha de login');
+      const sourceId = await balancer(tenantId);
+      // 40 por dia: 20 como ataque (`flagged`) e 20 como falha de login (`loginFailures`). O normal é 40.
+      await history(tenantId, sourceId, hour, [40, 40, 40, 40, 40, 40, 40], true);
+      // 160 por hora são 4 vezes o normal: nada. Só com `flagged` (20), seriam 8 vezes.
+      const draft = brute(tenantId, windowTo, 40);
+      await storeWith().persist(draft, null, new Date());
+      expect((await reasonsOf(draft)).codes).toEqual([]);
     });
 
     it('dentro do normal, ou com o mesmo dia da semana cheio: nada', async () => {

@@ -6,6 +6,7 @@ import { PrismaService } from '../src/common/prisma/prisma.service.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { UsageMeter } from '../src/usage/usage-meter.js';
 import { CLIENT_CLASSES } from '../src/weblogs/client-class.js';
+import { SUSPECT_ORIGINS_PER_HOUR, type SuspectOriginRow } from '../src/weblogs/origins.js';
 import { settleWebLogObject, type WebLogObjectRecord } from '../src/weblogs/store/web-object-ledger.js';
 import {
   type CountryTraffic,
@@ -92,6 +93,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
     clientErrors: 2,
     serverErrors: 3,
     flagged: 4,
+    loginFailures: 0,
     ...over,
   });
   const add = (...deltas: TrafficDelta[]) => prisma.$transaction((tx) => store.add(tx, deltas));
@@ -155,6 +157,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
           clientErrors: 6n,
           serverErrors: 9n,
           flagged: 8n,
+          loginFailures: 0n,
         },
         {
           slotStart: NOW,
@@ -165,6 +168,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
           clientErrors: 2n,
           serverErrors: 3n,
           flagged: 4n,
+          loginFailures: 0n,
         },
         {
           slotStart: NOW,
@@ -175,6 +179,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
           clientErrors: 2n,
           serverErrors: 3n,
           flagged: 4n,
+          loginFailures: 0n,
         },
         {
           slotStart: at(SLOT),
@@ -185,14 +190,29 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
           clientErrors: 2n,
           serverErrors: 3n,
           flagged: 4n,
+          loginFailures: 0n,
         },
       ]);
     });
 
     it('a linha só com um contador (qualquer deles) é gravada', async () => {
       const source = await newSource('um contador');
-      const zero = { requests: 0, blocked: 0, clientErrors: 0, serverErrors: 0, flagged: 0 };
-      const names = ['requests', 'blocked', 'clientErrors', 'serverErrors', 'flagged'] as const;
+      const zero = {
+        requests: 0,
+        blocked: 0,
+        clientErrors: 0,
+        serverErrors: 0,
+        flagged: 0,
+        loginFailures: 0,
+      };
+      const names = [
+        'requests',
+        'blocked',
+        'clientErrors',
+        'serverErrors',
+        'flagged',
+        'loginFailures',
+      ] as const;
       await add(...names.map((name, i) => delta(source, at(i * SLOT), { ...zero, [name]: 1 })));
       expect(await slotsOf(source.tenantId)).toHaveLength(names.length);
     });
@@ -423,6 +443,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
         clientErrors: 24n,
         serverErrors: 36n,
         flagged: 48n,
+        loginFailures: 0n,
       });
       // Nada se perde nem dobra, e o mapa não vê diferença.
       expect(await everything(tenantId)).toEqual(before);
@@ -468,6 +489,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
         clientErrors: 26n,
         serverErrors: 39n,
         flagged: 48n,
+        loginFailures: 0n,
       });
       expect((await everything(tenantId)).find((row) => row.country === 'BR')?.requests).toBe(total);
     });
@@ -497,6 +519,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
           clientErrors: 0n,
           serverErrors: 0n,
           flagged: 0n,
+          loginFailures: 0n,
         },
       });
       const holder = await connect();
@@ -606,6 +629,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
         clientErrors: 0n,
         serverErrors: 0n,
         flagged: 0n,
+        loginFailures: 0n,
       });
       const old = new Date(cutoff.getTime() - HOUR);
       const older = new Date(cutoff.getTime() - 30 * DAY);
@@ -645,6 +669,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
             clientErrors: 0n,
             serverErrors: 0n,
             flagged: 0n,
+            loginFailures: 0n,
           },
         });
       }
@@ -686,6 +711,7 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
         clientErrors: 4n,
         serverErrors: 6n,
         flagged: 8n,
+        loginFailures: 0n,
       });
       expect((await store.byCountry(b.tenantId, at(-DAY), at(DAY))).map((row) => row.country)).toEqual([
         'DE',
@@ -720,6 +746,303 @@ describe('tráfego por país e registro dos objetos do ALB', () => {
       expect(await countries(cutoff - 3 * HOUR, cutoff - HOUR + 59 * MINUTE)).toEqual(['AR', 'BR']);
       expect(await countries(cutoff - 2 * HOUR + MINUTE, cutoff - 2 * HOUR + 50 * MINUTE)).toEqual([]);
       expect(await countries(cutoff - 3 * HOUR, cutoff - HOUR)).toEqual(['AR', 'BR']);
+    });
+  });
+
+  describe('origens suspeitas por hora e país', () => {
+    const HOUR_START = new Date('2026-11-24T11:00:00.000Z');
+    const origin = (source: Source, over: Partial<SuspectOriginRow> = {}): SuspectOriginRow => ({
+      tenantId: source.tenantId,
+      sourceId: source.sourceId,
+      hourStart: HOUR_START,
+      country: 'BR',
+      origin: '198.51.100.7',
+      lines: 4,
+      attacks: 3,
+      probes: 2,
+      tools: 1,
+      loginFailures: 1,
+      blocked: 1,
+      ambiguous: 0,
+      firstSeenAt: new Date('2026-11-24T11:10:00.000Z'),
+      lastSeenAt: new Date('2026-11-24T11:20:00.000Z'),
+      routes: [
+        { p: '/.env', n: 2 },
+        { p: '/login', n: 1 },
+      ],
+      toolNames: ['sqlmap'],
+      ...over,
+    });
+    const originsOf = (tenantId: string) =>
+      prisma.webSuspectOrigin.findMany({
+        where: { tenantId },
+        orderBy: [{ hourStart: 'asc' }, { origin: 'asc' }],
+      });
+
+    it('soma na transação do objeto, uma vez só: o relido não soma de novo; rotas e ferramentas juntam as maiores', async () => {
+      const source = await newSource('origens');
+      const object = objectOf(source);
+      const settle = (rows: SuspectOriginRow[]) =>
+        prisma.$transaction((tx) => settleWebLogObject(tx, store, object, [delta(source, NOW)], rows));
+      expect(await settle([origin(source)])).toBe(true);
+      expect(await settle([origin(source)])).toBe(false);
+      expect(
+        await prisma.$transaction((tx) =>
+          settleWebLogObject(
+            tx,
+            store,
+            objectOf(source),
+            [delta(source, NOW)],
+            [
+              origin(source, {
+                firstSeenAt: new Date('2026-11-24T11:05:00.000Z'),
+                lastSeenAt: new Date('2026-11-24T11:15:00.000Z'),
+                routes: [
+                  { p: '/login', n: 5 },
+                  { p: '/a', n: 1 },
+                  { p: '/b', n: 1 },
+                  { p: '/c', n: 1 },
+                  { p: '/d', n: 1 },
+                ],
+                toolNames: ['nikto', 'nuclei', 'wpscan'],
+              }),
+            ],
+          ),
+        ),
+      ).toBe(true);
+      const [row] = await originsOf(source.tenantId);
+      expect(row).toMatchObject({
+        origin: '198.51.100.7',
+        lines: 8,
+        attacks: 6,
+        probes: 4,
+        tools: 2,
+        loginFailures: 2,
+        blocked: 2,
+        firstSeenAt: new Date('2026-11-24T11:05:00.000Z'),
+        lastSeenAt: new Date('2026-11-24T11:20:00.000Z'),
+        routes: [
+          { p: '/login', n: 6 },
+          { p: '/.env', n: 2 },
+          { p: '/a', n: 1 },
+          { p: '/b', n: 1 },
+          { p: '/c', n: 1 },
+        ],
+        toolNames: ['nikto', 'nuclei', 'sqlmap'],
+      });
+    });
+
+    it('o objeto em quarentena não soma origens; a de outro balanceador é recusada', async () => {
+      const source = await newSource('origens recusadas');
+      const other = await newSource('outro', source.tenantId);
+      await expect(
+        prisma.$transaction((tx) =>
+          settleWebLogObject(tx, store, objectOf(source, { status: 'quarantined' }), [], [origin(source)]),
+        ),
+      ).rejects.toThrow(/não analisado/);
+      await expect(
+        prisma.$transaction((tx) => settleWebLogObject(tx, store, objectOf(source), [], [origin(other)])),
+      ).rejects.toThrow(/não é do balanceador/);
+      expect(await originsOf(source.tenantId)).toEqual([]);
+    });
+
+    it('recusa origem, hora, país e contagens fora do contrato antes do banco', async () => {
+      const source = await newSource('origens inválidas');
+      for (const over of [
+        { origin: '198.51.100.7/24' },
+        { origin: 'exemplo.com.br' },
+        { origin: '2001:db8::1' },
+        { hourStart: new Date('2026-11-24T11:05:00.000Z') },
+        { country: 'br' },
+        { lines: 0, attacks: 0, probes: 0, tools: 0, loginFailures: 0, blocked: 0 },
+        { attacks: 5 },
+        // Um motivo só por linha: ataques + falhas de login não passam das linhas.
+        { loginFailures: 2 },
+        { probes: 4 },
+        { blocked: 5 },
+        // A linha ambígua nunca é barrada: barradas + sem como saber não passam das linhas.
+        { ambiguous: 4 },
+        { firstSeenAt: new Date('2026-11-24T11:30:00.000Z') },
+        { toolNames: ['Não é ferramenta'] },
+      ] satisfies Partial<SuspectOriginRow>[]) {
+        await expect(
+          prisma.$transaction((tx) => store.origins.add(tx, [origin(source, over)])),
+          JSON.stringify(over),
+        ).rejects.toThrow(RangeError);
+      }
+      // A rota com caractere fora do ASCII visível é guardada com `?`, e cortada em 200.
+      await prisma.$transaction((tx) =>
+        store.origins.add(tx, [origin(source, { routes: [{ p: `/ação ${'x'.repeat(300)}`, n: 1 }] })]),
+      );
+      const [row] = await originsOf(source.tenantId);
+      const [route] = row?.routes as { p: string }[];
+      expect(route?.p).toMatch(/^\/a\?\?o\?x+$/);
+      expect(route?.p).toHaveLength(200);
+    });
+
+    it('de hora em hora, cada hora fechada fica só com as maiores de cada país; a hora aberta, inteira', async () => {
+      const source = await newSource('corte');
+      const closed = new Date(NOW.getTime() - 2 * HOUR);
+      const open = new Date(NOW.getTime());
+      const many = (hourStart: Date, country: string) =>
+        Array.from({ length: SUSPECT_ORIGINS_PER_HOUR + 5 }, (_, i) =>
+          origin(source, {
+            hourStart,
+            country,
+            origin: `198.51.100.${i + 1}`,
+            lines: i + 1,
+            attacks: i + 1,
+            probes: i + 1,
+            tools: 0,
+            loginFailures: 0,
+            blocked: 0,
+          }),
+        );
+      await prisma.$transaction((tx) =>
+        store.origins.add(tx, [...many(closed, 'BR'), ...many(closed, 'US'), ...many(open, 'BR')]),
+      );
+      const removed = await store.pruneOrigins(at(20 * MINUTE), [source.tenantId]);
+      expect(removed).toBe(10);
+      const rows = await originsOf(source.tenantId);
+      for (const country of ['BR', 'US']) {
+        const kept = rows.filter(
+          (row) => row.hourStart.getTime() === closed.getTime() && row.country === country,
+        );
+        expect(kept).toHaveLength(SUSPECT_ORIGINS_PER_HOUR);
+        expect(Math.min(...kept.map((row) => row.lines))).toBe(6);
+      }
+      expect(rows.filter((row) => row.hourStart.getTime() === open.getTime())).toHaveLength(
+        SUSPECT_ORIGINS_PER_HOUR + 5,
+      );
+      // De novo, nada sai.
+      expect(await store.pruneOrigins(at(20 * MINUTE), [source.tenantId])).toBe(0);
+    });
+
+    it('o corte guarda as maiores de cada motivo: quem só sondou não sai por causa de quem só errou a senha', async () => {
+      const source = await newSource('corte por motivo');
+      const closed = new Date(NOW.getTime() - 2 * HOUR);
+      const row = (i: number, reason: 'attack' | 'login', lines: number) =>
+        origin(source, {
+          hourStart: closed,
+          origin: `${reason === 'attack' ? '198.51.100' : '203.0.113'}.${i + 1}`,
+          lines,
+          attacks: reason === 'attack' ? lines : 0,
+          probes: reason === 'attack' ? lines : 0,
+          tools: 0,
+          loginFailures: reason === 'login' ? lines : 0,
+          blocked: 0,
+          toolNames: [],
+        });
+      await prisma.$transaction((tx) =>
+        store.origins.add(tx, [
+          // Muitas falhas de login, cada uma com mais linhas que qualquer scanner.
+          ...Array.from({ length: SUSPECT_ORIGINS_PER_HOUR + 10 }, (_, i) => row(i, 'login', 30 + i)),
+          // Poucos scanners, de 1 ou 2 sondas.
+          ...Array.from({ length: 3 }, (_, i) => row(i, 'attack', 1 + (i % 2))),
+        ]),
+      );
+      expect(await store.pruneOrigins(at(20 * MINUTE), [source.tenantId])).toBe(10);
+      const kept = await originsOf(source.tenantId);
+      expect(kept.filter((item) => item.attacks > 0)).toHaveLength(3);
+      expect(kept.filter((item) => item.loginFailures > 0)).toHaveLength(SUSPECT_ORIGINS_PER_HOUR);
+      expect(Math.min(...kept.filter((item) => item.loginFailures > 0).map((item) => item.lines))).toBe(40);
+    });
+
+    it('o banco recusa a origem incoerente mesmo sem passar pelo código (CHECK)', async () => {
+      const source = await newSource('origens no banco');
+      const base = {
+        tenantId: source.tenantId,
+        sourceId: source.sourceId,
+        hourStart: HOUR_START,
+        country: 'BR',
+        origin: '198.51.100.7',
+        lines: 4,
+        attacks: 3,
+        probes: 3,
+        tools: 0,
+        loginFailures: 1,
+        blocked: 1,
+        ambiguous: 0,
+        firstSeenAt: HOUR_START,
+        lastSeenAt: HOUR_START,
+        routes: [],
+        toolNames: [],
+      };
+      await prisma.webSuspectOrigin.create({ data: base });
+      for (const over of [{ loginFailures: 2 }, { blocked: 2, ambiguous: 3 }, { ambiguous: -1 }]) {
+        await expect(
+          prisma.webSuspectOrigin.create({ data: { ...base, origin: '198.51.100.8', ...over } }),
+          JSON.stringify(over),
+        ).rejects.toThrow(/WebSuspectOrigin_values_check/);
+      }
+    });
+
+    it('a leitura soma as horas, junta a rede /24 e escolhe pelo motivo; o expurgo leva o que passou de 35 dias', async () => {
+      const source = await newSource('leitura de origens');
+      const old = new Date(NOW.getTime() - 40 * DAY);
+      await prisma.$transaction((tx) =>
+        store.origins.add(tx, [
+          origin(source),
+          origin(source, {
+            hourStart: new Date(HOUR_START.getTime() - HOUR),
+            routes: [{ p: '/.env', n: 9 }],
+          }),
+          origin(source, {
+            origin: '198.51.100.8',
+            attacks: 0,
+            probes: 0,
+            tools: 0,
+            toolNames: [],
+            loginFailures: 4,
+          }),
+          origin(source, { origin: '2001:db8:0:7::/64' }),
+          origin(source, { hourStart: old }),
+        ]),
+      );
+      const query = {
+        from: at(-DAY),
+        to: NOW,
+        country: 'BR',
+        network: false,
+        focus: 'all',
+        limit: 50,
+      } as const;
+      const all = await store.origins.byCountry(source.tenantId, query);
+      expect(all.total).toBe(3);
+      expect(all.origins.map((row) => [row.origin, row.lines])).toEqual([
+        ['198.51.100.7', 8n],
+        ['198.51.100.8', 4n],
+        ['2001:db8:0:7::/64', 4n],
+      ]);
+      const login = await store.origins.byCountry(source.tenantId, { ...query, focus: 'login' });
+      expect(login.origins.map((row) => row.origin)).toEqual([
+        '198.51.100.8',
+        '198.51.100.7',
+        '2001:db8:0:7::/64',
+      ]);
+      const attack = await store.origins.byCountry(source.tenantId, { ...query, focus: 'attack' });
+      expect(attack.origins.map((row) => row.origin)).toEqual(['198.51.100.7', '2001:db8:0:7::/64']);
+      const networks = await store.origins.byCountry(source.tenantId, { ...query, network: true });
+      expect(networks.origins.map((row) => [row.origin, row.members, row.lines])).toEqual([
+        ['198.51.100.0/24', 2n, 12n],
+        ['2001:db8:0:7::/64', 1n, 4n],
+      ]);
+      const details = await store.origins.detailsOf(source.tenantId, {
+        ...query,
+        origins: ['198.51.100.7'],
+      });
+      expect(details.get('198.51.100.7')).toEqual({
+        routes: [
+          { p: '/.env', n: 11 },
+          { p: '/login', n: 1 },
+        ],
+        toolNames: ['sqlmap'],
+      });
+      // Outro cliente não vê nada.
+      const other = await newSource('outro cliente');
+      expect((await store.origins.byCountry(other.tenantId, query)).origins).toEqual([]);
+      expect(await store.origins.purge(source.tenantId, trafficHourCutoff(NOW))).toBe(1);
+      expect(await originsOf(source.tenantId)).toHaveLength(4);
     });
   });
 
