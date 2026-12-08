@@ -11,13 +11,15 @@ const groupsOf = (role: (typeof ROLES)[number]) =>
 describe('menu (R-09)', () => {
   it('três grupos curtos no lugar de "Administração", com os mesmos endereços', () => {
     expect(NAVIGATION.map((group) => group.label)).toEqual(['Operação', 'Fontes e regras', 'Conta', 'Verax']);
+    // "Operação" tem uma entrada a mais desde a revisão de acessos (08/12/2026, pedido do responsável: a tela no menu).
     for (const group of visibleNavigation(permissionsOf('admin_verax'), 'admin_verax')) {
-      expect(group.items.length).toBeLessThanOrEqual(4);
+      expect(group.items.length).toBeLessThanOrEqual(group.label === 'Operação' ? 5 : 4);
     }
     const addresses = NAVIGATION.flatMap((group) => group.items.map((item) => item.to)).sort();
     expect(addresses).toEqual(
       [
         '/',
+        '/acessos',
         '/alertas-sem-dono',
         '/ativos',
         '/auditoria',
@@ -52,5 +54,12 @@ describe('menu (R-09)', () => {
     // Sem o papel, a entrada não aparece (a tela não tem permissão própria).
     const withoutRole = visibleNavigation(permissionsOf('admin_cliente')).flatMap((group) => group.items);
     expect(withoutRole.map((item) => item.label)).not.toContain('Casos de uso');
+  });
+
+  it('a revisão de acessos só aparece para quem administra (a equipe da Verax acompanha)', () => {
+    for (const role of ROLES) {
+      const labels = groupsOf(role).flatMap(([, items]) => items);
+      expect(labels.includes('Acessos'), role).toBe(role === 'admin_verax' || role === 'admin_cliente');
+    }
   });
 });

@@ -40,6 +40,7 @@ const PAGES: [string, string | RegExp][] = [
   ['/postura', 'Postura cloud'],
   ['/ativos', 'Ativos e identidades'],
   ['/ativos?aba=security-groups', 'Ativos e identidades'],
+  ['/acessos', 'Revisão de acessos'],
   ['/cadastros/clientes', 'Clientes'],
   ['/cadastros/usuarios', 'Usuários'],
   ['/cadastros/contas', 'Contas cloud'],

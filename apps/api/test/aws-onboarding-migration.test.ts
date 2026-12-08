@@ -75,6 +75,8 @@ const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const WAF_BLOCKS = '20261207120000_waf_blocks';
 /** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
 const FINDING_OUTCOME = '20261207130000_finding_outcome';
+/** A revisão trimestral dos acessos privilegiados: duas tabelas novas, só acrescenta. */
+const ACCESS_REVIEWS = '20261208015508_access_reviews';
 /** O bloqueio com aprovação: dois valores do enum dos avisos e três tabelas novas. */
 const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
@@ -156,6 +158,7 @@ describe(`migration ${MIGRATION}`, () => {
       READER_RUNTIME,
       WAF_BLOCKS,
       FINDING_OUTCOME,
+      ACCESS_REVIEWS,
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
@@ -180,6 +183,7 @@ describe(`migration ${MIGRATION}`, () => {
       WEB_ALB_LOGGING,
       DETECTION_RULES,
       WAF_BLOCKS,
+      ACCESS_REVIEWS,
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,

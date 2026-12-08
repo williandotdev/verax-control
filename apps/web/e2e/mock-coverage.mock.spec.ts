@@ -37,6 +37,7 @@ const CLIENT_PATHS = [
   `/?alerta=${ALB_FINDING}`,
   '/postura',
   ...['users', 'keys', 'instances', 'buckets', 'security-groups'].map((tab) => `/ativos?aba=${tab}`),
+  '/acessos',
   '/cadastros/contas',
   ...AWS_TABS.map((tab) => `/cadastros/contas?conta=${AWS_ACCOUNT}&aba=${tab}`),
   `/cadastros/contas?conta=${GCP_ACCOUNT}`,

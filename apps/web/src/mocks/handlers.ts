@@ -1,6 +1,7 @@
 import { type CaseMode, type Me, CREDENTIAL_CHANGE_REQUIRED_CODE, towerQuerySchema } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
+import { createAccessReviewHandlers } from './access-reviews-handlers';
 import { createAdminHandlers, demoAdminStore } from './admin';
 import { createAgentsHandlers } from './agents-handlers';
 import { createAuditHandlers } from './audit-handlers';
@@ -164,6 +165,7 @@ export function createHandlers(state: MockState) {
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
     ...createWafBlocksHandlers(state, findings),
+    ...createAccessReviewHandlers(state),
     http.get(url('/v1/me'), () =>
       state.me
         ? HttpResponse.json(state.me)

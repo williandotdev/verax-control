@@ -37,6 +37,10 @@ const AssetsPage = lazyPage(
   () => import('@/pages/assets-page'),
   (m) => m.AssetsPage,
 );
+const AccessReviewPage = lazyPage(
+  () => import('@/pages/access-review-page'),
+  (m) => m.AccessReviewPage,
+);
 const TenantsPage = lazyPage(
   () => import('@/pages/admin/tenants-page'),
   (m) => m.TenantsPage,
@@ -114,6 +118,7 @@ const pageByPath: Partial<Record<string, ComponentType>> = {
   '/bloqueios': WafBlocksPage,
   '/postura': PosturePage,
   '/ativos': AssetsPage,
+  '/acessos': AccessReviewPage,
   '/cadastros/clientes': TenantsPage,
   '/cadastros/usuarios': UsersPage,
   '/cadastros/contas': CloudAccountsPage,

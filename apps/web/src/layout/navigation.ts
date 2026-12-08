@@ -7,6 +7,7 @@ import {
   Cloud,
   Gauge,
   Inbox,
+  KeyRound,
   ListChecks,
   type LucideIcon,
   Radar,
@@ -59,6 +60,9 @@ export const NAVIGATION: NavGroup[] = [
       { to: '/bloqueios', label: 'Bloqueios', icon: ShieldBan, permission: 'findings:read', badge: 'Novo' },
       { to: '/postura', label: 'Postura cloud', icon: ShieldCheck, permission: 'posture:read' },
       { to: '/ativos', label: 'Ativos e identidades', icon: Boxes, permission: 'assets:read' },
+      // Acessos (08/12/2026): a revisão trimestral dos acessos privilegiados. A permissão é a dos usuários (quem
+      // administra; a equipe da Verax acompanha): uma nova iria no `/v1/me`, que o painel de antes recusaria.
+      { to: '/acessos', label: 'Acessos', icon: KeyRound, permission: 'users:read', badge: 'Novo' },
     ],
   },
   // R-09: grupos curtos no lugar de "Administração" (nenhum endereço muda). Quem só lê deixa de ver "Administração".

@@ -1,5 +1,6 @@
 export const PRODUCT_NAME = 'Verax Control' as const;
 
+export * from './access-reviews.js';
 export * from './agents.js';
 export * from './alert-exceptions.js';
 export * from './scoped-exceptions.js';

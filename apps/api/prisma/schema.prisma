@@ -185,6 +185,9 @@ model Tenant {
   wafBlockSettings         WafBlockSettings?
   wafBlockers              WafBlocker[]
   wafBlocks                WafBlock[]
+  /// Revisão trimestral dos acessos privilegiados: as campanhas e a foto das identidades de cada uma.
+  accessReviews            AccessReview[]
+  accessReviewItems        AccessReviewItem[]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -2559,4 +2562,61 @@ model WafBlock {
   @@index([tenantId, state])
   @@index([cloudAccountId, state])
   @@index([tenantId, entry])
+}
+
+/// Revisão trimestral dos acessos privilegiados (playbook: "a cada trimestre, revisão dos acessos privilegiados"). Uma
+/// campanha por vez em cada cliente (índice parcial único em `status = 'in_progress'`, só no banco): no início, a foto das
+/// identidades privilegiadas (`AccessReviewItem`); ao concluir, quem concluiu e quando. A próxima vence 90 dias depois da
+/// última concluída (`@verax/shared`, `access-reviews.ts`). Quem iniciou e quem concluiu ficam pelo id e pelo nome do
+/// momento, sem chave estrangeira: o registro sobrevive à saída da pessoa, como na trilha de auditoria.
+model AccessReview {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  tenantId        String             @db.Uuid
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// `in_progress` ou `completed` (CHECK no banco).
+  status          String             @default("in_progress") @db.VarChar(16)
+  startedAt       DateTime           @default(now()) @db.Timestamptz(3)
+  startedById     String?            @db.VarChar(64)
+  startedByName   String             @db.VarChar(120)
+  completedAt     DateTime?          @db.Timestamptz(3)
+  completedById   String?            @db.VarChar(64)
+  completedByName String?            @db.VarChar(120)
+  /// O que a foto não alcançou (`código` ou `código:conta`, `ACCESS_REVIEW_GAPS`).
+  gaps            String[]           @default([])
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @db.Timestamptz(3)
+  items           AccessReviewItem[]
+
+  /// Alvo da chave composta das identidades: a identidade é sempre do mesmo cliente da revisão.
+  @@unique([id, tenantId])
+  @@index([tenantId, startedAt(sort: Desc)])
+  @@index([tenantId, status, completedAt(sort: Desc)])
+}
+
+/// Uma identidade privilegiada na foto da revisão: só o mínimo (tipo, conta, ARN ou nome e os motivos), nunca o evento
+/// do log. A decisão do administrador do cliente ("manter", com justificativa, ou "remover") e quem decidiu. O produto
+/// só lê: "remover" é a decisão registrada para a correção, nunca uma ação na conta do cliente.
+model AccessReviewItem {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @db.Uuid
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reviewId       String       @db.Uuid
+  review         AccessReview @relation(fields: [reviewId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// `ACCESS_IDENTITY_KINDS` (CHECK no banco).
+  kind           String       @db.VarChar(24)
+  accountId      String?      @db.VarChar(64)
+  identifier     String       @db.VarChar(512)
+  label          String       @db.VarChar(256)
+  /// `ACCESS_REASONS`.
+  reasons        String[]     @default([])
+  /// `keep` ou `remove` (CHECK no banco); nulo até decidir.
+  decision       String?      @db.VarChar(8)
+  justification  String?      @db.VarChar(280)
+  decidedAt      DateTime?    @db.Timestamptz(3)
+  decidedById    String?      @db.VarChar(64)
+  decidedByName  String?      @db.VarChar(120)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@unique([reviewId, kind, identifier])
+  @@index([tenantId, reviewId])
 }

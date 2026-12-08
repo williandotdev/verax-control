@@ -88,6 +88,10 @@ export const TENANT_SCOPED_MODELS = [
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
+  // Revisão trimestral dos acessos privilegiados: o administrador do cliente inicia, decide e conclui (pelo escopo da
+  // sessão).
+  'accessReview',
+  'accessReviewItem',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
