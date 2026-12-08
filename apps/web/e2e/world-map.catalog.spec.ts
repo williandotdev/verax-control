@@ -308,9 +308,9 @@ test('teclado: uma parada, as setas, Home, End e Esc; a dica fica sempre inteira
   await expect(last).toBeFocused();
   // O anel do foco continua.
   await expect(card.locator('[data-ring]')).toHaveCount(1);
-  // Do mapa, o Tab sai para o próximo controle, e não para o próximo país.
+  // Do mapa, o Tab sai para o próximo controle ("Como ler o mapa", logo embaixo), e não para o próximo país.
   await page.keyboard.press('Tab');
-  await expect(card.locator('summary')).toBeFocused();
+  await expect(card.locator('summary', { hasText: 'Como ler o mapa' })).toBeFocused();
 });
 
 test('mouse: a dica aparece no ponto, e o alvo tem 24 px mesmo quando o ponto é pequeno', async ({

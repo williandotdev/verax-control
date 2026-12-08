@@ -72,7 +72,7 @@ export function RolloutPage() {
       {rollout.failure !== undefined && rollout.state === 'paused_on_failure' && (
         <div
           role="alert"
-          className="space-y-1 rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm"
+          className="space-y-1 rounded-field border border-critical/40 bg-critical/5 p-3 text-sm"
         >
           <p className="font-medium">
             A rodada parou em {failedNode?.label ?? rollout.failure.nodeKey}:{' '}

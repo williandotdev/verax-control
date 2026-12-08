@@ -12,6 +12,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { Link, type To, useSearchParams } from 'react-router';
 import { formatCompact, formatHour } from '@/components/charts/chart-utils';
 import { MiniBars } from '@/components/charts/mini-bars';
+import { ProgressRing } from '@/components/charts/progress-ring';
 import { StatTile } from '@/components/charts/stat-tile';
 import { DetectionRadar, type RadarLinks } from '@/components/security/detection-radar';
 import { SourceHealthRow } from '@/components/security/source-health';
@@ -82,11 +83,7 @@ export function SituationStrip({
   const narrow = useMediaQuery(NARROW_QUERY);
 
   return (
-    <section
-      aria-labelledby={titleId}
-      data-tour="deteccoes-situacao"
-      className="rounded-xl border bg-surface shadow-xs"
-    >
+    <section aria-labelledby={titleId} data-tour="deteccoes-situacao" className="glass rounded-panel">
       <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 id={titleId} className="text-base font-semibold">
@@ -337,7 +334,9 @@ function Headline({ summary }: { summary: TowerSummary }) {
     >
       <Icon aria-hidden className={cn('mt-0.5 size-5 shrink-0', tone)} />
       <span className="min-w-0">
-        <span className="block text-lg leading-snug font-semibold text-foreground">{headline.title}</span>
+        <span className="block text-xl leading-snug font-semibold tracking-tight text-foreground">
+          {headline.title}
+        </span>
         {headline.detail && (
           <span className="mt-0.5 block text-sm text-muted-foreground"> {headline.detail}</span>
         )}
@@ -420,6 +419,7 @@ function PostureChip({ posture }: { posture: TowerSummary['posture'] }) {
       to="/postura"
       className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'max-md:min-h-11')}
     >
+      <ProgressRing value={posture.score} size={18} stroke={2.5} />
       <Icon aria-hidden className={tone} />
       Postura {posture.score} de 100
       {posture.score < posture.warningBelow && (
@@ -501,7 +501,7 @@ function lastEventNote(source: CollectionSourceHealth): string | undefined {
 function Warning({ children }: { children: ReactNode }) {
   const { icon: WarningIcon, tone, surface } = SEVERITY_STYLES.medium;
   return (
-    <p className={`flex items-start gap-2 rounded-md border p-2 text-sm ${surface}`}>
+    <p className={`flex items-start gap-2 rounded-field border p-2 text-sm ${surface}`}>
       <WarningIcon aria-hidden className={`mt-0.5 size-4 shrink-0 ${tone}`} />
       <span className="min-w-0 wrap-anywhere">{children}</span>
     </p>
@@ -610,8 +610,10 @@ function Pulse({ pulse }: { pulse: TowerPulse }) {
       <h3 id="coleta-pulso" className="text-sm font-semibold">
         Pulso da operação, últimas 24 horas
       </h3>
-      <div className="grid grid-cols-1 gap-3">
+      {/* Grade em blocos (bento): o número com tendência na largura toda, os outros lado a lado. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <StatTile
+          className="sm:col-span-2"
           label="Alertas nas últimas 24 h"
           value={formatCompact(total)}
           detail={
@@ -633,7 +635,7 @@ function Pulse({ pulse }: { pulse: TowerPulse }) {
           detail={
             pulse.timeToDetectSeconds === null
               ? 'Nenhum alerta nas últimas 24 horas.'
-              : 'Mediana de 24 h, da hora do evento ao alerta. Inclui o atraso de entrega da fonte.'
+              : 'Mediana de 24 h, do evento ao alerta (com o atraso da fonte).'
           }
         />
         {pulse.agents && (

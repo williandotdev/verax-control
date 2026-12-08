@@ -96,7 +96,7 @@ export function ExpectForm({
     );
   };
   return (
-    <form onSubmit={submit} className="space-y-2 rounded-md border p-3" noValidate>
+    <form onSubmit={submit} className="space-y-2 rounded-field border p-3" noValidate>
       <p className="text-sm font-medium">
         {label}: {origin.origin}
       </p>

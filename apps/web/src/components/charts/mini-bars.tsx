@@ -127,7 +127,7 @@ export function MiniBars({
             ref={tipRef}
             aria-hidden
             className={cn(
-              'pointer-events-none absolute bottom-full z-10 mb-1 rounded-md border bg-surface-raised px-2 py-1 text-xs whitespace-nowrap shadow-sm',
+              'pointer-events-none absolute bottom-full z-10 mb-1 rounded-full border bg-surface-raised px-3 py-1 text-xs whitespace-nowrap shadow-sm',
               flip && '-translate-x-full',
             )}
             style={{ left: x(active) + (flip ? bar : 0) }}

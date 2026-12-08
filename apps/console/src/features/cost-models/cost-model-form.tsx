@@ -24,7 +24,7 @@ function SizeCosts({ size }: { size: SizeId }) {
     );
   }
   return (
-    <div className="rounded-lg border p-3">
+    <div className="rounded-field border p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="text-sm font-medium">Porte {size}</p>
         {!binding.readOnly && (
@@ -62,17 +62,17 @@ function CellCostPreview() {
   if (cell === undefined) return null;
   return (
     <dl className="grid gap-3 text-sm sm:grid-cols-3">
-      <div className="rounded-lg border p-3">
+      <div className="rounded-field border p-3">
         <dt className="text-xs text-muted-foreground">Célula (US$/mês)</dt>
         <dd className="mt-1 font-semibold tabular-nums">{usdText(cell.usd)}</dd>
       </div>
-      <div className="rounded-lg border p-3">
+      <div className="rounded-field border p-3">
         <dt className="text-xs text-muted-foreground">Célula com a folga (R$/mês)</dt>
         <dd className="mt-1 font-semibold tabular-nums">
           {cell.brlCents === undefined ? '—' : formatCents(cell.brlCents)}
         </dd>
       </div>
-      <div className="rounded-lg border p-3">
+      <div className="rounded-field border p-3">
         <dt className="text-xs text-muted-foreground">Rateio por GB/dia contratado (R$/mês)</dt>
         <dd className="mt-1 font-semibold tabular-nums">
           {cell.brlCentsPerGbDay === undefined ? '—' : formatCents(cell.brlCentsPerGbDay)}
@@ -90,7 +90,7 @@ function NodeCostPreview() {
   const rows = nodeCostBySize(useDraftValue());
   if (rows.length === 0) return null;
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-field border">
       <table className="w-full text-sm">
         <caption className="px-3 pt-2 text-left text-sm font-medium">
           Custo do nó dedicado por porte, sem a ingestão (calculado na hora)

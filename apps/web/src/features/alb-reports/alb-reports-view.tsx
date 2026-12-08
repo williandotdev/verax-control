@@ -132,7 +132,7 @@ function WindowChoice({
   onChange: (value: WebAddressWindow) => void;
 }) {
   return (
-    <div role="group" aria-label="Período" className="inline-flex rounded-md border p-0.5">
+    <div role="group" aria-label="Período" className="inline-flex rounded-field border p-0.5">
       {WEB_ADDRESS_WINDOWS.map((option) => (
         <button
           key={option}
@@ -154,7 +154,7 @@ function WindowChoice({
 function Since({ since, now }: { since: string | null; now: string }) {
   if (since === null) {
     return (
-      <p className="rounded-md border p-3 text-sm text-muted-foreground">
+      <p className="rounded-field border p-3 text-sm text-muted-foreground">
         Nenhuma requisição contada por endereço ainda. A contagem começa na atualização do servidor.
       </p>
     );
@@ -165,7 +165,7 @@ function Since({ since, now }: { since: string | null; now: string }) {
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-md border p-3">
+    <div className="min-w-0 rounded-field border p-3">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="text-lg font-semibold tabular-nums">{value}</dd>
     </div>
@@ -286,7 +286,7 @@ function TopAddresses({ data, onPick }: { data: WebAddresses; onPick: (address: 
         <AddressTable rows={data.addresses} columns={columns} />
       </ReportSection>
       {data.throughProxy !== null && data.throughProxy.requests > 0 && (
-        <p className="rounded-md border p-3 text-sm">
+        <p className="rounded-field border p-3 text-sm">
           <span className="font-medium">{WEB_ADDRESS_PROXY_LABEL}:</span>{' '}
           {plural(data.throughProxy.requests, 'requisição', 'requisições')},{' '}
           {formatCount(data.throughProxy.status.s4xx)} 4xx, {formatCount(data.throughProxy.status.s5xx)} 5xx.{' '}
@@ -312,14 +312,16 @@ function AddressTable({
   columns: readonly ReportColumn<WebAddress>[];
 }) {
   if (rows.length === 0) {
-    return <p className="rounded-md border p-3 text-sm text-muted-foreground">Nenhum endereço no período.</p>;
+    return (
+      <p className="rounded-field border p-3 text-sm text-muted-foreground">Nenhum endereço no período.</p>
+    );
   }
   return (
     <div
       role="region"
       aria-label="Tabela: Principais IPs"
       tabIndex={0}
-      className="overflow-x-auto rounded-md border focus-visible:outline-2 focus-visible:outline-ring"
+      className="overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring"
     >
       <table className="w-full text-sm">
         <caption className="sr-only">Principais IPs</caption>
@@ -451,7 +453,7 @@ function ReportBody({ data }: { data: WebReport }) {
             hourly ? `Requisições a cada ${plural(data.bucketHours, 'hora', 'horas')}` : 'Requisições por dia'
           }
           granularity={hourly ? 'hour' : 'day'}
-          className="rounded-md border bg-surface p-3"
+          className="rounded-field border bg-surface p-3"
           rows={rows}
           unit={REQUESTS}
           empty="Nenhuma requisição no período."

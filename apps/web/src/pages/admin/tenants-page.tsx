@@ -71,7 +71,13 @@ export function TenantsPage() {
   return (
     <AdminShell
       title="Clientes"
-      description="Empresas atendidas pela Verax. Cada cliente nasce com o primeiro administrador dele. Desativar um cliente bloqueia o acesso dos usuários dele, sem apagar o histórico."
+      description="Empresas atendidas pela Verax."
+      details={
+        <p>
+          Cada cliente nasce com o primeiro administrador dele. Desativar um cliente bloqueia o acesso dos
+          usuários dele, sem apagar o histórico.
+        </p>
+      }
       needsTenant={false}
       action={<Button onClick={() => setOpen(NEW)}>Novo cliente</Button>}
     >
@@ -212,7 +218,7 @@ function TenantForm({
         error={errors['cnpj']}
       />
       <Field label="Plano" value={values.plan} onChange={set('plan')} error={errors['plan']} maxLength={60} />
-      <fieldset className="space-y-3 rounded-md border p-3">
+      <fieldset className="space-y-3 rounded-field border p-3">
         <legend className="px-1 text-sm font-medium">Contato de escalonamento</legend>
         <p className="text-xs text-muted-foreground">
           Quem a Verax e o cliente acionam num incidente grave. O endereço recebe um e-mail para confirmar e,
@@ -244,7 +250,7 @@ function TenantForm({
         />
       </fieldset>
       {!tenant && (
-        <fieldset className="space-y-3 rounded-md border p-3">
+        <fieldset className="space-y-3 rounded-field border p-3">
           <legend className="px-1 text-sm font-medium">Primeiro administrador</legend>
           <p className="text-xs text-muted-foreground">
             Quem vai administrar o painel do cliente e criar os outros usuários. A conta nasce com uma senha

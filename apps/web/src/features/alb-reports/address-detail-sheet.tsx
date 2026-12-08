@@ -108,7 +108,7 @@ function DetailBody({
   return (
     <>
       {summary === null ? (
-        <p className="rounded-md border p-3 text-sm text-muted-foreground">
+        <p className="rounded-field border p-3 text-sm text-muted-foreground">
           Nenhuma requisição guardada deste endereço {ALB_WINDOW_LABELS[detail.window].text}. Por hora, o
           servidor guarda só os endereços com mais requisições e os com mais suspeitas.
         </p>
@@ -213,7 +213,7 @@ function Timeline({ detail }: { detail: WebAddressDetail }) {
       <LineChart
         title="Requisições por hora"
         granularity="hour"
-        className="rounded-md border bg-surface p-3"
+        className="rounded-field border bg-surface p-3"
         rows={rows}
         unit={REQUESTS}
         empty="Nenhuma requisição no período."

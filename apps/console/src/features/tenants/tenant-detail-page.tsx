@@ -38,7 +38,7 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
 
 function Panel({ title, id, children }: { title: string; id: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={id} className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={id} className="space-y-3 glass rounded-panel p-5">
       <h2 id={id} className="text-base font-semibold">
         {title}
       </h2>
@@ -171,7 +171,7 @@ export function TenantDetailPage() {
             role="status"
             className={cn(
               'text-sm font-medium',
-              notice.warning && 'rounded-lg border border-high/60 bg-high/10 p-3',
+              notice.warning && 'rounded-field border border-high/60 bg-high/10 p-3',
             )}
           >
             {notice.text}
@@ -285,7 +285,7 @@ export function TenantDetailPage() {
             </dl>
           )}
           {data.state === 'provisioning_failed' && lastError !== undefined && (
-            <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+            <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
               <p className="font-medium">
                 Parou em {stepLabel(data.provisioning?.step)} com{' '}
                 <span className="font-mono">{lastError.code}</span> ({formatDateTime(lastError.at)}).
@@ -376,7 +376,7 @@ export function TenantDetailPage() {
           )}
         </dl>
         {data.lifecycle.run?.lastError !== undefined && (
-          <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+          <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
             A exclusão ({data.lifecycle.run.kind === 'delete' ? 'Exclusão 1' : 'Exclusão 2'}) parou em{' '}
             <span className="font-mono">{data.lifecycle.run.step}</span> com{' '}
             <span className="font-mono">{data.lifecycle.run.lastError.code}</span>. O que fazer está no

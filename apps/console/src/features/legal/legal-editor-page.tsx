@@ -272,7 +272,7 @@ function Editor({ config, version }: { config: LegalKindConfig; version: string 
             role="region"
             aria-labelledby={`${ids}-previa`}
             tabIndex={0}
-            className="max-h-[36rem] min-h-[28rem] overflow-auto rounded-md border bg-surface p-4"
+            className="max-h-[36rem] min-h-[28rem] overflow-auto rounded-field border bg-surface p-4"
           >
             {text.trim() === '' ? (
               <p className="text-sm text-muted-foreground">O texto está em branco.</p>
@@ -367,7 +367,7 @@ function LegalPublishPanel({
   }
 
   return (
-    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 glass rounded-panel p-5">
       <h2 id={`${ids}-titulo`} className="text-base font-semibold">
         Publicar
       </h2>
@@ -385,7 +385,7 @@ function LegalPublishPanel({
         </Button>
       )}
       {canPublish && open && (
-        <div className="space-y-3 rounded-lg border border-border-strong p-3">
+        <div className="space-y-3 rounded-field border border-border-strong p-3">
           <div className="flex max-w-sm flex-col gap-1">
             <label htmlFor={`${ids}-confirmar`} className="text-sm font-medium">
               Digite a versão <span className="font-mono">{record.version}</span> para confirmar

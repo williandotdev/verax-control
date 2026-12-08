@@ -109,7 +109,7 @@ function Figure({
   highlight?: boolean;
 }) {
   return (
-    <div className={cn('rounded-md border p-3', highlight && 'border-medium/50 bg-medium/10')}>
+    <div className={cn('rounded-field border p-3', highlight && 'border-medium/50 bg-medium/10')}>
       <dt className="text-sm">{label}</dt>
       <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
       <dd className="text-xs text-muted-foreground">{note}</dd>
@@ -212,7 +212,7 @@ export function AwsAccountOverview({
         {items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nada pede atenção nesta conta agora.</p>
         ) : (
-          <ul className="divide-y rounded-md border">
+          <ul className="divide-y rounded-field border">
             {items.map((item) => (
               <li key={item.key} className="flex flex-wrap items-start gap-x-3 gap-y-1 p-3 text-sm">
                 <ToneIcon tone={item.tone} className="mt-0.5" />
@@ -222,7 +222,7 @@ export function AwsAccountOverview({
                 </div>
                 <a
                   href={`#${item.target}`}
-                  className="inline-flex min-h-11 items-center rounded-md border px-3 text-sm font-medium hover:bg-foreground/[0.04] sm:min-h-9"
+                  className="inline-flex min-h-11 items-center rounded-field border px-3 text-sm font-medium hover:bg-foreground/[0.04] sm:min-h-9"
                 >
                   {item.goLabel}
                 </a>

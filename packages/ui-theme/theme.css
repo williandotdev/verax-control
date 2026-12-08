@@ -250,6 +250,60 @@
   box-shadow: var(--shadow-float);
 }
 
+/*
+ * Abas em pílula, as mesmas no painel e no console: o trilho (`pill-tabs`) e cada aba (`pill-tab`). A aba ativa é a pílula
+ * da ação principal (preta no claro, clara no escuro), marcada pelo próprio estado da aba: `data-state='active'` (Radix),
+ * `aria-current='page'` (link do menu) ou `aria-selected='true'`. O trilho rola de lado quando não cabe.
+ */
+@layer components {
+  .pill-tabs {
+    display: inline-flex;
+    max-width: 100%;
+    gap: 0.25rem;
+    overflow-x: auto;
+    border: 1px solid var(--glass-border);
+    border-radius: 9999px;
+    background-color: var(--glass);
+    box-shadow: var(--shadow-glass);
+    padding: 0.25rem;
+    scrollbar-width: none;
+  }
+
+  .pill-tab {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    padding: 0.375rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    color: var(--muted-foreground);
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+
+  .pill-tab:hover {
+    background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
+    color: var(--foreground);
+  }
+
+  .pill-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .pill-tab[data-state='active'],
+  .pill-tab[aria-current='page'],
+  .pill-tab[aria-selected='true'] {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 500;
+  }
+}
+
 @layer base {
   /* Borda e foco leem os tokens direto (e não os `--color-*`, resolvidos uma vez na raiz): assim valem também
      dentro do grafite, que troca os tokens só no trecho dele. */
