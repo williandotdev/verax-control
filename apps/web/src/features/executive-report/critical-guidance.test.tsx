@@ -1,7 +1,9 @@
+import { render } from '@testing-library/react';
 import type { CriticalGuidanceSummary } from '@verax/shared';
 import { describe, expect, it } from 'vitest';
 import { onTimeShare } from './critical-guidance';
 import { criticalGuidancePages } from './critical-guidance-pages';
+import { DurationValue } from './document-parts';
 
 const guidance = (changes: Partial<CriticalGuidanceSummary>): CriticalGuidanceSummary => ({
   from: '2026-11-01T03:00:00.000Z',
@@ -31,5 +33,12 @@ describe('relatório executivo: o prazo dos críticos', () => {
     expect(page?.title).toBe('50% dos críticos orientados no prazo.');
     const [onlyOpen] = criticalGuidancePages('month', guidance({ total: 1, open: 1 }));
     expect(onlyOpen?.title).toBe('1 incidente crítico no mês.');
+  });
+
+  it('a duração no cartão: as unidades menores, o texto igual', () => {
+    const { container } = render(<DurationValue text="1 h 30 min" />);
+    expect(container.textContent).toBe('1 h 30 min');
+    expect([...container.querySelectorAll('small')].map((item) => item.textContent)).toEqual([' h', ' min']);
+    expect(render(<DurationValue text="—" />).container.innerHTML).toBe('—');
   });
 });
