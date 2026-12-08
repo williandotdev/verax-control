@@ -31,14 +31,19 @@ while IFS= read -r -d '' path || [[ -n $path ]]; do
   fi
 done
 
+arquivos() { # <n>
+  if (($1 == 1)); then echo '1 arquivo'; else echo "$1 arquivos"; fi
+}
+
 if ((total == 0)); then
   echo 'Nenhum arquivo alterado: roda tudo.' >&2
   echo 'pesados=true'
 elif ((outros > 0)); then
   # %q: o nome vem do PR; escapado, não quebra a linha nem vira comando do runner.
-  printf 'Código ou configuração no PR (%d de %d arquivos, o primeiro: %q): roda tudo.\n' "$outros" "$total" "$primeiro" >&2
+  printf 'Código ou configuração no PR (%d de %s; o primeiro: %q): roda tudo.\n' "$outros" "$(arquivos "$total")" \
+    "$primeiro" >&2
   echo 'pesados=true'
 else
-  printf 'Só documentação (%d arquivos): os jobs pesados ficam para o push na main.\n' "$total" >&2
+  printf 'Só documentação (%s): os jobs pesados ficam para o push na main.\n' "$(arquivos "$total")" >&2
   echo 'pesados=false'
 fi

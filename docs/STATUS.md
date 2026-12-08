@@ -8965,3 +8965,8 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
 - **Dependências novas:** nenhuma (nenhuma action nova). **Migration:** nenhuma. **Infra e IAM:** nada.
 - **Testes:** `actionlint` 1.7.12 e `zizmor` 1.31.1 (persona regular) sem achado; `shellcheck` e os 20 cenários do
   classificador; a divisão do Playwright conferida com `--list` (91, 91, 91 e 90 testes).
+- **Medido no CI do PR (#289):** as partes levaram 8,9, 7,0, 7,2 e 8,3 min, contra ~24 min do job único (mediana de
+  43 execuções). Os 367 testes de navegador passaram (363 do shard, mais 4, 7 e 30 das suítes pequenas). Do primeiro
+  workflow ao último job, 14,5 min, contra 27 a 34 min em 4 PRs de antes. O último job agora é o "Testes" (11,4 min).
+  No PR de rascunho só com um `.md` (#290, fechado sem mesclar), os 18 checks exigidos apareceram (11 com sucesso e
+  7 pulados pelo `if` do job), e tudo terminou em 5,1 min.
