@@ -188,6 +188,10 @@ model Tenant {
   wafBlockSettings         WafBlockSettings?
   wafBlockers              WafBlocker[]
   wafBlocks                WafBlock[]
+  /// Plano de correções e aceite de risco: as ações, o histórico de cada uma e os riscos que o cliente aceitou.
+  remediationActions       RemediationAction[]
+  remediationEvents        RemediationEvent[]
+  riskAcceptances          RiskAcceptance[]
   /// Mapa de riscos e diagnóstico de maturidade (vCISO): os riscos, os comentários, as revisões e as avaliações.
   risks                    Risk[]
   riskComments             RiskComment[]
@@ -240,6 +244,11 @@ model User {
   noticeDigests              NotificationDigest[]
   /// Operações de triagem em massa que a pessoa pediu.
   triageOperations           TriageOperation[]
+  /// Plano de correções: as ações de que a pessoa é responsável e as que criou; os riscos que aceitou e revogou.
+  remediationAssigned        RemediationAction[]     @relation("RemediationAssignee")
+  remediationCreated         RemediationAction[]     @relation("RemediationCreator")
+  riskAcceptancesAccepted    RiskAcceptance[]        @relation("RiskAcceptedBy")
+  riskAcceptancesRevoked     RiskAcceptance[]        @relation("RiskRevokedBy")
   /// Mapa de riscos e diagnóstico de maturidade: o que a pessoa registrou, comentou, revisou e avaliou.
   risksCreated               Risk[]                  @relation("RiskAuthor")
   riskComments               RiskComment[]
@@ -2668,6 +2677,120 @@ model WafBlock {
   @@index([tenantId, state])
   @@index([cloudAccountId, state])
   @@index([tenantId, entry])
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Plano de correções e aceite de risco (08/12/2026; `packages/shared/src/remediation.ts`). A Verax cria, prioriza e
+// dá o prazo; o cliente define o responsável, atualiza o status e decide quais riscos aceita.
+// ---------------------------------------------------------------------------------------------------
+
+enum RemediationStatus {
+  todo
+  in_progress
+  done
+  cancelled
+}
+
+enum RemediationPriority {
+  critical
+  high
+  medium
+  low
+}
+
+/// De onde veio a ação: um achado da postura, um incidente, um risco do mapa de riscos, a revisão de acessos ou à mão.
+enum RemediationOrigin {
+  posture_finding
+  incident
+  risk
+  access_review
+  manual
+}
+
+/// O assunto de um aceite de risco: um achado da postura ou um risco do mapa de riscos.
+enum RiskSubjectKind {
+  posture_finding
+  risk
+}
+
+/// Ação de correção. O plano de 12 meses é esta lista agrupada pelo mês-alvo. Não se apaga: sai do plano cancelada.
+model RemediationAction {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  tenantId    String              @db.Uuid
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  title       String              @db.VarChar(120)
+  description String              @default("") @db.VarChar(1000)
+  priority    RemediationPriority
+  originKind  RemediationOrigin
+  /// O id estável da origem (a chave do achado da postura, o id do incidente ou do risco); nulo na ação manual.
+  originId    String?             @db.VarChar(4300)
+  /// O nome da origem quando a ação nasceu (o título do achado ou do incidente).
+  originLabel String?             @db.VarChar(500)
+  assigneeId  String?
+  assignee    User?               @relation("RemediationAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  dueDate     DateTime            @db.Date
+  /// O mês do plano (`AAAA-MM`).
+  targetMonth String              @db.Char(7)
+  status      RemediationStatus   @default(todo)
+  /// Quando foi marcada como feita; limpo se reaberta.
+  completedAt DateTime?           @db.Timestamptz(3)
+  createdById String?
+  createdBy   User?               @relation("RemediationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @db.Timestamptz(3)
+  events      RemediationEvent[]
+
+  /// Alvo da chave composta do histórico: o evento é sempre do mesmo cliente da ação.
+  @@unique([id, tenantId])
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, targetMonth])
+  @@index([tenantId, originKind])
+  @@index([assigneeId])
+  @@index([createdById])
+}
+
+/// Histórico de uma ação: quem mudou o quê. O nome de quem agiu fica gravado (a pessoa pode sair do cliente).
+model RemediationEvent {
+  id        String            @id @default(uuid(7)) @db.Uuid
+  tenantId  String            @db.Uuid
+  tenant    Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actionId  String            @db.Uuid
+  action    RemediationAction @relation(fields: [actionId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  actorId   String?           @db.VarChar(64)
+  actorName String?           @db.VarChar(200)
+  /// `created`, `planned`, `assigned` ou `status` (`REMEDIATION_EVENT_KINDS`).
+  kind      String            @db.VarChar(16)
+  /// As mudanças: `[{ field, from, to }]` (`remediationChangeSchema`).
+  changes   Json              @default("[]")
+  note      String?           @db.VarChar(500)
+  createdAt DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@index([tenantId, actionId, createdAt])
+}
+
+/// Risco aceito pelo cliente: o assunto (`subjectKind` + `subjectId`), a justificativa e a validade (até 12 meses).
+/// Vencido ou revogado, o risco volta a ficar aberto. Revogar não apaga: a linha fica, com quem revogou.
+model RiskAcceptance {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  tenantId      String          @db.Uuid
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subjectKind   RiskSubjectKind
+  subjectId     String          @db.VarChar(4300)
+  subjectLabel  String          @db.VarChar(500)
+  justification String          @db.VarChar(1000)
+  acceptedById  String?
+  acceptedBy    User?           @relation("RiskAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  acceptedAt    DateTime        @default(now()) @db.Timestamptz(3)
+  expiresAt     DateTime        @db.Timestamptz(3)
+  revokedAt     DateTime?       @db.Timestamptz(3)
+  revokedById   String?
+  revokedBy     User?           @relation("RiskRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @db.Timestamptz(3)
+
+  @@index([tenantId, subjectKind, expiresAt])
+  @@index([acceptedById])
+  @@index([revokedById])
 }
 
 /// Um risco do mapa de riscos do cliente (playbook do vCISO). A equipe da Verax registra e edita; o cliente vê e comenta.

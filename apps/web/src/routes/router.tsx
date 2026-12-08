@@ -33,6 +33,10 @@ const PosturePage = lazyPage(
   () => import('@/pages/posture-page'),
   (m) => m.PosturePage,
 );
+const RemediationPage = lazyPage(
+  () => import('@/pages/remediation-page'),
+  (m) => m.RemediationPage,
+);
 const ExecutiveReportPage = lazyPage(
   () => import('@/pages/executive-report-page'),
   (m) => m.ExecutiveReportPage,
@@ -121,6 +125,7 @@ const pageByPath: Partial<Record<string, ComponentType>> = {
   '/': DetectionsPage,
   '/bloqueios': WafBlocksPage,
   '/postura': PosturePage,
+  '/correcoes': RemediationPage,
   '/ativos': AssetsPage,
   '/relatorio-executivo': ExecutiveReportPage,
   '/riscos': RisksPage,
