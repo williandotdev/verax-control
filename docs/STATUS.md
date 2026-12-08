@@ -8835,7 +8835,7 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
     sessão marcada num nó que deixou de ser "só pelo console" e a sessão de senha da conta da Verax num nó que é.
   - **Login recente no console:** no nó de um cliente, o `auth_time` tem no máximo 15 minutos
     (`SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`); passado disso, `?sso=reentrar`, e o painel pede para sair do console e
-    entrar de novo.
+    entrar de novo. O responsável manteve os 15 minutos em 07/12/2026.
   - **A marca não sai da API:** `returned: false` no campo (nem `get-session` nem `list-sessions`); o `resolveSession` a
     lê do banco, só para a conta da Verax.
   - **`STAFF_PASSWORD_LOGIN_DISABLED`:** a configuração da API passa a recusá-lo num nó de cliente, como o `start.sh` já
@@ -8905,14 +8905,47 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   "Versão do Wazuh", agentes e limites conhecidos da coleta).
 - **Dependências:** as imagens do Wazuh e os pacotes do agente (4.14.9 → 4.14.11). Os PRs do Dependabot #130
   (indexer) e #131 (manager), para a 4.14.10, ficam superados por este.
-- **A decidir (responsável):** aceitar o nível 12 de fábrica dos erros do Windows Defender ou rebaixá-los com uma
-  regra local `overwrite="yes"` (todos ou só os de manutenção), antes de ligar agentes Windows num cliente.
+- **Decidido (responsável, 07/12/2026):** fica o nível 12 de fábrica dos erros do Windows Defender (achado crítico,
+  inclusive os de manutenção), sem regra local de rebaixamento.
 - **Fica para depois:** atualizar os agentes já instalados (4.14.9 segue aceito; rodar o guia de novo atualiza); o
   `ignore` da 5.x no `dependabot.yml` (fora deste PR, que não mexe em `.github/`); testar num bucket real se a trilha de
   conta e a de organização no mesmo bucket deixaram de dividir o marcador; avisar o operador do objeto da AWS pulado
   por tamanho (regra local filha da 80200 com `error_msg`, ou a contagem no `wazuh-progress`); apagar no nó as imagens
   do Wazuh e da aplicação que a versão em uso não usa mais (o `update.sh` só baixa, e cada troca do Wazuh deixa alguns
   GB de imagens antigas no disco do nó, de 60 GB no padrão).
+
+## Independência do motor de detecção: ajustes da revisão (07/12/2026)
+
+- **Por quê:** a revisão do #268 (já mesclado) achou duas omissões de gravidade média no desenho e no inventário, mais
+  algumas menores. Só documentação; nenhuma mudança de comportamento.
+- **Correlações de fábrica dos agentes** (inventário, seção 4.5 nova; ARQUITETURA, "Correlação no produto", passo 10 e
+  "Quando olhar a 5.0"): das 57 regras de falha de login que viram achado e decidem o caso pela rede de origem
+  (`HOST_LOGIN_RULES`), 50 são correlações de fábrica no 4.14.9 (48 com `frequency`, a 9551 e a sequência 40112).
+  Fora do arquivo da AWS, o ruleset tem 187 regras de nível 7 ou mais com `frequency` ou `if_matched_*`. As bases são
+  de nível 5 ou 6 na maioria: chegam ao indexer, mas não ao Postgres. Na 5.0, sem `frequency`, a força bruta nos hosts
+  sumiria sem aviso. Decidido pelo responsável em 07/12/2026, antes da 5.0: a correlação no produto para a família de
+  falha de login, com as bases lidas por um corte próprio por grupo e sem gravar a falha. A condição da 5.0
+  passa a citá-las.
+- **Saúde da ingestão da AWS:** a leitura do `GET /manager/daemons/stats` também alimenta o
+  `IngestHealth.lastProgressAt`, de onde saem o aviso `aws_ingestion_stalled`, o "Sem logs novos da AWS" da Torre, o
+  último dado da fonte AWS e o sinal de vida das contas conectadas. O coletor passa a gravar o andamento de cada fonte
+  no `IngestHealth` na virada dela, junto com a cobrança e já medido em sombra, e cada virada traz o teste de que não
+  dispara o aviso (passos 6 a 8).
+- **Base da cobrança:** não muda na virada (o coletor mede depois do mesmo descarte que o analysisd). A medição na
+  origem (`usage/aws-volume.ts`) mede outra base e entra na comparação em sombra; trocar de base é decisão do
+  responsável.
+- **Menores:** as credenciais do módulo da AWS, o `collectionError` e o `S3StallProbe` na seção 5 do inventário; os
+  leitores da API que importam `alerts/wazuh-alert.ts` e o GuardDuty pela API, que monta um alerta no formato do Wazuh
+  (o passo 1 leva o módulo neutro); a trava pelo tipo do documento do motor, com a varredura de texto só atrás de
+  `wazuh-alerts` e do `rawEvent` (as regras do produto também usam `rule.level` e `rule.id`); a linha 990201 da tabela
+  de faixas e a faixa das regras novas, "a reservar".
+- **Fora daqui:** a regra "não fazer" no `CLAUDE.md` está no #281.
+- **Arquivos:** `docs/ARQUITETURA.md`, `docs/inventario-do-motor.md` e `docs/STATUS.md`.
+- **Dependências novas:** nenhuma. **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `prettier --check` nos três arquivos; o script de conferência do inventário (fora do repositório) leu de
+  novo as 246 referências na `main` em `f9cc8810`, e um segundo leu as 63 novas, sem divergência; as contagens das
+  regras de fábrica saíram do ruleset da imagem `wazuh/wazuh-manager:4.14.9` fixada, por dois leitores diferentes.
+  Nenhum código mudou.
 
 ## Regras de CloudTrail do consenso de mercado ⚠️ altera `infra/` (regras do Wazuh do nó e pipeline dos alertas no indexer) (07/12/2026)
 

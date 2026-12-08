@@ -574,7 +574,7 @@ A escala de nível é a mesma em todas: 12 ou mais é crítica, 10 alta, 7 médi
 | 100510 a 100519 | Wazuh do nó (`verax_aws_waf_rules.xml`)                                 | Injeção (SQL ou XSS) barrada pelo WAF da AWS: o bloqueio (100510 e 100511) e a rajada do mesmo IP (100512)                                                                                    |
 | 990600 a 990699 | Worker, sem Wazuh (`apps/api/src/detection-rules/tenant-rules.ts`)      | Regras por cliente (dado do banco): limite por rota no ALB (990600), IOC no ALB (990601) e IOC num alerta (990602)                                                                            |
 | 990101 a 990199 | Worker, sem Wazuh (`apps/api/src/gcp/gcp-rules.ts`)                     | Auditoria da GCP                                                                                                                                                                              |
-| 990201 a 990299 | Não usada                                                               | Era a do coletor próprio do CloudTrail, que saiu do plano; o subconjunto crítico do catálogo dela virou a faixa 100300                                                                        |
+| 990201 a 990299 | Não usada                                                               | Era a do primeiro coletor do CloudTrail (o subconjunto crítico virou a 100300); candidata às do coletor e do Sigma, a decidir                                                                 |
 | 990301 a 990399 | Worker, sem Wazuh (`apps/api/src/cloudflare/cloudflare-rules.ts`)       | Auditoria do Cloudflare                                                                                                                                                                       |
 | 990501 a 990599 | Worker, sem Wazuh (`apps/api/src/aws/findings/finding-rules.ts`)        | Achados da AWS lidos pela API: Security Hub, Inspector e Access Analyzer (o GuardDuty pela API leva a regra 8030x do Wazuh)                                                                   |
 
@@ -750,7 +750,9 @@ na 4.14.x e vira peça trocável. O produto passa a ter o próprio contrato de d
 - **OCSF** é vocabulário e formato de exportação, nunca o banco;
 - a **coleta da AWS** (S3 e CloudWatch Logs) passa a um coletor próprio no worker, antes de qualquer 5.0;
 - o **agente** nas instâncias continua o pacote oficial do Wazuh 4.14.x, sem fork; ele não é o foco desta mudança, e os
-  alertas dele passam pelo mesmo adaptador.
+  alertas dele passam pelo mesmo adaptador. As correlações de fábrica que viram achado nos agentes (a força bruta nos
+  hosts) são do motor e somem na 5.0: o destino delas está em "Correlação no produto" (decidido em 07/12/2026: a
+  família de falha de login passa ao produto).
 
 ### O evento de detecção interno
 
@@ -782,8 +784,9 @@ como JSON, sem o painel ler campo dele. A alteração sai só da API, que já a 
   dispara, 80254, 80255, 80301 a 80307, 80443 e as dos agentes). É o que deixa sem migração os achados, as exceções
   (`AlertException` e `ScopedException`), os casos (a chave do caso leva a regra), a chave do achado e os relatórios. O
   UUID da 5.0 não cabe em nada disso, e não precisa: ele fica no catálogo. Um ID Verax nunca é reusado. Regra nova ganha o
-  ID numa faixa da Verax reservada na tabela de faixas acima, e o ID dela no motor (no XML da 4.x, a próxima faixa livre,
-  hoje a 1006xx) fica só no catálogo.
+  ID numa faixa da Verax ainda a reservar na tabela de faixas acima (decisão no PR do Sigma; a 990201 a 990299 está sem
+  uso, e a 9907xx está pedida pela leitura do log do WAF de passagem, em andamento), e o ID dela no motor (no XML da
+  4.x, a próxima faixa livre, hoje a 1006xx) fica só no catálogo.
 - **A severidade é do catálogo.** O adaptador não calcula severidade pelo nível do motor. Para a virada não mudar nada, o
   catálogo nasce com a severidade que `severityOfLevel` dá hoje a cada regra (teste de equivalência); depois as duas
   podem divergir de propósito.
@@ -827,13 +830,25 @@ como JSON, sem o painel ler campo dele. A alteração sai só da API, que já a 
   fábrica (a regra 8030x que o GuardDuty lido pela API leva, em `aws/findings/finding-keys.ts`).
 - Os três syncs (`alert-sync.ts`, `agent-alert-sync.ts` e `cloudwatch-alert-sync.ts`) passam a receber eventos de
   detecção, e `finding-draft.ts` monta o achado só a partir do evento.
+- **Os leitores da API que usam `alerts/wazuh-alert.ts` sem ler documento do motor** (seção 2.1 do inventário) mudam
+  antes: o que o arquivo tem de genérico (`at`, `ip`, `normalizeTimestamp` e os outros de leitura de JSON) e a leitura
+  do achado do GuardDuty no formato da AWS (`guardDutyAlertFields`, que lê o registro da AWS, e não campo do motor) vão
+  para um módulo neutro, de onde importam `aws/findings/inspector.ts`, `security-hub.ts`, `finding-fields.ts` e
+  `guardduty.ts`.
+  O GuardDuty lido pela API, que hoje monta um alerta no formato do Wazuh (`WazuhAwsAlert`, com a regra 8030x e o nível
+  dela) para chamar `toFindingDraft`, passa a emitir o evento interno direto; a regra 8030x pela severidade
+  (`guardDutyWazuhRule`) segue como o ID Verax dele, que é o que deixa a chave igual à do caminho do bucket.
 - **Trava:** os tipos e os leitores do documento do motor só existem em `detection/engines/`, e o resto do código entra
-  por um ponto só, `detection/index.ts` (o contrato, o catálogo e a fábrica do adaptador, que o worker monta). Duas
-  regras: `no-restricted-imports` do ESLint (só `detection/` importa de `detection/engines/*`) e um teste que varre
-  `apps/api/src`, `apps/web/src` e `packages/shared/src` fora de `engines/` atrás de `wazuh-alerts`, de acesso a
-  `rule.level` e `rule.id` num documento e de acesso a campo do `rawEvent`. A varredura não procura `data.` nem
-  `location`: são nomes comuns (o `parsed.data` do zod) e dariam falso positivo; o resto quem garante é a importação. As
-  tabelas de IDs do motor que hoje estão no código (seção 4.3 do inventário) saem para o catálogo.
+  por um ponto só, `detection/index.ts` (o contrato, o catálogo e a fábrica do adaptador, que o worker monta). Três
+  regras: o tipo do documento do motor (hoje `WazuhAwsAlert`, o retorno dos três leitores e o `alertRuleSchema`) só é
+  exportado por `engines/`, e ler campo do motor fora dele não compila; `no-restricted-imports` do ESLint (só
+  `detection/` importa de `detection/engines/*`); e um teste que varre `apps/api/src`, `apps/web/src` e
+  `packages/shared/src` fora de `engines/` atrás de `wazuh-alerts` e de acesso a campo do `rawEvent`. A varredura de
+  texto não procura `rule.level`, `rule.id`, `data.` nem `location`: as regras do próprio produto usam os mesmos nomes
+  (`gcp/gcp-rules.ts`, `cloudflare/cloudflare-rules.ts`, `detection-rules/ioc-findings.ts`, `aws/findings/`,
+  `cases/case-sources.ts` e `cases/case-titles.ts`), e o `parsed.data` do zod é comum; esses, quem garante é o tipo e a
+  importação, sem lista de exceções. As tabelas de IDs do motor que hoje estão no código (seção 4.3 do inventário) saem
+  para o catálogo.
 - Um motor novo é outro diretório (`engines/wazuh5/`, lendo `wazuh-findings-v5-*`), com os mesmos testes de contrato: os
   eventos de teste do catálogo têm de dar o mesmo evento de detecção nos dois.
 
@@ -883,6 +898,32 @@ da AWS, e o coletor próprio troca isso pela fonte que ele mesmo leu. Só a 1003
 `different_*`: no Wazuh, `different_field` quer dizer "as leituras anteriores com um valor diferente do da leitura que
 completa a contagem", e não "valores distintos" (2 segredos bastam: 9 leituras de um e 1 de outro alertam); o
 correlacionador do produto, com `value_count`, conta os distintos de fato, e a diferença é medida na sombra.
+
+**As correlações de fábrica dos agentes.** A tabela acima é só das regras XML da Verax, mas nos agentes a força bruta
+também é correlação do motor (seção 4.5 do inventário). Das 57 regras de falha de login que viram achado e decidem o
+caso pela rede de origem (`HOST_LOGIN_RULES`), 50 são regras de fábrica com estado no 4.14.9: 48 com `frequency`, a 9551
+(`if_matched_sid` sem contagem) e a 40112 (falhas seguidas de sucesso). Fora do arquivo da AWS, o ruleset da 4.14.9 tem
+187 regras de nível 7 ou mais com `frequency` ou `if_matched_*`, e toda uma que dispare num agente vira achado pelo
+caminho genérico. As falhas isoladas são, na maioria, de nível 5 ou 6: chegam ao indexer (corte 5 do nó), mas não ao
+Postgres (corte 7 do sync dos agentes). Na 4.x nada muda: o agente é o pacote oficial, as regras são da Wazuh, e o
+adaptador só traduz o ID. Na 5.0, sem `frequency`, a força bruta nos hosts e o caso pela rede de origem somem sem aviso
+(o guia de migração da própria Wazuh diz que o ataque vira muitos achados `low` que a triagem por severidade não vê).
+**Decisão do responsável (07/12/2026), antes da 5.0:** a primeira opção abaixo, a correlação no produto para a família
+de falha de login. As outras duas ficaram de fora.
+
+- **(escolhida) correlação no produto para a família de falha de login:** o adaptador lê as bases com um corte próprio só
+  para os grupos de falha de login (`authentication_failed` e `authentication_failures`; os níveis 5 e 6 na 4.x, os
+  achados `low` na 5.0), conta por chave e janela sem gravar a falha (no Postgres, só o contador e o horário; a
+  evidência mínima sai com o alerta da correlação) e emite com o ID de hoje, o que mantém o caso pela rede de origem. A
+  40112 vira sequência (falhas e depois sucesso, do mesmo endereço), mas o login com sucesso é de nível 3 na maioria e
+  não chega ao indexer (o corte do nó não baixa): no produto, ela depende de o sucesso chegar (na 5.0, como achado),
+  senão fica de fora. As três de base abaixo do corte do nó (19153, 81710 e 85760) não chegam ao indexer na 4.x e ficam
+  de fora, declaradas na Cobertura de detecção;
+- (descartada) os agentes presos a um manager 4.x, só para eles, enquanto a 4.x tiver correção;
+- (descartada) declarar por escrito, na Cobertura de detecção, que essas detecções se perdem na 5.0.
+
+As outras 137 correlações de fábrica, sem lista no código, seguem a decisão família por família (passo 10 da ordem de
+migração).
 
 **O correlacionador:**
 
@@ -982,6 +1023,27 @@ que é preciso:
   (`/manager/*`), e o volume dos agentes passa a sair das estatísticas que a 5.0 grava no indexer (o índice
   `wazuh-agent-stats` e os `wazuh-metrics-*`, a conferir na versão final), pelo adaptador `engines/wazuh5/`.
 
+  **A base da cobrança não muda na virada.** O analysisd conta os bytes do que entra nele, depois do descarte no módulo
+  (o tráfego aceito dos flow logs e o liberado do WAF, "O que entra no analysisd"), e o coletor mede o mesmo: os bytes
+  dos registros que ele avalia, depois do mesmo descarte. A medição na origem que já existe (`usage/aws-volume.ts`, do
+  CE-09, usada na célula: o tamanho descompactado de cada objeto pelo ISIZE do gzip) mede outra coisa: conta o
+  descartado e não cobre os flow logs nem o CloudWatch Logs. Em sombra, o coletor grava por fonte a medida dele ao lado
+  da do analysisd e, onde houver, da da origem, e a cobrança de uma fonte só passa ao coletor com a diferença conhecida.
+  Mudar a base (para a medida na origem, por exemplo, que sobe nos flow logs e no WAF) é decisão do responsável, com
+  aviso ao cliente. Na célula, a medida na origem continua até o coletor rodar lá;
+
+- passa a ser também a **saúde da ingestão da AWS**. Hoje o mesmo `GET /manager/daemons/stats` traz o contador de
+  eventos do módulo da AWS (`modules_breakdown.aws`), e a tarefa `wazuh-usage` grava no `IngestHealth` a última vez que
+  ele andou. Dele saem o aviso `aws_ingestion_stalled` ao cliente (parado há mais de 2 h), o "Sem logs novos da AWS" da
+  Torre e o último dado da fonte AWS na saúde da coleta, que também é o sinal de vida das contas conectadas (seção 3 do
+  inventário). Na virada de uma fonte, o coletor passa a gravar o andamento dela (o último objeto ou evento novo lido)
+  no mesmo `IngestHealth`, junto com a cobrança; enquanto houver fonte no módulo, vale o mais recente dos dois, como
+  hoje vale qualquer evento da AWS. Em sombra (passo 6), o coletor já calcula esse andamento e o compara com o do
+  analysisd. Sem isso, o cliente que só tem a trilha recebe um aviso falso de coleta parada duas horas depois da virada,
+  e a Torre fica vermelha; e, em nó sem agente, quando a leitura das estatísticas parar (passo 8), ninguém mais
+  atualiza a saúde: a Torre acusaria parada para sempre ou, com a tarefa desligada, um coletor parado ficaria sem aviso.
+  O PR de cada virada traz o teste de que ela não dispara `aws_ingestion_stalled`.
+
 **Saída: o avaliador do produto, e não o motor.** O coletor monta o evento de detecção interno com as regras do catálogo
 (o Sigma compilado para o avaliador e as regras em TypeScript), e a correlação de alto volume (flow logs, bloqueios do
 WAF, linhas das aplicações) roda em memória no próprio coletor. Entregar os eventos ao Wazuh foi a alternativa
@@ -1004,8 +1066,9 @@ Regra para todo PR, enquanto o Wazuh for o motor:
 - fork do agente, troca do nome dele ou o pacote do agente embutido num instalador nosso: o agente é sempre o pacote
   oficial, baixado da Wazuh e conferido (é o que `apps/web/src/features/agents/install-commands.ts` faz hoje);
 - integração com caminhos da API do servidor do Wazuh que somem na 5.0: `/rules`, `/decoders`, `/lists`, `/logtest`,
-  `/manager/*`, `/active-response`, `/syscollector` e `/sca`. O único uso de hoje é o do medidor de volume
-  (`/manager/daemons/stats`): o volume da AWS sai dele com o coletor próprio, e o dos agentes fica nele até a 5.0;
+  `/manager/*`, `/active-response`, `/syscollector` e `/sca`. O único uso de hoje é o da tarefa `wazuh-usage`
+  (`/manager/daemons/stats`), que mede o volume e a saúde da ingestão da AWS: os dois saem dela com o coletor próprio, e
+  o volume dos agentes fica nela até a 5.0;
 - leitura de `wazuh-alerts-*` ou de campo do motor (`rule.*`, `agent.*`, `data.*`, `decoder.*`, `location`, `full_log`)
   fora do adaptador, ou tabela nova de IDs do motor no código (vai para o catálogo);
 - regra nova que dependa de `if_matched_sid`, `if_matched_group`, `frequency`, `timeframe`, `same_*` ou `different_*`: a
@@ -1026,8 +1089,9 @@ Regra para todo PR, enquanto o Wazuh for o motor:
 Cada PR deixa o produto como estava para o cliente até o interruptor dele, e nenhum mexe no agente.
 
 1. **Adaptador 4.x sem mudança de comportamento:** o contrato, o `engines/wazuh4/` com os leitores de hoje, os syncs e o
-   `finding-draft.ts` só com o evento, e a trava. O `rawAws` do painel (a alteração tirada do evento bruto, para o nó sem
-   a rota `GET /v1/findings/:id/change` e o alerta gravado antes dela) sai quando todo nó tiver a rota; até lá, é a única
+   `finding-draft.ts` só com o evento, o módulo neutro dos utilitários de `wazuh-alert.ts` com o GuardDuty pela API
+   emitindo o evento, e a trava. O `rawAws` do painel (a alteração tirada do evento bruto, para o nó sem a rota
+   `GET /v1/findings/:id/change` e o alerta gravado antes dela) sai quando todo nó tiver a rota; até lá, é a única
    exceção declarada da trava. Teste dourado: para cada documento dos testes de hoje, o achado gerado é o mesmo, campo a
    campo.
 2. **Catálogo de regras com IDs próprios:** `detections/rules/`, o schema e os testes; as tabelas do código (os títulos, o
@@ -1042,21 +1106,28 @@ Cada PR deixa o produto como estava para o cliente até o interruptor dele, e ne
    detecção nova no motor só entram se ela não puder esperar o coletor (o XML vale até o passo 7); senão, ela nasce no
    avaliador próprio, no passo 6.
 6. **Coletor do CloudTrail em sombra:** leitura, marcadores, avaliador próprio (o Sigma compilado e as regras em
-   TypeScript da família), medidor de volume no coletor e a comparação pela chave.
-7. **Virada do CloudTrail:** pelo padrão da versão, a trilha sai do `<wodle>`. A lista `aws-eventnames` é dependência
-   de paridade: a 80250 só vê os eventos dela. A 80252 entra no coletor como regra nova: na 4.14.9 ela nunca dispara (o
-   `DeleteObjects` não está na lista), e no coletor veria todo `DeleteObjects`, então o limiar é revisto e ela passa pela
-   sombra antes de alertar.
+   TypeScript da família), medidor de volume e andamento da fonte no coletor, comparados por fonte com os do analysisd
+   (e com a medida na origem, onde houver), e a comparação dos achados pela chave.
+7. **Virada do CloudTrail:** pelo padrão da versão, a trilha sai do `<wodle>`, e a cobrança e a saúde da ingestão
+   (`IngestHealth`) dela passam ao coletor na mesma versão, com o teste de que a virada não dispara
+   `aws_ingestion_stalled`. A lista `aws-eventnames` é dependência de paridade: a 80250 só vê os eventos dela. A 80252
+   entra no coletor como regra nova: na 4.14.9 ela nunca dispara (o `DeleteObjects` não está na lista), e no coletor
+   veria todo `DeleteObjects`, então o limiar é revisto e ela passa pela sombra antes de alertar.
 8. **As outras fontes, uma por PR:** flow logs, WAF (com a 80443 e a 100512), CloudWatch Logs e o export do GuardDuty. A
-   cada uma, as regras XML dela saem do nó, e a cobrança do volume dela passa ao coletor. Quando a última sair, o
-   `GET /manager/daemons/stats` deixa de ser lido em nó sem agente; com agente, ele segue medindo o volume dos agentes
-   até a 5.0 (seção "Coleta própria da AWS").
+   cada uma, as regras XML dela saem do nó, e a cobrança e o andamento dela passam ao coletor. Quando a última sair, o
+   `GET /manager/daemons/stats` deixa de ser lido em nó sem agente, a saúde da AWS sai só do coletor, e as credenciais
+   do módulo deixam de ser geradas (seção 5 do inventário); com agente, a leitura segue medindo o volume dos agentes até
+   a 5.0 (seção "Coleta própria da AWS").
 9. **Exportador OCSF,** quando um cliente pedir (não depende dos outros, só do passo 3).
+10. **Correlações de fábrica dos agentes** (antes da 5.0; decidido em 07/12/2026, "Correlação no produto"): a família
+    de falha de login, em sombra contra o alerta do motor pela chave (origem e agente) e pela
+    janela, como no passo 4, e só então ligada.
 
 **Quando olhar a 5.0:** com a versão final publicada, ao menos uma correção (a 5.0.1), a correlação resolvida no produto
-e a coleta da AWS fora do motor. Aí entram um adaptador `engines/wazuh5/` (lendo `wazuh-findings-v5-*`), os UUIDs no
-catálogo e um nó novo ao lado do antigo (o indexer 4.x fica só para consulta durante a retenção). Antes disso, os agentes
-dos clientes vão para a 4.14.x, que é o caminho obrigatório do agente para a 5.0.
+(as sete regras da Verax e as correlações de fábrica dos agentes, seção "Correlação no produto", ou a perda delas aceita
+por escrito pelo responsável) e a coleta da AWS fora do motor. Aí entram um adaptador `engines/wazuh5/` (lendo
+`wazuh-findings-v5-*`), os UUIDs no catálogo e um nó novo ao lado do antigo (o indexer 4.x fica só para consulta durante
+a retenção). Antes disso, os agentes dos clientes vão para a 4.14.x, que é o caminho obrigatório do agente para a 5.0.
 
 ## Cofre de credenciais
 
@@ -2783,8 +2854,8 @@ do wazuh/wazuh):
     disparavam, e o evento ficava na 62102, de nível 5, abaixo do corte de 7 dos agentes (`AGENT_MIN_LEVEL`). Agora
     disparam, e pelo `severityOfLevel` o nível 12 vira **achado crítico**, inclusive nos erros de manutenção
     (`REBOOT REQUIRED` 62166, `THREAT NOT FOUND` 62167, `FULL SCAN REQUIRED` 62168). Aceitar o nível de fábrica ou
-    rebaixar essas regras com uma regra local `overwrite="yes"` (com um caso no `test-rules.sh` e o cenário no
-    catálogo) é decisão do responsável, antes de ligar agentes Windows num cliente.
+    rebaixar essas regras com uma regra local `overwrite="yes"` era decisão do responsável: em 07/12/2026 ele aceitou
+    o nível de fábrica. Os erros do Defender, inclusive os de manutenção, viram achado crítico, sem regra local.
   - **CVEs de kernel no Ubuntu** (wazuh/wazuh#39267): a varredura de vulnerabilidades comparava os kernels variantes
     (HWE, cloud e outros) com o produto genérico `linux`, e os kernels cloud, OEM e low-latency nem eram avaliados.
     Agora cada um é comparado com o produto do próprio pacote de origem. Numa instância Ubuntu de EC2 ou GCE (kernel
