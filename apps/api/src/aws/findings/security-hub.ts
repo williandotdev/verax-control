@@ -187,6 +187,7 @@ export function parseSecurityHubFinding(raw: unknown, now: Date): ParseOutcome {
     updatedAt,
     accounts: citedAccounts(raw['AwsAccountId']),
     bytes,
+    ...(findingRegion !== undefined && { region: findingRegion }),
     ...(product !== null && { product: { kind: product, region: findingRegion } }),
     summary: { title, ruleId: rule.id, ruleLevel },
     drafts: (owner): FindingDraft[] => [

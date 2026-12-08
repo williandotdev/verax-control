@@ -1,5 +1,6 @@
 import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_MAX_EXCLUDED_REGIONS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_MAX_AUTHORIZED_WEB_SOURCES,
   AWS_MAX_PASSTHROUGH_LOG_GROUPS,
@@ -481,6 +482,8 @@ export const AWS_SOURCE_STATE_CODE_TEXTS: Readonly<Record<(typeof AWS_SOURCE_STA
     no_findings_yet: 'A leitura deu certo, e o serviço ainda não trouxe nenhum achado.',
     throttled:
       'A AWS está limitando as chamadas a este serviço. O Verax tenta de novo sozinho, com intervalos maiores: não é preciso fazer nada.',
+    region_excluded:
+      'A região desta fonte foi tirada da leitura, na aba Regiões, e a fonte saiu junto. Ela volta a ser lida quando a região voltar.',
   };
 
 /**
@@ -770,6 +773,7 @@ export const AWS_SOURCE_OUT_REASON_BADGES: Readonly<Record<AwsSourceOutReason, s
   no_passthrough_reader: 'fora da leitura por padrão: volume alto',
   high_volume: 'fora da leitura por padrão: volume alto',
   read_limit: 'fora pelo teto de leitura',
+  region_excluded: 'região fora da leitura',
 };
 
 /**
@@ -782,6 +786,8 @@ export const AWS_SOURCE_OUT_REASON_TEXTS: Readonly<Partial<Record<AwsSourceOutRe
   no_passthrough_reader:
     'Grupo de volume alto (log do WAF, de aplicação, do ECS, da API ou flow logs): fica fora da leitura por padrão até o Verax ter o leitor de passagem deste tipo de grupo. Se você ler agora, o que for coletado conta no volume mensal do plano.',
   read_limit: `A conta chegou ao teto de leitura (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos de logs pelo nó, ${AWS_MAX_PASSTHROUGH_LOG_GROUPS} de passagem e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes de bucket). A descoberta pôs primeiro as de mais valor para a segurança; para ler esta, tire outra da leitura.`,
+  region_excluded:
+    'Região fora da leitura: a região desta fonte foi tirada da leitura, na aba Regiões. Para ler esta fonte, devolva a região à leitura antes.',
 };
 
 /** As notas de custo: ligar o serviço é decisão do cliente (o log do ALB, a Verax só liga a pedido no painel). */
@@ -996,6 +1002,11 @@ export const AWS_ONBOARDING_ERROR_TEXTS: Readonly<Record<AwsOnboardingErrorCode,
   SOURCE_RETRY_RATE_LIMITED:
     'Esta fonte acabou de ser conferida. Só é possível pedir outra conferência da mesma fonte 30 segundos depois: espere um instante e tente de novo.',
   DISCOVERY_UNAVAILABLE: 'A descoberta das fontes ainda não está disponível neste ambiente.',
+  SOURCE_REGION_EXCLUDED:
+    'Esta fonte é de uma região fora da leitura. Devolva a região à leitura, na aba Regiões, antes de ler a fonte.',
+  REGION_ALREADY_EXCLUDED: 'Esta região já estava fora da leitura.',
+  REGION_NOT_EXCLUDED: 'Esta região já estava na leitura.',
+  REGION_LIMIT_REACHED: `Esta conta chegou ao limite de ${AWS_MAX_EXCLUDED_REGIONS} regiões fora da leitura.`,
 };
 
 const CONSOLE_MANAGED_TEXT = 'Esta conta foi cadastrada pela Verax: peça a alteração à Verax.';
@@ -1186,5 +1197,14 @@ export const AWS_REGION_OPTIONS: readonly { value: string; label: string }[] = [
   ['ap-east-1', 'Ásia-Pacífico (Hong Kong)'],
   ['ap-east-2', 'Ásia-Pacífico (Taipei)'],
 ].map(([value = '', name = '']) => ({ value, label: `${value} · ${name}` }));
+
+const AWS_REGION_NAMES = new Map(
+  AWS_REGION_OPTIONS.map(({ value, label }) => [value, label.split(' · ')[1] ?? '']),
+);
+
+/** O nome de uma região da AWS ("América do Sul (São Paulo)"); null para a que a lista não conhece. */
+export function awsRegionName(region: string): string | null {
+  return AWS_REGION_NAMES.get(region) || null;
+}
 
 export const AWS_DEFAULT_REGION = 'sa-east-1';

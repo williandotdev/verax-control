@@ -49,6 +49,8 @@ export const TENANT_SCOPED_MODELS = [
   // conta).
   'awsDiscoveryRun',
   'awsSource',
+  // As regiões fora da leitura de cada conta AWS: o painel tira e devolve (pelo escopo da sessão); o worker só lê.
+  'awsRegionExclusion',
   // Conexão do Cloudflare por OAuth: as tentativas (o painel começa e conclui, pela sessão) e as concessões, com os tokens
   // cifrados (o worker grava; a API só solta e manda revogar). As zonas, só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'cloudflareConnectAttempt',

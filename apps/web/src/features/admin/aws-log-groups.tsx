@@ -1,4 +1,9 @@
-import { type AwsOnboarding, type AwsSource, type CloudAccount } from '@verax/shared';
+import {
+  type AwsOnboarding,
+  type AwsSource,
+  type CloudAccount,
+  isAwsSourceRegionExcluded,
+} from '@verax/shared';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -17,10 +22,12 @@ import {
   SourceRegion,
 } from '@/features/admin/aws-source-parts';
 import {
+  type AwsExcludedRegions,
   awsSourceGroup,
   awsSourceOutReason,
   type AwsSourceOutReason,
   isAuthorizableSource,
+  isInExcludedRegion,
   matchesLogGroupSearch,
 } from '@/features/admin/aws-sources';
 import { Notice, ToneBadge } from '@/features/admin/aws-ui';
@@ -31,18 +38,22 @@ import { formatDate, plural } from '@/lib/format';
 const PAGE = 25;
 
 /**
- * Por que o grupo está fora da leitura, numa marca: tirado por alguém, sem permissão, fora da leitura por padrão (com o
- * motivo: ruído, cópia da trilha, volume alto à espera do leitor de passagem), fora pelo teto de leitura da conta, ou
- * livre para ler.
+ * Por que o grupo está fora da leitura, numa marca: a região dele fora da leitura, tirado por alguém, sem permissão,
+ * fora da leitura por padrão (com o motivo: ruído, cópia da trilha, volume alto à espera do leitor de passagem), fora
+ * pelo teto de leitura da conta, ou livre para ler.
  */
 function readingState(
   source: AwsSource,
   sources: readonly AwsSource[],
+  excluded: AwsExcludedRegions,
 ): { tone: 'ok' | 'idle' | 'medium'; text: string; reason?: AwsSourceOutReason } {
+  if (isInExcludedRegion(source, excluded)) {
+    return { tone: 'idle', text: AWS_SOURCE_OUT_REASON_BADGES.region_excluded, reason: 'region_excluded' };
+  }
   if (source.authorization.revokedAt !== null) return { tone: 'idle', text: 'removido da leitura' };
   if (awsSourceGroup(source) === 'needs_permission')
     return { tone: 'medium', text: 'sem permissão de leitura' };
-  const reason = awsSourceOutReason(source, sources);
+  const reason = awsSourceOutReason(source, sources, excluded);
   if (reason !== null) {
     return {
       tone: reason === 'read_limit' ? 'medium' : 'idle',
@@ -87,6 +98,7 @@ function LogGroupFacts({ source }: { source: AwsSource }) {
 export function AwsLogGroupList({
   account,
   onboarding,
+  excluded,
   logGroups,
   picked,
   onToggle,
@@ -96,6 +108,8 @@ export function AwsLogGroupList({
 }: {
   account: CloudAccount;
   onboarding: AwsOnboarding;
+  /** As regiões fora da leitura da conta: os grupos delas dizem o motivo e não têm "Ler". */
+  excluded: AwsExcludedRegions;
   logGroups: readonly AwsSource[];
   picked: ReadonlySet<string>;
   onToggle: (sourceId: string) => void;
@@ -113,8 +127,8 @@ export function AwsLogGroupList({
   );
   // Os que já podem ser marcados vêm primeiro; dentro de cada parte, a ordem da lista (região e nome).
   const ordered = [
-    ...matches.filter(isAuthorizableSource),
-    ...matches.filter((source) => !isAuthorizableSource(source)),
+    ...matches.filter((source) => isAuthorizableSource(source, excluded)),
+    ...matches.filter((source) => !isAuthorizableSource(source, excluded)),
   ];
   const visible = ordered.slice(0, limit);
   const pickedCount = logGroups.filter((source) => picked.has(source.id)).length;
@@ -181,9 +195,9 @@ export function AwsLogGroupList({
       {visible.length > 0 && (
         <ul aria-label="Grupos do CloudWatch Logs" className="divide-y rounded-field border text-sm">
           {visible.map((source) => {
-            const selectable = isAuthorizableSource(source);
+            const selectable = isAuthorizableSource(source, excluded);
             const fieldId = `aws-grupo-${source.id}`;
-            const tag = readingState(source, onboarding.sources);
+            const tag = readingState(source, onboarding.sources, excluded);
             const needsPermission = awsSourceGroup(source) === 'needs_permission';
             return (
               <li key={source.id} className="flex items-start gap-2 px-3 py-2">
@@ -223,8 +237,8 @@ export function AwsLogGroupList({
                         : []),
                     ]}
                   />
-                  <SourceOutReason source={source} sources={onboarding.sources} />
-                  {source.authorization.revokedAt !== null && (
+                  <SourceOutReason source={source} sources={onboarding.sources} excluded={excluded} />
+                  {source.authorization.revokedAt !== null && !isAwsSourceRegionExcluded(source) && (
                     <p className="text-xs text-muted-foreground">
                       Removido da leitura em {formatDate(source.authorization.revokedAt)}.
                     </p>
@@ -244,7 +258,11 @@ export function AwsLogGroupList({
                         source={source}
                         account={account}
                         onboarding={onboarding}
-                        retry={canAuthorize ? <RetryButton source={source} retry={retry} /> : undefined}
+                        retry={
+                          canAuthorize && !isInExcludedRegion(source, excluded) ? (
+                            <RetryButton source={source} retry={retry} />
+                          ) : undefined
+                        }
                       />
                     </details>
                   )}

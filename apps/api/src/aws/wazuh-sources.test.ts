@@ -115,6 +115,7 @@ function account(sources: WazuhSourceRow[], overrides: Partial<WazuhAccountRow> 
     collectionError: null,
     awsSources: sources,
     awsDiscoveryRuns: [],
+    awsRegionExclusions: [],
     ...overrides,
   };
 }
@@ -281,6 +282,23 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
     // Sem descoberta com as regiões, as monitoradas da conta.
     expect(planOf([multi]).list.accounts[0]?.s3[0]?.regions).toEqual(['sa-east-1', 'us-east-1']);
     expect(WAZUH_AWS_REGIONS).not.toContain('ap-southeast-6');
+  });
+
+  it('a região fora da leitura sai das regiões da trilha de todas as regiões e do profile da conta', () => {
+    const multi = trail({ multiRegion: true }, { region: 'us-east-1' });
+    const plan = planOf([multi], {
+      regions: ['sa-east-1', 'us-east-1'],
+      awsDiscoveryRuns: [{ regions: ['sa-east-1', 'eu-west-1', 'us-east-1'] }],
+      awsRegionExclusions: [{ region: 'sa-east-1' }, { region: 'eu-west-1' }],
+    });
+    const [account] = plan.list.accounts;
+    expect(account?.s3[0]?.regions).toEqual(['us-east-1']);
+    // A primeira região do cadastro está fora: a entrada no papel e o S3 vão pela primeira lida.
+    expect(account?.region).toBe('us-east-1');
+    // Sem exclusão, como antes.
+    expect(planOf([multi], { regions: ['sa-east-1', 'us-east-1'] }).list.accounts[0]?.region).toBe(
+      'sa-east-1',
+    );
   });
 
   it('o prefixo antes de AWSLogs só vale no bucket do cadastro anterior da conta', () => {

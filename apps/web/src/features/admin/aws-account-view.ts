@@ -11,6 +11,9 @@ import { groupAwsSources } from '@/features/admin/aws-sources';
 /** O `id` dos dados da conta (conexão, última coleta, papel de leitura), na aba "Conexão e pilha". */
 export const AWS_ACCOUNT_FACTS_ID = 'aws-conta-dados';
 
+/** O `id` da lista de regiões (a aba "Regiões"): é para onde aponta o motivo "região fora da leitura" de uma fonte. */
+export const AWS_REGIONS_SECTION_ID = 'aws-regioes';
+
 /** As fontes autorizadas que pedem alguém, na ordem da tabela "Fontes autorizadas". */
 export function attentionSources(onboarding: Pick<AwsOnboarding, 'sources'>): AwsSource[] {
   return groupAwsSources(onboarding.sources).authorized.filter(needsAwsSourceAttention);
@@ -20,6 +23,7 @@ export const AWS_ACCOUNT_TABS = [
   'visao-geral',
   'fontes',
   'autorizar',
+  'regioes',
   'ataques-web',
   'conexao',
   'avancado',

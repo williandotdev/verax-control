@@ -13,6 +13,7 @@ import { ReadOnlyViolation } from '../../aws/discovery/read-only.js';
 import { abortableSleep, DEFAULT_THROTTLE_RETRY, type Sleep } from '../../aws/findings/throttle.js';
 import { entersRole } from '../../aws/onboarding/account-access.js';
 import { sourceDetails } from '../../aws/onboarding/onboarding-view.js';
+import { homeRegionOf, REGION_EXCLUSIONS_SELECT } from '../../aws/onboarding/region-exclusions.js';
 import {
   AwsConnectionError,
   type AwsReaderCredentials,
@@ -201,6 +202,7 @@ const ACCOUNT_SELECT = {
   connection: true,
   connectionError: true,
   ingestFrom: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -668,7 +670,8 @@ export class WebLogsCollector {
     const known = context.clients.get(account.id);
     if (known !== undefined) return known;
     const opening = (async (): Promise<AccountClients> => {
-      const home = account.regions.find(isAwsRegion) ?? STS_FALLBACK_REGION;
+      // A primeira região lida do cadastro: nenhuma chamada passa por uma região fora da leitura.
+      const home = homeRegionOf(account, STS_FALLBACK_REGION);
       // A entrada no papel primeiro: recusada, nenhuma outra chamada.
       await this.credentials.session(account.accountId, home, context.signal);
       const make = (callTimeoutMs?: number): DiscoveryRunClients =>

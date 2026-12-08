@@ -33,6 +33,11 @@ export interface ParsedFinding {
   accounts: string[] | null;
   /** Os bytes do registro (o JSON dele): a medida do volume. */
   bytes: number;
+  /**
+   * Security Hub: a região do achado, quando ela não é a da fonte (o hub que agrega outras regiões). O achado de uma
+   * região fora da leitura da conta (a aba "Regiões") não entra.
+   */
+  region?: string;
   /** Security Hub: o serviço que gerou o achado, quando ele tem coletor próprio (para não duplicar). */
   product?: { kind: Extract<AwsFindingKind, 'guardduty' | 'inspector'>; region: string | undefined };
   /** Access Analyzer: o achado de acesso externo precisa do detalhe (`GetFindingV2`) para virar rascunho. */

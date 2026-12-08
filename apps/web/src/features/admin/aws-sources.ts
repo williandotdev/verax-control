@@ -11,6 +11,7 @@ import {
   awsSourceDefaultOutReason,
   type AwsSourceDefaultOutReason,
   type AwsSourceKind,
+  isAwsSourceRegionExcluded,
 } from '@verax/shared';
 
 /**
@@ -78,20 +79,42 @@ export function awsReadLimitReached(
   );
 }
 
-/** Por que uma fonte que o Verax consegue ler ficou fora da leitura sem ninguém a ter tirado. */
-export type AwsSourceOutReason = AwsSourceDefaultOutReason | 'read_limit';
+/**
+ * Por que uma fonte que o Verax consegue ler ficou fora da leitura sem ninguém a ter tirado: a regra da leitura por
+ * padrão, o teto de leitura da conta ou a região dela fora da leitura (a aba "Regiões").
+ */
+export type AwsSourceOutReason = AwsSourceDefaultOutReason | 'read_limit' | 'region_excluded';
+
+/**
+ * As regiões fora da leitura da conta (`GET …/aws/regions`): vazia enquanto a lista não chegou, ou no nó de antes, sem a
+ * aba "Regiões".
+ */
+export type AwsExcludedRegions = ReadonlySet<string>;
+export const NO_EXCLUDED_REGIONS: AwsExcludedRegions = new Set();
+
+/**
+ * A fonte está fora da leitura pela região dela? A que saiu junto com a região (revogada com o motivo `region_excluded`)
+ * ou a que nunca foi lida, de uma região fora da leitura. A lida (por ex. a trilha de todas as regiões, que fica na de
+ * casa) não conta.
+ */
+export function isInExcludedRegion(source: AwsSource, excluded: AwsExcludedRegions): boolean {
+  if (isAwsSourceRegionExcluded(source)) return true;
+  return !isAuthorizedSource(source) && excluded.has(source.region);
+}
 
 /**
  * O motivo de uma fonte disponível estar fora da leitura: o da regra da leitura por padrão (`awsSourceDefaultOutReason`:
  * ruído, repetição, volume alto, o grupo pesado sem o leitor de passagem, o balanceador) ou, quando a regra a aceita, o
  * teto de leitura da conta cheio (`read_limit`: a descoberta pôs primeiro as de mais valor para a segurança, e esta não
- * coube). null quando não é o caso: já lida, tirada por alguém, sem permissão, fora do ar, ou aceita com lugar no teto
+ * coube). Antes de tudo, a região fora da leitura (`region_excluded`), tenha a fonte sido lida antes ou não. null quando não é o caso: já lida, tirada por alguém, sem permissão, fora do ar, ou aceita com lugar no teto
  * (entra na próxima descoberta).
  */
 export function awsSourceOutReason(
   source: AwsSource,
   sources: readonly AwsSource[],
+  excluded: AwsExcludedRegions = NO_EXCLUDED_REGIONS,
 ): AwsSourceOutReason | null {
+  if (isInExcludedRegion(source, excluded)) return 'region_excluded';
   if (isAuthorizedSource(source) || source.authorization.revokedAt !== null) return null;
   if (source.origin !== 'discovered' || awsSourceGroup(source) !== 'available') return null;
   return awsSourceDefaultOutReason(source) ?? (awsReadLimitReached(source, sources) ? 'read_limit' : null);
@@ -130,11 +153,16 @@ export function awsSourceGroup(source: AwsSource): AwsSourceGroup {
 
 /**
  * A fonte pode entrar num pedido de autorização (a API recusa as outras, e a tela nem as oferece)? O balanceador também
- * precisa da estimativa de volume que vale (`usableEstimate`, em `features/web-attacks`): quem olha isso é a lista.
+ * precisa da estimativa de volume que vale (`usableEstimate`, em `features/web-attacks`): quem olha isso é a lista. A
+ * fonte de uma região fora da leitura só volta com a região.
  */
-export function isAuthorizableSource(source: AwsSource): boolean {
+export function isAuthorizableSource(
+  source: AwsSource,
+  excluded: AwsExcludedRegions = NO_EXCLUDED_REGIONS,
+): boolean {
   return (
     source.origin !== 'legacy' &&
+    !isInExcludedRegion(source, excluded) &&
     (!isAuthorizedSource(source) || source.state === 'source_missing') &&
     awsSourceGroup(source) === 'available'
   );

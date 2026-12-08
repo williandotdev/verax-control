@@ -35,6 +35,11 @@ import { ReadOnlyViolation } from '../discovery/read-only.js';
 import { entersRole } from '../onboarding/account-access.js';
 import { sourceDetails } from '../onboarding/onboarding-view.js';
 import {
+  excludedRegionsOf,
+  homeRegionOf,
+  REGION_EXCLUSIONS_SELECT,
+} from '../onboarding/region-exclusions.js';
+import {
   AwsConnectionError,
   awsErrorName,
   type AwsReaderCredentials,
@@ -229,6 +234,7 @@ const ACCOUNT_SELECT = {
   ingestFrom: true,
   awsCapabilities: true,
   awsCapabilitiesCheckedAt: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -760,7 +766,7 @@ export class AwsFindings {
       report.deferred += due.length;
       return;
     }
-    const home = account.regions.find(isAwsRegion) ?? STS_FALLBACK_REGION;
+    const home = homeRegionOf(account, STS_FALLBACK_REGION);
     let clients: DiscoveryRunClients | null = null;
     try {
       // A entrada no papel primeiro: recusada, nenhuma outra chamada.
@@ -1048,6 +1054,7 @@ export class AwsFindings {
     const candidates: Candidate[] = [];
     const counted = { read: 0, inactive: 0, invalid: 0, skipped: 0, unowned: 0 };
     const unowned: UnownedRecord[] = [];
+    const excluded = excludedRegionsOf(account);
     for (const raw of records.slice(0, MAX_PAGE_RECORDS)) {
       counted.read += 1;
       const outcome = parse(raw);
@@ -1056,6 +1063,11 @@ export class AwsFindings {
         continue;
       }
       const { finding } = outcome;
+      // O hub que agrega outras regiões: o achado de uma região fora da leitura da conta não entra.
+      if (finding.region !== undefined && excluded.has(finding.region)) {
+        counted.skipped += 1;
+        continue;
+      }
       // Security Hub: o achado do GuardDuty ou do Inspector só é pulado quando a fonte própria da conta e da região do
       // achado está de fato coletando e já o leu (ou ele é recente, e a sobreposição o relê). Em qualquer outro caso
       // ele segue e é gravado: um achado repetido, nunca um buraco.

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { addDays, brasiliaDay, dayAsDate, dayOfDate } from '@verax/shared';
+import { homeRegionOf, REGION_EXCLUSIONS_SELECT } from '../aws/onboarding/region-exclusions.js';
 import type { WebIdentityCredentials } from '../aws/web-identity.js';
 import type { NodeMode } from '../common/config/env.schema.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
@@ -225,6 +226,7 @@ const ACCOUNT_SELECT = {
   cloudtrailBucket: true,
   guarddutyBucket: true,
   wafBucket: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -319,8 +321,9 @@ export class AwsVolumeAudit {
         report.identityUnavailable += 1;
         continue;
       }
-      const home = account.regions[0];
-      if (home === undefined) continue;
+      // A primeira região lida do cadastro: o cliente do S3 não passa por uma região fora da leitura.
+      if (account.regions[0] === undefined) continue;
+      const home = homeRegionOf(account, account.regions[0]);
       const s3 = this.s3For(sessions.credentialsFor(account.accountId, home), home);
       try {
         for (const read of this.readsOf(account)) {

@@ -101,6 +101,7 @@ function planned(
     // O planejador decide pela linha autorizada; o estado de agora é posto depois.
     awsSources: [row({ ...KINDS[kind], ...overrides })],
     awsDiscoveryRuns: [],
+    awsRegionExclusions: [],
   };
   const [source] = planWazuhSources([account]).sources;
   if (source === undefined) throw new Error('a fonte de exemplo não entrou no plano');

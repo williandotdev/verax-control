@@ -394,6 +394,55 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
     });
   });
 
+  it('a região fora da leitura (aba Regiões): não é chamada na AWS, nada dela entra, e o que já se sabia dela fica', async () => {
+    const tenant = await createTenant(app, 'Cliente Demo A (região fora da leitura)');
+    const cloud = await connectedAccount(tenant);
+    await prisma.awsRegionExclusion.create({
+      data: {
+        tenantId: tenant,
+        cloudAccountId: cloud.id,
+        region: 'sa-east-1',
+        excludedBy: 'usuario-de-teste',
+      },
+    });
+    // O detector que saiu da leitura com a região: a descoberta não o lê, e ele não vira "sumido".
+    const left = await prisma.awsSource.create({
+      data: {
+        tenantId: tenant,
+        cloudAccountId: cloud.id,
+        kind: 'guardduty',
+        region: 'sa-east-1',
+        resourceId: 'det1',
+        name: 'GuardDuty',
+        details: { detectorId: 'det1' },
+        method: 'api',
+        availability: 'available',
+        loggingState: 'enabled',
+        permission: 'granted',
+        authorizedAt: START,
+        authorizedBy: 'usuario-de-teste',
+        collectFrom: new Date('2026-11-22T00:00:00.000Z'),
+        revokedAt: START,
+        state: 'revoked',
+        stateCode: 'region_excluded',
+      },
+    });
+    await request(cloud);
+    const { task, credentials, calls } = setup([tenant]);
+    expect(await task.runOnce()).toMatchObject({ succeeded: 1 });
+
+    // A entrada no papel sai da primeira região lida (sem nenhuma, a de partida da AWS), e nada é chamado na de fora.
+    expect(credentials.sessions).toEqual([{ accountId: cloud.accountId, region: 'us-east-1' }]);
+    expect(calls().filter((call) => call.region === 'sa-east-1')).toEqual([]);
+    const [run] = await runsOf(cloud.id);
+    expect(run).toMatchObject({ status: 'succeeded', regions: ['us-east-1'] });
+    const sources = Object.values(await sourcesOf(cloud.id));
+    expect(sources.filter((source) => source.region === 'sa-east-1')).toEqual([left]);
+    // A trilha de todas as regiões guardada na região de fora também fica de fora.
+    expect(sources.some((source) => source.kind === 'cloudtrail')).toBe(false);
+    expect((await accountOf(cloud.id)).awsDiscoveredRegions).not.toContain('sa-east-1');
+  });
+
   it('descoberta parcial: o que foi recusado fica registrado, e o que a execução não leu não some', async () => {
     const tenant = await createTenant(app, 'Cliente Demo A (parcial)');
     const cloud = await connectedAccount(tenant);

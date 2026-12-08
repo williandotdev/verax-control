@@ -314,6 +314,11 @@ export const AWS_SOURCE_STATE_CODES = [
   'no_findings_yet',
   /** `ingestion_error`: a API do serviço segue limitando as chamadas (os demais códigos são o nome do erro da AWS). */
   'throttled',
+  /**
+   * `revoked`: a fonte saiu da leitura junto com a região dela (a aba "Regiões", `aws-regions.ts`), e não por alguém
+   * tirá-la sozinha. Volta quando a região volta.
+   */
+  'region_excluded',
 ] as const;
 
 /** De onde a linha veio: da descoberta, ou dos buckets cadastrados antes dela (`cloudtrailBucket` e os outros dois). */
@@ -1138,7 +1143,11 @@ export type AwsSourcesAuthorize = z.infer<typeof awsSourcesAuthorizeSchema>;
  * - `ACCOUNT_NOT_CONNECTED`: a conta não está conectada (a descoberta e a sondagem precisam do papel);
  * - `DISCOVERY_RATE_LIMITED`: descoberta manual pedida há menos de 5 min;
  * - `SOURCE_RETRY_RATE_LIMITED`: "Tentar de novo" pedido para a mesma fonte há menos de 30 s;
- * - `DISCOVERY_UNAVAILABLE`: este nó não descobre as fontes sozinho (a célula compartilhada, por enquanto).
+ * - `DISCOVERY_UNAVAILABLE`: este nó não descobre as fontes sozinho (a célula compartilhada, por enquanto);
+ * - `SOURCE_REGION_EXCLUDED`: ler ou conferir uma fonte de uma região fora da leitura (a região volta antes);
+ * - `REGION_ALREADY_EXCLUDED`: tirar da leitura uma região que já está fora dela;
+ * - `REGION_NOT_EXCLUDED`: devolver à leitura uma região que não está fora dela;
+ * - `REGION_LIMIT_REACHED`: o teto de regiões fora da leitura da conta (`AWS_MAX_EXCLUDED_REGIONS`).
  */
 export const AWS_ONBOARDING_ERROR_CODES = [
   'SOURCE_NOT_AVAILABLE',
@@ -1156,5 +1165,9 @@ export const AWS_ONBOARDING_ERROR_CODES = [
   'DISCOVERY_RATE_LIMITED',
   'SOURCE_RETRY_RATE_LIMITED',
   'DISCOVERY_UNAVAILABLE',
+  'SOURCE_REGION_EXCLUDED',
+  'REGION_ALREADY_EXCLUDED',
+  'REGION_NOT_EXCLUDED',
+  'REGION_LIMIT_REACHED',
 ] as const;
 export type AwsOnboardingErrorCode = (typeof AWS_ONBOARDING_ERROR_CODES)[number];
