@@ -710,8 +710,12 @@ function RuleForm({
   const [findings, setFindings] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useCreateDetectionRule();
-  const ipLists = (purpose: DetectionListPurpose) =>
-    lists.filter((item) => item.kind === 'ip_cidr' && item.purpose === purpose);
+  // A isenção é de endereços; a lista de IOCs, de endereços ou de impressões JA4 (procuradas no log do WAF).
+  const usableLists = (purpose: DetectionListPurpose) =>
+    lists.filter(
+      (item) =>
+        item.purpose === purpose && (item.kind === 'ip_cidr' || (purpose === 'ioc' && item.kind === 'ja4')),
+    );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -856,7 +860,7 @@ function RuleForm({
           />
           <Checks
             legend="Listas de isenção (os endereços delas não contam)"
-            options={ipLists('allow').map((item) => item.id)}
+            options={usableLists('allow').map((item) => item.id)}
             values={allow}
             onChange={setAllow}
             labelOf={(id) => lists.find((item) => item.id === id)?.name ?? id}
@@ -866,7 +870,7 @@ function RuleForm({
         <>
           <Checks
             legend="Listas de IOCs"
-            options={ipLists('ioc').map((item) => item.id)}
+            options={usableLists('ioc').map((item) => item.id)}
             values={iocs}
             onChange={setIocs}
             labelOf={(id) => lists.find((item) => item.id === id)?.name ?? id}
@@ -876,7 +880,7 @@ function RuleForm({
           )}
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={albTraffic} onChange={() => setAlbTraffic(!albTraffic)} />
-            Procurar no tráfego dos balanceadores
+            Procurar no tráfego (endereços nos balanceadores, impressões JA4 no log do WAF)
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={findings} onChange={() => setFindings(!findings)} />

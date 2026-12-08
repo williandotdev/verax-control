@@ -8,7 +8,7 @@ import { openPreviewText, openResolutionText } from './open-alerts-text';
 /** A linha da prévia: o que a exceção resolve agora, antes de salvar. Sem prévia (nó de antes), nada. */
 export function OpenAlertsPreview({ preview }: { preview: ExceptionOpenPreview | undefined }) {
   if (preview === undefined) return null;
-  return <p className="rounded-md border p-2 text-sm font-medium">{openPreviewText(preview)}</p>;
+  return <p className="rounded-field border p-2 text-sm font-medium">{openPreviewText(preview)}</p>;
 }
 
 /**

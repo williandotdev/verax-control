@@ -51,7 +51,7 @@ function BalancerPanel({
   return (
     <div
       id={webAttacksAnchor(source.id)}
-      className="scroll-mt-4 rounded-md border target:outline-2 target:outline-offset-2 target:outline-ring"
+      className="scroll-mt-4 rounded-field border target:outline-2 target:outline-offset-2 target:outline-ring"
     >
       <h4>
         <button
@@ -194,7 +194,7 @@ export function WebAttacksSection({
             <h4 className="text-sm font-medium">Fontes confiáveis</h4>
             <TrustedPanel balancers={available.map(({ web: item }) => item)} canWrite={editable} />
           </div>
-          <details className="rounded-md border text-sm">
+          <details className="rounded-field border text-sm">
             <summary className="cursor-pointer px-3 py-2 font-medium">O que esta detecção não vê</summary>
             <ul className="space-y-2 border-t p-3">
               {DETECTION_LIMITS.map(({ title, text }) => (

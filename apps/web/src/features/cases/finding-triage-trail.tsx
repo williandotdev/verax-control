@@ -17,7 +17,7 @@ export function FindingTriageTrail({ findingId }: { findingId: string }) {
   return (
     <section aria-label="Triagem em massa deste alerta" className="space-y-2">
       <h3 className="text-sm font-semibold">Triagem em massa deste alerta</h3>
-      <ol className="divide-y rounded-md border text-sm">
+      <ol className="divide-y rounded-field border text-sm">
         {operations.map(({ operation, at, previousStatus }) => (
           <li key={operation.id} className="space-y-0.5 px-3 py-2">
             <p>

@@ -85,7 +85,7 @@ function CasesNotice() {
 
 function Notice({ children }: { children: ReactNode }) {
   return (
-    <p role="note" className="flex items-start gap-2 rounded-md border p-2 text-sm text-foreground">
+    <p role="note" className="flex items-start gap-2 rounded-field border p-2 text-sm text-foreground">
       <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0">{children}</span>
     </p>

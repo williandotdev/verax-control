@@ -91,7 +91,7 @@ export function SplitDialog({
             <li>Juntar de volta não dá: se for o caso, trate os dois.</li>
           </ul>
           {target.kind === 'group' && (
-            <p className="rounded-md border bg-foreground/[0.03] p-2 font-mono text-xs wrap-anywhere">
+            <p className="rounded-field border bg-foreground/[0.03] p-2 font-mono text-xs wrap-anywhere">
               {target.group}
             </p>
           )}
@@ -112,7 +112,7 @@ export function SplitDialog({
             </p>
           )}
           {split.error && (
-            <p role="alert" className="rounded-md border border-critical/40 bg-critical/5 p-3 text-sm">
+            <p role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
               {splitMessage(split.error)}
             </p>
           )}

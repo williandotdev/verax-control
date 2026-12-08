@@ -42,7 +42,7 @@ export function ScoreMeter({
           {stateLabel}
         </span>
       </div>
-      <p className="text-4xl font-semibold leading-none">
+      <p className="text-display tabular-nums">
         {value}
         <span className="ml-1 text-base font-normal text-muted-foreground">/ 100</span>
       </p>
@@ -55,7 +55,7 @@ export function ScoreMeter({
         aria-valuetext={`${value} de 100, ${stateLabel.toLowerCase()}`}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         preserveAspectRatio="none"
-        className="block h-3 w-full"
+        className="block h-2 w-full"
       >
         <rect width={WIDTH} height={HEIGHT} rx={HEIGHT / 2} className={track} />
         {value > 0 && (

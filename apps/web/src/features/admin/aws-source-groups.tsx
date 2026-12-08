@@ -89,7 +89,7 @@ function SourceGroup({
 
 function SourceList({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <ul aria-label={label} className="divide-y rounded-md border text-sm">
+    <ul aria-label={label} className="divide-y rounded-field border text-sm">
       {children}
     </ul>
   );
@@ -155,7 +155,7 @@ function AuthorizeConfirmation({
     <div
       role="group"
       aria-labelledby={titleId}
-      className="space-y-3 rounded-md border border-border-strong p-3"
+      className="space-y-3 rounded-field border border-border-strong p-3"
     >
       <h4 id={titleId} className="text-sm font-semibold">
         Confirmar a autorização de {plural(selected.length, 'fonte', 'fontes')}

@@ -46,7 +46,7 @@ function History({ config }: { config: LegalKindConfig }) {
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
       {audit.data?.length === 0 && <EmptyState title="Nada registrado ainda" />}
       {audit.data !== undefined && audit.data.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border bg-surface">
+        <div className="overflow-x-auto rounded-field border bg-surface">
           <table className="w-full text-sm">
             <caption className="sr-only">{`Histórico: ${config.title}`}</caption>
             <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">

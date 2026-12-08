@@ -1,0 +1,18 @@
+{
+  "id": "SC-0036",
+  "title": "Enumeração de identificadores numa rota da API",
+  "goal": "Detectar, pelo log do WAF lido de passagem, muitos identificadores diferentes pedidos e liberados na mesma rota com parâmetro (quase um por requisição), por impressão JA4: o padrão de quem percorre os registros de outras pessoas (autorização por objeto quebrada).",
+  "logSources": ["waf"],
+  "rules": ["990704"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": ["Collection"],
+    "techniques": ["T1119"]
+  },
+  "severity": "critical",
+  "expectedResponse": "Conferir na aplicação se a rota devolve dado de outro usuário sem autorização. Bloquear a impressão JA4 e os endereços, corrigir a autorização por objeto e avaliar se houve vazamento de dado pessoal.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

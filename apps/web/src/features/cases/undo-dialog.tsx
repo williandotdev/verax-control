@@ -120,7 +120,7 @@ export function UndoDialog({
           )}
           <ReasonField id={`${id}-motivo`} value={reason} required={false} onChange={setReason} />
           {undo.error && (
-            <p role="alert" className="rounded-md border border-critical/40 bg-critical/5 p-3 text-sm">
+            <p role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
               {undoMessage(undo.error)}
             </p>
           )}
@@ -203,7 +203,7 @@ export function UndoAllDialog({ author, onClose }: { author: Author; onClose: ()
             />
           </div>
           {undoAll.error && (
-            <p role="alert" className="rounded-md border border-critical/40 bg-critical/5 p-3 text-sm">
+            <p role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
               {undoAllMessage(undoAll.error)}
             </p>
           )}

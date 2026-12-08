@@ -1,4 +1,5 @@
 import type { Prisma } from '../generated/prisma/client.js';
+import { type WafEvidence, wafEvidenceSchema } from '../waf-insights/evidence.js';
 import { MAX_EVIDENCE_BYTES, type WebEvidence, webEvidenceSchema } from '../weblogs/evidence.js';
 
 /**
@@ -32,9 +33,12 @@ export function evidenceBytes(evidence: unknown): number {
 export async function saveFindingEvidence(
   tx: Prisma.TransactionClient,
   finding: { tenantId: string; findingId: string },
-  draft: WebEvidence,
+  draft: WebEvidence | WafEvidence,
 ): Promise<EvidenceOutcome> {
-  const parsed = webEvidenceSchema.safeParse(draft);
+  // Cada versão pelo schema dela: a do ALB (1) e a do log do WAF (2). Os dois têm `counters` só de números, que a troca
+  // compara, e `samples`, `pointers` e `userAgents.sample`, que o expurgo esvazia.
+  const parsed =
+    draft.version === 2 ? wafEvidenceSchema.safeParse(draft) : webEvidenceSchema.safeParse(draft);
   if (!parsed.success) return 'refused';
   const evidence = parsed.data;
   // Acima do teto, o CHECK derrubaria a transação, e com ela o achado.

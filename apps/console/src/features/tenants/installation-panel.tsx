@@ -190,7 +190,7 @@ function InstallStatus({ tenant }: { tenant: TenantDetail }) {
       role={status.tone === 'failed' ? 'alert' : 'group'}
       aria-label="Situação da instalação"
       className={cn(
-        'flex items-start gap-2 rounded-lg border p-3 text-sm',
+        'flex items-start gap-2 rounded-field border p-3 text-sm',
         status.tone === 'failed' && 'border-critical/40 bg-critical/5',
       )}
     >
@@ -210,7 +210,7 @@ function InstallStatus({ tenant }: { tenant: TenantDetail }) {
 
 function Block({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={id} className="space-y-2 rounded-lg border p-3">
+    <section aria-labelledby={id} className="space-y-2 rounded-field border p-3">
       <h3 id={id} className="text-sm font-semibold">
         {title}
       </h3>
@@ -315,7 +315,7 @@ function IssuedCommand({ issued, onHide }: { issued: Issued; onHide: () => void 
       <pre
         aria-label="Comando de instalação gerado"
         tabIndex={0}
-        className="rounded-md border bg-surface-raised p-3 font-mono text-xs break-all whitespace-pre-wrap"
+        className="rounded-field border bg-surface-raised p-3 font-mono text-xs break-all whitespace-pre-wrap"
       >
         {issued.command}
       </pre>
@@ -398,7 +398,7 @@ function InstallCommand({
       {installation.isError && (
         <div
           role="alert"
-          className="flex flex-col items-start gap-2 rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm"
+          className="flex flex-col items-start gap-2 rounded-field border border-critical/40 bg-critical/5 p-3 text-sm"
         >
           <p className="flex items-center gap-2 font-medium">
             <TriangleAlert aria-hidden className="size-4 text-critical" />
@@ -410,7 +410,7 @@ function InstallCommand({
         </div>
       )}
       {data !== undefined && installer === undefined && (
-        <p role="note" className="rounded-lg border border-high/60 bg-high/10 p-3 text-sm">
+        <p role="note" className="rounded-field border border-high/60 bg-high/10 p-3 text-sm">
           A versão atual do nó ({data.release}) ainda não tem o instalador. Publique uma versão nova do nó
           para gerar o comando.
         </p>
@@ -449,7 +449,7 @@ function InstallCommand({
       )}
       {issued !== undefined && <IssuedCommand issued={issued} onHide={() => setIssued(undefined)} />}
       {error !== undefined && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {error}
         </div>
       )}
@@ -460,7 +460,7 @@ function InstallCommand({
 function TechnicalDetails({ data }: { data: TenantInstallation }) {
   const guide = githubHref(data.guideUrl);
   return (
-    <details className="rounded-lg border">
+    <details className="rounded-field border">
       <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Detalhes técnicos</summary>
       <div className="space-y-2 px-3 pb-3 text-sm">
         <p>
@@ -493,7 +493,7 @@ export function InstallationPanel({ tenant }: { tenant: TenantDetail }) {
   const enabled = tenant.state !== 'deleted';
   const installation = useTenantInstallation(tenant.id, enabled);
   return (
-    <section aria-labelledby="instalacao" className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby="instalacao" className="space-y-3 glass rounded-panel p-5">
       <h2 id="instalacao" className="text-base font-semibold">
         Instalação na infraestrutura do cliente
       </h2>

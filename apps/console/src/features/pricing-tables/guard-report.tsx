@@ -10,7 +10,7 @@ const MODES: readonly DeploymentMode[] = ['managed', 'self_hosted'];
 /** Um número do resumo (rótulo em cima, valor embaixo; texto na tinta, nunca na cor). */
 function Stat({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
   return (
-    <div className="rounded-lg border bg-surface-raised p-3">
+    <div className="rounded-field border bg-surface-raised p-3">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
       {note !== undefined && <dd className="mt-1 text-xs">{note}</dd>}
@@ -37,7 +37,7 @@ function ConfigurationTable({
   const margins = { minimum: report.minimumMargin, alert: report.alertMargin };
   if (collapsed) {
     return (
-      <details className="rounded-lg border">
+      <details className="rounded-field border">
         <summary className="cursor-pointer px-3 py-2 text-sm font-medium">{caption}</summary>
         <ConfigurationTable
           caption={caption}
@@ -49,7 +49,7 @@ function ConfigurationTable({
     );
   }
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-field border">
       <table className="w-full text-sm">
         <caption className="px-3 pt-2 text-left font-medium">{caption}</caption>
         <thead className="text-left text-xs text-muted-foreground">
@@ -133,7 +133,7 @@ export function GuardReportView({
         ],
   );
   return (
-    <section aria-labelledby={titleId} className="space-y-4 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={titleId} className="space-y-4 glass rounded-panel p-5">
       <header className="space-y-1">
         <h2 id={titleId} className="text-base font-semibold">
           {title}
@@ -159,7 +159,7 @@ export function GuardReportView({
       </header>
 
       {report.problems.length > 0 && (
-        <div className="rounded-lg border border-critical/40 bg-critical/5 p-3">
+        <div className="rounded-field border border-critical/40 bg-critical/5 p-3">
           <p className="text-sm font-medium">Problemas que impedem a publicação</p>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
             {report.problems.map((problem) => (
@@ -178,7 +178,7 @@ export function GuardReportView({
         <Stat label="Quebras de monotonia" value={formatInteger(report.monotonicity.violations)} />
       </dl>
 
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-field border">
         <table className="w-full text-sm">
           <caption className="px-3 pt-2 text-left font-medium">
             O &quot;a partir de&quot; (o menor volume de cada plano, na infraestrutura da Verax) contra o
@@ -248,7 +248,7 @@ export function GuardReportView({
         report={report}
       />
       {report.monotonicity.examples.length > 0 && (
-        <div className="rounded-lg border p-3 text-sm">
+        <div className="rounded-field border p-3 text-sm">
           <p className="font-medium">Um GB/dia a mais baixou o preço (exemplos)</p>
           <ul className="mt-1 list-disc space-y-1 pl-5">
             {report.monotonicity.examples.map((example, index) => (

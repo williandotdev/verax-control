@@ -35,7 +35,7 @@ export function CheckPanel({ version, blockedReason }: { version: string; blocke
   }
 
   return (
-    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 glass rounded-panel p-5">
       <h2 id={`${ids}-titulo`} className="text-base font-semibold">
         Conferir (checagem sem publicar)
       </h2>

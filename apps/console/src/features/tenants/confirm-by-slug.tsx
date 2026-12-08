@@ -28,7 +28,7 @@ export function ConfirmBySlug({
   const [typed, setTyped] = useState('');
   const matches = typed === slug;
   return (
-    <div className="space-y-3 rounded-lg border border-border-strong p-3">
+    <div className="space-y-3 rounded-field border border-border-strong p-3">
       <div className="space-y-2 text-sm">{children}</div>
       <div className="flex max-w-sm flex-col gap-1">
         <label htmlFor={`${ids}-confirmar`} className="text-sm font-medium">

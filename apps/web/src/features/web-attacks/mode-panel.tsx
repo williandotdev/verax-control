@@ -45,7 +45,7 @@ export function ObservationSummary({ observation }: { observation: WebObservatio
         </strong>
         :
       </p>
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-field border">
         {rules.map((rule) => {
           const what = webRuleText(rule.ruleId);
           return (

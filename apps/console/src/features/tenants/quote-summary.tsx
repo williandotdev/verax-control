@@ -17,7 +17,7 @@ export function QuoteSummary({
   children?: ReactNode;
 }) {
   return (
-    <section aria-labelledby="cotacao-referencia" className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby="cotacao-referencia" className="space-y-3 glass rounded-panel p-5">
       <div className="space-y-1">
         <h2 id="cotacao-referencia" className="text-base font-semibold">
           Cotação de referência

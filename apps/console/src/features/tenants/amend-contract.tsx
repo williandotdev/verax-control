@@ -410,7 +410,7 @@ export function AmendContract({ tenant }: { tenant: TenantDetail }) {
   return (
     <section
       aria-labelledby="alterar-contrato"
-      className="space-y-4 rounded-xl border border-border-strong p-4"
+      className="space-y-4 rounded-panel border border-border-strong p-4"
     >
       <div className="space-y-1">
         <h3 id="alterar-contrato" className="text-base font-semibold">
@@ -436,7 +436,7 @@ export function AmendContract({ tenant }: { tenant: TenantDetail }) {
             options={hostingOptions(plan)}
           />
         ) : (
-          <div className="space-y-1 rounded-xl border bg-surface p-4" role="note">
+          <div className="space-y-1 glass rounded-panel p-5" role="note">
             <p className="text-sm font-medium">Onde o ambiente roda: {HOSTING_LABELS[tenant.hosting]}</p>
             <p className="text-sm text-muted-foreground">
               Não muda neste aditivo: o ambiente já começou a ser criado (
@@ -499,7 +499,7 @@ export function AmendContract({ tenant }: { tenant: TenantDetail }) {
       {previewError !== undefined && <ErrorState error={previewError} />}
       <div aria-live="polite" className="space-y-3">
         {currentPreview?.contactUs === true && (
-          <section className="rounded-xl border bg-surface p-4">
+          <section className="glass rounded-panel p-5">
             <h4 className="text-base font-semibold">Acima do que a tabela vende</h4>
             <p className="text-sm">
               {CONTACT_REASON_LABELS[currentPreview.reason]} (tabela {currentPreview.priceTableVersion}). O
@@ -510,7 +510,7 @@ export function AmendContract({ tenant }: { tenant: TenantDetail }) {
         {quoted !== undefined && (
           <QuoteSummary quote={quoted.quote} priceTableVersion={quoted.priceTableVersion}>
             {quoted.problems.length > 0 && (
-              <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+              <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
                 <p className="font-medium">
                   {hosting === 'customer'
                     ? 'Esta configuração ainda não pode ser instalada na infraestrutura do cliente:'
@@ -553,7 +553,7 @@ export function AmendContract({ tenant }: { tenant: TenantDetail }) {
       </div>
 
       {confirming && quoted !== undefined && contracted !== undefined && (
-        <section aria-labelledby="confirmar-aditivo" className="space-y-3 rounded-xl border bg-surface p-4">
+        <section aria-labelledby="confirmar-aditivo" className="space-y-3 glass rounded-panel p-5">
           <h4 id="confirmar-aditivo" className="text-base font-semibold">
             Confirmar o aditivo
           </h4>
@@ -604,7 +604,7 @@ function DoneNotice({ result }: { result: ContractAmendmentResult }) {
       <p className="font-medium">{notice.text}</p>
       {notice.next !== undefined && <p>{notice.next}</p>}
       {notice.warning !== undefined && (
-        <p className="rounded-lg border border-high/60 bg-high/10 p-3">{notice.warning}</p>
+        <p className="rounded-field border border-high/60 bg-high/10 p-3">{notice.warning}</p>
       )}
     </div>
   );
@@ -644,7 +644,7 @@ export function AmendmentHistory({ amendments }: { amendments: readonly Contract
   return (
     <ol aria-label="Aditivos do contrato, do mais novo para o mais antigo" className="space-y-3">
       {[...amendments].reverse().map((amendment) => (
-        <li key={amendment.id} className="space-y-2 rounded-lg border p-3">
+        <li key={amendment.id} className="space-y-2 rounded-field border p-3">
           <p className="text-sm font-medium">
             {formatDateTime(amendment.at)} · {amendment.by}
           </p>
@@ -662,7 +662,7 @@ export function AmendmentHistory({ amendments }: { amendments: readonly Contract
             {amendment.note !== undefined && <Item label="Observação">{amendment.note}</Item>}
           </dl>
           {amendment.nodeLimitsPending && (
-            <p className="rounded-lg border border-high/60 bg-high/10 p-2 text-xs">
+            <p className="rounded-field border border-high/60 bg-high/10 p-2 text-xs">
               Os limites do nó mudaram com o ambiente já instalado: o nó em execução continua com os
               anteriores até ser instalado de novo.
             </p>
