@@ -23,6 +23,8 @@ import {
   SUPPRESSED_KEEP_MS,
   writeEngineState,
 } from './engine-state.js';
+import { type ApiHistoryState, apiHistoryStateSchema, KEEP_HOURS } from '../api-history.js';
+import { UA_FAMILIES, type UaFamily } from '../user-agent.js';
 import { Observation } from './observation.js';
 import { RunBudget } from './run-budget.js';
 import { AlbCallError, albFailureOf, isArchived, isGone } from './s3-errors.js';
@@ -521,7 +523,7 @@ describe('estado guardado do motor', () => {
 
   it('versão desconhecida, texto e pedaço estragado: o que serve fica', () => {
     const json = JSON.parse(writeEngineState(base())) as Record<string, unknown>;
-    const empty = { digest: null, observation: null, suppressed: [] };
+    const empty = { digest: null, api: null, observation: null, suppressed: [] };
     expect(readEngineState(2, json)).toEqual(empty);
     expect(readEngineState(1, null)).toEqual(empty);
     expect(readEngineState(1, 'x')).toEqual(empty);
@@ -560,6 +562,84 @@ describe('estado guardado do motor', () => {
     const huge = writeEngineState({ ...state, digest: { ...state.digest, days: [day(40_000)], tracks } });
     expect(parse(huge).digest).toBeNull();
     expect(Buffer.byteLength(huge)).toBeLessThan(MAX_ENGINE_STATE_BYTES);
+  });
+
+  it('a linha de base do abuso de API vai e volta, e a estragada recomeça sem levar o resto', () => {
+    const harness = new Harness();
+    harness.feed(times(3, () => ({ client: '198.51.100.7', method: 'POST', path: '/login', status: 401 })));
+    harness.evaluate(T0 + 2 * 60 * 60_000);
+    const api = harness.engine.historySnapshot();
+    expect(api.login).toHaveLength(1);
+    const state = { ...base(), api };
+    const json = JSON.parse(writeEngineState(state)) as Record<string, unknown>;
+    expect(readEngineState(1, json).api).toEqual(api);
+    // O motor de antes grava sem ela.
+    expect(readEngineState(1, JSON.parse(writeEngineState(base()))).api).toBeNull();
+    const broken = readEngineState(1, {
+      ...json,
+      api: { ...api, login: [{ ...api.login[0], label: '/Login?x=1' }] },
+    });
+    expect(broken.api).toBeNull();
+    expect(broken.digest).toEqual(state.digest);
+  });
+
+  it('a maior linha de base possível cabe no teto do banco, ao lado do resumo do dia', () => {
+    const day = 20_000;
+    const hours = (values: number) =>
+      times(KEEP_HOURS, (i) => [480_000 + i, ...times(values, () => 123_456)]);
+    const codes = times(
+      300,
+      (i) => `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`,
+    );
+    const label = `/${'x'.repeat(255)}`;
+    const api: ApiHistoryState = {
+      version: 1,
+      since: T0,
+      settledThrough: 9_999_999,
+      login: times(64, (i) => ({
+        host: `h${i}.exemplo.com.br`,
+        routeId: `h:${label}`,
+        label,
+        kind: 'login' as const,
+        firstHour: 480_000,
+        hours: hours(2) as [number, number, number][],
+      })),
+      sensitive: times(64, (i) => ({
+        id: `rota-${i}`,
+        label,
+        firstHour: 480_000,
+        hours: hours(1) as [number, number][],
+        families: UA_FAMILIES.map((family): [UaFamily, number] => [family, day]),
+        countries: codes.map((code): [string, number] => [code, day]),
+      })),
+      templates: times(300, () => ({
+        label,
+        firstDay: day,
+        lastDay: day,
+        slots: 999_999,
+        protectedDay: day,
+        families: UA_FAMILIES.map((family): [UaFamily, number] => [family, day]),
+        peaks: times(9, (back): [number, number] => [day - back, 123_456]),
+        hour: [480_000, 123_456] as [number, number],
+      })),
+      admin: {
+        firstDay: day,
+        paths: times(200, (j): [string, number, number] => [j.toString(16).padStart(16, '0'), day, 480_000]),
+      },
+    };
+    expect(apiHistoryStateSchema.safeParse(api).success).toBe(true);
+    const state = base();
+    const client = { requests: 1, tool: 0, probes: 1, errors: 0, families: 1, firstMs: 1, lastMs: 2 };
+    const clients = times(
+      2_000,
+      (i) => [`2001:db8:0:${i.toString(16)}::/64`, client] as [string, typeof client],
+    );
+    const digest = { ...state.digest, days: [{ day: 1, clients, dropped: 0 }] };
+    const text = writeEngineState({ ...state, digest, api });
+    const parsed = JSON.parse(text) as { api: unknown; digest: unknown };
+    expect(parsed.api).not.toBeNull();
+    expect(parsed.digest).not.toBeNull();
+    expect(Buffer.byteLength(text) * 1.35).toBeLessThan(MAX_ENGINE_STATE_BYTES);
   });
 
   it('o calado pelas fontes confiáveis: o último de cada uma, por 24 h, até 100', () => {

@@ -32,6 +32,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { PlanModule } from './plan/plan.module.js';
 import { PostureModule } from './posture/posture.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { RisksModule } from './risks/risks.module.js';
 import { TowerModule } from './tower/tower.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { ProtectedResourcesModule } from './protected-resources/protected-resources.module.js';
@@ -79,6 +80,7 @@ export class AppModule {
         AuditTrailModule,
         UnownedAlertsModule,
         ReportsModule,
+        RisksModule,
         ProtectedResourcesModule,
         AlertExceptionsModule,
         ScopedExceptionsModule,
