@@ -4,6 +4,7 @@ import {
   BellRing,
   Boxes,
   Building2,
+  ClipboardCheck,
   Cloud,
   Gauge,
   Inbox,
@@ -59,6 +60,21 @@ export const NAVIGATION: NavGroup[] = [
       { to: '/bloqueios', label: 'Bloqueios', icon: ShieldBan, permission: 'findings:read', badge: 'Novo' },
       { to: '/postura', label: 'Postura cloud', icon: ShieldCheck, permission: 'posture:read' },
       { to: '/ativos', label: 'Ativos e identidades', icon: Boxes, permission: 'assets:read' },
+    ],
+  },
+  // Gestão (08/12/2026): o que a Verax e o cliente acompanham juntos todo mês.
+  {
+    label: 'Gestão',
+    items: [
+      // Correções: o plano de correções com responsável e prazo, os 12 meses e os riscos aceitos. A permissão é a da
+      // postura (todos os papéis leem); quem muda o quê, a API confere pelo papel (`REMEDIATION_ROLES`).
+      {
+        to: '/correcoes',
+        label: 'Correções',
+        icon: ClipboardCheck,
+        permission: 'posture:read',
+        badge: 'Novo',
+      },
     ],
   },
   // R-09: grupos curtos no lugar de "Administração" (nenhum endereço muda). Quem só lê deixa de ver "Administração".

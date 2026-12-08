@@ -88,6 +88,11 @@ export const TENANT_SCOPED_MODELS = [
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
+  // Plano de correções e aceite de risco: a Verax cria e planeja as ações, o cliente define o responsável, atualiza o
+  // status e aceita riscos, tudo pelo escopo da sessão.
+  'remediationAction',
+  'remediationEvent',
+  'riskAcceptance',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
