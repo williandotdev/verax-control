@@ -104,7 +104,6 @@ export function ReportTable<Row>({
         <p className="rounded-field border p-3 text-sm text-muted-foreground">{empty}</p>
       ) : (
         <Collapsible label={collapsed}>
-          // Rola por dentro no celular: o foco pelo teclado deixa ler as colunas da direita sem mouse.
           <div
             role="region"
             aria-label={`Tabela: ${caption}`}
