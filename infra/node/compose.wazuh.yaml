@@ -16,7 +16,9 @@
 # - a API do manager com o par do manager, da CA própria (manager-api-tls.sh, PR-V6), e não com o autoassinado dela;
 # - AWS sem chave (PR-V4'): o diretório /run/verax/wazuh-aws (memória do host, só root), só leitura no manager em
 #   /root/.aws, no lugar do volume manager-aws: os profiles que o gerador escreve e o token do Google que o host renova
-#   (infra/node/bin/aws-token.sh). Nenhum outro contêiner o monta;
+#   (infra/node/bin/aws-token.sh). Nenhum outro contêiner o monta. Fora da GCP (a VM própria do cliente e o nó na AWS),
+#   no lugar do token, o host grava ali as sessões de 1 hora de cada conta, e o profile as pede ao ajudante do pacote
+#   (wazuh/scripts/aws-session.py, só leitura no manager), para o botocore renovar a sessão no meio de uma leitura longa;
 # - a lista das contas AWS vem do banco pelo job `wazuh-sources` (o CLI da API), e o worker troca sinais sem segredo com
 #   o host pela pasta /run/verax/wazuh-signal (infra/node/bin/wazuh-apply.sh);
 # - limites de memória, CPU e processos, nenhuma capability (o manager recebe só as que o init da imagem usa) e log com
@@ -244,6 +246,11 @@ services:
       # wazuh-apply.sh confere o que chegou (job manager-config-check).
       - manager-config:/wazuh-config-mount:ro
       - /run/verax/wazuh-aws:/root/.aws:ro
+      # O ajudante das sessões da AWS fora da GCP (a VM própria do cliente e o nó na AWS), do pacote e só leitura: é o
+      # único programa que o `credential_process` de um profile pode chamar (o gerador recusa qualquer outro valor), e
+      # ele só lê /root/.aws/sessions, que o host renova, e devolve ao botocore a sessão de 1 hora da conta pedida, com a
+      # validade. Nos nós da GCP, nenhum profile o chama.
+      - ./wazuh/scripts/aws-session.py:/verax/aws-session.py:ro
     healthcheck:
       test: ['CMD-SHELL', "/var/ossec/bin/wazuh-control status | grep -q 'wazuh-apid is running'"]
       interval: 15s

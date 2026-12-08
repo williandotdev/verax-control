@@ -154,7 +154,9 @@ acesso. A chave (o ID `AKIA...` e a chave secreta) é colada no painel: a API co
 de um usuário IAM da conta cadastrada (a do root e a de outra conta são recusadas) e a guarda. Depois, o "Verificar"
 confere a leitura dos buckets como nos ambientes na Verax. O Wazuh do nó nunca recebe a chave: a cada 10 minutos, o
 `verax-aws-token.timer` (o job `aws-sessions`) a troca por uma sessão de 1 hora (`GetSessionToken`) para cada conta, no
-arquivo `credentials` que só o manager lê. Cada sessão é uma linha `GetSessionToken` no CloudTrail da conta.
+arquivo `sessions` que só o manager lê (o botocore do manager pede a sessão nova perto do vencimento, pelo ajudante
+`aws-session.py`, e uma leitura longa não morre com a sessão vencida). Cada sessão é uma linha `GetSessionToken` no
+CloudTrail da conta.
 
 **GCP (auditoria do Cloud Logging):** tudo no projeto do cliente, com os comandos que o painel mostra para o Cloud
 Shell: o tópico e a assinatura `verax-control-security` (7 dias de retenção), o sink com o filtro de segurança e a

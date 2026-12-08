@@ -214,13 +214,25 @@ para tudo, sem escrever nada) e gera:
 - o `/root/.aws/config`, com um profile por conta que entra em `arn:aws:iam::<conta>:role/verax/verax-control-reader`
   (`AssumeRoleWithWebIdentity`) com o token de `/root/.aws/google-id-token`, que o host renova a cada 10 min
   (`infra/node/bin/aws-token.sh`). O ARN do papel é derivado do ID da conta, para a lista não conseguir apontar para
-  outro papel. Só as chaves de uma lista fixa, nunca `credential_process`, e não há arquivo `credentials`.
+  outro papel. Só as chaves de uma lista fixa, nunca `credential_process`, e não há arquivo `credentials`;
+- fora da GCP (a VM própria do cliente e o nó na AWS, com `VERAX_AWS_STATIC_KEYS=1`), o mesmo `/root/.aws/config` sem
+  o papel nem o token: cada profile pede a sessão ao ajudante do nó, com o `credential_process` igual a
+  `/var/ossec/framework/python/bin/python3 -I /verax/aws-session.py verax-<conta>`. É a única exceção à regra "nunca
+  `credential_process`", que existe para dado do cliente nunca virar execução de processo e continua valendo: o valor é
+  montado só de constantes do gerador e do nome do profile (12 dígitos), comparado inteiro, e qualquer outro é recusado.
+  O ajudante (`scripts/aws-session.py`, montado só leitura no manager pelo `infra/node/compose.wazuh.yaml`) recebe só o
+  nome do profile, lê o arquivo `/root/.aws/sessions`, que o host renova a cada 10 min (`infra/node/bin/aws-token.sh`:
+  uma sessão de 1 hora por conta, com a validade), e devolve ao botocore a sessão daquela conta com a validade. Com ela,
+  o botocore volta a pedir quando faltam menos de 15 min, e uma leitura que passa de 1 hora segue com a sessão
+  seguinte. Com a sessão pronta num arquivo `credentials` (até 04/12/2026), o botocore a lia uma vez só: a execução
+  longa morria com ela vencida, sem marcador, e recomeçava do mesmo ponto. O gerador apaga o `credentials` que sobrou.
 
 O gerador imprime só o hash da configuração que o manager lê ao subir: o `wazuh-apply.sh` troca a configuração do
 manager só quando ele muda e, se o manager não ficar saudável em 180 s, devolve a configuração anterior com os profiles
 dela (guardados juntos em `<config>/.prev`, que o init da imagem não copia; o token do Google fica como o host o deixou)
 com `VERAX_MANAGER_CONFIG_ROLLBACK=1`. O `scripts/test-aws-profile.sh` (no CI) confere na imagem, sem rede, que o boto3
-do manager entra no papel por esses profiles.
+do manager entra no papel por esses profiles e, fora da GCP, que ele assina com a sessão que o ajudante devolve, pede
+de novo perto do vencimento e passa a assinar com a sessão nova depois de o host trocar o arquivo.
 
 **Como a configuração chega ao manager.** Quem copia o volume da configuração gerada (`/wazuh-config-mount`) para
 `/var/ossec/etc` é o init da imagem (`/etc/cont-init.d/0-wazuh-init`, função `mount_files`), e ele só chega à cópia
@@ -278,6 +290,17 @@ cada 5 min, `infra/node/bin/wazuh-progress.sh`) e só lê: abre para leitura os 
 já leu (`/var/ossec/wodles/aws/s3_cloudtrail.db` e `aws_services.db`) e imprime, numa linha de JSON, o último objeto
 lido de cada bucket, conta e região e o último evento de cada grupo de logs. O worker usa esse sinal para mostrar no
 painel o estado de cada fonte. Nenhum conteúdo de log sai dali.
+
+O mesmo exportador lê o fim do registro do manager (`/var/ossec/logs/ossec.log`, só leitura, os últimos 8 MB) e
+monta a parte `runs`: por bucket, caminho, tipo e conta, em quantas passagens seguidas do módulo (de
+`Starting fetching of logs.` a `Fetching logs finished.`) alguma execução terminou com erro (a linha
+`Executing Bucket Analysis` seguida de `Returned exit code`), desde quando, o código da última e quando foi a última
+passagem em que todas deram certo. A conta é por passagem porque o mesmo bucket pode ter dois blocos na lista (fontes
+autorizadas em dias diferentes), que a linha do módulo não distingue: o bloco que dá certo não zera a conta do que
+falha. O módulo só grava os marcadores no fim de uma execução: a que termina com erro relê o mesmo trecho na seguinte.
+Com 3 seguidas e o marcador da fonte parado desde a primeira, o worker marca a fonte como parada com o motivo
+`run_failing` e avisa no log dele. Só as linhas do módulo no formato exato do `wm_aws.c` 4.14.9 contam, e de cada uma
+saem só o nome do bucket, o caminho, o tipo, a conta, o código e a hora, conferidos: nenhuma mensagem.
 
 **EC2 legado.** O fluxo antigo do EC2 (o papel `VeraxControlReadOnly` com `ExternalId`, pela credencial da instância)
 não existe mais: o gerador recusa a lista com `externalId`, e o deploy do EC2 só sobe sem contas AWS

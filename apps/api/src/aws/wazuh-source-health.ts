@@ -1,6 +1,7 @@
 import {
   AWS_WAZUH_AWAITING_APPLY,
   AWS_WAZUH_NO_PROGRESS,
+  AWS_WAZUH_RUN_FAILING,
   type AwsCollectionErrorCode,
   type AwsSourceState,
 } from '@verax/shared';
@@ -9,8 +10,10 @@ import type { PrismaService } from '../common/prisma/prisma.service.js';
 import { scopeToTenant } from '../common/prisma/tenant-scope.js';
 import {
   findWazuhMarker,
+  findWazuhRuns,
   type WazuhMarkerLookup,
   type WazuhProgress,
+  type WazuhRunProgress,
   type WazuhSourceMarker,
 } from './wazuh-progress.js';
 import type { PlannedWazuhSource, WazuhObjectPrefix, WazuhSourceRow } from './wazuh-sources.js';
@@ -32,7 +35,14 @@ import type { PlannedWazuhSource, WazuhObjectPrefix, WazuhSourceRow } from './wa
  *    nada chega: uma conta quieta não fica "atrasada");
  * 5. `stalled` (`no_progress`), só nas fontes contínuas (a trilha do CloudTrail e os flow logs): o módulo não lê nada
  *    dela há mais de 2 horas **e** a origem tem objeto novo, de mais de 30 min, que ele não leu (uma listagem barata do
- *    bucket). Sem objeto novo, a conta só está quieta, e a fonte segue como estava.
+ *    bucket). Sem objeto novo, a conta só está quieta, e a fonte segue como estava;
+ * 6. `stalled` (`run_failing`), em qualquer fonte de bucket, e vale mais que o `no_progress`: pelo registro do manager
+ *    (a parte `runs` do sinal), nas últimas `WAZUH_FAILING_RUNS` passagens do módulo, uma atrás da outra, a execução
+ *    do bucket dela terminou com erro, e o marcador dela não andou desde a primeira. O módulo só grava os marcadores no
+ *    fim: cada execução relê o mesmo trecho (e manda os mesmos eventos ao analysisd de novo). Com dois blocos do mesmo
+ *    bucket na lista, a contagem é da chave, e o marcador de cada fonte (filtrado pela região) separa a que lê da que
+ *    não lê. A fonte sai daí quando o marcador anda ou uma passagem inteira dá certo; sem a informação (a troca diária
+ *    do registro do manager), fica como está.
  *
  * `ingestion_error`: a fonte ficou de fora da lista (o motivo é o código, `AWS_WAZUH_SOURCE_EXCLUSION_CODES`); o token do
  * Google do host parou (`aws_token_stale`, nada é lido sem ele); ou a lista de agora não foi aplicada
@@ -59,6 +69,9 @@ export const WAZUH_STALL_OBJECT_AGE_MS = 30 * 60 * 1000;
 export const WAZUH_STALL_CHECK_EVERY_MS = 30 * 60 * 1000;
 /** ...e no máximo 10 fontes por execução da tarefa. */
 export const WAZUH_STALL_CHECKS_PER_RUN = 10;
+
+/** Em quantas passagens seguidas com erro no bucket, sem marcador novo, a fonte fica parada com `run_failing`. */
+export const WAZUH_FAILING_RUNS = 3;
 
 /** As fontes contínuas: numa conta em uso, sempre há objeto novo. As outras ficam quietas sem ser problema. */
 const CONTINUOUS_KINDS: readonly string[] = ['cloudtrail', 'vpc_flow_logs'];
@@ -117,8 +130,51 @@ export function sourceMarker(
 }
 
 /**
+ * As execuções do módulo no bucket da fonte, pelo registro do manager; null quando não se sabe (sem a parte `runs`, a
+ * fonte do CloudWatch Logs, ou o bucket fora do trecho lido do registro).
+ */
+export function sourceRuns(
+  source: PlannedWazuhSource,
+  progress: WazuhProgress | null,
+): WazuhRunProgress | null {
+  const { outcome } = source;
+  if (progress === null || !outcome.included || outcome.marker.method !== 's3') return null;
+  const lookup = findWazuhRuns(progress, outcome.marker, source.accountId);
+  return lookup.known ? lookup.run : null;
+}
+
+/**
+ * A leitura da fonte termina com erro a cada execução, sem marcador novo: `WAZUH_FAILING_RUNS` passagens seguidas com
+ * erro e nada lido desde o começo da primeira. A fonte que já estava assim segue assim enquanto o marcador não andar e
+ * nenhuma passagem der certo, mesmo sem a contagem (a troca diária do registro do manager a recomeça).
+ */
+function failingRuns(
+  source: PlannedWazuhSource,
+  progress: WazuhProgress,
+  marker: WazuhSourceMarker | null,
+): boolean {
+  const { row } = source;
+  const readSince = (moment: Date): boolean =>
+    marker?.ingestedAt != null && marker.ingestedAt.getTime() >= moment.getTime();
+  const already =
+    row.state === 'stalled' && row.stateCode === AWS_WAZUH_RUN_FAILING && !readSince(row.stateSince);
+  const run = sourceRuns(source, progress);
+  if (run === null) return already;
+  if (
+    run.failedRuns >= WAZUH_FAILING_RUNS &&
+    run.firstFailedAt !== null &&
+    !readSince(new Date(run.firstFailedAt))
+  ) {
+    return true;
+  }
+  const succeeded = run.lastSucceededAt !== null && new Date(run.lastSucceededAt) >= row.stateSince;
+  return already && !succeeded;
+}
+
+/**
  * O estado e os horários que a fonte deve ter agora. `stalled` é o resultado da conferência da origem (`true`: há
- * objeto novo que o módulo não leu; `null`: não conferida), e só vale para as fontes contínuas.
+ * objeto novo que o módulo não leu; `null`: não conferida), e só vale para as fontes contínuas. A leitura que termina
+ * com erro a cada execução (`run_failing`, pelo registro do manager) vale mais que ela.
  */
 export function deriveSourceHealth(
   source: PlannedWazuhSource,
@@ -142,12 +198,15 @@ export function deriveSourceHealth(
       ? { state: row.state as AwsSourceState, stateCode: row.stateCode, ...kept(row) }
       : { state: 'waiting_events', stateCode: null, ...kept(row) };
   }
+  const { marker } = lookup;
+  const failing = failingRuns(source, progress, marker);
   const halted = stalled === true && CONTINUOUS_KINDS.includes(row.kind);
   const state = (collecting: boolean): Pick<WazuhSourceHealthValues, 'state' | 'stateCode'> =>
-    halted
-      ? { state: 'stalled', stateCode: AWS_WAZUH_NO_PROGRESS }
-      : { state: collecting ? 'collecting' : 'waiting_events', stateCode: null };
-  const { marker } = lookup;
+    failing
+      ? { state: 'stalled', stateCode: AWS_WAZUH_RUN_FAILING }
+      : halted
+        ? { state: 'stalled', stateCode: AWS_WAZUH_NO_PROGRESS }
+        : { state: collecting ? 'collecting' : 'waiting_events', stateCode: null };
   if (!qualifies(row, marker)) return { ...state(false), ...kept(row), lastSyncAt: progress.at };
 
   const eventAt = marker.eventAt ?? row.lastEventAt;
@@ -254,10 +313,21 @@ export interface WazuhSourceHealthReport {
   refreshed: number;
   /** Conferências da origem feitas nesta execução. */
   stallChecks: number;
+  /**
+   * Fontes em que a leitura termina com erro a cada execução, sem marcador novo (`stalled`/`run_failing`), depois
+   * desta execução: o número vai para o log do agendador a cada passagem, e a entrada de cada uma tem um aviso próprio.
+   */
+  failingRuns: number;
+}
+
+/** O que a tarefa usa do logger (o pino do worker; um dublê nos testes). */
+export interface WazuhSourceHealthLogger {
+  warn(fields: object, message: string): void;
 }
 
 export interface WazuhSourceHealthOptions {
   audit?: AuditService;
+  logger?: WazuhSourceHealthLogger;
   /** A conferência da origem; sem ela (o nó sem a sessão de leitura), nenhuma fonte é marcada como parada. */
   stallProbe?: WazuhStallProbe | null;
   checkEveryMs?: number;
@@ -283,6 +353,7 @@ function sameHealth(row: WazuhSourceRow, next: WazuhSourceHealthValues): boolean
 /** Grava a saúde das fontes lidas pelo Wazuh (a segunda metade da tarefa `wazuh-config`). */
 export class WazuhSourceHealth {
   private readonly audit: AuditService;
+  private readonly logger: WazuhSourceHealthLogger | undefined;
   private readonly stallProbe: WazuhStallProbe | null;
   private readonly checkEveryMs: number;
   private readonly checksPerRun: number;
@@ -293,12 +364,14 @@ export class WazuhSourceHealth {
     private readonly prisma: PrismaService,
     {
       audit = new AuditService(),
+      logger,
       stallProbe = null,
       checkEveryMs = WAZUH_STALL_CHECK_EVERY_MS,
       checksPerRun = WAZUH_STALL_CHECKS_PER_RUN,
     }: WazuhSourceHealthOptions = {},
   ) {
     this.audit = audit;
+    this.logger = logger;
     this.stallProbe = stallProbe;
     this.checkEveryMs = checkEveryMs;
     this.checksPerRun = checksPerRun;
@@ -314,6 +387,7 @@ export class WazuhSourceHealth {
       transitions: 0,
       refreshed: 0,
       stallChecks: 0,
+      failingRuns: 0,
     };
     /** As fontes em que só a última confirmação mudou, por cliente: uma gravação para todas. */
     const confirmed = new Map<string, string[]>();
@@ -325,15 +399,32 @@ export class WazuhSourceHealth {
       const stalled = await this.stalled(source, context, report, signal);
       const next = deriveSourceHealth(source, context, stalled);
       const sameState = row.state === next.state && row.stateCode === next.stateCode;
+      const failing = next.stateCode === AWS_WAZUH_RUN_FAILING;
       if (sameState && sameHealth(row, next)) {
+        if (failing) report.failingRuns += 1;
         if (time(row.lastSyncAt) !== time(next.lastSyncAt)) {
           confirmed.set(row.tenantId, [...(confirmed.get(row.tenantId) ?? []), row.id]);
         }
         continue;
       }
       if (!(await this.record(row, next, context.now))) continue;
+      if (failing) report.failingRuns += 1;
       if (sameState) report.refreshed += 1;
       else report.transitions += 1;
+      if (failing && !sameState) {
+        // Sem nome de cliente, de conta nem de bucket: a fonte (o ID interno), o tipo e a contagem. A trilha do cliente
+        // recebe a mudança de estado (record).
+        const run = sourceRuns(source, context.progress);
+        this.logger?.warn(
+          {
+            sourceId: row.id,
+            kind: row.kind,
+            failedRuns: run?.failedRuns ?? null,
+            exitCode: run?.lastExitCode ?? null,
+          },
+          'fonte da AWS: a leitura do Wazuh termina com erro a cada execução, sem marcador novo (relê o mesmo trecho)',
+        );
+      }
     }
     const syncedAt = context.progress?.at ?? null;
     if (syncedAt !== null) {

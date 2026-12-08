@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import string
@@ -23,6 +24,7 @@ from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "render-manager-config.py"
 RULES_DIR = pathlib.Path(__file__).resolve().parents[1] / "config" / "manager" / "rules"
+NODE_COMPOSE = pathlib.Path(__file__).resolve().parents[2] / "node" / "compose.wazuh.yaml"
 spec = importlib.util.spec_from_file_location("render_manager_config", SCRIPT)
 render = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(render)
@@ -31,6 +33,10 @@ BASE_CONF = "<ossec_config>\n  <global/>\n</ossec_config>\n"
 NODE_IP = "203.0.113.10"
 OTHER_NODE_IP = "198.51.100.20"
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# Fora da GCP (a VM própria do cliente e o nó na AWS): a variável que o wazuh-apply.sh passa ao gerador e o comando do
+# ajudante das sessões, o único `credential_process` que um profile pode ter.
+HOST_SESSIONS = {"VERAX_AWS_STATIC_KEYS": "1"}
+SESSION_PROCESS = "/var/ossec/framework/python/bin/python3 -I /verax/aws-session.py"
 
 
 def account_a(**overrides):
@@ -159,36 +165,92 @@ class ValidSourcesTest(unittest.TestCase):
             # Sem arquivo `credentials`: só o config e o que o host põe na pasta.
             self.assertEqual(sorted(path.name for path in run.aws_dir.iterdir()), ["config"])
 
-    def test_static_keys_profiles_only_have_region_and_retries_and_keep_the_host_credentials(self):
-        """VM própria do cliente: sem papel nem token; as credenciais vêm do arquivo do host, que fica."""
+    def test_outside_gcp_each_profile_asks_the_node_helper_for_its_own_session_and_nothing_else(self):
+        """VM própria do cliente e nó na AWS: sem papel nem token; a sessão vem do ajudante do nó, que o botocore chama."""
+        with Run([account_a(), account_b()], env=HOST_SESSIONS) as run:
+            self.assertEqual(run.code, 0, run.stderr)
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read_string(run.aws_config)
+            self.assertEqual(parser.sections(), ["profile verax-111122223333", "profile verax-444455556666"])
+            for account, region in (("111122223333", "sa-east-1"), ("444455556666", "us-east-1")):
+                profile = parser[f"profile verax-{account}"]
+                self.assertEqual(
+                    list(profile.items()),
+                    [
+                        ("credential_process", f"{SESSION_PROCESS} verax-{account}"),
+                        ("region", region),
+                        ("retry_mode", "standard"),
+                        ("max_attempts", "10"),
+                    ],
+                )
+                # O que o botocore executa, sem shell: o Python do Wazuh, isolado, o ajudante e o nome do próprio profile.
+                self.assertEqual(
+                    shlex.split(profile["credential_process"]),
+                    ["/var/ossec/framework/python/bin/python3", "-I", "/verax/aws-session.py", f"verax-{account}"],
+                )
+            # O papel e o token do Google são dos nós da GCP; chave e credencial nunca ficam no config.
+            for forbidden in ("role_arn", "web_identity_token_file", "aws_access_key_id", "aws_secret_access_key",
+                              "aws_session_token", "credential_source", "source_profile", "external_id"):
+                self.assertNotIn(forbidden, run.aws_config)
+            # Uma linha de `credential_process` por conta, e só a do ajudante com a conta dela.
+            commands = [line for line in run.aws_config.splitlines() if "credential_process" in line]
+            self.assertEqual(
+                commands,
+                [f"credential_process = {SESSION_PROCESS} verax-{account}" for account in ("111122223333", "444455556666")],
+            )
+            # O mesmo bucket e o mesmo profile no wodle: só a origem das credenciais muda, e ela não entra no ossec.conf.
+            self.assertIn("<aws_profile>verax-111122223333</aws_profile>", run.ossec_conf)
+            self.assertNotIn("aws-session", run.ossec_conf)
+            self.assertEqual(sorted(path.name for path in run.aws_dir.iterdir()), ["config"])
+
+    def test_the_helper_command_is_the_one_the_node_mounts_read_only_in_the_manager(self):
+        """O caminho do ajudante no profile é o do compose do nó, montado só leitura, e só no manager."""
+        self.assertEqual(f"{render.SESSION_PYTHON} -I {render.SESSION_HELPER}", SESSION_PROCESS)
+        self.assertEqual(render.session_process("verax-111122223333"), f"{SESSION_PROCESS} verax-111122223333")
+        compose = NODE_COMPOSE.read_text(encoding="utf-8")
+        mounts = re.findall(r"^ +- (\S*aws-session\.py\S*)$", compose, re.M)
+        self.assertEqual(mounts, [f"./wazuh/scripts/aws-session.py:{render.SESSION_HELPER}:ro"])
+        manager = compose.split("\n  wazuh.manager:\n", 1)[1].split("\n  # A API (evento bruto", 1)[0]
+        self.assertIn(f"      - {mounts[0]}\n", manager)
+        # O interpretador do comando é o que o próprio módulo do Wazuh usa no manager (o do gerador, neste compose).
+        self.assertIn(f"      - {render.SESSION_PYTHON}\n", compose)
+
+    def test_outside_gcp_the_old_credentials_file_goes_and_the_host_sessions_stay(self):
+        """O `credentials` de uma versão anterior passaria na frente do ajudante (lido uma vez só): sai. As sessões ficam."""
         with tempfile.TemporaryDirectory() as root:
             aws_dir = pathlib.Path(root) / "aws"
             aws_dir.mkdir()
-            # As sessões que o aws-token.sh do host escreve (valores fictícios no formato da AWS).
-            host_credentials = "[verax-111122223333]\naws_access_key_id = ASIAEXEMPLO000000000\n"
-            (aws_dir / "credentials").write_text(host_credentials, encoding="utf-8")
-            with Run([account_a(), account_b()], root=root, env={"VERAX_AWS_STATIC_KEYS": "1"}) as run:
-                self.assertEqual(run.code, 0)
-                parser = configparser.ConfigParser(interpolation=None)
-                parser.read_string(run.aws_config)
-                self.assertEqual(
-                    dict(parser["profile verax-111122223333"]),
-                    {"region": "sa-east-1", "retry_mode": "standard", "max_attempts": "10"},
-                )
-                for forbidden in ("role_arn", "web_identity_token_file", "aws_secret_access_key", "credential_process"):
-                    self.assertNotIn(forbidden, run.aws_config)
-                self.assertEqual((aws_dir / "credentials").read_text(encoding="utf-8"), host_credentials)
-                # O mesmo bucket e o mesmo profile no wodle: só a origem das credenciais muda.
-                self.assertIn("<aws_profile>verax-111122223333</aws_profile>", run.ossec_conf)
-            # Sem o modo, o arquivo que sobrou de outra configuração sai, como antes.
-            with Run([account_a()], root=root) as run:
+            # O que o aws-token.sh do host escreve agora, e o arquivo que a versão anterior dele escrevia (valores
+            # fictícios no formato da AWS).
+            sessions = "[verax-111122223333]\naws_access_key_id = ASIAEXEMPLO000000000\n"
+            (aws_dir / "sessions").write_text(sessions, encoding="utf-8")
+            (aws_dir / "credentials").write_text(sessions, encoding="utf-8")
+            with Run([account_a(), account_b()], root=root, env=HOST_SESSIONS) as run:
                 self.assertEqual(run.code, 0)
                 self.assertFalse((aws_dir / "credentials").exists())
+                self.assertIn("credentials antigo removido", run.stderr)
+                self.assertEqual((aws_dir / "sessions").read_text(encoding="utf-8"), sessions)
+                self.assertEqual(sorted(path.name for path in aws_dir.iterdir()), ["config", "sessions"])
+            # De volta ao modo dos nós da GCP, os profiles voltam ao papel com o token, sem o ajudante.
+            with Run([account_a()], root=root) as run:
+                self.assertEqual(run.code, 0)
+                self.assertNotIn("credential_process", run.aws_config)
+                self.assertIn("web_identity_token_file = /root/.aws/google-id-token", run.aws_config)
 
-    def test_static_keys_variable_only_accepts_0_or_1(self):
+    def test_the_way_the_session_arrives_does_not_restart_the_manager(self):
+        """Os profiles não entram no hash: trocar o modo das sessões não muda a configuração que o manager lê ao subir."""
+        with Run([account_a(), account_b()]) as gcp, Run([account_a(), account_b()], env=HOST_SESSIONS) as outside:
+            self.assertEqual(gcp.stdout, outside.stdout)
+            self.assertEqual(gcp.ossec_conf, outside.ossec_conf)
+            self.assertNotEqual(gcp.aws_config, outside.aws_config)
+
+    def test_host_sessions_variable_only_accepts_0_or_1(self):
         with Run([account_a()], env={"VERAX_AWS_STATIC_KEYS": "sim"}) as run:
             self.assertEqual(run.code, 1)
             self.assertIn("VERAX_AWS_STATIC_KEYS", run.stderr)
+        with Run([account_a()], env={"VERAX_AWS_STATIC_KEYS": "0"}) as run:
+            self.assertEqual(run.code, 0)
+            self.assertNotIn("credential_process", run.aws_config)
 
     @unittest.skipIf(os.name == "nt", "permissões POSIX")
     def test_files_are_not_world_readable(self):
@@ -502,16 +564,21 @@ class AtomicAndRollbackTest(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in etc.iterdir()), ["ossec.conf", "rules"])
 
     def test_leftovers_are_removed_and_the_token_is_kept(self):
-        with tempfile.TemporaryDirectory() as root:
-            with Run([account_a()], root=root) as run:
-                stray = run.config_dir / "etc" / "rules" / "regra_antiga.xml"
-                stray.write_text("<group/>", encoding="utf-8")
-                (run.aws_dir / "credentials").write_text("[default]\n", encoding="utf-8")
-                (run.aws_dir / "google-id-token").write_text("token.de.teste", encoding="utf-8")
-            with Run([account_a()], root=root) as again:
-                self.assertFalse(stray.exists())
-                self.assertFalse((again.aws_dir / "credentials").exists())
-                self.assertEqual((again.aws_dir / "google-id-token").read_text(encoding="utf-8"), "token.de.teste")
+        # Nos dois modos dos profiles, o `credentials` sai (o botocore o leria antes do token e do ajudante), e o que é
+        # do host (o token do Google, o arquivo das sessões) fica como ele deixou.
+        for mode, env in (("gcp", None), ("fora da GCP", HOST_SESSIONS)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root:
+                with Run([account_a()], root=root, env=env) as run:
+                    stray = run.config_dir / "etc" / "rules" / "regra_antiga.xml"
+                    stray.write_text("<group/>", encoding="utf-8")
+                    (run.aws_dir / "credentials").write_text("[default]\n", encoding="utf-8")
+                    (run.aws_dir / "google-id-token").write_text("token.de.teste", encoding="utf-8")
+                    (run.aws_dir / "sessions").write_text("[verax-111122223333]\n", encoding="utf-8")
+                with Run([account_a()], root=root, env=env) as again:
+                    self.assertFalse(stray.exists())
+                    self.assertFalse((again.aws_dir / "credentials").exists())
+                    self.assertEqual((again.aws_dir / "google-id-token").read_text(encoding="utf-8"), "token.de.teste")
+                    self.assertEqual((again.aws_dir / "sessions").read_text(encoding="utf-8"), "[verax-111122223333]\n")
 
 
 class InvalidSourcesTest(unittest.TestCase):
@@ -538,13 +605,15 @@ class InvalidSourcesTest(unittest.TestCase):
     }
 
     def test_invalid_input_fails_without_writing(self):
-        for label, sources in self.CASES.items():
-            with self.subTest(label), Run(sources) as run:
-                self.assertEqual(run.code, 1)
-                self.assertIn("ERRO", run.stderr)
-                self.assertEqual(run.stdout, "")
-                self.assertFalse(run.config_dir.exists())
-                self.assertFalse(run.aws_dir.exists())
+        # Nos dois modos dos profiles: nos nós da GCP e fora dela, onde o profile leva o comando do ajudante.
+        for mode, env in (("gcp", None), ("fora da GCP", HOST_SESSIONS)):
+            for label, sources in self.CASES.items():
+                with self.subTest(label, mode=mode), Run(sources, env=env) as run:
+                    self.assertEqual(run.code, 1)
+                    self.assertIn("ERRO", run.stderr)
+                    self.assertEqual(run.stdout, "")
+                    self.assertFalse(run.config_dir.exists())
+                    self.assertFalse(run.aws_dir.exists())
 
     def test_invalid_node_ip_fails_without_writing(self):
         for egress in (NODE_IP, f"{NODE_IP}/24", f"{NODE_IP}/32,", "203.0.113.256/32", f"{NODE_IP}/32\n<rule>",
@@ -555,12 +624,88 @@ class InvalidSourcesTest(unittest.TestCase):
                 self.assertFalse(run.config_dir.exists())
 
     def test_profile_keys_come_only_from_the_list(self):
-        for pairs in ((("credential_process", "/bin/sh"),), (("aws_secret_access_key", "x"),), (("role_arn", "a\nb"),),
-                      (("region", "sa-east-1 ; x"),), (("region", ""),)):
+        name = "verax-111122223333"
+        web_identity = render.profile_pairs({"accountId": "111122223333", "region": "sa-east-1"})
+        host_sessions = render.profile_pairs({"accountId": "111122223333", "region": "sa-east-1"}, True)
+        # As duas formas que o gerador escreve passam inteiras.
+        self.assertIn("role_arn = arn:aws:iam::111122223333:role/verax/verax-control-reader",
+                      render.format_profile(name, web_identity))
+        self.assertIn(f"credential_process = {SESSION_PROCESS} {name}", render.format_profile(name, host_sessions))
+
+        def changed(pairs, key, value):
+            return tuple((k, value if k == key else v) for k, v in pairs)
+
+        refused = (
+            # Uma chave que não é de nenhuma das formas, mesmo com as outras certas.
+            web_identity + (("aws_secret_access_key", "x"),),
+            host_sessions + (("aws_access_key_id", "ASIAEXEMPLO000000000"),),
+            host_sessions + (("credential_source", "Ec2InstanceMetadata"),),
+            # Uma forma pela metade, com uma chave a mais ou fora da ordem.
+            (("region", "sa-east-1"),),
+            (("credential_process", f"{SESSION_PROCESS} {name}"),),
+            web_identity[:-1],
+            host_sessions[1:] + host_sessions[:1],
+            # As duas formas misturadas: o ajudante num profile que entra no papel, ou o papel num que usa o ajudante.
+            web_identity + host_sessions[:1],
+            host_sessions[:1] + web_identity,
+            host_sessions + (("role_arn", "arn:aws:iam::111122223333:role/verax/verax-control-reader"),),
+            # Um valor com algo que o INI interpreta, ou vazio.
+            changed(web_identity, "role_arn", "a\nb"),
+            changed(web_identity, "region", "sa-east-1 ; x"),
+            changed(host_sessions, "region", ""),
+            changed(host_sessions, "region", "sa-east-1\ncredential_process = /bin/sh"),
+        )
+        for pairs in refused:
             with self.subTest(pairs=pairs), self.assertRaises(render.InvalidSources):
-                render.format_profile("verax-111122223333", pairs)
+                render.format_profile(name, pairs)
+        for bad_name in ("default", "verax-11112222333", "verax-111122223333 ", "verax-111122223333\n[default]"):
+            with self.subTest(name=bad_name), self.assertRaises(render.InvalidSources):
+                render.format_profile(bad_name, (("region", "sa-east-1"),))
+            with self.subTest(name=bad_name, shape="sessões"), self.assertRaises(render.InvalidSources):
+                render.session_process(bad_name)
+
+    def test_the_only_credential_process_is_the_node_helper_for_the_same_profile(self):
+        """A regra do projeto: dado de cliente nunca vira execução de processo. O valor é comparado inteiro."""
+        name = "verax-111122223333"
+        pairs = render.profile_pairs({"accountId": "111122223333", "region": "sa-east-1"}, True)
+        commands = (
+            "/bin/sh",
+            "/bin/sh -c id",
+            "/verax/aws-session.py",
+            f"/verax/aws-session.py {name}",
+            f"/usr/bin/python3 -I /verax/aws-session.py {name}",
+            f"/var/ossec/framework/python/bin/python3 /verax/aws-session.py {name}",
+            f"/var/ossec/framework/python/bin/python3 -I /root/.aws/aws-session.py {name}",
+            f"/var/ossec/framework/python/bin/python3 -I /verax/../tmp/aws-session.py {name}",
+            f"/var/ossec/framework/python/bin/python3 -c pass /verax/aws-session.py {name}",
+            # O profile de outra conta, um argumento a mais, nenhum argumento, espaço ou quebra de linha a mais.
+            f"{SESSION_PROCESS} verax-444455556666",
+            f"{SESSION_PROCESS} {name} verax-444455556666",
+            f"{SESSION_PROCESS} {name} --arquivo /tmp/sessions",
+            f"{SESSION_PROCESS}",
+            f"{SESSION_PROCESS} {name} ",
+            f" {SESSION_PROCESS} {name}",
+            f"{SESSION_PROCESS}  {name}",
+            f"{SESSION_PROCESS} {name}\nrole_arn = arn:aws:iam::111122223333:role/Admin",
+            f"{SESSION_PROCESS} {name}; id",
+            f"{SESSION_PROCESS} $(id)",
+            "",
+            None,
+            ["/bin/sh"],
+        )
+        for command in commands:
+            with self.subTest(command=command), self.assertRaises(render.InvalidSources):
+                render.format_profile(name, (("credential_process", command),) + pairs[1:])
+        # Nos nós da GCP, a chave não cabe em profile nenhum, nem com o valor do ajudante.
+        web_identity = render.profile_pairs({"accountId": "111122223333", "region": "sa-east-1"})
         with self.assertRaises(render.InvalidSources):
-            render.format_profile("default", (("region", "sa-east-1"),))
+            render.format_profile(name, (("credential_process", f"{SESSION_PROCESS} {name}"),) + web_identity)
+        for account in ("111122223333", "444455556666"):
+            self.assertEqual(
+                [key for key, _ in render.profile_pairs({"accountId": account, "region": "sa-east-1"})],
+                list(render.WEB_IDENTITY_KEYS),
+            )
+        self.assertNotIn("credential_process", render.WEB_IDENTITY_KEYS)
 
     def test_missing_rules_template_fails_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
