@@ -37,6 +37,9 @@ import { useCriticalGuidance } from '@/features/executive-report/critical-guidan
 import { criticalGuidancePages } from '@/features/executive-report/critical-guidance-pages';
 import { CriticalGuidanceSection } from '@/features/executive-report/critical-guidance-section';
 import { ReportSection } from '@/features/executive-report/report-section';
+import { riskMapPages } from '@/features/executive-report/risk-map-pages';
+import { RiskMapSection } from '@/features/executive-report/risk-map-section';
+import { useRiskMapSummary } from '@/features/executive-report/risk-map-summary';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
 import { usePostureOverview } from '@/features/posture/posture-api';
 import { useMe } from '@/features/session/session';
@@ -67,8 +70,9 @@ export function ExecutiveReportPage() {
   const posture = usePostureOverview(scope !== null);
   const coverage = useDetectionCoverage(scope !== null);
   const guidance = useCriticalGuidance(report.data);
+  const riskMap = useRiskMapSummary(scope !== null);
   // O PDF sai com todas as seções: o botão espera as rotas das outras seções responderem (ou faltarem).
-  const sectionsReady = guidance !== undefined;
+  const sectionsReady = guidance !== undefined && riskMap !== undefined;
   const setPrintTitle = usePrintTitle(report.data ? executiveFileName(kind, start) : null);
 
   const update = (changes: Record<string, string | null>) =>
@@ -134,11 +138,12 @@ export function ExecutiveReportPage() {
         <>
           <Report report={data} posture={periodPostureData} coverage={periodCoverageData} />
           <CriticalGuidanceSection kind={kind} summary={guidance ?? null} />
+          <RiskMapSection summary={riskMap ?? null} />
           <ExecutiveDocument
             report={data}
             posture={periodPostureData}
             coverage={periodCoverageData}
-            extraPages={[...criticalGuidancePages(kind, guidance ?? null)]}
+            extraPages={[...criticalGuidancePages(kind, guidance ?? null), ...riskMapPages(riskMap ?? null)]}
             generatedAt={now}
           />
         </>

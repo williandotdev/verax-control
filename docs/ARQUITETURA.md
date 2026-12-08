@@ -5427,8 +5427,11 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   some), a seção da tela e as páginas do PDF (`DocumentPage`, em `document-parts.tsx`), na ordem de
   `EXTRA_PAGE_ORDER`. O "Exportar PDF" espera todas responderem. **Prazo dos críticos** (`critical-guidance*.ts(x)`):
   `GET /v1/incidents/guidance-summary` com a janela do relatório; sem crítico no período, a página não entra.
-- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, maturidade e mapa de riscos, revisão
-  de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
+  **Maturidade e mapa de riscos** (`risk-map-*.ts(x)`): `GET /v1/risk-map/summary`, a situação de hoje; no PDF, uma
+  página com as barras das seis funções do NIST CSF 2.0 e outra com a matriz 5×5, em SVG com classes (sem `style` na
+  linha, pela CSP).
+- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, revisão de acessos, load balancer)
+  entram quando a funcionalidade de cada uma estiver na `main`.
 
 ## Torre: semáforo, saúde da coleta e pulso da operação
 

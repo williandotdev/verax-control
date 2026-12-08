@@ -384,3 +384,85 @@
 .exec-cover .exec-subtitle {
   position: relative;
 }
+
+/* Duas colunas: o gráfico à esquerda e os números à direita (maturidade, mapa de riscos). */
+.exec-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 22pt;
+  align-items: start;
+}
+
+.exec-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 2.9in;
+  font-family: var(--exec-sans);
+}
+
+.exec-chart-label {
+  fill: var(--exec-ink);
+  font-size: 15px;
+}
+
+.exec-chart-code {
+  fill: var(--exec-ink-subtle);
+  font-family: var(--exec-mono);
+  font-size: 12px;
+}
+
+.exec-chart-value {
+  fill: var(--exec-ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.exec-chart-axis {
+  fill: var(--exec-ink-subtle);
+  font-family: var(--exec-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.exec-bar-track {
+  fill: var(--exec-card-border);
+}
+
+.exec-bar-fill {
+  fill: var(--exec-blue);
+}
+
+.exec-matrix-cell {
+  stroke: var(--exec-card);
+  stroke-width: 3;
+}
+
+.exec-matrix--low {
+  fill: color-mix(in srgb, var(--exec-low) 16%, white);
+}
+
+.exec-matrix--medium {
+  fill: color-mix(in srgb, var(--exec-medium) 22%, white);
+}
+
+.exec-matrix--high {
+  fill: color-mix(in srgb, var(--exec-high) 26%, white);
+}
+
+.exec-matrix--critical {
+  fill: color-mix(in srgb, var(--exec-critical) 26%, white);
+}
+
+.exec-matrix-count {
+  fill: var(--exec-ink);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.exec-strip--column {
+  flex-direction: column;
+  margin-top: 10pt;
+  font-size: 14pt;
+}
