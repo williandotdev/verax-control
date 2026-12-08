@@ -42,6 +42,7 @@ function source(overrides: Partial<WazuhSourceRow>): WazuhSourceRow {
     origin: 'discovered',
     authorizedAt: AT,
     collectFrom: DAY,
+    resumeFrom: null,
     state: 'authorized',
     stateCode: 'awaiting_collector',
     stateSince: AT,

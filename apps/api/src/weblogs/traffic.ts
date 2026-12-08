@@ -1,4 +1,5 @@
 import type { ClientClass } from './client-class.js';
+import { type SuspectLine, type SuspectOriginRow, SuspectOrigins } from './origins.js';
 
 /**
  * O tráfego por país de um objeto: o que cada linha soma. Puro, sem banco (`store/web-traffic-store.ts` é quem grava).
@@ -28,7 +29,14 @@ const CLASS_OF: Readonly<Record<ClientClass, TrafficClass>> = {
 
 export const trafficClassOf = (cls: ClientClass): TrafficClass => CLASS_OF[cls];
 
-export const TRAFFIC_COUNTERS = ['requests', 'blocked', 'clientErrors', 'serverErrors', 'flagged'] as const;
+export const TRAFFIC_COUNTERS = [
+  'requests',
+  'blocked',
+  'clientErrors',
+  'serverErrors',
+  'flagged',
+  'loginFailures',
+] as const;
 export type TrafficCounter = (typeof TRAFFIC_COUNTERS)[number];
 
 export interface TrafficDelta extends Record<TrafficCounter, number> {
@@ -65,12 +73,16 @@ const CLASS_INDEX: Readonly<Record<ClientClass, number>> = Object.fromEntries(
 ) as Record<ClientClass, number>;
 
 /**
- * As contas de um objeto, por país e classe. `flagged` é a linha que contou como sonda a caminho sensível, como ferramenta
- * de ataque (User-Agent) ou como falha de login: uma vez, mesmo que seja as três.
+ * As contas de um objeto, por país e classe. `flagged` é a suspeita: a linha que contou como sonda a caminho sensível ou
+ * como ferramenta de ataque (User-Agent), uma vez mesmo que seja as duas. A falha de login conta à parte
+ * (`loginFailures`): errar a senha não é ataque por si (até 04/12/2026, ela entrava em `flagged`). Quem chama põe cada linha
+ * num motivo só (`tally.ts`: a falha de login com ferramenta é ataque), e a soma das duas é o `flagged` de antes. As duas
+ * contas também dizem de onde vieram (`origins`): o IPv4 ou o /64, só do cliente direto.
  */
 export class ObjectTraffic {
   /** O horário da linha mais recente; 0 sem nenhuma. */
   newestMs = 0;
+  readonly origins = new SuspectOrigins();
   private readonly lookup: CountryLookup | null;
   private readonly cells: Uint32Array;
 
@@ -86,6 +98,7 @@ export class ObjectTraffic {
     blocked: boolean,
     flagged: boolean,
     timeMs: number,
+    loginFailure = false,
   ): void {
     const { cells } = this;
     if (timeMs > this.newestMs) this.newestMs = timeMs;
@@ -95,6 +108,18 @@ export class ObjectTraffic {
     if (status >= 400 && status <= 499) cells[at + 2] = (cells[at + 2] ?? 0) + 1;
     else if (status >= 500 && status <= 599) cells[at + 3] = (cells[at + 3] ?? 0) + 1;
     if (flagged) cells[at + 4] = (cells[at + 4] ?? 0) + 1;
+    if (loginFailure) cells[at + 5] = (cells[at + 5] ?? 0) + 1;
+  }
+
+  /** De onde veio a linha suspeita ou a falha de login (só o cliente direto: o endereço da CDN não diz quem foi). */
+  suspect(line: SuspectLine): void {
+    this.origins.see(line);
+  }
+
+  /** As origens a somar no banco, na hora do intervalo. */
+  originRows(source: { tenantId: string; sourceId: string }, slotStart: Date): SuspectOriginRow[] {
+    const { lookup } = this;
+    return this.origins.rows(source, slotStart, (index) => lookup?.code(index) ?? UNKNOWN_COUNTRY);
   }
 
   /** As linhas a somar no banco: só o que tem requisição. */
@@ -116,6 +141,7 @@ export class ObjectTraffic {
         clientErrors: cells[at + 2] ?? 0,
         serverErrors: cells[at + 3] ?? 0,
         flagged: cells[at + 4] ?? 0,
+        loginFailures: cells[at + 5] ?? 0,
       });
     }
     return out;

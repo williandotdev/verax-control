@@ -32,6 +32,7 @@
 #    evento desce pela cadeia de erro do Wazuh (80202, 80203, 80250); uma escrita da própria sessão não é silenciada;
 # 5. a mesma sessão ou a entrada no papel de outro IP: nível 12 com MITRE T1078.004 (100202 e 100203), também acima da
 #    regra de alteração do papel; uma chamada que um serviço da AWS faz em nome da sessão (origem sem IP) não;
+#    numa troca de máquina, o IP anterior do nó (NODE_PREVIOUS_EGRESS_IPS, no prazo) ainda conta como do nó;
 # 6. alterar o papel ou as políticas da pilha: nível 5 (100204 e 100205); outro papel ou outra política, não;
 # 7. sem o IP do nó, só as regras de alteração (nenhuma leitura do nó vira nível 12);
 # 8. guarda de versão: as mães das regras do papel são a cadeia do CloudTrail do Wazuh, nem mais nem menos.
@@ -78,6 +79,9 @@ ATTACKER_IP=203.0.113.50
 # IPs de saída do nó (RFC 5737), como o NODE_EGRESS_IPS do node.conf.
 NODE_IP=203.0.113.10
 NODE_IP_2=198.51.100.20
+# O IP de saída anterior do nó numa troca de máquina (NODE_PREVIOUS_EGRESS_IPS), no prazo: o último dia é depois de amanhã.
+OLD_NODE_IP=192.0.2.44
+OLD_NODE_UNTIL=$(date -u -d '+2 days' +%Y-%m-%d)
 
 # Correlações dos arquivos da AWS do Wazuh e o motivo de cada uma estar resolvida.
 declare -A KNOWN_FREQUENCY_RULES=(
@@ -163,16 +167,17 @@ fired() { # <regra> <saída do logtest>: contas em que a regra disparou, em orde
 mkdir -p "$work/render-in/verax"
 cp scripts/render-manager-config.py config/manager/ossec.conf "$work/render-in/verax/"
 cp -R config/manager/rules "$work/render-in/verax/"
-render_rules() { # <VERAX_NODE_EGRESS_IPS> <pasta de saída>
+render_rules() { # <VERAX_NODE_EGRESS_IPS> <pasta de saída> [<VERAX_NODE_PREVIOUS_EGRESS_IPS>]
   docker rm -f "$RENDER" >/dev/null 2>&1 || true
   docker create --name "$RENDER" -i --network none -e "VERAX_NODE_EGRESS_IPS=$1" \
+    -e "VERAX_NODE_PREVIOUS_EGRESS_IPS=${3:-}" \
     --entrypoint /var/ossec/framework/python/bin/python3 "$IMAGE" \
     /verax/render-manager-config.py /verax/ossec.conf /out/config /out/aws /verax/rules >/dev/null
   docker cp "$work/render-in/verax" "$RENDER:/verax"
   echo '[]' | docker start -ai "$RENDER" >/dev/null
   docker cp "$RENDER:/out/config/etc/rules" "$2"
 }
-render_rules "$NODE_IP/32,$NODE_IP_2/32" "$work/rules"
+render_rules "$NODE_IP/32,$NODE_IP_2/32" "$work/rules" "$OLD_NODE_IP/32@$OLD_NODE_UNTIL"
 render_rules '' "$work/rules-sem-ip"
 
 echo "== Manager avulso ($IMAGE)"
@@ -381,6 +386,10 @@ run_cases() {
 echo "== Papel de leitura: o nó, de dentro e de fora do IP dele, e as alterações do papel (100200 a 100205)"
 check "leitura do nó pelo IP dele: nível 0" '100200 0 -' "$(reader_event sessao "$NODE_IP" s3.amazonaws.com GetObject '{"bucketName":"trilha"}')"
 check "leitura do nó pelo segundo IP dele: nível 0" '100200 0 -' "$(reader_event sessao "$NODE_IP_2" s3.amazonaws.com ListObjects '{"bucketName":"trilha"}')"
+check "leitura do nó antigo pelo IP anterior, no prazo (o dia relido numa troca de máquina): nível 0" '100200 0 -' \
+  "$(reader_event sessao "$OLD_NODE_IP" s3.amazonaws.com GetObject '{"bucketName":"trilha"}')"
+check "o nó antigo entra no papel pelo IP anterior, no prazo: nível 0" '100201 0 -' \
+  "$(reader_event web "$OLD_NODE_IP" sts.amazonaws.com AssumeRoleWithWebIdentity "$assume")"
 check "leitura negada do nó, pela cadeia de erro do Wazuh (80250): nível 0" '100200 0 -' \
   "$(reader_event sessao "$NODE_IP" iam.amazonaws.com ListUsers '{}' AccessDenied)"
 check "o nó entra no papel com o token, pelo IP dele: nível 0" '100201 0 -' \

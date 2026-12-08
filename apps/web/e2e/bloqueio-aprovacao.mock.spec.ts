@@ -50,7 +50,8 @@ test.describe('Bloqueio no WAF com aprovação (modo mock)', () => {
     await page.goto(`/?alerta=${FREE_ALERT}`);
     const action = page.getByTestId('bloqueio-waf');
     await action.getByRole('button', { name: 'Bloquear IP' }).click();
-    const dialog = page.getByRole('dialog');
+    // A confirmação abre por cima da janela do detalhe do alerta (as duas são diálogos).
+    const dialog = page.getByRole('dialog', { name: /^Bloquear .+ no WAF$/ });
     await expect(dialog).toContainText('por 15 minutos');
     await expect(dialog.getByRole('list', { name: 'Travas do bloqueio' })).toContainText(
       'Fora das listas de liberação do cliente',

@@ -336,6 +336,10 @@ describe('textos do onboarding da AWS: todo código do contrato tem o texto dele
     expect(
       awsSourceHealthText(authorizedSourceFixture('vpc_flow_logs', 'stalled', { stateCode: 'no_progress' })),
     ).toEqual({ label: 'Parada', tone: 'high', detail: AWS_WAZUH_SOURCE_STATE_CODE_TEXTS.no_progress });
+    // A leitura que termina com erro a cada execução, sem marcador novo: em qualquer fonte de bucket, com o motivo.
+    expect(
+      awsSourceHealthText(authorizedSourceFixture('guardduty', 'stalled', { stateCode: 'run_failing' })),
+    ).toEqual({ label: 'Parada', tone: 'high', detail: AWS_WAZUH_SOURCE_STATE_CODE_TEXTS.run_failing });
     for (const code of [
       ...AWS_WAZUH_SOURCE_EXCLUSION_CODES,
       'aws_token_stale',

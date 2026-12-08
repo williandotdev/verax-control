@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.js';
 import { objectHash } from '../../usage/aws-volume.js';
+import type { SuspectOriginRow } from '../origins.js';
 import type { TrafficDelta, WebTrafficStore } from './web-traffic-store.js';
 
 /**
@@ -35,22 +36,26 @@ export interface WebLogObjectRecord {
 }
 
 /**
- * Grava a linha do objeto e, só se ela é nova, soma o tráfego dele, na transação do chamador. `false`: o objeto já foi
- * tratado (uma releitura, ou outra réplica), e nada foi somado. O volume medido (`UsageMeter.flushIn`) entra na mesma
- * transação, também só com `true`: se algo falhar, nada fica, e a releitura faz tudo de novo.
+ * Grava a linha do objeto e, só se ela é nova, soma o tráfego dele e as origens suspeitas, na transação do chamador.
+ * `false`: o objeto já foi tratado (uma releitura, ou outra réplica), e nada foi somado. O volume medido
+ * (`UsageMeter.flushIn`) entra na mesma transação, também só com `true`: se algo falhar, nada fica, e a releitura faz tudo de
+ * novo.
  *
  * O objeto não analisado não traz tráfego: as linhas dele não foram lidas.
  */
 export async function settleWebLogObject(
   tx: Prisma.TransactionClient,
-  traffic: Pick<WebTrafficStore, 'add'>,
+  traffic: Pick<WebTrafficStore, 'add' | 'origins'>,
   object: WebLogObjectRecord,
   deltas: readonly TrafficDelta[],
+  origins: readonly SuspectOriginRow[] = [],
 ): Promise<boolean> {
   const { bucket, key, ...row } = object;
   const analysed = object.status === 'read' || object.status === 'late';
-  if (!analysed && deltas.length > 0) throw new Error('objeto não analisado não soma tráfego');
-  for (const delta of deltas) {
+  if (!analysed && (deltas.length > 0 || origins.length > 0)) {
+    throw new Error('objeto não analisado não soma tráfego');
+  }
+  for (const delta of [...deltas, ...origins]) {
     if (delta.tenantId !== object.tenantId || delta.sourceId !== object.sourceId) {
       throw new Error('o tráfego não é do balanceador do objeto');
     }
@@ -61,6 +66,7 @@ export async function settleWebLogObject(
   });
   if (count === 0) return false;
   await traffic.add(tx, deltas);
+  if (origins.length > 0) await traffic.origins.add(tx, origins);
   return true;
 }
 

@@ -140,7 +140,10 @@ services.close()
 EOF
 }
 ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+# Sem os bancos e sem o registro do manager (/var/ossec/logs/ossec.log, que não existe na máquina do teste): as três
+# partes vazias, cada uma com o motivo.
 EMPTY='"s3":\{"status":"missing","truncated":false,"entries":\[\]\},"cloudwatch":\{"status":"missing","truncated":false,"entries":\[\]\}'
+EMPTY+=',"runs":\{"status":"missing","truncated":false,"entries":\[\]\}'
 
 echo "== wazuh-progress.sh: só no standard, e só com o Wazuh no ar"
 new_root NODE_PROFILE=lean

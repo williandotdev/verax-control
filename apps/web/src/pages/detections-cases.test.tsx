@@ -1236,18 +1236,55 @@ describe('o detalhe do caso', () => {
     expect(await within(dialog).findByText('Não encontrado.')).toBeInTheDocument();
   });
 
-  it('na tela larga, o detalhe fica ao lado, com o foco no título, e Esc devolve o foco à linha', async () => {
+  it('na tela larga, o detalhe abre numa janela, com o foco no título, e Esc devolve o foco à linha', async () => {
     wide();
     const router = renderAt('/');
     const opener = await screen.findByRole('button', { name: /^Abrir o caso: Login do usuário root/ }, SLOW);
     await userEvent.click(opener);
-    const aside = await screen.findByRole('complementary', { name: 'Login do usuário root no console' });
+    const dialog = await screen.findByRole('dialog', { name: 'Login do usuário root no console' });
     expect(opener).toHaveAttribute('aria-current', 'true');
-    await waitFor(() => expect(within(aside).getByRole('heading', { level: 2 })).toHaveFocus());
+    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 2 })).toHaveFocus());
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(search(router).get('caso')).toBeNull());
     await waitFor(() => expect(opener).toHaveFocus());
   });
+
+  it(
+    '"Próximo caso" abre o caso seguinte da lista sem fechar; o alerta de dentro do caso não tem vizinhos',
+    LONG,
+    async () => {
+      const router = renderAt('/');
+      const openers = within(await casesTable()).getAllByRole('button', { name: /^Abrir o caso: / });
+      const [first, second] = openers as [HTMLElement, HTMLElement];
+      await userEvent.click(first);
+      const dialog = await screen.findByRole('dialog', undefined, SLOW);
+      await waitFor(() => expect(search(router).get('caso')).not.toBeNull());
+      const firstId = search(router).get('caso');
+      expect(within(dialog).getByRole('button', { name: 'Caso anterior' })).toBeDisabled();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Próximo caso' }));
+      await waitFor(() => expect(search(router).get('caso')).not.toBe(firstId));
+      await waitFor(() => expect(second).toHaveAttribute('aria-current', 'true'));
+      expect(screen.getByRole('dialog')).toBe(dialog);
+      // Um alerta aberto de dentro do caso: "Voltar ao caso", sem "Anterior" nem "Próximo".
+      const alert = await waitFor(() => {
+        const link = within(dialog)
+          .getAllByRole('link')
+          .find((candidate) => candidate.getAttribute('href')?.includes('alerta='));
+        expect(link).toBeDefined();
+        return link as HTMLElement;
+      }, SLOW);
+      await userEvent.click(alert);
+      await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
+      const back = await within(dialog).findByRole('button', { name: 'Voltar ao caso' }, SLOW);
+      expect(within(dialog).queryByRole('button', { name: 'Próximo alerta' })).toBeNull();
+      await userEvent.click(back);
+      await waitFor(() => expect(search(router).get('alerta')).toBeNull());
+      expect(within(dialog).getByRole('button', { name: 'Próximo caso' })).toBeInTheDocument();
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(search(router).get('caso')).toBeNull());
+      await waitFor(() => expect(second).toHaveFocus());
+    },
+  );
 
   it('a triagem de um alerta só, no painel, atualiza o caso e a trilha do alerta', LONG, async () => {
     const { router, detail } = await open('/', /^Abrir o caso: Login do usuário root/);

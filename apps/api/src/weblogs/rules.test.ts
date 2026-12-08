@@ -597,6 +597,213 @@ describe('990406 falhas e depois sucesso', () => {
     expect(levels(harness.drafts, '990405')).toEqual([]);
     expect(harness.evaluate().suppressed).toEqual([{ sourceId: 'escritorio', rule: '990405', clients: 1 }]);
   });
+
+  describe('senha redefinida entre as falhas e o sucesso', () => {
+    /** A recuperação de senha de um app real: pedido, código, senha nova (as rotas do cliente piloto, sem o prefixo). */
+    const recovery = (time: number, client = ATTACKER, status = 201): LineSpec[] => [
+      { client, method: 'POST', path: '/api/recover-password', status, time },
+      { client, method: 'POST', path: '/api/recover-password/verify-code', status, time: time + 20_000 },
+      { client, method: 'POST', path: '/api/new-password-by-code', status, time: time + 40_000 },
+    ];
+    const reset = (time: number, extra: LineSpec = {}): LineSpec => ({
+      client: ATTACKER,
+      method: 'POST',
+      path: '/api/new-password/x/0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+      status: 200,
+      time,
+      ...extra,
+    });
+
+    it('quem errou, recuperou a senha e entrou: baixa, com a nota e o motivo no evento', () => {
+      const [draft] = of(run([...fails(12, at(0)), ...recovery(at(1)), success(at(3), 201)]), '990406');
+      expect(draft).toMatchObject({ ruleLevel: 4, severity: 'low', sourceIp: ATTACKER });
+      expect(draft?.eventName).toBe(
+        '12 falhas de login e depois 1 sucesso na mesma rota, em 60 min, com a recuperação de senha entre as falhas e o sucesso',
+      );
+      expect(draft?.evidence.notes).toEqual(['valid_account_possible', 'password_reset']);
+      expect(draft?.mitreTechniques).toEqual(['T1078', 'T1110']);
+    });
+
+    it.each([
+      [10, 4],
+      [49, 4],
+      [50, 7],
+      [80, 7],
+    ])('%i falhas: dois degraus abaixo (crítica vira média, alta vira baixa)', (count, expected) => {
+      expect(levels(run([...fails(count, at(0)), reset(at(1)), success(at(2))]), '990406')).toEqual([
+        expected,
+      ]);
+    });
+
+    it('sem a recuperação, nada muda: alta e crítica', () => {
+      expect(levels(run([...fails(12, at(0)), success(at(3), 201)]), '990406')).toEqual([10]);
+      expect(levels(run([...fails(50, at(0)), success(at(3), 201)]), '990406')).toEqual([12]);
+    });
+
+    it('a recuperação antes das falhas não explica nada', () => {
+      expect(levels(run([reset(at(0)), ...fails(10, at(1)), success(at(2))]), '990406')).toEqual([10]);
+    });
+
+    it('as falhas depois da recuperação contam sozinhas: no limite, o achado fica', () => {
+      const after = (count: number) =>
+        levels(run([...fails(10, at(0)), reset(at(1)), ...fails(count, at(2)), success(at(3))]), '990406');
+      expect(after(9)).toEqual([4]);
+      expect(after(10)).toEqual([10]);
+    });
+
+    it.each([
+      [15, 10],
+      [60, 12],
+    ])(
+      'a recuperação intercalada com %i palpites (um a cada 4 s) não rebaixa: as falhas contam desde a primeira passagem',
+      (count, expected) => {
+        // As 3 falhas do passo de 10 s da primeira passagem contam como anteriores a ela; as outras, não.
+        const cycles = times(count, (i) => [
+          reset(at(0, 4 * i)),
+          login(ATTACKER, 401, { time: at(0, 4 * i + 1) }),
+        ]).flat();
+        expect(levels(run([...cycles, success(at(4, 30))]), '990406')).toEqual([expected]);
+      },
+    );
+
+    it('com uma passagem antes das falhas e outra depois, vale a primeira: erra para mais', () => {
+      const lines = [reset(at(0)), ...fails(10, at(1)), reset(at(2)), success(at(3))];
+      expect(levels(run(lines), '990406')).toEqual([10]);
+    });
+
+    it('a recuperação no mesmo passo de 10 s das falhas vale como depois delas', () => {
+      expect(levels(run([...fails(10, at(1)), reset(at(1)), success(at(2))]), '990406')).toEqual([4]);
+    });
+
+    it('a recuperação depois do sucesso não explica o sucesso', () => {
+      expect(levels(run([...fails(10, at(0)), success(at(1)), reset(at(2))]), '990406')).toEqual([10]);
+    });
+
+    it('com dois sucessos, o primeiro sem recuperação antes segura o achado', () => {
+      const lines = [...fails(10, at(0)), success(at(1)), reset(at(2)), success(at(3))];
+      expect(levels(run(lines), '990406')).toEqual([10]);
+    });
+
+    it('as falhas, a recuperação e o sucesso em slots diferentes', () => {
+      const harness = new Harness();
+      harness.feed(fails(12, T0 - 2 * SLOT - 60_000), T0 - 2 * SLOT, T0);
+      harness.feed(recovery(T0 - SLOT - 100_000), T0 - SLOT, T0);
+      harness.feed([success(at(1), 201)], T0, T0);
+      expect(levels(harness.evaluate().drafts, '990406')).toEqual([4]);
+    });
+
+    it.each([
+      ['recusada pela aplicação', { status: 400 }],
+      ['inexistente (404)', { status: 404 }],
+      ['com erro', { status: 500 }],
+      ['barrada pelo WAF', { status: 403, target: '-' as const, actions: 'waf' }],
+      ['só a consulta do CORS', { method: 'OPTIONS', status: 204 }],
+      ['só aberta, sem envio (GET 200, o SPA responde 200 a qualquer caminho)', { method: 'GET' }],
+      ['por um redirecionamento genérico (GET 302)', { method: 'GET', status: 302 }],
+      ['de outro endereço', { client: '192.0.2.44' }],
+    ])('a recuperação %s não conta', (_label, extra) => {
+      expect(levels(run([...fails(10, at(0)), reset(at(1), extra), success(at(2))]), '990406')).toEqual([10]);
+    });
+
+    it.each(['POST', 'PUT', 'PATCH'])('o envio da recuperação por %s conta', (method) => {
+      expect(levels(run([...fails(10, at(0)), reset(at(1), { method }), success(at(2))]), '990406')).toEqual([
+        4,
+      ]);
+    });
+
+    it('quem sondou caminho sensível ou usou ferramenta de ataque na janela não ganha o rebaixamento', () => {
+      const base = [...fails(10, at(0)), reset(at(1)), success(at(2))];
+      const probe = { client: ATTACKER, path: '/.env', status: 404, time: at(3) };
+      expect(levels(run([...base, probe]), '990406')).toEqual([10]);
+      const tool = { client: ATTACKER, path: '/', userAgent: 'sqlmap/1.7', time: at(0) };
+      expect(levels(run([...base, tool]), '990406')).toEqual([10]);
+    });
+
+    it('a força bruta na própria rota de recuperação continua alta', () => {
+      const code = (status: number, time: number): LineSpec => ({
+        client: ATTACKER,
+        method: 'POST',
+        path: '/auth/reset-password',
+        status,
+        time,
+      });
+      const lines = [...times(10, () => code(401, at(0))), code(200, at(1)), success(at(2))];
+      expect(levels(run(lines), '990406')).toEqual([10]);
+      const declared: WebRoute = { ...LOGIN_ROUTE, id: 'codigo', path: '/minha/troca', kind: 'reset' };
+      const typed = [
+        ...times(10, () => ({ ...code(401, at(0)), path: '/minha/troca' })),
+        { ...code(200, at(1)), path: '/minha/troca' },
+      ];
+      expect(levels(run(typed, { engine: { routes: [declared] } }), '990406')).toEqual([10]);
+    });
+
+    it('abaixo de um segmento de login, a recuperação tem rota própria: a força bruta no código continua alta', () => {
+      const code = (path: string, status: number, time: number): LineSpec => ({
+        client: ATTACKER,
+        method: 'POST',
+        path,
+        status,
+        time,
+      });
+      const brute = (path: string, count: number) => [
+        ...times(count, () => code(path, 401, at(0))),
+        code(path, 200, at(1)),
+      ];
+      const [draft] = of(run(brute('/login/reset-password/code', 12)), '990406');
+      expect(draft).toMatchObject({ ruleLevel: 10, evidence: { route: '/login/{reset}' } });
+      expect(draft?.evidence.notes).toEqual(['valid_account_possible']);
+      expect(levels(run(brute('/login/reset-password/code', 60)), '990406')).toEqual([12]);
+      // O Keycloak: a redefinição fica em `login-actions/reset-credentials`, abaixo do segmento de login.
+      const keycloak = of(run(brute('/realms/x/login-actions/reset-credentials', 12)), '990406');
+      expect(keycloak).toMatchObject([
+        { ruleLevel: 10, evidence: { route: '/realms/x/login-actions/{reset}' } },
+      ]);
+    });
+
+    it('a recuperação abaixo de /login ainda explica o login: errou, recuperou e entrou', () => {
+      const forgot: LineSpec = {
+        client: ATTACKER,
+        method: 'POST',
+        path: '/login/forgot-password',
+        status: 200,
+        time: at(1),
+      };
+      const [draft] = of(run([...fails(10, at(0)), forgot, success(at(2))]), '990406');
+      expect(draft).toMatchObject({ ruleLevel: 4, evidence: { route: '/login' } });
+    });
+
+    it('a rota declarada `reset` vale com o código de sucesso dela, em qualquer caminho', () => {
+      const declared: WebRoute = {
+        ...LOGIN_ROUTE,
+        id: 'troca',
+        path: '/conta/troca',
+        kind: 'reset',
+        successCodes: [204],
+      };
+      const lines = (status: number) => [
+        ...fails(10, at(0)),
+        { client: ATTACKER, method: 'POST', path: '/conta/troca', status, time: at(1) },
+        success(at(2)),
+      ];
+      expect(levels(run(lines(204), { engine: { routes: [declared] } }), '990406')).toEqual([4]);
+      expect(levels(run(lines(200), { engine: { routes: [declared] } }), '990406')).toEqual([10]);
+      // Sem a declaração, o caminho não é reconhecido.
+      expect(levels(run(lines(204)), '990406')).toEqual([10]);
+    });
+
+    it('a rota declarada de outro tipo manda; `ignore` não diz que não é recuperação', () => {
+      const typed = (kind: WebRoute['kind']): WebRoute => ({
+        ...LOGIN_ROUTE,
+        id: 'outra',
+        method: 'POST',
+        path: '/api/new-password/*/*',
+        kind,
+      });
+      const lines = [...fails(10, at(0)), reset(at(1)), success(at(2))];
+      expect(levels(run(lines, { engine: { routes: [typed('mfa')] } }), '990406')).toEqual([10]);
+      expect(levels(run(lines, { engine: { routes: [typed('ignore')] } }), '990406')).toEqual([4]);
+    });
+  });
 });
 
 describe('990407 distribuída', () => {

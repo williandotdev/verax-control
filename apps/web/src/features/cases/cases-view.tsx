@@ -1,6 +1,6 @@
 import { type CaseSummary, type DetectionFilters, MAX_TRIAGE_CASES } from '@verax/shared';
 import { CheckSquare, Info } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -41,6 +41,11 @@ interface ViewProps {
   selection: DetectionSelection;
   onOpen: OpenItem;
   onPageChange: (page: number) => void;
+  /**
+   * Os casos da página na tela, na ordem da lista, para o "Anterior" e o "Próximo" do detalhe. Agrupada (as vulnerabilidades
+   * por pacote, recurso ou conta), a lista não tem uma ordem só: nenhum.
+   */
+  onRows?: ((ids: readonly string[]) => void) | undefined;
 }
 
 /** Os casos (detecção e postura) e a fila de vulnerabilidades: a lista, a seleção e a barra da triagem em massa. */
@@ -124,6 +129,7 @@ function ListView({
   selection,
   onOpen,
   onPageChange,
+  onRows,
 }: ViewProps & { view: 'cases' | 'vulnerabilities' }) {
   const { canTriage, openBulk, mode } = useCasesContext();
   const [params] = useSearchParams();
@@ -134,6 +140,11 @@ function ListView({
   const selected = useCaseSelection(JSON.stringify(filter), list.isPlaceholderData);
   const rows = ready ? list.data?.items : undefined;
   const total = list.data?.total ?? 0;
+  useEffect(() => {
+    onRows?.(rows?.map((row) => row.id) ?? []);
+  }, [rows, onRows]);
+  // A lista saiu da tela (outra visão, ou agrupada): a ordem dela não vale mais.
+  useEffect(() => () => onRows?.([]), [onRows]);
 
   const target = severityApplies(cases.state) ? filterTarget({ ...filter, state: cases.state }) : null;
   const items = selected.items(rows ?? []);

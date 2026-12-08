@@ -8799,6 +8799,207 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   texto da recomendação descrevia); a faixa do ID Verax das regras novas (a 9907xx já está tomada pela leitura do WAF de
   passagem, em andamento); a regra no `CLAUDE.md`.
 
+## Mapa de origens: quem mandou as suspeitas, por endereço (04/12/2026)
+
+- **O que mudou:** pedido do responsável ("tem um monte de suspeitas, mas preciso ver quais são, e triar"). Desenho em
+  `docs/ARQUITETURA.md` ("Mapa de origens", "Quem mandou as suspeitas").
+  - **A lista por origem:** clicar num país (o ponto, ou Enter nele), no número de suspeitas da lista ao lado ou no da tabela
+    abre, embaixo do mapa, cada origem (o IPv4, a rede /24 agrupada ou o /64 do IPv6) com o motivo (sondagem, ferramenta,
+    falha de login), as contagens, o que o WAF barrou, a primeira e a última vez e as rotas mais tocadas, mascaradas; e as
+    ações: ver os alertas do endereço, "Bloquear IP" pelo alerta mais recente (as travas e a aprovação de sempre) e "Marcar
+    como esperado" (uma fonte confiável). Rota nova `GET /v1/web-logs/traffic/origins`, com `findings:read`.
+  - **Só o agregado:** tabela nova `WebSuspectOrigin`, por hora, país e origem, só as 20 maiores por ataques e as 20 maiores
+    por falhas de login de cada país em cada hora (a tarefa `web-logs` corta de hora em hora; os tetos da memória e do objeto
+    também olham os dois motivos, para quem só sondou não sumir atrás de quem só errou a senha), 35 dias. Nenhuma linha de
+    log, query string, User-Agent ou host.
+  - **Falha de login à parte:** `flagged` passa a ser só ataque (sonda ou ferramenta); a falha de login vai para
+    `loginFailures` (coluna nova no tráfego por país). Cada linha conta num motivo só: a falha de login com ferramenta é
+    ataque. O que já estava gravado continua com ela dentro de `flagged` até sair. O volume acima do normal da 990405 e da
+    990407 soma as duas, e não muda (a linha que é as duas coisas conta 1, e não 2).
+  - **A lista abre no ataque** quando o país tem suspeitas; "Bloquear IP" sai do alerta mais recente **dos logs do
+    balanceador** (o do CloudTrail com o mesmo IP só conta); "Marcar como esperado" diz tudo o que cala e, no agrupado, que
+    vale para a rede inteira.
+  - **Bloqueadas pelo WAF:** a prioridade `-1` do `matched_rule_priority` (documentada pela AWS) derrubava a linha para
+    ambígua, sem o bloqueio. É a explicação mais provável do país com tudo barrado e zero bloqueadas no cliente piloto, mas
+    não foi conferida no log dele; o resto do caminho até a tela soma certo. A conferir no piloto pelo contador de linhas
+    ambíguas da tarefa `web-logs`. Se continuar zero: o 403 de uma regra do listener com resposta fixa não é o WAF, nem a
+    regra do WAF em contagem; ou as linhas são ambíguas por uma aspa ou barra invertida no User-Agent (o payload de injeção
+    que o WAF barra). A linha ambígua continua sem bloqueio, mas a lista conta essas linhas à parte e diz "sem como saber"
+    em vez de "nenhuma barrada".
+- **Migration:** `20261209100000_web_suspect_origins` (só acrescenta: a tabela nova e `loginFailures` com padrão 0; a imagem
+  anterior do nó continua funcionando no esquema novo).
+- **Arquivos:** `apps/api/src/weblogs/origins.ts`, `store/suspect-origin-store.ts` e `map/origins-view.ts` (novos),
+  `traffic.ts`, `tally.ts`, `alb/alb-line.ts`, `store/web-traffic-store.ts`, `store/web-object-ledger.ts`,
+  `collect/source-reader.ts`, `collect/web-logs-job.ts`, `map/web-traffic.service.ts` e `.controller.ts`,
+  `apps/api/src/retention/retention-job.ts`, `apps/api/src/baseline/volume-baseline.ts`, `common/prisma/tenant-scope.ts`,
+  `prisma/schema.prisma`; `packages/shared/src/web-traffic.ts`; `apps/web/src/features/detections/suspect-origins.tsx`
+  e `suspect-origins-text.ts` (novos), `origin-band.tsx`, `origin-traffic.ts`, `components/security/world-map*.ts*`, os mocks da demonstração; testes
+  novos e atualizados (API, web e e2e do mock).
+- **Dependências novas:** nenhuma.
+- **Fica para depois:** a origem lida sem a lista das CDNs (`unverified`) não entra na lista (o país dela não diz nada); o
+  alerta do /64 do IPv6 é procurado pelo começo do endereço, sem contagem; "Bloquear IP" sem alerta do endereço não existe
+  (o bloqueio continua saindo de um alerta).
+
+## Retomada da leitura do Wazuh sem reler a coleta, e o IP anterior do nó na 100202 ⚠️ altera o banco (migration) e `infra/` (04/12/2026)
+
+- **Por quê:** numa troca de máquina do nó com o banco restaurado e o volume do manager novo, o módulo da AWS do Wazuh
+  ficou sem o marcador das fontes e o `only_logs_after` da lista (o início da coleta) mandou reler todos os dias dela:
+  alertas repetidos, o volume contado de novo no medidor e a regra 100202 (sessão do papel de leitura fora do IP do nó)
+  em massa, porque os eventos relidos eram as leituras do nó antigo, com o IP antigo.
+- **Retomada** (`AwsSource.resumeFrom`; `apps/api/src/aws/wazuh-source-health.ts` e `wazuh-sources.ts`): a fonte que já
+  leu algo guarda o dia do último evento lido (com 30 min de folga na virada do dia, nunca depois de agora), e a lista
+  sai do mais recente entre ele e o início da coleta, em todo tipo lido pelo Wazuh (trilha, flow logs, export do
+  GuardDuty, WAF, grupos do CloudWatch Logs e cadastro anterior). A lista é a geração, e cada mudança reinicia o
+  manager; por isso o ponto só é gravado com motivo, só anda para a frente e nunca muda porque o dia virou ou a leitura
+  andou: (1) antes de a tarefa `wazuh-config` calcular a geração, quando o manager vai subir ou reiniciar de qualquer
+  jeito (sem o sinal `applied`, na partida do nó; ou a lista do banco diferente da que o host tentou, o banco restaurado
+  com o manager no ar), sem auditoria; (2) com o nó no ar, quando o sinal `progress` mostra o módulo sem o marcador da
+  fonte ou com o marcador mais avançado dela antes do dia do ponto, uma vez só, com auditoria (`resumeFrom` e
+  `resumeReason`). Conferido no código do módulo 4.14.9: ele começa cada fonte do maior entre o marcador e o
+  `only_logs_after` e só grava os marcadores no fim da passagem pelo bucket; o que se relê é no máximo o dia do último
+  evento.
+- **IP anterior do nó** (`NODE_PREVIOUS_EGRESS_IPS=<ip>/32@<último dia>` no `node.conf`, opcional, até 4): o
+  `wazuh-apply.sh` confere o formato e o calendário (um dia que não existe fica de fora com o aviso, sem derrubar o
+  gerador) e passa ao gerador, que só põe o IP nas regras do papel de leitura (100200 a 100203) com o último dia de hoje
+  (UTC) a 7 dias à frente, conferido a cada geração; sem a data, vencido ou com prazo maior, não vale. No dia seguinte
+  ao último, a regra volta sozinha (um reinício do manager pelo timer de 15 min). Nenhuma regra nova: a 100202 segue no
+  cenário SC-0014.
+- **Runbook** (`docs/runbooks/migracao-no-wazuh.md`): a troca de máquina e a restauração com o Wazuh, na ordem que não
+  deixa o host aplicar a lista do banco restaurado antes de o worker gravar o ponto. No nó antigo, o Wazuh e o worker
+  param antes do último backup, com o Postgres no ar (o `backup.sh` direto, e não o `verax-backup`, que puxa o nó e o
+  Wazuh). Na máquina nova, o Wazuh, o timer e o `.path` do `verax-wazuh-apply` (que aplicam a lista mesmo com o manager
+  parado), o atualizador e o backup diário param antes de restaurar; o sinal `applied` é apagado depois; a API e o
+  worker voltam pelo `start.sh up` (as migrations do dump de versão anterior); a conferência no banco diz o que é
+  esperado e o que fazer quando falha; e só então o Wazuh e os gatilhos voltam. O `no-verax.md` aponta para ele.
+- **Arquivos:** `apps/api/prisma/schema.prisma` e a migration `20261209120000_aws_source_resume_from`;
+  `apps/api/src/aws/wazuh-sources.ts`, `wazuh-progress.ts` (o horário mais avançado de todas as regiões da fonte),
+  `wazuh-source-health.ts`, `wazuh-config.ts` e os testes; `apps/api/test/wazuh-source-health.test.ts`,
+  `wazuh-contract.test.ts` (a variável nova entre o host e o gerador) e `aws-onboarding-migration.test.ts` (a migration
+  nova na lista das que só acrescentam); `infra/node/bin/wazuh-apply.sh`,
+  `infra/node/node.conf.example`, `infra/node/tests/wazuh-apply-test.sh`, `infra/wazuh/scripts/render-manager-config.py`,
+  `infra/wazuh/scripts/test-rules.sh`, `infra/wazuh/tests/test_render_manager_config.py`,
+  `infra/wazuh/config/manager/rules/verax_reader_rules.xml.tmpl` (só o comentário); `docs/ARQUITETURA.md`,
+  `docs/runbooks/no-verax.md` e o runbook novo `docs/runbooks/migracao-no-wazuh.md`.
+- **Migration:** só acrescenta uma coluna `DATE` que aceita nulo; as fontes de hoje ficam sem ponto (a lista não muda
+  na atualização). **Revisar linha a linha antes do merge.** **Dependências novas:** nenhuma.
+- **Testes:** unitários da retomada (o dia, a folga, o relógio adiantado, só para a frente, cada motivo, o marcador de
+  todas as regiões, dez dias de leitura sem mudar o ponto nem a geração, cada tipo de fonte na lista) e de integração
+  com o banco (a máquina nova sai do dia do último evento já na primeira geração; cinco dias de leitura sem mudar a
+  geração; o volume perdido com o nó no ar muda a lista uma vez só; o banco restaurado com o manager no ar); o gerador
+  (o prazo de hoje a 7 dias, a volta da regra no dia seguinte, só com o IP de agora, formato); o `wazuh-apply-test.sh`;
+  o `test-rules.sh` (o IP anterior no prazo, nível 0 na 100200 e na 100201).
+- **Limites:** o dia do último evento é relido inteiro; o ponto antes da partida depende de o worker rodar antes de o
+  host ler a lista (na partida normal, o indexer sobe antes; na restauração, o runbook para os gatilhos do host e apaga
+  o `applied`; senão, vale a retomada por marcador perdido, com alguns minutos de releitura); nos grupos do CloudWatch
+  Logs, um evento atrasado de um stream parado desde antes do dia do ponto fica de fora, também com o volume no lugar
+  (o ponto anda a cada partida do nó; é o preço de não reler o grupo inteiro numa máquina nova); o IP anterior vale
+  para qualquer evento no prazo.
+- **Fora daqui (outros PRs):** o reinício do manager e as sessões da AWS.
+
+## Casos de uso: padrão Verax, exclusivos do cliente e sugestões (UC-3, UC-5 e UC-6) ⚠️ altera o build da imagem da API (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026: "os casos de uso padrão de mercado e os exclusivos do cliente; lá deveria
+  ter também sugestões para implementar. De forma simples." A tela Regras ficava em branco num cliente piloto (só listava
+  as regras cadastradas para ele), e o catálogo de cenários (UC-1) não tinha API nem tela.
+- **O que mudou:**
+  - **Catálogo na versão (UC-6):** o `build` da API grava `dist/detection-coverage/catalog.json` (cenários e fingerprint
+    atual de cada regra citada); a API lê só esse arquivo. Sem ele, em produção o catálogo fica indisponível; fora de
+    produção, é montado do repositório. O inventário e a fingerprint das regras saíram de `apps/api/test/` para
+    `apps/api/src/detection-coverage/inventory/` (módulo de build, o mesmo que o teste do catálogo usa).
+  - **API (UC-3):** `GET /v1/detection-coverage` (todos os papéis; sugestões e resumo das regras só para quem administra)
+    com o estado efetivo (a homologação) e a situação de cada cenário neste cliente (ativo ou precisa de fonte; a fonte
+    com o estado e o que fazer), a cobertura por tática e as sugestões (fonte que falta destrava N casos, rota de login
+    sem limite próprio, lista de IOCs vazia, nenhuma regra de IOC e, para a Verax, os casos ativos ainda em teste).
+    `POST /v1/detection-coverage/requests`: o "Pedir à Verax" do administrador do cliente, gravado na trilha dele
+    (`detection_coverage.request`), sem tabela nova.
+  - **Tela (UC-5):** "Regras de detecção" vira "Casos de uso" (mesmo endereço), com Padrão Verax, Exclusivos deste cliente
+    e Sugestões; a Verax cria a regra sugerida já preenchida.
+  - **MITRE:** a tática dos achados das regras do cliente (990600 a 990602) sai da técnica, pela matriz do ATT&CK
+    (`MITRE_TECHNIQUE_TACTICS`); a aba MITRE de Detecções mostra também a cobertura por tática, à parte dos alertas.
+  - **Demonstração:** o mock lê o mesmo catálogo do repositório, com fontes fictícias por empresa; e2e atualizados.
+- **Arquivos:** `packages/shared/src/mitre.ts`, `detection-coverage.ts` (e o teste novo `detection-coverage-client.test.ts`);
+  `apps/api/src/detection-coverage/` (novo), `app.module.ts`, `weblogs/detections.ts`, `detection-rules/ioc-findings.ts`,
+  `package.json` (o `build`), `Dockerfile`, `.dockerignore`; testes `src/detection-coverage/coverage.test.ts`,
+  `test/detection-coverage/coverage-api.test.ts`, `catalog.test.ts`, `detections.test.ts` e `detection-rules-worker.test.ts`;
+  `apps/web/src/features/detection-coverage/` (novo), `pages/admin/detection-rules-page.tsx`, `pages/detections-page.tsx`,
+  `layout/navigation.ts`, `features/tour/steps.ts`, `mocks/detection-coverage-handlers.ts` (novo) e `handlers.ts`, os
+  testes do painel e os e2e `regras`, `layout` e `pages`; `docs/ARQUITETURA.md`.
+- **Migration:** nenhuma. **Dependências novas:** nenhuma. **Permissão nova:** nenhuma.
+- **Testes:** aqui, `pnpm typecheck`; os testes do contrato no `shared`; na API, com um Postgres descartável, os do
+  catálogo, da cobertura (`coverage.test.ts` e `coverage-api.test.ts`), do motor do ALB e das regras do cliente; no
+  painel, a tela, o menu e o layout. No CI, as suítes inteiras e os e2e. A tabela da cobertura na aba MITRE rolava de
+  lado no celular sem receber o foco (axe, `scrollable-region-focusable`): virou região com nome e `tabIndex`.
+- **Ajustes da revisão (07/12/2026):**
+  - **"Ativo" é a fonte ligada**, como o pedido define: a situação sai só das fontes (`active`, `needs_source`,
+    `retired`), e a homologação vai à parte (coluna e detalhe "Homologação": "Homologado" ou "Em teste"). Antes, com o
+    catálogo todo em teste, nenhum cliente via um caso ativo.
+  - **A cobertura por tática conta só o que roda:** as técnicas cobertas e a tática coberta saem dos casos ativos e das
+    regras exclusivas ligadas (`isTacticCovered`); os que precisam de fonte ficam numa coluna à parte. Antes, um cliente sem
+    fonte nenhuma via 12 táticas cobertas.
+  - **Nó de antes (404):** tratado como "ainda não disponível" (`isCoverageUnavailable`): a seção da aba MITRE some, e
+    Casos de uso diz que o ambiente ainda não tem os casos de uso, sem as sugestões; os exclusivos seguem.
+  - **"Pedir à Verax":** a tela não promete mais resposta (o pedido fica na auditoria do cliente e aparece para a Verax
+    na sugestão), e a ação ganhou nome na Auditoria (com as das regras e das listas). Avisar a equipe fica para decisão.
+  - **Sugestões mais simples:** GCP e Cloudflare só para quem já tem a conta (a Verax vê sempre); as duas do Cloudflare
+    numa só. O "Criar regra" troca o marcador da rota mascarada (`{num}`, `{etc}`) por `*`/`**`
+    (`routeGlobOfSuggestion`). O texto do CloudWatch Logs não pede mais etiqueta.
+  - **Fingerprint:** o fecho dos imports ignora o código gerado do Prisma (uma migration não tira mais regra da
+    homologação).
+  - **Testes novos:** contrato (situação, tática coberta, sugestões, rota), API (rota declarada e vista pelo motor do ALB,
+    com regra que cobre e janela de 30 dias; o catálogo em produção com o arquivo presente, ausente e quebrado; fecho sem
+    código gerado), painel (404 na tela e na aba MITRE, rota mascarada) e o teste da imagem confere o `catalog.json`.
+- **Fica para depois:** o corredor de evidências no CI (UC-2), que é o que homologa; até lá todos os cenários aparecem "Em
+  teste" na homologação (com a fonte ligada, já rodam e alertam). Avisar a equipe da Verax de um "Pedir à Verax" (e-mail ou
+  fila no console) depende de decisão do responsável.
+
+## Sessão da AWS renovável no Wazuh fora da GCP e `run_failing` ⚠️ altera `infra/` e uma regra de segurança (07/12/2026)
+
+- **Defeito (03-04/12/2026, nó `NODE_PLATFORM=aws`):** com o estado do módulo aws-s3 zerado e o `only_logs_after` de 11
+  dias atrás, cada execução do CloudTrail (17 regiões, ~1,3 GB/dia) durava ~1 hora e terminava com
+  `Returned exit code 1` / `Unknown error` / `Interval overtaken`, 15 vezes seguidas; a tabela `cloudtrail` do
+  `s3_cloudtrail.db` ficou vazia (o módulo só grava os marcadores no fim), e cada execução releu o mesmo trecho: 36 h de
+  fonte em `stalled`/`no_progress`, 21 milhões de eventos repetidos no analysisd e 30 GB num dia no medidor. Causa: fora
+  da GCP, a sessão de 1 hora de cada conta ia pronta para o arquivo `credentials` do manager, que o botocore lê uma vez
+  no começo da execução; a sessão de papel encadeado não passa de 1 hora. Na GCP não acontece (o
+  `web_identity_token_file` é renovável).
+- **Sessão renovável (VM própria e nó na AWS):** o CLI `aws-sessions` imprime cada sessão com a validade, conferida; o
+  `aws-token.sh` confere bloco a bloco e linha a linha (cada conta uma vez, as cinco linhas na ordem, a validade no
+  futuro e de no máximo 1 h + 15 min de folga) e grava o arquivo `sessions` (não mais o `credentials`), com a mesma
+  troca atômica, 0600, o mesmo timer de 10 min e o mesmo sinal `aws-token`. O profile de cada conta leva
+  `credential_process = /var/ossec/framework/python/bin/python3 -I /verax/aws-session.py verax-<conta>`: o ajudante
+  (`infra/wazuh/scripts/aws-session.py`, montado só leitura no manager) recebe só o nome do profile (regex), lê o
+  `sessions` e devolve a sessão daquela conta com `Expiration`; o botocore a trata como renovável e pede de novo quando
+  faltam menos de 15 min. O gerador apaga o `credentials` que sobrou de uma versão anterior.
+- **Regra de segurança que mudou:** "nunca `credential_process`" vira "só o `credential_process` do ajudante do nó":
+  comando montado só de constantes do gerador e do nome do profile, comparado inteiro (outro programa, argumento ou
+  profile de outra conta são recusados), executado sem shell e com o Python isolado; o ajudante só lê um arquivo de
+  caminho fixo, não chama a AWS e não entra em papel nenhum. Nos nós da GCP, nenhum profile o tem. Dado do cliente
+  continua sem virar execução.
+- **A execução que termina com erro sem marcador novo (`stalled`/`run_failing`):** o exportador do sinal `progress` lê
+  também o fim do `ossec.log` do manager (8 MB, só leitura) e monta a parte `runs`: por bucket, caminho, tipo e conta,
+  as passagens seguidas do módulo com alguma execução terminada com erro, desde quando, o código da última e a última
+  passagem em que todas deram certo (só linhas no formato exato do `wm_aws.c` 4.14.9, só campos conferidos, no máximo
+  2000 buckets). A conta é por passagem porque o gerador escreve dois blocos do mesmo bucket, caminho, tipo e conta
+  quando duas fontes dele foram autorizadas em dias diferentes, e a linha do módulo não os distingue: o bloco que dá
+  certo não zera a conta do que falha. Com 3 seguidas e o marcador da fonte parado desde a primeira (o marcador por
+  região separa a fonte do bloco que lê da do que falha), a fonte fica parada com o motivo novo `run_failing` (vale
+  mais que o `no_progress`; no GuardDuty e
+  no WAF, a execução do bucket dividido vale para as fontes de todas as contas), o worker avisa no log (ID interno,
+  tipo, contagem e código, sem nome de conta nem bucket), conta no relatório da tarefa (`failingRuns`) e a mudança entra
+  na trilha do cliente. O painel mostra "Parada" com o texto do motivo.
+- **Testes:** `infra/wazuh/tests` (106, Python 3.12 em contêiner), `wazuh-apply-test.sh`, `wazuh-progress-test.sh` e
+  `aws-node-test.sh` (contêiner Linux, usuário comum), `test-aws-profile.sh` com a imagem do Wazuh 4.14.9 (botocore
+  1.34.135: assina com a sessão do arquivo, pede de novo perto do vencimento e assina com a nova depois da troca do
+  arquivo), shellcheck; na API, `aws-sessions`, `wazuh-progress`, `wazuh-source-health` (unidade e integração com
+  Postgres descartável) e `wazuh-config`; no front, `aws-onboarding-labels`; ESLint nos arquivos tocados e o typecheck
+  da API e do front. O resto fica para o CI.
+- **Fica para depois:** os grupos do CloudWatch Logs ainda não têm a contagem das execuções; o marcador do GuardDuty
+  não tem região, e com dois blocos do mesmo bucket o que lê esconde o que falha depois do primeiro objeto novo; uma
+  conta que fica de fora de uma renovação do `aws-token.sh` (erro transitório só dela) perde a sessão no arquivo, e a
+  execução longa dela pode cair no pedido obrigatório do botocore (decisão pendente: guardar o bloco anterior ainda
+  válido ou fazer o CLI sair com erro); o nó afetado precisa da versão nova (o `node.conf` não muda: o recurso liga
+  pelo padrão da versão).
+
 ## Admin master em qualquer cliente: a conta de suporte "só pelo console" ⚠️ altera `auth`, o banco (migration) e o primeiro acesso do nó (04/12/2026)
 
 - **Pedido:** decisão do responsável (04/12/2026): "o master (a conta do console, com senha e 2FA no console) tem de
@@ -8914,6 +9115,193 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   do Wazuh e da aplicação que a versão em uso não usa mais (o `update.sh` só baixa, e cada troca do Wazuh deixa alguns
   GB de imagens antigas no disco do nó, de 60 GB no padrão).
 
+## Exportação em OCSF: achados e incidentes no formato aberto (04/12/2026)
+
+- **O que mudou:** decisão do responsável (04/12/2026): o OCSF é vocabulário e formato de saída, não modelo de
+  armazenamento (o banco não muda). Desenho em `docs/ARQUITETURA.md` ("Exportação em OCSF").
+  - **Conversão pura** em `packages/shared/src/ocsf/`, na versão estável 1.10.0: o alerta vira Detection Finding (2004),
+    a vulnerabilidade com CVE ou boletim vira Vulnerability Finding (2002) e o incidente vira Incident Finding (2005),
+    com os obrigatórios e os recomendados que o achado tem (`severity_id`, `status_id`, `finding_info` com ATT&CK,
+    `metadata.product`, `cloud.account`, `resources`, `observables`, evidência mínima e os horários).
+  - **Tabela única** (`ocsf-enums.ts`): severidade, status do alerta e do incidente e desfecho da Verax nas enumerações do
+    OCSF, com teste que confere cada número contra o esquema oficial.
+  - **Rota** `GET /v1/export/ocsf?type=findings|incidents&from=&to=`: JSON Lines, paginada por cursor (`X-Next-Cursor`,
+    `X-Total-Count`), leitura do cliente da sessão, dentro do histórico do plano, até 1.000 alertas ou 200 incidentes por
+    página. Só colunas do achado: nunca o evento bruto, a evidência do ALB nem a mudança registrada.
+  - **Painel:** "Exportar (OCSF)", discreto ao lado do "Exportar CSV" na tela Detecções, com o período da tela e até
+    10.000 registros; a demonstração responde com o mesmo contrato.
+  - **Esquema oficial nos testes:** recorte do JSON Schema do OCSF 1.10.0 (Apache-2.0, com `LICENSE`, `NOTICE` e a
+    atribuição em `packages/shared/src/ocsf/schema/README.md`), gerado por `scripts/update-ocsf-schema.mjs`.
+  - **Ajustes da revisão (07/12/2026):**
+    - a exportação é o retrato do estado atual: `time` é sempre a última mudança (`updatedAt`) e Create fica só para o
+      item que nunca mudou (`ocsfActivityOf`). O alerta reaberto (pela pessoa ou pelo sistema, quando a versão nova passa
+      da exceção ampla) e o incidente reaberto saem como Update, com hora depois do Close já exportado. Antes saíam como
+      Create com a hora da criação, e o SIEM que guarda o último estado pelo maior `time` ficava com o Close;
+    - a vulnerabilidade sem CVE nem boletim (2004) sai com `is_alert` falso, como a 2002;
+    - o incidente sem quem confirmou registrado (agrupamento automático de antes de 17/11/2026) sai sem veredito;
+    - o nome de todo observável aponta um atributo do próprio registro: no incidente, as entidades vão em
+      `unmapped.entities`; na 2002 e na chave sem usuário, em `unmapped` (o teste confere cada ponteiro);
+    - a doc, a dica do botão e o comentário da rota avisam que cada exportação é o retrato do intervalo pela data do
+      evento, e que a importação periódica precisa sobrepor as janelas.
+- **Arquivos:** `packages/shared/src/ocsf/` (novo: `ocsf-convert.ts`, `ocsf-enums.ts`, `ocsf-export.ts`, `json-schema.ts`,
+  `ocsf.test.ts` e `schema/`), `packages/shared/src/incidents.ts` (o título do incidente, agora compartilhado) e
+  `index.ts`; `scripts/update-ocsf-schema.mjs` (novo); `apps/api/src/export/` (novo: módulo, controller, service, cursor
+  e o teste dele), `apps/api/src/app.module.ts`, `apps/api/src/app.setup.ts` (os dois headers expostos no CORS),
+  `apps/api/test/ocsf-export.test.ts` (novo); `apps/web/src/features/detections/ocsf-export.ts` e o teste (novos),
+  `apps/web/src/lib/api-client.ts` (`getText`), `apps/web/src/pages/detections-page.tsx` e o teste,
+  `apps/web/src/features/incidents/narrative.ts`, `apps/web/src/mocks/export-handlers.ts` (novo) e `handlers.ts`;
+  `docs/ARQUITETURA.md`.
+- **Testes:** `ocsf.test.ts` (31: tabela, a atividade do item que mudou, cada classe contra o esquema oficial, o
+  alerta e o incidente reabertos, o ponteiro de cada observável, o incidente sem veredito, o validador recusa o que o
+  esquema recusa, o link do painel, a consulta); `ocsf-cursor.test.ts` (2); `test/ocsf-export.test.ts` (9, banco real:
+  alerta, vulnerabilidade e incidente, o alerta e o incidente reabertos, o incidente sem quem confirmou, paginação sem
+  pular nem repetir os que já existiam, recusas, sessão e isolamento entre clientes); no painel,
+  `ocsf-export.test.ts` (5) e dois casos novos em `detections-page.test.tsx`. O link do painel tira as barras do fim sem
+  expressão regular (o CodeQL apontou a `/\/+$/` como polinomial).
+- **Migration:** nenhuma. **Dependências novas:** nenhuma. **Infra/IAM:** nada.
+- **Fica para depois:** a postura como Compliance Finding (2003), o Parquet para o Security Lake, os filtros da tela na
+  exportação e um modo "alterados desde" (pelo `updatedAt`, com cursor próprio) para a importação periódica.
+
+## Detecções: caso, alerta e incidente abrem numa janela modal, com o radar por trás (04/12/2026)
+
+- **Por quê:** pedido do responsável em 04/12/2026: "quando clico em um caso ou um alerta ele abre no espaço do radar,
+  vamos mudar isso para um modal".
+- **O que mudou** (`features/detections/detail-modal.tsx`, no lugar de `detail-panel.tsx`): o detalhe abre numa janela
+  modal grande em toda largura (no celular, a tela inteira), por cima do radar, da situação, da lista e da análise, que
+  ficam no lugar. Foco no título ao abrir e preso na janela; Esc ou o X fecham (um clique no fundo não fecha, para não
+  perder o comentário ou o porquê ainda não enviados); o foco volta ao item da lista ou ao ponto do radar. O mesmo
+  conteúdo e as mesmas ações (decisão, triagem, Bloquear IP, exceção, comentários, incidente, "Voltar ao caso"); as
+  janelas que nascem dele abrem por cima. O link direto continua (`?alerta=`, `?caso=`, `?incidente=`); fechar tira o
+  parâmetro, e o ponto do radar não tira mais a análise aberta. Com o item na página da lista que está na tela (aberto
+  da lista, do radar ou de um link), "Anterior" e "Próximo" passam ao vizinho sem fechar (`detail-neighbors.ts`). O
+  item decidido que sai da lista relida (a fila "a validar", os casos pendentes) guarda o lugar: o rodapé diz "Fora da
+  lista" e "Próximo" leva ao seguinte, para triar em sequência. O tour ("Detalhe do incidente" e "Validar o alerta")
+  fala da janela.
+- **Arquivos:** `apps/web/src/features/detections/detail-modal.tsx`, `detail-neighbors.ts` e o teste (novos),
+  `pages/detections-page.tsx`, `features/cases/cases-view.tsx` (a ordem dos casos), `features/detections/situation-strip.tsx`
+  (o link do radar), `features/tour/steps.ts`, comentários em `case-detail.tsx`, `finding-detail.tsx`,
+  `incident-detail.tsx` e `detection-list.tsx`; os testes Vitest das telas de Detecções e dos casos e os e2e mock
+  (`deteccoes`, `casos`, `casos-torre`, `radar`, `origens`, `history`, `tour` e `bloqueio-aprovacao`, onde a confirmação
+  do "Bloquear IP" se acha pelo nome, porque o detalhe também é um diálogo); `docs/ARQUITETURA.md`.
+- **Testes:** `typecheck` do painel; no CI, o Vitest do painel inteiro (99 arquivos, 1386 testes) e o e2e mock (367
+  passaram no `0581c42c`). Depois da revisão (07/12/2026): `detail-neighbors.test.ts` (o item que sai da lista relida e
+  a memória da posição) e um teste da tela (decidir "Ainda não sei" na fila "a validar" e seguir com "Próximo").
+- **Dependências novas:** nenhuma. **Infra, IAM e API:** nada.
+- **Fica para depois:** "Anterior" e "Próximo" param na ponta da página (não viram a página) e não existem na lista
+  agrupada das vulnerabilidades nem no alerta aberto de dentro do caso.
+
+## 990406: quem redefiniu a senha não é acesso indevido (04/12/2026)
+
+- **Por quê:** no cliente piloto, os quatro primeiros achados 990406 (falhas de login seguidas de sucesso) eram de clientes
+  finais que erraram a senha de 7 a 15 vezes, passaram pela recuperação de senha e entraram. Saíam altos, com e-mail.
+- **Desenho escolhido: rebaixar, não suprimir.** Com a passagem pela recuperação de senha entre as falhas e o sucesso, a
+  990406 desce dois degraus (alta para baixa, nível 4; crítica para média, nível 7), com a nota `password_reset` na
+  evidência e o motivo no evento. Calar daria ao atacante um jeito de apagar o achado com uma requisição a mais; baixo, ele
+  fica na lista com as rotas e as amostras, sem e-mail. A crítica (50 falhas ou mais) desce só até média: 50 erros em uma
+  hora não é digitação, e uma força bruta lenta, abaixo da 990405, que toca a recuperação antes de entrar, continua na
+  fila. Sem recuperação, nada muda. Desenho em `docs/ARQUITETURA.md` ("990406: falhas de login e depois sucesso, e a senha
+  redefinida").
+  - **Passagem:** a rota declarada `reset` com o código de sucesso dela, ou um `POST`, `PUT` ou `PATCH` num caminho com
+    as palavras de recuperação (`login-paths.ts`, `isPasswordResetPath`) respondido com 2xx ou 3xx; o `GET` que só abre a
+    tela, o 404, o barrado pelo WAF, o `HEAD`, o `OPTIONS` e a tentativa contada numa rota de login que não é de
+    recuperação (a rota comum) não contam.
+  - **Não rebaixa:** passagem antes das falhas, ou falhas depois da **primeira** passagem que chegam sozinhas ao limite
+    (intercalar a recuperação com os palpites não adianta); passagem só depois do sucesso; a própria rota é de
+    recuperação, inclusive abaixo de `/login` (`/login/reset-password/code` tem rota própria, `/login/{reset}`);
+    ferramenta de ataque ou sonda a caminho sensível do mesmo cliente na janela; falhas sem a série de 10 s (o teto de
+    memória).
+  - **Ajustes da revisão (07/12/2026):** as falhas não explicadas passaram a contar desde a primeira passagem, e não da
+    última (com 60 palpites intercalados com a recuperação, a 990406 saía média em vez de crítica; devagar, abaixo da
+    990405, saía baixa); a recuperação abaixo do segmento de login ganhou rota própria e a tentativa numa rota que não é
+    de recuperação deixou de valer como passagem (o 200 do código de redefinição rebaixava a força bruta nele); pelo
+    caminho reconhecido, só o envio (`POST`, `PUT`, `PATCH`) conta.
+  - **Rota sensível fora do padrão depois do sucesso:** avaliado e deixado como pendência (pede o perfil de rotas por
+    conta); hoje só a sonda e a ferramenta seguram o rebaixamento.
+- **Memória:** uma marca por cliente e slot (`Slot.resets`, o horário da primeira passagem), com teto próprio (`maxResetMarks`, 8 mil, dividido entre as
+  fontes); cheio, a marca nova não entra e a 990406 não é rebaixada. Nada da linha é guardado (só a evidência mínima do
+  achado, como antes).
+- **Arquivos:** `apps/api/src/weblogs/` (`login-paths.ts`, `tally.ts`, `rules.ts`, `limits.ts`, `evidence.ts` e os testes
+  `rules.test.ts`, `hostile.test.ts`, `engine.test.ts`, `path.test.ts`), `apps/web/src/features/web-attacks/`
+  (`evidence-labels.ts` e o teste), `detections/catalog/SC-0002.json`, `docs/ARQUITETURA.md`.
+- **Migration:** nenhuma. **Dependências novas:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** os unitários dos ataques web (`src/weblogs`, com o Postgres descartável do global-setup), com os casos novos
+  de recuperação de senha (o do piloto, os degraus, a ordem, os códigos, outro endereço, a rota declarada, a própria rota
+  de recuperação, sonda e ferramenta, slots diferentes, teto, proxy que virou direto) e o reconhecimento dos caminhos; na
+  revisão, a recuperação intercalada com os palpites (rápida e lenta), o código de redefinição abaixo de `/login` e do
+  Keycloak, a rota comum com o teto de rotas cheio, o `GET` e o redirecionamento, e o rótulo comprido.
+
+## Wazuh: a configuração gerada chega ao manager depois da primeira partida ⚠️ altera `infra/` (04/12/2026)
+
+- **Defeito (produção, 04/12/2026, nó `NODE_PLATFORM=aws`, 1.7.0, Wazuh 4.14.9, `WAZUH_AGENTS=false`):** o
+  `wazuh-apply.sh` gerava a configuração nova (o volume `manager-config` tinha o valor novo), reiniciava o mesmo
+  contêiner do manager e gravava `applied=ok`, mas o `/var/ossec/etc/ossec.conf` que o manager lia continuava o da
+  primeira partida. No reinício, o `0-wazuh-init` da imagem sai com 1 em `mount_permanent_data` (o volume
+  `var/multigroups` vazio num nó sem grupos de agentes, e o `data_tmp` da imagem já apagado na primeira partida) antes
+  do `mount_files`, que copia `/wazuh-config-mount`. Nenhuma mudança de fonte (autorizar, revogar, início da coleta,
+  regras) chegava ao Wazuh depois da instalação, e o painel dizia que tinha sido aplicada. A volta à configuração
+  anterior (sem o healthcheck) e o `wazuh-up` depois de um reboot ou de um `wazuh-down` tinham o mesmo defeito.
+- **Desenho:** a troca é sempre **um contêiner novo só do manager** (`up --force-recreate --no-deps wazuh.manager`),
+  no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, o mesmo caminho da
+  instalação e de uma atualização (o `ci-test.sh` já o exercita), sem escrever nada nosso na pasta do manager.
+  **Conferência:** o job `manager-config-check` (o gerador com `--effective`, os volumes só leitura, sem rede, sem
+  nenhuma capability: o root do job com o grupo `wazuh`, que lê a pasta do manager pelo grupo) imprime o hash do que o
+  manager tem em `/var/ossec/etc` nos caminhos da configuração gerada; o sinal só diz ok com ele igual ao do gerador
+  (sem o `authd.pass`, sem seguir link, sem contar os arquivos do manager) e com o manager saudável. A capability de
+  ler tudo (`DAC_READ_SEARCH`), da primeira versão deste PR, saiu na revisão: no seccomp padrão do Docker, ela também
+  libera o `open_by_handle_at` (o escape "Shocker"), num job que lê um volume escrito pelo manager. Conferido aqui com
+  a imagem 4.14.9: como root sem capability, a leitura do `ossec.conf` é negada; como `root:wazuh`, o hash sai igual
+  ao do gerador. Com a 4.14.11 (#271), o job usa a mesma imagem do manager, e o `0-wazuh-init` é o mesmo (conferido
+  nas tags v4.14.9 e v4.14.11 do `wazuh-docker`, inclusive o `mount_permanent_data` que causa o defeito e o grupo
+  `wazuh` com o gid 999). **Recuperação**, quando o contêiner novo sobe sem a configuração: a mesma cópia do init, de
+  dentro do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém dono e modo, `root:wazuh 660` no
+  `ossec.conf`), e o reinício do mesmo contêiner, que não depende do init. Ainda diferente: `applied=error` e a marca
+  `unapplied` (as execuções seguintes só conferem, sem reiniciar em laço; `sudo systemctl restart verax-wazuh` tenta
+  de novo). A conferência roda também a cada execução com a configuração que o manager deveria rodar (o timer de 15
+  min), sem reiniciar: o manager que subiu de novo por fora com o volume de antes é visto e recebe a configuração de
+  novo, e o `wazuh-up` chama o `wazuh-apply.sh` de novo depois de subir o manager, para conferir. Com o manager
+  parado, não há o que conferir: a configuração fica pronta para a partida dele e o sinal fica como estava (antes,
+  dizia ok sem conferir, e o manager que voltava no mesmo contêiner seguia com a de antes). O `wazuh-up` para o
+  manager antes da primeira chamada: depois de uma queda do nó, o Docker o religa sozinho, e a chamada o subiria num
+  contêiner novo antes da partida do próprio `wazuh-up` (duas partidas, e uma falha daquela conferência pararia o
+  `wazuh-up`). Na conferência sem troca, o ok também pede o manager saudável: o contêiner do `wazuh-up` que não passou
+  do healthcheck (caminho sem a volta à anterior) não vira "aplicada" a cada 15 min, e sim `applied=error`, sem
+  reiniciar. O `seq` conta a recuperação e a troca feita por fora (a prova do dono dos alertas do CloudWatch Logs cai
+  nesses casos). Avaliado e não escolhido como caminho principal: copiar a configuração para o volume `manager-etc`
+  antes de reiniciar (escreveria na pasta de um manager que processa log de fora como root, e num volume ainda vazio,
+  antes da primeira partida, quebraria o init); e pôr um arquivo no `var/multigroups` para o init não parar
+  (dependeria do mesmo detalhe da imagem).
+- **Por que os testes não pegaram:** o `tests/wazuh-apply-test.sh` simulava o Docker sem modelar o que o manager lê: o
+  "reinício" só tirava a próxima saúde de uma lista, e saudável valia como aplicada. O `ci-test.sh` sobe a imagem de
+  verdade, mas toda troca de configuração dele vinha junto com a rotação das senhas (o arquivo de ambiente muda, e o
+  Compose recria o contêiner), então o reinício do mesmo contêiner nunca passou por ele, e ele nunca comparava o que o
+  manager lê com o hash gerado. O `test-agents.sh` só faz a primeira partida.
+- **Testes novos:** o Docker simulado do `wazuh-apply-test.sh` copia a configuração só num contêiner novo ou pela
+  cópia de dentro do manager, como a 4.14.9 e a 4.14.11 (o mesmo init); cenários da fonte nova depois da instalação
+  com o gerador e a conferência de verdade (byte a byte), do manager que sobe de novo por fora, do init que não copia
+  nem no contêiner novo (a recuperação, e sem ela o erro sem laço), da conferência que não roda, do manager parado sem
+  sinal, do manager que lê a gerada sem estar saudável e da célula. Contra o `wazuh-apply.sh` da main, 40 das 156
+  verificações falham (entre elas "o ossec.conf e as regras que o manager lê são os gerados, byte a byte" com o sinal
+  ok). No gerador, a classe `EffectiveTest` (com a guarda dos dois marcadores que o init troca no `ossec.conf` depois
+  da cópia). No contrato da API (`apps/api/test/wazuh-contract.test.ts`), cada partida do manager contada antes, o
+  reinício só depois da cópia de dentro dele, nenhum sinal com ele parado, o ok da conferência sem troca só com o
+  healthcheck, a parada antes da primeira chamada no `wazuh-up` e o job só leitura e sem capability. No `ci-test.sh`,
+  a conferência em cada subida e o item 11: com a imagem, o reinício do mesmo contêiner fica registrado, e o contêiner
+  novo e a recuperação têm de fazer o manager ler a configuração gerada. No `aws-node-test.sh`, o `wazuh-up` com o
+  contêiner novo e a ordem: a parada, a primeira chamada, a partida e a conferência. Os três ajustes da revisão (o job
+  sem capability, a parada antes da primeira chamada e o ok só com o healthcheck) têm cada um o seu teste, que falha
+  contra o head anterior do PR (3 verificações no `wazuh-apply-test.sh` e a ordem no `aws-node-test.sh`).
+- **Arquivos:** `infra/node/bin/wazuh-apply.sh`, `infra/node/bin/start.sh`, `infra/node/compose.wazuh.yaml` (job
+  `manager-config-check`), `infra/node/systemd/wazuh/verax-wazuh-apply.service` (`TimeoutStartSec` de 600 para 1200 s:
+  até quatro partidas do manager), `infra/wazuh/scripts/render-manager-config.py` (`--effective`),
+  `infra/wazuh/docker-compose.yml` (só o comentário: no EC2 legado a configuração já muda pela label, que recria o
+  contêiner), `infra/wazuh/scripts/ci-test.sh`, `infra/node/tests/wazuh-apply-test.sh`,
+  `infra/node/tests/aws-node-test.sh`, `infra/wazuh/tests/test_render_manager_config.py`,
+  `apps/api/test/wazuh-contract.test.ts`, `infra/wazuh/README.md`, `docs/ARQUITETURA.md`,
+  `docs/runbooks/homologacao-onboarding-aws.md` (H-26).
+- **Dependências novas:** nenhuma. **IAM:** nenhum.
+- **No nó já instalado:** a versão nova do pacote sobe o manager num contêiner novo no primeiro `wazuh-up`, e a
+  conferência do timer acerta o que estiver diferente em até 15 min.
+
 ## Independência do motor de detecção: ajustes da revisão (07/12/2026)
 
 - **Por quê:** a revisão do #268 (já mesclado) achou duas omissões de gravidade média no desenho e no inventário, mais
@@ -9016,7 +9404,12 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `src/cases`, `test/alerts` e `test/detection-coverage`, Postgres descartável): 28 arquivos e 697 testes passando, com
   limite de tempo maior (o teste de fingerprint do catálogo leva 84 s no Windows); `typecheck` da API sem erros. Da
   rodada anterior, sem mudança depois: `packages/shared` inteiro (839 testes) e `finding-explanation.test.tsx` do
-  painel. A suíte inteira da API, os testes de navegador, o `test-rules.sh` na 4.14.11 e o `ci-test.sh` ficam para o CI.
+  painel. Depois de mesclar a main (até o #287): API (`src/alerts`, `src/cases`, `src/detection-coverage`, `test/alerts`
+  e `test/detection-coverage`, Postgres 18 descartável) com 30 arquivos e 713 testes passando; `typecheck` da API sem
+  erros; `finding-explanation` do shared com 37 testes; os 126 testes Python de `infra/wazuh/tests`; `shellcheck -x -S
+style` sem avisos nos três scripts. No CI do commit da primeira mesclagem (Wazuh 4.14.11), o `test-rules.sh` deu 361
+  verificações e 0 falhas e o `ci-test.sh` passou com as verificações do invólucro. A suíte inteira da API, os testes de
+  navegador, o `test-rules.sh` e o `ci-test.sh` depois do #287 ficam para o CI.
 - **Riscos:** com mais de um seletor básico, um só sem gerenciamento já dá a 100326; nos seletores avançados, um texto
   `"Management"` em qualquer ponto deles (até no nome de um seletor) basta para a 100326 não casar, e o seletor de
   gerenciamento só de leitura (`readOnly` igual a `true`) ainda não casa; o `different_field` do Wazuh não conta segredos

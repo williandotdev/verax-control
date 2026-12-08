@@ -49,6 +49,10 @@ export interface LineSpec {
   domain?: string;
   actions?: string;
   redirect?: string;
+  /** `matched_rule_priority`: `1` por padrão; `-1` e `-` também existem. */
+  priority?: string;
+  /** O target group: `-` na requisição que não chegou a um alvo (a barrada pelo WAF). */
+  targetGroup?: string;
   fields?: 29 | 30 | 36;
 }
 
@@ -81,16 +85,16 @@ export function albLine(spec: LineSpec = {}): string {
     `"${spec.userAgent ?? BROWSER}"`,
     'TLS_AES_128_GCM_SHA256',
     'TLSv1.3',
-    `arn:aws:elasticloadbalancing:${REGION}:${ACCOUNT}:targetgroup/loja/0123456789abcdef`,
+    spec.targetGroup ?? `arn:aws:elasticloadbalancing:${REGION}:${ACCOUNT}:targetgroup/loja/0123456789abcdef`,
     `"${spec.trace ?? 'Root=1-67890abc-0123456789abcdef01234567'}"`,
     `"${spec.domain ?? 'loja.exemplo.com.br'}"`,
     `"arn:aws:acm:${REGION}:${ACCOUNT}:certificate/00000000-0000-4000-8000-000000000000"`,
-    '1',
+    spec.priority ?? '1',
     time,
     `"${spec.actions ?? 'waf,forward'}"`,
     `"${spec.redirect ?? '-'}"`,
     '"-"',
-    '"10.0.1.20:8080"',
+    target === '-' ? '"-"' : '"10.0.1.20:8080"',
     `"${String(target)}"`,
     '"-"',
     '"-"',

@@ -56,6 +56,15 @@ interface Active {
 const requests = (value: number) => plural(value, 'requisição', 'requisições');
 const suspicious = (value: number) => plural(value, 'suspeita', 'suspeitas');
 const blockedText = (value: number) => plural(value, 'bloqueada', 'bloqueadas');
+const loginFailuresText = (value: number) => plural(value, 'falha de login', 'falhas de login');
+/** Tem o que listar: suspeita ou falha de login. */
+const hasSuspects = (counts: OriginCounts) => counts.flagged > 0 || (counts.loginFailures ?? 0) > 0;
+/** "1,2 mil suspeitas · 30 falhas de login", na lista ao lado do mapa. */
+function suspectsText(counts: OriginCounts): string {
+  const parts = [`${formatCompact(counts.flagged)} ${counts.flagged === 1 ? 'suspeita' : 'suspeitas'}`];
+  if ((counts.loginFailures ?? 0) > 0) parts.push(loginFailuresText(counts.loginFailures ?? 0));
+  return parts.join(' · ');
+}
 const windowText = (hours: number) =>
   hours === 1
     ? 'na última hora'
@@ -88,9 +97,10 @@ function recentTexts({ recentMinutes, recentUntil, generatedAt }: WorldTraffic):
 function describe(country: CountryTraffic, total: number, recent: RecentTexts): string {
   const requestsNow = country.recentRequests === 0 ? 'nenhuma' : formatCount(country.recentRequests);
   const recentFlagged = country.recentFlagged > 0 ? ` (${suspicious(country.recentFlagged)})` : '';
+  const failures = country.loginFailures === undefined ? '' : `, ${loginFailuresText(country.loginFailures)}`;
   return (
     `${countryName(country.code)}: ${requests(country.requests)}, ${shareOf(country.requests, total)} do total; ` +
-    `${blockedText(country.blocked)}, ${suspicious(country.flagged)}; ` +
+    `${blockedText(country.blocked)}, ${suspicious(country.flagged)}${failures}; ` +
     `${requestsNow} ${recent.sentence}${recentFlagged}`
   );
 }
@@ -104,7 +114,16 @@ function describe(country: CountryTraffic, total: number, recent: RecentTexts): 
  * O país é o do endereço. O que não tem país (desconhecido, rede interna, CDN e proxy) não some: fica numa linha à parte, e
  * o percentual é sobre a soma de tudo.
  */
-export function WorldMap({ traffic, userId }: { traffic: WorldTraffic; userId: string }) {
+export function WorldMap({
+  traffic,
+  userId,
+  onPickCountry,
+}: {
+  traffic: WorldTraffic;
+  userId: string;
+  /** Abre a lista de quem mandou as suspeitas de um país: o clique no ponto, no número da lista ou da tabela. */
+  onPickCountry?: (code: string) => void;
+}) {
   const [paused, setPaused] = useWorldMapMotion(userId);
   const summary = useMemo(() => summarize(traffic), [traffic]);
   const pulsing = useMemo(() => pulsingCodes(summary.countries), [summary]);
@@ -169,6 +188,7 @@ export function WorldMap({ traffic, userId }: { traffic: WorldTraffic; userId: s
             paused={paused}
             active={active}
             onActive={setActive}
+            onPick={onPickCountry}
           />
           {summary.countries.length > 0 && (
             <Legend recent={recent} showRecent={recentCodes.size > 0} paused={paused} />
@@ -176,7 +196,7 @@ export function WorldMap({ traffic, userId }: { traffic: WorldTraffic; userId: s
         </div>
         {showList && (
           <div className="min-w-0 space-y-3 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
-            <TopOrigins summary={summary} onHover={onHover} />
+            <TopOrigins summary={summary} onHover={onHover} onPick={onPickCountry} />
             <OffMap summary={summary} />
           </div>
         )}
@@ -186,11 +206,17 @@ export function WorldMap({ traffic, userId }: { traffic: WorldTraffic; userId: s
             summary={summary}
             recent={recent}
             capped={live && pulsing.active > MAX_PULSING ? pulsing.active : null}
+            pickable={onPickCountry !== undefined}
           />
         )}
       </div>
       {showList && (
-        <OriginTable summary={summary} windowHours={traffic.windowHours} recentLabel={recent.label} />
+        <OriginTable
+          summary={summary}
+          windowHours={traffic.windowHours}
+          recentLabel={recent.label}
+          onPick={onPickCountry}
+        />
       )}
     </div>
   );
@@ -212,8 +238,10 @@ function Headline({ summary, windowHours }: { summary: TrafficSummary; windowHou
       </strong>
       {total.flagged > 0 &&
         summary.flaggedCodes.size > 0 &&
-        ` (${plural(summary.flaggedCodes.size, 'país marcado', 'países marcados')})`}{' '}
-      e {total.blocked === 0 ? 'nenhuma bloqueada' : blockedText(total.blocked)}.
+        ` (${plural(summary.flaggedCodes.size, 'país marcado', 'países marcados')})`}
+      {total.loginFailures !== undefined &&
+        `, ${total.loginFailures === 0 ? 'nenhuma falha de login' : loginFailuresText(total.loginFailures)}`}{' '}
+      e {total.blocked === 0 ? 'nenhuma bloqueada pelo WAF' : `${blockedText(total.blocked)} pelo WAF`}.
     </p>
   );
 }
@@ -285,6 +313,7 @@ function MapFrame({
   paused,
   active,
   onActive,
+  onPick,
 }: {
   summary: TrafficSummary;
   windowHours: number;
@@ -293,6 +322,7 @@ function MapFrame({
   paused: boolean;
   active: Active | null;
   onActive: (active: Active | null) => void;
+  onPick?: (code: string) => void;
 }) {
   const [frameRef, width, frame] = useElementWidth<HTMLDivElement>(FALLBACK_WIDTH);
   const height = (width * WORLD_MAP_HEIGHT) / WORLD_MAP_WIDTH;
@@ -339,6 +369,11 @@ function MapFrame({
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<SVGGElement>, code: string) => {
+      if (onPick && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        onPick(code);
+        return;
+      }
       const position = dots.findIndex((dot) => dot.code === code);
       const moves: Record<string, number> = {
         ArrowRight: position + 1,
@@ -355,7 +390,7 @@ function MapFrame({
       const next = dots[target];
       if (next) svgRef.current?.querySelector<SVGGElement>(`[data-country="${next.code}"]`)?.focus();
     },
-    [dots],
+    [dots, onPick],
   );
   const onFocus = useCallback(
     (code: string) => {
@@ -383,9 +418,13 @@ function MapFrame({
     const code = pointed(event)?.code ?? null;
     if (code !== (active?.code ?? null)) onActive(code === null ? null : { code, touched: false });
   };
+  // O mouse abre a lista do país no clique; o toque mostra os números (e o botão da lista vem embaixo do mapa).
   const onClick = (event: MouseEvent<SVGSVGElement>) => {
-    if (pointerType.current === 'mouse') return;
     const code = pointed(event)?.code ?? null;
+    if (pointerType.current === 'mouse') {
+      if (code !== null) onPick?.(code);
+      return;
+    }
     onActive(code === null ? null : { code, touched: true });
   };
 
@@ -418,7 +457,7 @@ function MapFrame({
           viewBox={`0 0 ${width} ${height}`}
           className="absolute inset-0 block size-full"
           role="group"
-          aria-label={mapLabel(summary, dots.length, windowHours)}
+          aria-label={mapLabel(summary, dots.length, windowHours, onPick !== undefined)}
           onPointerMove={onPointerMove}
           onPointerDown={(event) => {
             pointerType.current = event.pointerType;
@@ -474,6 +513,13 @@ function MapFrame({
           {facts ?? <p className="text-muted-foreground">Toque num ponto para ver os números do país.</p>}
         </div>
       )}
+      {compact && onPick && currentCountry && hasSuspects(currentCountry) && (
+        <div className="border-t bg-surface px-3 py-2">
+          <Button variant="secondary" size="sm" onClick={() => onPick(currentCountry.code)}>
+            Ver quem mandou as suspeitas de {countryName(currentCountry.code)}
+          </Button>
+        </div>
+      )}
       <p className="sr-only" aria-live="polite">
         {currentCountry && active?.touched ? labels.get(currentCountry.code) : ''}
       </p>
@@ -481,14 +527,15 @@ function MapFrame({
   );
 }
 
-function mapLabel(summary: TrafficSummary, shown: number, windowHours: number): string {
+function mapLabel(summary: TrafficSummary, shown: number, windowHours: number, pickable: boolean): string {
   if (shown === 0) return `Mapa de origens: nenhum país no mapa ${windowText(windowHours)}.`;
   const top = summary.countries
     .slice(0, 3)
     .map((item) => `${countryName(item.code)} (${shareOf(item.requests, summary.total.requests)})`);
   return (
     `Mapa de origens ${windowText(windowHours)}: ${plural(shown, 'país', 'países')} no mapa; ` +
-    `com mais requisições, ${formatList(top)}. Use as setas para percorrer os países, do maior volume ao menor.`
+    `com mais requisições, ${formatList(top)}. Use as setas para percorrer os países, do maior volume ao menor` +
+    (pickable ? ', e Enter para ver quem mandou as suspeitas.' : '.')
   );
 }
 
@@ -653,8 +700,11 @@ function Facts({
 }) {
   const rows = [
     ['Requisições', `${formatCount(country.requests)} (${shareOf(country.requests, total)})`],
-    ['Bloqueadas', formatCount(country.blocked)],
+    ['Bloqueadas pelo WAF', formatCount(country.blocked)],
     ['Suspeitas', formatCount(country.flagged)],
+    ...(country.loginFailures === undefined
+      ? []
+      : [['Falhas de login', formatCount(country.loginFailures)] as const]),
     [
       recentLabel,
       `${formatCount(country.recentRequests)}${country.recentFlagged > 0 ? ` (${suspicious(country.recentFlagged)})` : ''}`,
@@ -734,9 +784,11 @@ function LegendItem({ text, children }: { text: string; children: ReactNode }) {
 const TopOrigins = memo(function TopOrigins({
   summary,
   onHover,
+  onPick,
 }: {
   summary: TrafficSummary;
   onHover: (code: string | null) => void;
+  onPick?: (code: string) => void;
 }) {
   const titleId = useId();
   const { countries, total, flaggedCodes } = summary;
@@ -784,6 +836,17 @@ const TopOrigins = memo(function TopOrigins({
                 style={{ width: `${Math.max(1, (country.requests / busiest) * 100)}%` }}
               />
             </div>
+            {onPick && hasSuspects(country) && (
+              <button
+                type="button"
+                data-suspects={country.code}
+                className="mt-0.5 rounded text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => onPick(country.code)}
+              >
+                {suspectsText(country)}
+                <span className="sr-only">: ver quem mandou, de {countryName(country.code)}</span>
+              </button>
+            )}
           </li>
         ))}
       </ol>
@@ -832,12 +895,15 @@ function Notes({
   summary,
   recent,
   capped,
+  pickable,
 }: {
   traffic: WorldTraffic;
   summary: TrafficSummary;
   recent: RecentTexts;
   /** Quantos países tiveram requisição agora, quando passam do limite de ondas. */
   capped: number | null;
+  /** Quem abre a lista de um país está na página. */
+  pickable: boolean;
 }) {
   const limits = flaggedLimits(traffic.windowHours);
   return (
@@ -847,10 +913,16 @@ function Notes({
         percentual é sobre todas as requisições da janela.
       </p>
       <p>
-        Suspeita é a requisição com sinal de sondagem, de ferramenta de ataque ou de falha de login. Sondagem
-        acontece o tempo todo, de todo lugar: o país só é marcado com {formatCount(limits.min)} ou mais
-        suspeitas na janela, ou com {formatCount(limits.minWithShare)} ou mais que sejam pelo menos{' '}
+        {traffic.countries.some((item) => item.loginFailures !== undefined) ||
+        traffic.unknown.loginFailures !== undefined
+          ? 'Suspeita é a requisição com sinal de ataque: sondagem de caminho sensível ou ferramenta de ataque. Falha de login conta à parte.'
+          : 'Suspeita é a requisição com sinal de sondagem, de ferramenta de ataque ou de falha de login.'}{' '}
+        Sondagem acontece o tempo todo, de todo lugar: o país só é marcado com {formatCount(limits.min)} ou
+        mais suspeitas na janela, ou com {formatCount(limits.minWithShare)} ou mais que sejam pelo menos{' '}
         {formatShare(FLAGGED_MIN_SHARE)} das requisições dele.
+        {pickable &&
+          traffic.countries.length > 0 &&
+          ' Clique num país, ou no número de suspeitas, para ver quem as mandou.'}
       </p>
       {(traffic.unverified ?? 0) > 0 && (
         <p>
@@ -883,16 +955,20 @@ const OriginTable = memo(function OriginTable({
   summary,
   windowHours,
   recentLabel,
+  onPick,
 }: {
   summary: TrafficSummary;
   windowHours: number;
   recentLabel: string;
+  onPick?: (code: string) => void;
 }) {
+  const failures = summary.total.loginFailures !== undefined;
   const title = `Origem das requisições ${windowText(windowHours)}`;
   const total = summary.total.requests;
   const rows = [
     ...summary.countries.map((item) => ({
       key: item.code,
+      pick: item.code,
       name: countryName(item.code),
       note: hasPoint(item.code, COUNTRY_POINTS) ? null : 'sem ponto no mapa',
       counts: item,
@@ -906,7 +982,15 @@ const OriginTable = memo(function OriginTable({
       ] as const
     )
       .filter(([, , counts]) => counts.requests > 0)
-      .map(([key, name, counts]) => ({ key, name, note: 'fora do mapa', counts, recent: '—' })),
+      .map(([key, name, counts]) => ({
+        key,
+        // A origem desconhecida também tem lista (o endereço público sem país); CDN e rede interna, não.
+        pick: key === 'unknown' ? 'ZZ' : null,
+        name,
+        note: 'fora do mapa',
+        counts,
+        recent: '—',
+      })),
   ];
   const head = 'px-3 py-2 text-right font-medium whitespace-nowrap';
   const cell = 'px-3 py-2 text-right tabular-nums whitespace-nowrap';
@@ -925,7 +1009,9 @@ const OriginTable = memo(function OriginTable({
         role="region"
         aria-label={`Tabela: ${title}`}
         tabIndex={0}
-        className="mt-2 max-h-96 overflow-auto rounded-md border"
+        // `relative`: o texto só para leitor de tela (absoluto) do número clicável fica dentro da rolagem da tabela, e
+        // não alarga a página no celular.
+        className="relative mt-2 max-h-96 overflow-auto rounded-md border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>
@@ -941,11 +1027,16 @@ const OriginTable = memo(function OriginTable({
                 % do total
               </th>
               <th scope="col" className={head}>
-                Bloqueadas
+                Bloqueadas pelo WAF
               </th>
               <th scope="col" className={head}>
                 Suspeitas
               </th>
+              {failures && (
+                <th scope="col" className={head}>
+                  Falhas de login
+                </th>
+              )}
               <th scope="col" className={head}>
                 {recentLabel}
               </th>
@@ -961,7 +1052,21 @@ const OriginTable = memo(function OriginTable({
                 <td className={cell}>{formatCount(row.counts.requests)}</td>
                 <td className={cell}>{shareOf(row.counts.requests, total)}</td>
                 <td className={cell}>{formatCount(row.counts.blocked)}</td>
-                <td className={cell}>{formatCount(row.counts.flagged)}</td>
+                <td className={cell}>
+                  {onPick && row.pick !== null && hasSuspects(row.counts) ? (
+                    <button
+                      type="button"
+                      className="rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                      onClick={() => row.pick !== null && onPick(row.pick)}
+                    >
+                      {formatCount(row.counts.flagged)}
+                      <span className="sr-only">: ver quem mandou, de {row.name}</span>
+                    </button>
+                  ) : (
+                    formatCount(row.counts.flagged)
+                  )}
+                </td>
+                {failures && <td className={cell}>{formatCount(row.counts.loginFailures ?? 0)}</td>}
                 <td className={cell}>{row.recent}</td>
               </tr>
             ))}

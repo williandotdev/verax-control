@@ -145,6 +145,9 @@ done
 expect "/health" 200 "$(probe "$api" /health)"
 expect "/health/ready (banco por TLS verificado)" 200 "$(probe "$api" /health/ready)"
 expect "processo sem root" 1000 "$(docker exec "$api" id -u)"
+# O catálogo da Cobertura de detecção vai na versão (UC-6): sem ele, a tela Casos de uso diz "Catálogo indisponível".
+expect "catálogo da cobertura de detecção na imagem" ok \
+  "$(docker exec "$api" node -e "const a = JSON.parse(require('fs').readFileSync('dist/detection-coverage/catalog.json', 'utf8')); console.log(a.version === 1 && a.scenarios.length > 0 && Object.keys(a.fingerprints).length > 0 ? 'ok' : 'vazio')" 2>/dev/null || echo ausente)"
 expect "raiz só leitura" 1 "$(docker exec "$api" sh -c 'touch /app/x 2>/dev/null && echo 0 || echo 1')"
 # No nó, o arquivo das chaves do cofre é 0400 do WORKER_UID que o start.sh escreve, numa pasta do grupo dele: o usuário
 # da imagem (que roda a API e o worker) tem de ser esse uid e esse gid, senão o worker não lê as chaves.
