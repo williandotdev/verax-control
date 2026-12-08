@@ -17,7 +17,6 @@ import { ScoreTrend } from '@/components/security/score-trend';
 import { SeverityBadge } from '@/components/security/severity-badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { Button } from '@/components/ui/button';
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SelectField } from '@/components/ui/select-field';
 import { useDetectionCoverage } from '@/features/detection-coverage/coverage-api';
 import { useExecutiveReport } from '@/features/executive-report/executive-api';
@@ -34,6 +33,10 @@ import {
   periodTitle,
   topTactics,
 } from '@/features/executive-report/model';
+import { useCriticalGuidance } from '@/features/executive-report/critical-guidance';
+import { criticalGuidancePages } from '@/features/executive-report/critical-guidance-pages';
+import { CriticalGuidanceSection } from '@/features/executive-report/critical-guidance-section';
+import { ReportSection } from '@/features/executive-report/report-section';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
 import { usePostureOverview } from '@/features/posture/posture-api';
 import { useMe } from '@/features/session/session';
@@ -63,6 +66,9 @@ export function ExecutiveReportPage() {
   const report = useExecutiveReport(kind, start, scope !== null);
   const posture = usePostureOverview(scope !== null);
   const coverage = useDetectionCoverage(scope !== null);
+  const guidance = useCriticalGuidance(report.data);
+  // O PDF sai com todas as seções: o botão espera as rotas das outras seções responderem (ou faltarem).
+  const sectionsReady = guidance !== undefined;
   const setPrintTitle = usePrintTitle(report.data ? executiveFileName(kind, start) : null);
 
   const update = (changes: Record<string, string | null>) =>
@@ -116,7 +122,7 @@ export function ExecutiveReportPage() {
               label: `${executivePeriodLabel(kind, choice)}${index === 0 ? ' (em andamento)' : ''}`,
             }))}
           />
-          <ExportButton disabled={!data || report.isFetching} onExport={exportPdf} />
+          <ExportButton disabled={!data || report.isFetching || !sectionsReady} onExport={exportPdf} />
         </div>
       }
     >
@@ -127,10 +133,12 @@ export function ExecutiveReportPage() {
       ) : (
         <>
           <Report report={data} posture={periodPostureData} coverage={periodCoverageData} />
+          <CriticalGuidanceSection kind={kind} summary={guidance ?? null} />
           <ExecutiveDocument
             report={data}
             posture={periodPostureData}
             coverage={periodCoverageData}
+            extraPages={[...criticalGuidancePages(kind, guidance ?? null)]}
             generatedAt={now}
           />
         </>
@@ -199,28 +207,6 @@ function ExportButton({ disabled, onExport }: { disabled: boolean; onExport: () 
   );
 }
 
-function Section({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id: string;
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card aria-labelledby={id} className="space-y-4">
-      <CardHeader className="mb-0 flex-col gap-1">
-        <CardTitle id={id}>{title}</CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      {children}
-    </Card>
-  );
-}
-
 function Report({
   report,
   posture,
@@ -243,7 +229,7 @@ function Report({
           : '.'}
       </p>
 
-      <Section
+      <ReportSection
         id="executivo-resumo"
         title="Resumo em números"
         description={`Comparado com ${words.previous}.`}
@@ -312,9 +298,9 @@ function Report({
             ))}
           </tbody>
         </table>
-      </Section>
+      </ReportSection>
 
-      <Section
+      <ReportSection
         id="executivo-incidentes"
         title="Incidentes"
         description={
@@ -364,10 +350,10 @@ function Report({
             </table>
           </div>
         )}
-      </Section>
+      </ReportSection>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Section id="executivo-postura" title="Postura" description="A nota das contas AWS no período.">
+        <ReportSection id="executivo-postura" title="Postura" description="A nota das contas AWS no período.">
           {posture ? (
             <>
               <ScoreMeter score={posture.score} label="Nota no fim do período" />
@@ -380,9 +366,9 @@ function Report({
           ) : (
             <p className="text-sm text-muted-foreground">Sem varredura de postura no período.</p>
           )}
-        </Section>
+        </ReportSection>
 
-        <Section
+        <ReportSection
           id="executivo-cobertura"
           title="Cobertura de detecção"
           description="O que o Verax sabe detectar hoje e as táticas do ATT&CK vistas no período."
@@ -420,7 +406,7 @@ function Report({
           ) : (
             <p className="text-sm text-muted-foreground">Nenhum alerta com tática do ATT&CK no período.</p>
           )}
-        </Section>
+        </ReportSection>
       </div>
     </div>
   );
