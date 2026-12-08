@@ -8946,3 +8946,22 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   novo as 246 referências na `main` em `f9cc8810`, e um segundo leu as 63 novas, sem divergência; as contagens das
   regras de fábrica saíram do ruleset da imagem `wazuh/wazuh-manager:4.14.9` fixada, por dois leitores diferentes.
   Nenhum código mudou.
+
+## CI mais rápido: navegador em 4 partes e PR só de documentação (07/12/2026)
+
+- **Por quê:** o job "Testes de navegador" era o caminho crítico dos PRs (~24 min sem fila, picos de 35, já passou
+  do limite de 45). Pedido do responsável em 07/12/2026: diminuir o tempo do PR até a `main`.
+- **Navegador em 4 partes:** matriz `e2e-parte` com o `test:e2e` do painel em `--shard=N/4` e as suítes pequenas
+  uma por parte (API real na 2, build único na 3, console na 4). O check obrigatório "Testes de navegador" virou o
+  agregador `e2e` (`always()`), que só passa com as 4 partes aprovadas ou puladas num PR só de documentação. Só a
+  parte 2 faz o `pnpm build`; o Playwright instala só o `chromium-headless-shell`. Timeout de 20 min por parte.
+- **PR só de documentação** (`docs/**` e `*.md` fora de `detections/`, `scripts/ci-mudancas.sh` com os cenários em
+  `scripts/test-ci-mudancas.sh`): os jobs pesados do `ci.yml` e do `iac.yml` ficam pulados pelo `if` do job, o que
+  conta como sucesso no check obrigatório. Lint, `security.yml` e Checkov rodam sempre; push na `main` e
+  `workflow_call` rodam tudo. Seção "CI dos PRs" da ARQUITETURA.
+- **Arquivos:** `.github/workflows/ci.yml`, `.github/workflows/iac.yml`, `scripts/ci-mudancas.sh`,
+  `scripts/test-ci-mudancas.sh`, `docs/ARQUITETURA.md` e `docs/STATUS.md`. Sem mudança no `release.yml`,
+  `deploy.yml`, `versao-no.yml`, nas permissões, no OIDC ou nos segredos. Os 18 nomes do ruleset continuam iguais.
+- **Dependências novas:** nenhuma (nenhuma action nova). **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `actionlint` 1.7.12 e `zizmor` 1.31.1 (persona regular) sem achado; `shellcheck` e os 20 cenários do
+  classificador; a divisão do Playwright conferida com `--list` (91, 91, 91 e 90 testes).
