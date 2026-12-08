@@ -5192,6 +5192,40 @@ sempre à vista. O que mudou é a apresentação:
   parâmetros; o nó de antes os recusa (400, a query é estrita), e o painel novo pede de novo sem eles e diz na tela que a
   lista veio sem a ordem e sem o tipo; o CSV faz o mesmo. Na URL do painel: `?ordem=severidade` e `?tipo=vulnerabilidade`.
 
+## Relatório executivo (08/12/2026)
+
+_(`packages/shared/src/executive-report.ts`, `apps/api/src/reports/`, `apps/web/src/features/executive-report/` e
+`apps/web/src/pages/executive-report-page.tsx`)_
+
+A promessa do playbook comercial ("todo mês: relatório executivo, reunião e plano de correções") em uma tela e um PDF.
+
+- **Período:** semana (segunda a domingo) ou mês de calendário, no fuso `America/Sao_Paulo` (-03:00 o ano todo desde
+  2019). O padrão é o último mês fechado; na semana, a última semana fechada. O seletor oferece o período corrente (em
+  andamento, contado até agora) e os 12 fechados antes dele.
+- **Rota:** `GET /v1/reports/executive?kind=week|month&start=AAAA-MM-DD`, declarada antes de `GET /v1/reports/:kind`
+  (o caminho fixo casa primeiro). `start` tem de ser o dia 1 (mês) ou a segunda-feira (semana); período futuro é 400. A
+  permissão é a dos relatórios (`reports:read`, todos os papéis, no cliente da sessão). O período tem de caber no
+  histórico do plano (a mesma regra do intervalo personalizado); o anterior, que só serve à comparação, vem `null`
+  quando passa dele. O nó de antes responde 400 (o tipo do relatório era uma lista fechada).
+- **Cálculo:** nenhuma consulta nova. O resumo do período e o do anterior (`summaryFold`, com os casos para quem os vê),
+  os incidentes abertos no período (`incidentsReport`, da maior nota de risco para a menor) e o MITRE do período
+  (`mitreReportFromCounts`), recortados por `executiveReport` em `@verax/shared`, que o modo de demonstração usa igual.
+  Só contagens, incidentes e o nome do cliente: nenhum log entra.
+- **Postura e cobertura** vêm das rotas de sempre (`/v1/posture` e `/v1/detection-coverage`) e são recortadas no painel
+  (`features/executive-report/model.ts`): a nota por dia é a média das contas com varredura naquele dia; a cobertura é a
+  de hoje (táticas com técnica coberta, técnicas, casos de uso ativos).
+- **PDF:** a folha de impressão do navegador, sem biblioteca (a CSP `script-src 'self'` não deixa `eval`, WebAssembly
+  nem worker em blob, então nada de `@react-pdf/renderer`). O documento (`executive-document.tsx` e `.css`) é um portal
+  no `body`, escondido na tela; com ele na página, a impressão leva só ele (`html:has(> body > .exec-doc)`). Visual do
+  Playbook Comercial: slides 16:9 (`@page executive { size: 13.333in 7.5in; margin: 0 }`, 960 x 540 pt), capa navy
+  com a marca e os círculos, uma seção por página, rótulo numerado em mono, número grande nos cartões e rodapé
+  "VERAX CONTROL" com o número da página; `print-color-adjust: exact` para os fundos. A sans é a Inter Variable da base
+  visual (`@verax/ui-theme`); a mono, JetBrains Mono (`@fontsource/jetbrains-mono`, OFL), carregada pela API FontFace com
+  nome próprio (`Verax Doc Mono`): não muda a fonte do painel. O "Exportar PDF" troca o título da página pelo nome do arquivo (`Relatorio-Verax-2026-11` ou
+  `Relatorio-Verax-2026-S48`, semana ISO 8601) e chama `window.print()`. Página sem dado não entra.
+- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, prazo dos críticos, maturidade e mapa
+  de riscos, revisão de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
+
 ## Torre: semáforo, saúde da coleta e pulso da operação
 
 _(T5.10 e T7.6; a saúde da coleta e o pulso são a fase P1 da "Operação ao vivo", OP-01 e OP-02, de 05/11/2026)_
