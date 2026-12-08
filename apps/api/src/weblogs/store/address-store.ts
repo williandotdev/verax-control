@@ -488,7 +488,7 @@ export class AddressStore {
         sum("requests")::bigint AS "requests"
       FROM "WebAddressHour"
       WHERE ${this.where(tenantId, range)} ${only}
-      GROUP BY 1, 2`;
+      GROUP BY ${addresses === null ? Prisma.sql`2` : Prisma.sql`1, 2`}`;
     const out = new Map<string, number[]>();
     for (const row of rows) {
       const hours = out.get(row.address) ?? new Array<number>(24).fill(0);
