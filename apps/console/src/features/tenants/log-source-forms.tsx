@@ -49,7 +49,7 @@ import {
 export type WriteDone = (result: LogSourceWriteResult, notice: string) => void;
 
 const TEXTAREA =
-  'min-h-20 w-full rounded-md border border-border-strong bg-surface-raised px-3 py-2 font-mono text-sm placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-70 aria-invalid:border-critical';
+  'min-h-20 w-full rounded-field border border-border-strong bg-surface-raised px-3 py-2 font-mono text-sm placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-70 aria-invalid:border-critical';
 
 /** Uma lista digitada uma por linha (regiões, zonas): o texto fica no rascunho e vira lista no envio. */
 function LinesField({ path, label, hint }: { path: Path; label: string; hint?: string }) {

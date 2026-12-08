@@ -1,0 +1,26 @@
+{
+  "name": "@verax/ui-theme",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Base visual única do painel e do console do Verax Control: tokens de cor, raios, sombras, vidro, fonte e escala tipográfica (CSS do Tailwind 4)",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "exports": {
+    "./theme.css": "./theme.css"
+  },
+  "files": [
+    "theme.css"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}

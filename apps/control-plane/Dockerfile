@@ -19,11 +19,14 @@ RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/vault-envelope/package.json packages/vault-envelope/
+COPY packages/ui-theme/package.json packages/ui-theme/
 COPY apps/control-plane/package.json apps/control-plane/
 COPY apps/console/package.json apps/console/
 RUN pnpm install --frozen-lockfile --ignore-scripts --filter @verax/control-plane... --filter @verax/console...
 COPY packages/shared packages/shared
 COPY packages/vault-envelope packages/vault-envelope
+# A base visual do console (tokens, fonte e vidro), a mesma do painel.
+COPY packages/ui-theme packages/ui-theme
 COPY apps/control-plane apps/control-plane
 COPY apps/console apps/console
 COPY scripts/scan-bundle.mjs scripts/
