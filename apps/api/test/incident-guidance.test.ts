@@ -239,7 +239,9 @@ describe('prazo de orientação do incidente crítico', () => {
       where: { id: sooner.id },
       data: { criticalSince: base, guidanceDueAt: guidanceDueAt(base) },
     });
-    await call(analyst).patch(`/v1/incidents/${resolved.id}`, { status: 'resolved' }).expect(200);
+    await call(analyst)
+      .patch(`/v1/incidents/${resolved.id}`, { status: 'resolved', note: 'Contido.' })
+      .expect(200);
     await selectTenant(tenant);
     await call(verax).post(`/v1/incidents/${guided.id}/guidance`, { note: 'Feito.' }).expect(200);
 

@@ -21,15 +21,19 @@ import {
   type Incident,
   type IncidentAttach,
   incidentAttachSchema,
+  type IncidentCommentCreate,
+  incidentCommentCreateSchema,
   type IncidentCreate,
   incidentCreateSchema,
   type IncidentDetail,
+  type IncidentEvent,
   type IncidentGuidanceCreate,
   incidentGuidanceCreateSchema,
   type IncidentGuidanceItem,
   type IncidentGuidanceList,
   type IncidentGuidanceListQuery,
   incidentGuidanceListQuerySchema,
+  type IncidentHistory,
   type IncidentListQuery,
   incidentListQuerySchema,
   type IncidentUpdate,
@@ -41,20 +45,23 @@ import { z } from 'zod';
 import { RequirePermission } from '../auth/decorators.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
 import { IncidentGuidanceService } from './incident-guidance.service.js';
+import { IncidentHistoryService } from './incident-history.service.js';
 import { IncidentsService } from './incidents.service.js';
 
 const incidentIdSchema = z.uuid();
 
 /**
  * Incidentes do cliente da sessão (T5.7; decisão de 17/11/2026). Todos leem; quem opera (`incidents:write`) confirma
- * incidentes promovendo alertas, anexa e remove alertas, e muda o status e o responsável. No incidente crítico, o prazo
- * de orientação de 4 horas úteis (08/12/2026) tem rotas próprias: todos leem, e só a equipe da Verax registra.
+ * incidentes promovendo alertas, anexa e remove alertas, muda o status e o responsável (concluir pede a observação) e
+ * comenta. O histórico (08/12/2026) e, no incidente crítico, o prazo de orientação de 4 horas úteis têm rotas próprias:
+ * todos leem; a orientação, só a equipe da Verax registra.
  */
 @Controller('incidents')
 export class IncidentsController {
   constructor(
     private readonly incidents: IncidentsService,
     private readonly guidance: IncidentGuidanceService,
+    private readonly history: IncidentHistoryService,
   ) {}
 
   /** Promove alertas a um incidente novo. */
@@ -113,6 +120,14 @@ export class IncidentsController {
     return this.incidents.get(id);
   }
 
+  /** O histórico do incidente: o que aconteceu nele, quem fez e quando, com os comentários. */
+  @Get(':id/history')
+  @RequirePermission('incidents:read')
+  historyOf(@Param('id', { schema: incidentIdSchema }) id: string): Promise<IncidentHistory> {
+    return this.history.history(id);
+  }
+
+  /** Status e responsável. Concluir (status `resolved`) pede a observação (`note`). */
   @Patch(':id')
   @RequirePermission('incidents:write')
   update(
@@ -135,24 +150,37 @@ export class IncidentsController {
     return this.guidance.register(request.auth as RequestAuth, id, body);
   }
 
+  /** Comenta o incidente aberto ou em análise; o comentário entra no histórico. */
+  @Post(':id/comments')
+  @RequirePermission('incidents:write')
+  comment(
+    @Req() request: Request,
+    @Param('id', { schema: incidentIdSchema }) id: string,
+    @Body({ schema: incidentCommentCreateSchema }) body: IncidentCommentCreate,
+  ): Promise<IncidentEvent> {
+    return this.history.comment(request.auth as RequestAuth, id, body);
+  }
+
   /** Anexa alertas a um incidente que não está resolvido. */
   @Post(':id/findings')
   @HttpCode(HttpStatus.OK)
   @RequirePermission('incidents:write')
   attach(
+    @Req() request: Request,
     @Param('id', { schema: incidentIdSchema }) id: string,
     @Body({ schema: incidentAttachSchema }) body: IncidentAttach,
   ): Promise<IncidentDetail> {
-    return this.incidents.attach(id, body);
+    return this.incidents.attach(request.auth as RequestAuth, id, body);
   }
 
   /** Tira um alerta do incidente; ele volta à fila de validação. O último alerta não sai. */
   @Delete(':id/findings/:findingId')
   @RequirePermission('incidents:write')
   detach(
+    @Req() request: Request,
     @Param('id', { schema: incidentIdSchema }) id: string,
     @Param('findingId', { schema: incidentIdSchema }) findingId: string,
   ): Promise<IncidentDetail> {
-    return this.incidents.detach(id, findingId);
+    return this.incidents.detach(request.auth as RequestAuth, id, findingId);
   }
 }

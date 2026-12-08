@@ -120,6 +120,7 @@ model Tenant {
   findings                 Finding[]
   findingComments          FindingComment[]
   incidents                Incident[]
+  incidentEvents           IncidentEvent[]
   postureScans             PostureScan[]
   postureFailures          PostureFailure[]
   inventorySnapshots       InventorySnapshot[]
@@ -1351,7 +1352,10 @@ model Incident {
   findings        Finding[]
   notifications   Notification[]
   alertCases      AlertCase[]
+  events          IncidentEvent[]
 
+  /// Alvo da chave composta do histórico: o evento é sempre do mesmo cliente do incidente.
+  @@unique([id, tenantId])
   @@index([tenantId, status])
   @@index([tenantId, riskScore(sort: Desc)])
   /// Expurgo diário: incidentes sem atividade antes do corte.
@@ -1361,6 +1365,35 @@ model Incident {
   @@index([tenantId, guidanceDueAt])
   @@index([tenantId, criticalSince])
   @@index([guidanceById])
+}
+
+/// Histórico do incidente (08/12/2026, `packages/shared/src/incident-history.ts`): a confirmação, a mudança de status, a
+/// troca de responsável, os alertas que entraram ou saíram, os comentários, a conclusão com a observação e a reabertura,
+/// com quem fez e quando. A aplicação só acrescenta (não edita nem apaga); o evento sai em cascata com o incidente no
+/// expurgo. O nome de quem agiu fica gravado (a pessoa pode sair do cliente). A orientação da Verax e o que é de antes
+/// desta versão (a confirmação e a conclusão) vêm do próprio incidente, na leitura.
+model IncidentEvent {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @db.Uuid
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  incidentId   String   @db.Uuid
+  incident     Incident @relation(fields: [incidentId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  actorId      String?  @db.VarChar(64)
+  actorName    String?  @db.VarChar(200)
+  /// `STORED_INCIDENT_EVENT_KINDS` (o CHECK da migration).
+  kind         String   @db.VarChar(24)
+  /// As mudanças: `[{ field, from, to }]` (`incidentChangeSchema`): o status pelo valor, o responsável pelo nome.
+  changes      Json     @default("[]")
+  /// O comentário ou a observação da conclusão (obrigatória, fora a conclusão pelo desfazer da triagem em massa).
+  note         String?  @db.VarChar(2000)
+  /// Quantos alertas: com que o incidente nasceu, ou que entraram ou saíram.
+  findingCount Int?
+  /// A triagem em massa que mexeu no incidente: um evento por operação e tipo, com os lotes somados.
+  triageOpId   String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([triageOpId, kind])
+  @@index([tenantId, incidentId, createdAt])
 }
 
 /// Uma varredura de postura (T5.8) de uma conta: a nota e as contagens. As checagens reprovadas ficam em

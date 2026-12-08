@@ -159,7 +159,11 @@ describe('incidentes (T5.7)', () => {
   it('muda status e responsável, audita, marca a resolução e limpa ao reabrir', async () => {
     const incident = await insertIncident(tenantA);
     const response = await call(analystA)
-      .patch(`/v1/incidents/${incident.id}`, { status: 'resolved', assigneeId: colleagueA })
+      .patch(`/v1/incidents/${incident.id}`, {
+        status: 'resolved',
+        assigneeId: colleagueA,
+        note: 'Contido: chave apagada.',
+      })
       .expect(200);
     expect(incidentDetailSchema.parse(response.body)).toMatchObject({
       status: 'resolved',

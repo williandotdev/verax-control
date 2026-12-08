@@ -4,11 +4,13 @@ import {
   compareSeverity,
   type Incident,
   type IncidentAttach,
+  type IncidentChange,
   type IncidentCreate,
   type IncidentDetail,
   type IncidentListQuery,
   type IncidentUpdate,
   type Paginated,
+  RESOLUTION_NOTE_REQUIRED_CODE,
 } from '@verax/shared';
 import { lockTenantFindings } from '../alerts/finding-store.js';
 import { AuditContext } from '../common/audit/audit-context.service.js';
@@ -20,6 +22,7 @@ import { PrismaService } from '../common/prisma/prisma.service.js';
 import { findingSelect, toFinding } from '../findings/findings.service.js';
 import type { FindingSeverity, Prisma } from '../generated/prisma/client.js';
 import { enqueueNotices, incidentNotices } from '../notifications/finding-notices.js';
+import { recordIncidentEvent } from './incident-events.js';
 import {
   incidentFindingSelect,
   type IncidentFindingRow,
@@ -152,6 +155,11 @@ export class IncidentsService {
     return { items };
   }
 
+  /**
+   * Status e responsável (`incident.update`). Concluir (status `resolved`) pede a observação (08/12/2026): sem ela, 400
+   * `RESOLUTION_NOTE_REQUIRED`. A mudança entra no histórico do incidente, com a observação na conclusão; pedir o que já
+   * está não grava nada.
+   */
   async update(auth: RequestAuth, id: string, input: IncidentUpdate): Promise<IncidentDetail> {
     await this.lockIncident(sessionTenantId(), id);
     const before = await this.find(id);
@@ -159,6 +167,15 @@ export class IncidentsService {
     const resolving = input.status === 'resolved' && before.status !== 'resolved';
     const reopening =
       input.status !== undefined && input.status !== 'resolved' && before.status === 'resolved';
+    // O schema já apara: só espaços chega vazio.
+    const note = input.note ?? '';
+    if (resolving && note === '') {
+      throw new ApiError(
+        HttpStatus.BAD_REQUEST,
+        'Para concluir o incidente, escreva a observação: o que foi feito e por que ele pode ser encerrado.',
+        RESOLUTION_NOTE_REQUIRED_CODE,
+      );
+    }
     await this.prisma.scoped().incident.update({
       where: { id },
       data: {
@@ -170,12 +187,28 @@ export class IncidentsService {
       select: { id: true },
     });
     const after = await this.find(id);
+    const changes = changesOf(before, after);
+    if (changes.length > 0) {
+      await recordIncidentEvent(this.prisma.scoped(), this.prisma.db(), {
+        incidentId: id,
+        kind: resolving
+          ? 'resolved'
+          : reopening
+            ? 'reopened'
+            : before.status !== after.status
+              ? 'status'
+              : 'assigned',
+        actorId: auth.userId,
+        changes,
+        note: resolving ? note : null,
+      });
+    }
     this.audit.describe({
       action: 'incident.update',
       resourceType: 'incident',
       resourceId: id,
       before: { status: before.status, assigneeId: before.assigneeId },
-      after: { status: after.status, assigneeId: after.assigneeId },
+      after: { status: after.status, assigneeId: after.assigneeId, ...(resolving && { note }) },
     });
     return this.get(id);
   }
@@ -200,7 +233,7 @@ export class IncidentsService {
     // A severidade de cada alerta já como ele fica no incidente: a da regra, se o desfecho a tinha rebaixado (o gatilho
     // `finding_confirmed_severity` faz o mesmo no banco ao gravar o `incidentId`).
     const findings = (await this.freeFindings(db, input.findingIds)).map(confirmedSeverity);
-    if (input.assigneeId) await this.assertAssignee(auth, input.assigneeId);
+    const assignee = input.assigneeId ? await this.assertAssignee(auth, input.assigneeId) : null;
     const data = incidentSummaryData(findings, await this.protectedItems(db));
     const { id } = await db.incident.create({
       // O cliente vem do escopo; quem confirmou, da sessão.
@@ -216,6 +249,13 @@ export class IncidentsService {
     await db.finding.updateMany({
       where: { id: { in: [...input.findingIds] }, incidentId: null },
       data: { incidentId: id },
+    });
+    await recordIncidentEvent(db, this.prisma.db(), {
+      incidentId: id,
+      kind: 'created',
+      actorId: auth.userId,
+      findingCount: input.findingIds.length,
+      changes: assignee ? [{ field: 'assignee', from: null, to: assignee.name }] : [],
     });
     await enqueueNotices(
       db,
@@ -239,15 +279,21 @@ export class IncidentsService {
 
   /**
    * Anexa alertas a um incidente que não está resolvido (`incident.attach`). O resumo é recalculado; se a severidade
-   * sobe para alta ou crítica, avisa por e-mail (`incident_escalated`).
+   * sobe para alta ou crítica, avisa por e-mail (`incident_escalated`). Entra no histórico.
    */
-  async attach(id: string, input: IncidentAttach): Promise<IncidentDetail> {
+  async attach(auth: RequestAuth, id: string, input: IncidentAttach): Promise<IncidentDetail> {
     const { db, tenantId } = await this.lockedScope();
     const incident = await this.openIncident(db, tenantId, id);
     await this.freeFindings(db, input.findingIds);
     await db.finding.updateMany({
       where: { id: { in: [...input.findingIds] }, incidentId: null },
       data: { incidentId: id },
+    });
+    await recordIncidentEvent(db, this.prisma.db(), {
+      incidentId: id,
+      kind: 'findings_added',
+      actorId: auth.userId,
+      findingCount: input.findingIds.length,
     });
     const data = await resummarizeIncident(this.prisma.db(), tenantId, id);
     await enqueueNotices(
@@ -271,9 +317,10 @@ export class IncidentsService {
 
   /**
    * Tira um alerta do incidente (`incident.detach`): ele volta à fila de validação com o status que tinha. O último
-   * alerta não sai (não existe incidente sem alerta): para encerrar o incidente, marca-se como resolvido.
+   * alerta não sai (não existe incidente sem alerta): para encerrar o incidente, marca-se como resolvido. Entra no
+   * histórico.
    */
-  async detach(id: string, findingId: string): Promise<IncidentDetail> {
+  async detach(auth: RequestAuth, id: string, findingId: string): Promise<IncidentDetail> {
     const { db, tenantId } = await this.lockedScope();
     const incident = await this.openIncident(db, tenantId, id);
     const finding = await db.finding.findFirst({
@@ -298,6 +345,12 @@ export class IncidentsService {
       where: { id: findingId },
       data: { incidentId: null, ...(placed && { triageOpId: null }) },
       select: { id: true },
+    });
+    await recordIncidentEvent(db, this.prisma.db(), {
+      incidentId: id,
+      kind: 'findings_removed',
+      actorId: auth.userId,
+      findingCount: 1,
     });
     const data = await resummarizeIncident(this.prisma.db(), tenantId, id);
     this.audit.describe({
@@ -378,11 +431,11 @@ export class IncidentsService {
     );
   }
 
-  private async assertAssignee(auth: RequestAuth, assigneeId: string): Promise<void> {
+  private async assertAssignee(auth: RequestAuth, assigneeId: string): Promise<Author> {
     const allowed = await this.assignees(auth);
-    if (!allowed.items.some((user) => user.id === assigneeId)) {
-      throw new ApiError(HttpStatus.BAD_REQUEST, 'Responsável inválido para este cliente');
-    }
+    const assignee = allowed.items.find((user) => user.id === assigneeId);
+    if (!assignee) throw new ApiError(HttpStatus.BAD_REQUEST, 'Responsável inválido para este cliente');
+    return assignee;
   }
 
   private async find(id: string): Promise<DetailRow> {
@@ -400,6 +453,21 @@ function confirmedSeverity<T extends { severity: FindingSeverity; baseSeverity: 
   return row.baseSeverity !== null && compareSeverity(row.baseSeverity, row.severity) > 0
     ? { ...row, severity: row.baseSeverity }
     : row;
+}
+
+/** O que uma mudança de status e responsável grava no histórico: o status pelo valor, o responsável pelo nome. */
+function changesOf(before: DetailRow, after: DetailRow): IncidentChange[] {
+  const changes: IncidentChange[] = [];
+  if (before.status !== after.status)
+    changes.push({ field: 'status', from: before.status, to: after.status });
+  if (before.assigneeId !== after.assigneeId) {
+    changes.push({
+      field: 'assignee',
+      from: before.assignee?.name ?? null,
+      to: after.assignee?.name ?? null,
+    });
+  }
+  return changes;
 }
 
 function summaryOf(data: { severity: FindingSeverity; riskScore: number; findingCount: number }) {

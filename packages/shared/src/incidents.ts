@@ -88,13 +88,49 @@ export const incidentDetailSchema = incidentSchema.extend({
 });
 export type IncidentDetail = z.infer<typeof incidentDetailSchema>;
 
-/** Mudar status e responsável (T5.7). `assigneeId: null` tira o responsável. */
+/** Tamanho do comentário e da observação da conclusão do incidente (08/12/2026). */
+export const INCIDENT_NOTE_MAX = 2000;
+
+const hasControlChar = (value: string) =>
+  [...value].some((char) => {
+    const code = char.charCodeAt(0);
+    return (code < 32 && char !== '\n' && char !== '\t') || code === 127;
+  });
+
+/** Texto livre do incidente: aceita quebra de linha e tabulação, nenhum outro caractere de controle. Pode vir vazio. */
+const incidentText = z
+  .string()
+  .trim()
+  .max(INCIDENT_NOTE_MAX)
+  .refine((value) => !hasControlChar(value), { error: 'caractere de controle não é permitido' });
+
+/** O comentário de quem trata o incidente: texto livre, não vazio. */
+export const incidentNoteText = incidentText.refine((value) => value.length > 0, {
+  error: 'escreva o texto',
+});
+
+/** Código (400) da conclusão sem a observação, para o painel explicar. */
+export const RESOLUTION_NOTE_REQUIRED_CODE = 'RESOLUTION_NOTE_REQUIRED';
+
+/**
+ * Mudar status e responsável (T5.7). `assigneeId: null` tira o responsável.
+ *
+ * Concluir (status `resolved`) pede a observação (`note`, 08/12/2026): o que foi feito e por que o incidente pode ser
+ * encerrado. A API recusa a conclusão sem ela, ou só com espaços (400, `RESOLUTION_NOTE_REQUIRED`); a observação fica no
+ * histórico do incidente. Opcional no schema pelo mesmo motivo do motivo de fechamento do alerta: um nó de antes recusa o
+ * campo (o pedido é estrito), e quem decide se ele falta é a API. Ela só acompanha o status `resolved`.
+ */
 export const incidentUpdateSchema = z
   .strictObject({
     status: z.enum(INCIDENT_STATUSES).optional(),
     assigneeId: z.string().min(1).max(64).nullable().optional(),
+    note: incidentText.optional(),
   })
-  .refine((update) => Object.keys(update).length > 0, { error: 'informe ao menos um campo' });
+  .refine((update) => Object.keys(update).length > 0, { error: 'informe ao menos um campo' })
+  .refine((update) => update.note === undefined || update.status === 'resolved', {
+    error: 'a observação acompanha só a conclusão (status resolvido)',
+    path: ['note'],
+  });
 export type IncidentUpdate = z.infer<typeof incidentUpdateSchema>;
 
 /** Quem pode ser responsável por um incidente do cliente da sessão. */
