@@ -253,7 +253,8 @@
 /*
  * Abas em pílula, as mesmas no painel e no console: o trilho (`pill-tabs`) e cada aba (`pill-tab`). A aba ativa é a pílula
  * da ação principal (preta no claro, clara no escuro), marcada pelo próprio estado da aba: `data-state='active'` (Radix),
- * `aria-current='page'` (link do menu) ou `aria-selected='true'`. O trilho rola de lado quando não cabe.
+ * `aria-current='page'` (link do menu), `aria-selected='true'` ou `aria-pressed='true'` (grupo de botões alternados).
+ * O trilho rola de lado quando não cabe.
  */
 @layer components {
   .pill-tabs {
@@ -297,7 +298,8 @@
 
   .pill-tab[data-state='active'],
   .pill-tab[aria-current='page'],
-  .pill-tab[aria-selected='true'] {
+  .pill-tab[aria-selected='true'],
+  .pill-tab[aria-pressed='true'] {
     background-color: var(--primary);
     color: var(--primary-foreground);
     font-weight: 500;

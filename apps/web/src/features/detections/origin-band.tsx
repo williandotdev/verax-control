@@ -262,21 +262,13 @@ function WindowPicker({
   busy: boolean;
 }) {
   return (
-    <div
-      role="group"
-      aria-label="Período do mapa de origens"
-      aria-busy={busy}
-      className="inline-flex rounded-field border p-0.5"
-    >
+    <div role="group" aria-label="Período do mapa de origens" aria-busy={busy} className="pill-tabs">
       {WEB_TRAFFIC_WINDOWS.map((window) => (
         <button
           key={window}
           type="button"
           aria-pressed={value === window}
-          className={cn(
-            'rounded px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
-            value === window && 'bg-foreground/10 font-medium text-foreground',
-          )}
+          className="pill-tab px-2.5 py-1 text-xs"
           onClick={() => onChange(window)}
         >
           <span aria-hidden>{WINDOW_LABELS[window].short}</span>
