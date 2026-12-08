@@ -22,6 +22,7 @@ import { AttachForm, PromoteDialog } from '@/features/incidents/incident-actions
 import { usePlanHistory } from '@/features/plan/plan-history';
 import { useMe } from '@/features/session/session';
 import { FindingContainmentBadge } from '@/features/waf-blocks/containment-badge';
+import { AnalyzeAddressButton } from '@/features/alb-reports/analyze-address-button';
 import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, formatTimestamp } from '@/lib/format';
@@ -120,6 +121,8 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
         decisão, por ser uma resposta, e abaixo dela: carrega depois e não empurra "O que você decide?" para fora da tela.
       */}
       <WafBlockAction findingId={finding.id} ip={finding.actor.ip} />
+      {/* O endereço no balanceador: todo o tráfego dele no período, a análise e os motivos. */}
+      {finding.source === 'alb' && <AnalyzeAddressButton ip={finding.actor.ip} />}
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {fields

@@ -40,6 +40,33 @@ const LABEL_GAP = 14;
 const DATE_SLOT = 72;
 const FALLBACK_WIDTH = 640;
 
+const hourLong = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const hourParts = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** O instante de cada ponto, no gráfico por hora: "07/12/2026, 14:00" e, no eixo, "07/12 14h" (no fuso do navegador). */
+function hourShort(value: string): string {
+  const parts = Object.fromEntries(
+    hourParts.formatToParts(new Date(value)).map((part) => [part.type, part.value]),
+  );
+  return `${parts['day'] ?? ''}/${parts['month'] ?? ''} ${parts['hour'] ?? ''}h`;
+}
+
+const GRANULARITY = {
+  day: { long: formatDate, short: formatShortDate, one: 'dia', article: 'o', header: 'Dia' },
+  hour: {
+    long: (value: string) => hourLong.format(new Date(value)),
+    short: hourShort,
+    one: 'hora',
+    article: 'a',
+    header: 'Hora',
+  },
+} as const;
+
 /**
  * Gráfico de linhas por dia, uma linha por série, sobre um eixo de contagem que começa no zero. A legenda fica sempre
  * (chave de linha, ícone e nome); o nome também vai no fim de cada linha quando cabe sem encostar em outro. Passar o
@@ -52,6 +79,7 @@ export function LineChart<K extends string>({
   series,
   unit,
   empty = 'Nada no período.',
+  granularity = 'day',
   className,
 }: {
   title: string;
@@ -60,8 +88,11 @@ export function LineChart<K extends string>({
   series: readonly LineSeries<K>[];
   unit: ChartUnit;
   empty?: string;
+  /** `day` (o padrão): `date` é o dia (AAAA-MM-DD, UTC). `hour`: `date` é o instante (ISO) do começo da hora. */
+  granularity?: 'day' | 'hour';
   className?: string;
 }) {
+  const words = GRANULARITY[granularity];
   const [frameRef, width, frame] = useElementWidth<HTMLDivElement>(FALLBACK_WIDTH);
   const svgRef = useRef<SVGSVGElement>(null);
   const [selected, setActive] = useState<number | null>(null);
@@ -108,14 +139,14 @@ export function LineChart<K extends string>({
   const peak = totals.indexOf(Math.max(...totals));
   const peakRow = rows[peak] ?? last;
   const summary = single
-    ? `${title}, em ${formatDate(last.date)}: ${countOf(grandTotal, unit)}.`
-    : `${title}, de ${formatDate(first.date)} a ${formatDate(last.date)}: ${countOf(grandTotal, unit)} no total; o dia com mais ${unit.many} foi ${formatDate(peakRow.date)}, com ${formatCount(totals[peak] ?? 0)}. Use as setas para ver cada dia.`;
+    ? `${title}, em ${words.long(last.date)}: ${countOf(grandTotal, unit)}.`
+    : `${title}, de ${words.long(first.date)} a ${words.long(last.date)}: ${countOf(grandTotal, unit)} no total; ${words.article} ${words.one} com mais ${unit.many} foi ${words.long(peakRow.date)}, com ${formatCount(totals[peak] ?? 0)}. Use as setas para ver cada ${words.one}.`;
 
   // O dia em destaque; um índice de antes da troca de período que não existe mais é ignorado.
   const active = selected !== null && selected <= lastIndex ? selected : null;
   const shown = active === null ? undefined : rows[active];
   const describe = (row: LineRow<K>, index: number) =>
-    `${formatDate(row.date)}: ${series.map((item) => `${item.label} ${formatCount(row[item.key])}`).join(', ')}; total ${countOf(totals[index] ?? 0, unit)}.`;
+    `${words.long(row.date)}: ${series.map((item) => `${item.label} ${formatCount(row[item.key])}`).join(', ')}; total ${countOf(totals[index] ?? 0, unit)}.`;
 
   const fromPointer = (event: PointerEvent<SVGSVGElement>) => {
     const box = svgRef.current?.getBoundingClientRect();
@@ -200,7 +231,7 @@ export function LineChart<K extends string>({
               textAnchor={single ? 'middle' : index === 0 ? 'start' : index === lastIndex ? 'end' : 'middle'}
               className="fill-muted-foreground text-[11px] tabular-nums"
             >
-              {formatShortDate((rows[index] ?? last).date)}
+              {words.short((rows[index] ?? last).date)}
             </text>
           ))}
           {active !== null && (
@@ -261,7 +292,7 @@ export function LineChart<K extends string>({
             )}
             style={{ left: x(active) + (flip ? -10 : 10), top: TOP }}
           >
-            <p className="mb-1 font-medium">{formatDate(shown.date)}</p>
+            <p className="mb-1 font-medium">{words.long(shown.date)}</p>
             <ul className="grid grid-cols-[auto_auto_auto] items-center gap-x-2 gap-y-0.5">
               {series.map((item) => (
                 <li key={item.key} className="contents">
@@ -285,10 +316,10 @@ export function LineChart<K extends string>({
       </p>
       <ChartTable
         title={title}
-        headers={['Dia', ...series.map((item) => item.label)]}
+        headers={[words.header, ...series.map((item) => item.label)]}
         rows={[...rows].reverse().map((row) => ({
           key: row.date,
-          cells: [formatDate(row.date), ...series.map((item) => formatCount(row[item.key]))],
+          cells: [words.long(row.date), ...series.map((item) => formatCount(row[item.key]))],
         }))}
       />
     </figure>

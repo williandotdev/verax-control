@@ -32,6 +32,7 @@ const CLIENT_PATHS = [
   '/?analise=regras',
   '/?analise=entidades',
   '/?analise=resposta',
+  '/?analise=balanceador',
   `/?incidente=${INCIDENT}`,
   `/?alerta=${FINDING}`,
   `/?alerta=${ALB_FINDING}`,
