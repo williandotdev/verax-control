@@ -3819,6 +3819,50 @@ original fica no S3 do cliente, pela retenção dele; a evidência aponta o obje
   somar um objeto (360 linhas), 43 ms; passar uma hora (4.320 linhas), 56 ms. Com um cliente só no nó, as 24 h são metade
   da tabela, e o banco a lê inteira, no mesmo tempo.
 
+### 990406: falhas de login e depois sucesso, e a senha redefinida (`weblogs/rules.ts`)
+
+A 990406 é o mesmo cliente (IP ou /64, só direto) com 10 falhas ou mais numa rota de login e depois um sucesso na mesma
+rota, em 60 minutos, com a última falha até 10 minutos antes do sucesso: alta, e crítica com 50 falhas ou mais e até 3
+sucessos. No cliente piloto, os primeiros achados foram de quem errou a senha de 7 a 15 vezes, passou pela recuperação de
+senha e entrou.
+
+- **Senha redefinida:** se o cliente passou pela recuperação de senha entre as falhas e o sucesso, o achado desce dois
+  degraus (crítica para média, alta para baixa), com a nota `password_reset` na evidência e o motivo no evento. Não some:
+  pedir a recuperação custa uma requisição ao atacante, e o achado baixo continua na lista, com as rotas e as amostras,
+  sem e-mail (o aviso é só do alto e do crítico).
+- **O que conta como passagem:** a rota declarada `reset` com o código de sucesso dela (2xx e 3xx sem códigos), ou, sem
+  rota declarada de outro tipo, um `POST`, `PUT` ou `PATCH` num caminho com as palavras de recuperação (`recover`,
+  `reset`, `forgot`, `new-password`, `password-reset`, `redefinir`, `recuperar`, `esqueci` e as coladas, como
+  `forgotPassword`; `login-paths.ts`) respondido com 2xx ou 3xx. Pelo caminho reconhecido, só o envio do formulário
+  conta: o `GET` que abre a tela (ou que o SPA responde 200 para qualquer caminho, ou que o app redireciona para o login)
+  não diz que alguém recuperou a senha. O 404 de quem sonda, o que o WAF barrou, o `HEAD` e o `OPTIONS` não contam. A
+  linha contada como tentativa numa rota de login que não é de recuperação (a rota comum, `/{etc}`, com o teto de rotas
+  cheio) também não: o 200 dela seria o sucesso do par e, ao mesmo tempo, a passagem que o explica.
+- **As falhas contam desde a primeira passagem:** o que a recuperação explica são as falhas anteriores à primeira
+  passagem na janela antes do sucesso (as do mesmo passo de 10 s contam como anteriores). Da primeira, e não da última:
+  senão, intercalar uma requisição de recuperação com cada palpite deixaria todas as falhas antes de alguma passagem, e a
+  força bruta sairia rebaixada. Quem passou pela recuperação antes das falhas e de novo depois delas fica com a primeira
+  (erra para mais).
+- **Recuperação abaixo do segmento de login:** sem configuração, a rota de login é o caminho até o segmento de login
+  (`/login/qualquer-coisa` é `/login`). A recuperação abaixo dele (`/login/reset-password/code`, o
+  `login-actions/reset-credentials` do Keycloak) vai para uma rota própria, `<rota>/{reset}`, que é de recuperação: a
+  força bruta no código continua alta nela, e o envio dela ainda explica o login da rota de cima. Uma rota só para todos
+  esses caminhos, para que trocar o fim do caminho não espalhe a força bruta.
+- **Quando não rebaixa:** a passagem veio antes das falhas, ou as falhas depois da primeira passagem chegam sozinhas ao
+  limite; a passagem depois do sucesso não explica o sucesso (com dois sucessos, o primeiro sem passagem antes segura o
+  achado); a própria rota é de recuperação (a força bruta no código de redefinição continua alta); o cliente usou
+  ferramenta de ataque ou sondou caminho sensível na janela; ou as falhas estão no passo por aproximação, sem a série de
+  10 s (o teto): aí erra para mais. A 990405 não muda: 20 falhas em 15 minutos aparecem nela de qualquer jeito. O que
+  continua possível, de propósito: errar, passar pela recuperação e entrar é o que faz quem esqueceu a senha, e o atacante
+  que imita isso sai baixo (ou médio, com 50 falhas ou mais), mas não some.
+- **Memória, não banco:** a passagem é uma marca por cliente e slot (o horário da primeira), à parte dos registros de
+  cliente, que perdem quem não tem suspeita no fechamento do slot; sai com o slot, tem teto (8 mil, dividido entre as
+  fontes do nó) e, cheio, a marca nova não entra (a 990406 dela não é rebaixada). Nada da linha é guardado.
+- **Fica para depois:** acesso a rota fora do padrão da conta depois do sucesso pediria o perfil de rotas por conta (a
+  linha de base da fase 2); hoje, só a sonda a caminho sensível e a ferramenta de ataque seguram o rebaixamento. A
+  recuperação pela query (`wp-login.php?action=lostpassword`) não é reconhecida: o cliente declara a rota `reset`. A
+  marca não guarda o host: a recuperação feita em outro app atrás do mesmo balanceador também conta.
+
 ## Logs de acesso do ALB: autorização, configuração e diferença de versão
 
 _(PR-3: os contratos e o isolamento do Wazuh, migration `20261201120000_web_logs_contracts`. Desligado por padrão. A leitura

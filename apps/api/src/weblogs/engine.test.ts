@@ -135,14 +135,17 @@ describe('objetos e slots', () => {
   it('a memória volta a zero quando os slots saem', () => {
     const harness = new Harness();
     const scan = times(600, (i) => ({ client: ATTACKER, path: `/p${i}`, status: 404 }));
-    harness.feed([...failures(50), ...scan, ...probes(20)]);
+    const reset = { client: ATTACKER, method: 'POST', path: '/esqueci-a-senha', status: 200 };
+    harness.feed([...failures(50), ...scan, ...probes(20), reset]);
     harness.evaluate(T0 + MINUTE);
     expect(harness.engine.usage.clients).toBeGreaterThan(0);
+    expect(harness.engine.usage.resetMarks).toBe(1);
     harness.evaluate(T0 + 2 * 60 * MINUTE);
     expect(harness.engine.usage).toEqual({
       evictedCells: 0,
       clients: 0,
       loginCells: 0,
+      resetMarks: 0,
       details: 0,
       pathSets: 0,
       hashCells: 0,
@@ -868,6 +871,26 @@ describe('a classe de um endereço muda com a configuração', () => {
       }
     });
 
+    it('a recuperação de senha de quando era proxy não rebaixa a 990406 de agora', () => {
+      const reset: LineSpec = {
+        client: ATTACKER,
+        method: 'POST',
+        path: '/api/recover-password',
+        status: 200,
+        time: T0 - 45_000,
+      };
+      const run = (trusted: WebTrustedSource[]): number[] => {
+        const harness = new Harness({ trusted });
+        harness.feed([reset]);
+        declare(harness, []);
+        harness.feed([...failures(10), success]);
+        return of(harness.evaluate().drafts, '990406').map((draft) => draft.ruleLevel);
+      };
+      // Direto desde sempre, a mesma linha rebaixa: é ela que o proxy de antes não pode emprestar.
+      expect(run([])).toEqual([4]);
+      expect(run(asProxy)).toEqual([10]);
+    });
+
     it('a resposta nova sai com o IP, e a antiga, sem', () => {
       const harness = new Harness({ trusted: asProxy });
       harness.feed([leak]);
@@ -924,7 +947,7 @@ describe('a classe de um endereço muda com a configuração', () => {
     const ids = [...harness.engine['tally'].slots.values()].flatMap((slot) => [...slot.clients.keys()]);
     expect(ids.sort()).toEqual([ATTACKER, `customer_proxy!${ATTACKER}!2`, `customer_proxy!${ATTACKER}!4`]);
     harness.evaluate(T0 + 2 * 60 * MINUTE);
-    expect(Object.values(harness.engine.usage)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(Object.values(harness.engine.usage)).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
 
   it('a limpeza de memória acha o registro certo, mesmo o que ficou de lado', () => {
