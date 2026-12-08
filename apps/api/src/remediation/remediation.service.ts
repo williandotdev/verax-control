@@ -488,13 +488,14 @@ export class RemediationService {
     const actor = await this.prisma
       .db()
       .user.findUnique({ where: { id: auth.userId }, select: { name: true } });
+    const json: Prisma.InputJsonValue = changes;
     await this.prisma.scoped().remediationEvent.create({
       data: {
         actionId,
         actorId: auth.userId,
         actorName: actor?.name ?? null,
         kind,
-        changes,
+        changes: json,
         note,
       } as Prisma.RemediationEventUncheckedCreateInput,
     });

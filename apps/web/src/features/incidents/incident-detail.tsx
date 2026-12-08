@@ -16,7 +16,14 @@ import { FindingStatusBadge } from '@/features/findings/finding-status-badge';
 import { Button } from '@/components/ui/button';
 import { INCIDENT_STATUS_LABELS } from '@/features/incidents/labels';
 import { TACTIC_LABELS } from '@/features/reports/labels';
-import { incidentRecommendation, incidentSummary, parseKeys } from '@/features/incidents/narrative';
+import {
+  incidentRecommendation,
+  incidentSummary,
+  incidentTitle,
+  parseKeys,
+} from '@/features/incidents/narrative';
+import { OriginRemediations } from '@/features/remediation/origin-remediations';
+import { useMe } from '@/features/session/session';
 import { errorMessage } from '@/lib/errors';
 import { formatRelative, plural } from '@/lib/format';
 
@@ -30,6 +37,7 @@ const NO_ASSIGNEE = '';
  */
 export function IncidentDetailView({ incident, canWrite }: { incident: IncidentDetail; canWrite: boolean }) {
   const [params] = useSearchParams();
+  const { data: me } = useMe();
   const keys = parseKeys(incident.keys);
   const assets: [string, string[]][] = [
     // Nos alertas das instâncias, a origem é o agente do Wazuh (`agente 001`).
@@ -75,6 +83,14 @@ export function IncidentDetailView({ incident, canWrite }: { incident: IncidentD
       </section>
 
       <StatusAndAssignee incident={incident} canWrite={canWrite} />
+
+      {me && (
+        <OriginRemediations
+          me={me}
+          origin={{ kind: 'incident', id: incident.id, label: incidentTitle(incident).slice(0, 500) }}
+          defaultTitle={incidentTitle(incident)}
+        />
+      )}
 
       <section aria-labelledby="incidente-linha-do-tempo" className="space-y-3">
         <h3 id="incidente-linha-do-tempo" className="text-sm font-semibold">

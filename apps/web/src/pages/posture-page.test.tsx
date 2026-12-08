@@ -211,7 +211,7 @@ describe('Postura cloud', () => {
       'ative um dispositivo de MFA',
     );
     // Comparação exata do endereço e do nome (nada de prefixo de URL).
-    const link = within(panel).getByRole('link');
+    const link = within(within(panel).getByRole('region', { name: 'Referências' })).getByRole('link');
     expect(link).toHaveAttribute(
       'href',
       'https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-virt-mfa-for-root.html',

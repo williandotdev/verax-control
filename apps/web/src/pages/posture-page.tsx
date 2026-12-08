@@ -1,10 +1,13 @@
 import {
+  type Me,
   type PostureAccount,
   type PostureCheck,
   type PostureCheckStatus,
   type PostureCheckSummary,
   POSTURE_SEVERITIES,
   type PostureSeverity,
+  postureFindingKey,
+  type RiskAcceptance,
 } from '@verax/shared';
 import { CircleCheck, CircleHelp, CircleMinus, CircleX, ExternalLink, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -28,6 +31,9 @@ import {
 } from '@/features/posture/labels';
 import { PostureSeverityBadge } from '@/features/posture/posture-severity-badge';
 import { usePostureChecks, usePostureOverview } from '@/features/posture/posture-api';
+import { OriginRemediations } from '@/features/remediation/origin-remediations';
+import { usePostureAcceptances } from '@/features/remediation/remediation-api';
+import { AcceptedBadge, RiskAcceptPanel } from '@/features/remediation/risk-accept';
 import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { formatList, formatRelative, plural } from '@/lib/format';
@@ -66,6 +72,13 @@ export function PosturePage() {
   const overview = usePostureOverview(scope !== null);
   const checks = usePostureChecks({ accountId, severity, page, pageSize: PAGE_SIZE }, scope !== null);
   const openCheck = checks.data?.items.find((item) => item.id === params.get('checagem')) ?? null;
+  // Os aceites de risco da última varredura (o nó de antes responde 404: nada aceito).
+  const acceptances = usePostureAcceptances(scope !== null);
+  const acceptedByKey = new Map((acceptances.data?.items ?? []).map((item) => [item.key, item.acceptance]));
+  const acceptedIn = new Map(
+    (acceptances.data?.accounts ?? []).map((item) => [item.accountId, item.accepted]),
+  );
+  const acceptanceOf = (check: PostureCheck) => acceptedByKey.get(postureFindingKey(check)) ?? null;
 
   const update = (changes: Record<string, string | null>, { keepPage = false } = {}) =>
     setParams((previous) => {
@@ -139,19 +152,29 @@ export function PosturePage() {
       card: 'title',
       header: 'Checagem',
       className: 'min-w-64',
-      cell: (row) => (
-        <button
-          type="button"
-          className="text-left font-medium hover:underline"
-          onClick={(event) => {
-            event.stopPropagation();
-            update({ checagem: row.id }, { keepPage: true });
-          }}
-        >
-          {row.title}
-          <span className="block font-mono text-xs font-normal text-muted-foreground">{row.checkId}</span>
-        </button>
-      ),
+      cell: (row) => {
+        const accepted = acceptanceOf(row);
+        return (
+          <>
+            <button
+              type="button"
+              className="text-left font-medium hover:underline"
+              onClick={(event) => {
+                event.stopPropagation();
+                update({ checagem: row.id }, { keepPage: true });
+              }}
+            >
+              {row.title}
+              <span className="block font-mono text-xs font-normal text-muted-foreground">{row.checkId}</span>
+            </button>
+            {accepted && (
+              <span className="mt-1 block">
+                <AcceptedBadge acceptance={accepted} />
+              </span>
+            )}
+          </>
+        );
+      },
     },
     {
       key: 'conta',
@@ -178,6 +201,7 @@ export function PosturePage() {
             key={item.accountId}
             account={item}
             warningBelow={warningBelow}
+            accepted={acceptedIn.get(item.accountId) ?? 0}
             onShowChecks={() => update({ conta: item.accountId, severidade: null, checagem: null })}
           />
         ))}
@@ -246,7 +270,7 @@ export function PosturePage() {
           openCheck ? `${openCheck.checkId} · conta ${openCheck.accountId} · ${openCheck.region}` : undefined
         }
       >
-        {openCheck && <CheckDetail check={openCheck} />}
+        {openCheck && me && <CheckDetail check={openCheck} me={me} acceptance={acceptanceOf(openCheck)} />}
       </Sheet>
     </PostureShell>
   );
@@ -255,10 +279,13 @@ export function PosturePage() {
 function AccountCard({
   account,
   warningBelow,
+  accepted,
   onShowChecks,
 }: {
   account: PostureAccount;
   warningBelow: number;
+  /** Reprovadas com o risco aceito pelo cliente: saem das pendências. */
+  accepted: number;
   onShowChecks: () => void;
 }) {
   const failed = POSTURE_SEVERITIES.filter((severity) => account.failedBySeverity[severity] > 0);
@@ -300,6 +327,8 @@ function AccountCard({
             .
             {account.unknown > 0 &&
               ` ${account.unknown} ${account.unknown === 1 ? 'não lida' : 'não lidas'}, fora da nota.`}
+            {accepted > 0 &&
+              ` ${plural(account.failed - accepted, 'pendente', 'pendentes')} e ${plural(accepted, 'risco aceito', 'riscos aceitos')}.`}
           </p>
           {account.failed > 0 && (
             <Button variant="secondary" size="sm" onClick={onShowChecks}>
@@ -433,7 +462,16 @@ function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scop
   );
 }
 
-function CheckDetail({ check }: { check: PostureCheck }) {
+function CheckDetail({
+  check,
+  me,
+  acceptance,
+}: {
+  check: PostureCheck;
+  me: Me;
+  acceptance: RiskAcceptance | null;
+}) {
+  const key = postureFindingKey(check);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -469,6 +507,16 @@ function CheckDetail({ check }: { check: PostureCheck }) {
           </p>
         )}
       </section>
+      <OriginRemediations
+        me={me}
+        origin={{ kind: 'posture_finding', id: key, label: check.title }}
+        defaultTitle={check.title}
+      />
+      <RiskAcceptPanel
+        me={me}
+        subject={{ kind: 'posture_finding', id: key, label: check.title.slice(0, 500) }}
+        acceptance={acceptance}
+      />
       {check.references.length > 0 && (
         <section aria-label="Referências" className="space-y-1">
           <h3 className="text-sm font-semibold">Referências</h3>

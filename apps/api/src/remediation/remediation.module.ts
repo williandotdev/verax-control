@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { PostureModule } from '../posture/posture.module.js';
+import { PostureAcceptancesController } from './posture-acceptances.controller.js';
+import { PostureAcceptancesService } from './posture-acceptances.service.js';
 import {
   RemediationActionsController,
   RemediationPlanController,
@@ -13,8 +16,15 @@ import { RiskAcceptancesService } from './risk-acceptances.service.js';
  * `RiskAcceptancesService.accept` e `activeRiskAcceptances`) e a revisão de acessos (origem `access_review`).
  */
 @Module({
-  controllers: [RemediationActionsController, RemediationPlanController, RiskAcceptancesController],
-  providers: [RemediationService, RiskAcceptancesService],
+  // Os achados aceitos contam só na última varredura de cada conta (`PostureService.latestScans`).
+  imports: [PostureModule],
+  controllers: [
+    RemediationActionsController,
+    RemediationPlanController,
+    PostureAcceptancesController,
+    RiskAcceptancesController,
+  ],
+  providers: [RemediationService, RiskAcceptancesService, PostureAcceptancesService],
   exports: [RemediationService, RiskAcceptancesService],
 })
 export class RemediationModule {}
