@@ -79,7 +79,10 @@ export function failureHint(code: string): string {
   if (code.startsWith('node_rollback_failed:')) {
     return 'Nem a versão de antes subiu: entre no nó (journalctl -u verax-update) antes de qualquer outra coisa.';
   }
-  if (code.startsWith('node_failed:')) return 'O host recusou o pedido antes de mexer no nó.';
+  if (code.startsWith('node_failed:')) {
+    // No nó na AWS, depois dos dois-pontos vem o código do instalador (ou o estado do SSM, se ele nem rodou).
+    return 'O nó não ficou na versão nova. O código depois de "node_failed:" diz o motivo; no nó na AWS, a saída completa está no comando do SSM.';
+  }
   if (code === 'update_timeout')
     return 'O host não respondeu no prazo: a VM está ligada e com o atualizador?';
   if (code === 'health_failed') return 'A API pública do nó não respondeu depois da atualização.';

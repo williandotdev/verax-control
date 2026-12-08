@@ -471,6 +471,8 @@ if $customer; then
   systemctl enable verax-customer-bootstrap.service >/dev/null
 elif [[ -f /etc/systemd/system/verax-customer-bootstrap.service ]]; then
   systemctl disable verax-customer-bootstrap.service >/dev/null 2>&1 || true
+  # Um `failed` de quando o nó era de cliente não vale mais: sai, para não parecer falha desta versão.
+  systemctl reset-failed verax-customer-bootstrap.service >/dev/null 2>&1 || true
 fi
 systemctl restart verax-node.service
 systemctl start verax-backup.timer
