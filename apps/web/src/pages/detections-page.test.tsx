@@ -1318,6 +1318,61 @@ describe('Detecções: análise e exportação', () => {
     expect(text).not.toContain('"Alerta";');
   });
 
+  /** O arquivo baixado pela exportação em OCSF, já separado em registros. */
+  async function ocsfDownload(path: string, me = demoMe('analista_cliente')) {
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:teste';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    renderAt(path, { me });
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Exportar (OCSF)' }));
+    expect(
+      await screen.findByText(/^\d+ registros? exportados? em OCSF 1\.10\.0, do período inteiro/),
+    ).toBeInTheDocument();
+    const blob = blobs[0] as Blob;
+    expect(blob.type).toBe('application/x-ndjson');
+    const text = await blob.text();
+    const link = click.mock.contexts[0] as HTMLAnchorElement;
+    return {
+      text,
+      file: link.download,
+      records: text
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as Record<string, unknown> & { class_uid: number }),
+    };
+  }
+
+  it('exporta em OCSF (JSON Lines) os alertas do período, sem o evento bruto', async () => {
+    const me = demoMe('analista_cliente');
+    const { text, file, records } = await ocsfDownload('/?visao=alertas&severidade=critical', me);
+    expect(file).toMatch(/^verax-ocsf-alertas-\d{4}-\d{2}-\d{2}\.jsonl$/);
+    expect(records.length).toBeGreaterThan(1);
+    // Alertas (Detection Finding) e, se houver, vulnerabilidades (Vulnerability Finding), todos do cliente da sessão.
+    expect(records.every((record) => [2004, 2002].includes(record.class_uid))).toBe(true);
+    expect(records.some((record) => record.class_uid === 2004)).toBe(true);
+    for (const record of records) {
+      expect(record).toMatchObject({ category_uid: 2, metadata: { tenant_uid: me.scopeTenantId } });
+    }
+    // O período inteiro: a severidade escolhida na tela não filtra o arquivo.
+    expect(records.some((record) => record['severity_id'] !== 5)).toBe(true);
+    expect(text).not.toMatch(/"raw_data"|"rawEvent"/);
+  });
+
+  it('na visão Incidentes, exporta os incidentes como Incident Finding', async () => {
+    const { file, records } = await ocsfDownload('/?visao=incidentes');
+    expect(file).toMatch(/^verax-ocsf-incidentes-/);
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((record) => record.class_uid === 2005)).toBe(true);
+    expect(records.map((record) => (record['unmapped'] as { incident_uid: string }).incident_uid)).toContain(
+      INCIDENT,
+    );
+  });
+
   it('a análise só aparece para quem lê relatórios', async () => {
     const me = demoMe('analista_cliente');
     renderAt('/?analise=mitre', {

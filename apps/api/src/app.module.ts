@@ -22,6 +22,7 @@ import { DetectionRulesModule } from './detection-rules/detection-rules.module.j
 import { WafBlocksModule } from './waf-blocks/waf-blocks.module.js';
 import { DetectionsModule } from './detections/detections.module.js';
 import { EscalationModule } from './escalation/escalation.module.js';
+import { ExportModule } from './export/export.module.js';
 import { FindingsModule } from './findings/findings.module.js';
 import type { RawEventReader } from './findings/raw-events.js';
 import { HealthModule } from './health/health.module.js';
@@ -67,6 +68,7 @@ export class AppModule {
         FindingsModule.register(options.rawEvents),
         IncidentsModule,
         DetectionsModule,
+        ExportModule,
         DetectionRulesModule,
         DetectionCoverageModule,
         WafBlocksModule,

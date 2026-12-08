@@ -4,6 +4,8 @@ import {
   type Finding,
   type Incident,
   type IncidentDetail,
+  incidentTitleOf,
+  parseCorrelationKeys,
 } from '@verax/shared';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { formatList, plural } from '@/lib/format';
@@ -16,28 +18,12 @@ import { formatList, plural } from '@/lib/format';
 type Keys = Partial<Record<CorrelationKind, string[]>>;
 
 export function parseKeys(keys: readonly string[]): Keys {
-  const parsed: Keys = {};
-  for (const key of keys) {
-    const separator = key.indexOf(':');
-    const kind = key.slice(0, separator) as CorrelationKind;
-    (parsed[kind] ??= []).push(key.slice(separator + 1));
-  }
-  return parsed;
+  return parseCorrelationKeys(keys);
 }
 
-/** Título curto: pelo elo mais forte do agrupamento (chave, usuário, IP e, por fim, recurso). */
+/** Título curto: pelo elo mais forte do agrupamento (chave, usuário, IP e, por fim, recurso), o mesmo da exportação. */
 export function incidentTitle(incident: Pick<Incident, 'keys'>): string {
-  const keys = parseKeys(incident.keys);
-  const [key] = keys.key ?? [];
-  const [user] = keys.user ?? [];
-  const [ip] = keys.ip ?? [];
-  const [resource] = keys.resource ?? [];
-  if (key) return `Atividade suspeita com a chave de acesso ${key}`;
-  if (user)
-    return user === 'root' ? 'Atividade suspeita do usuário root' : `Atividade suspeita do usuário ${user}`;
-  if (ip) return `Ataque a partir do IP ${ip}`;
-  // A pessoa pode confirmar um alerta sem usuário, chave, IP nem recurso: o incidente fica sem elo.
-  return resource ? `Atividade suspeita no recurso ${resource}` : 'Incidente confirmado';
+  return incidentTitleOf(incident.keys);
 }
 
 /** O que cada evento da AWS significa, no passado. */

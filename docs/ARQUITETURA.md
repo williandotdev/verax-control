@@ -4627,6 +4627,95 @@ Postgres, a tabela `Notification`, e o worker entrega. Nenhum e-mail sai de dent
   `node.conf`. Sem o e-mail, o `worker.env` não muda, e o worker sobe com `none`. Nos nós de clientes, o SMTP é o da
   Verax (decisão D-16, sem SES).
 
+## Exportação em OCSF (`packages/shared/src/ocsf/` e `apps/api/src/export/`, 04/12/2026)
+
+Decisão do responsável (04/12/2026): o [OCSF](https://schema.ocsf.io) é **vocabulário e formato de saída**, não modelo de
+armazenamento. As tabelas continuam as mesmas; a exportação converte na hora, por funções puras de `@verax/shared`
+(`findingToOcsf` e `incidentToOcsf`), as mesmas na API e na demonstração.
+
+- **Versão:** OCSF 1.10.0, a estável de 20/11/2026 (`OCSF_VERSION`), declarada em `metadata.version` de todo registro.
+- **Classes:**
+  - o alerta vira **Detection Finding (2004)**;
+  - a vulnerabilidade (o mesmo critério de `isVulnerabilityFinding`: Inspector, a cópia dele no Security Hub e o detector
+    do agente) com CVE ou boletim vira **Vulnerability Finding (2002)**, com `vulnerabilities[].cve.uid` ou
+    `advisory.uid`; sem identificador (o detector de código do Inspector), sai como 2004, porque a 2002 exige um dos dois;
+  - o incidente vira **Incident Finding (2005)**, com os alertas em `finding_info_list` (até 100; o total em
+    `unmapped.finding_count`).
+- **Campos:** os obrigatórios de cada classe e os recomendados que o achado tem:
+  - `severity_id`, `status_id`, `status_code` (o status da Verax e, fechado, o desfecho: `legitimate/false_positive`),
+    `status_detail` (o desfecho em texto) e `message`;
+  - `finding_info`: `uid` (o ID do alerta), `title`, `types` (o tipo na origem, só no GuardDuty, no Security Hub e no
+    Access Analyzer), `data_sources`, `analytic` (regra, com o ID dela), `attacks` (ATT&CK: cada tática e cada técnica
+    num item, sem par inventado), os horários e o link do item no painel (`src_url`);
+  - `metadata.product` (Verax Control, da Verax) e `metadata.tenant_uid` (o cliente);
+  - o perfil `cloud` quando a origem é uma conta de provedor: `cloud.provider`, `cloud.account` (o tipo AWS Account, GCP
+    Project ou Other para o Cloudflare), `cloud.region` e, na GCP, `project_uid`. O alerta do agente numa instância sai
+    sem o perfil (a Verax não sabe a nuvem), com o agente em `resources`;
+  - `resources`, `observables` (IP, usuário, chave de acesso, recurso, conta e CVE) e `evidences` (a chamada da API, o
+    usuário com a chave e o IP de origem). O nome do observável é o caminho de um atributo do próprio registro, como o
+    OCSF pede (o teste confere que o valor está lá); o valor que a classe não tem onde pôr (o IP, o usuário e a chave na
+    2002, que não tem `evidences`; a chave sem o nome do usuário) vai em `unmapped` (`src_ip`, `user_name`,
+    `credential_uid`), e o observável aponta para lá. O SIEM cruza os registros pelo tipo do observável (`type_id`);
+  - `is_alert` só no alerta em aberto que não é vulnerabilidade (vulnerabilidade é risco mapeado, não alerta, com ou sem
+    CVE);
+  - no incidente: `start_time`/`end_time`, `resolved_time`, o veredito True Positive quando quem confirmou está registrado
+    (`createdById`; o incidente do agrupamento automático de antes de 17/11/2026 sai sem veredito, que ninguém deu), o
+    responsável ou, sem ele, o cliente como `assignee_group`, os `attacks` e, em `unmapped`, o ID do incidente
+    (`incident_uid`, o mesmo nome com que o alerta aponta o incidente dele), a nota de risco, o total de alertas e as
+    entidades (`entities`: os IPs, usuários, chaves, recursos e contas do agrupamento, que a classe 2005 não tem onde pôr;
+    os observáveis do incidente apontam para lá).
+- **Tabela única** (`ocsf-enums.ts`, o contrato com o SIEM do cliente):
+
+  | Verax                                   | OCSF                                                                                             |
+  | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+  | Severidade crítica, alta, média, baixa  | `severity_id` 5 Critical, 4 High, 3 Medium, 2 Low                                                |
+  | Alerta novo                             | `status_id` 1 New, atividade Create (Update se já mudou depois de gravado)                       |
+  | Alerta em análise                       | 2 In Progress, Update                                                                            |
+  | Alerta legítimo                         | 3 Suppressed, Close (o desfecho no `status_code`)                                                |
+  | Alerta resolvido                        | 4 Resolved, Close                                                                                |
+  | Incidente aberto, em análise, resolvido | 1 New (Create; Update se já mudou), 2 In Progress (Update), 4 Resolved (Close)                   |
+  | Desfecho                                | `status_detail` e o veredito da tabela (falso positivo, benigno, duplicado, verdadeiro positivo) |
+
+  `type_uid` é `class_uid * 100 + activity_id`. A exportação é o retrato do estado atual: `time` é sempre a última
+  mudança do item (`updatedAt`), e só avança de uma exportação para a outra; Create fica só para o item que nunca mudou
+  depois de gravado (`ocsfActivityOf`). O alerta reaberto (pela pessoa, ou pelo sistema quando a versão nova passa da
+  exceção ampla) e o incidente reaberto saem como Update, com a hora da reabertura, depois do Close que o SIEM já
+  recebeu: quem guarda o último estado por `finding_info.uid` (ou `unmapped.incident_uid`) pelo maior `time` fica com o
+  certo. O teste confere cada número contra a lista do esquema oficial.
+
+- **Nada de log bruto** (regra de produto de 04/12/2026): a rota lê só colunas do achado, por um `select` explícito. Nunca
+  o evento do índice, `raw_data`, a evidência do ALB (as amostras), a mudança registrada nem os motivos da severidade.
+- **A rota:** `GET /v1/export/ocsf?type=findings|incidents&from=&to=&limit=&cursor=` (contrato em
+  `packages/shared/src/ocsf/ocsf-export.ts`).
+  - JSON Lines (`application/x-ndjson`, um registro por linha), `Cache-Control: no-store`.
+  - Permissão de leitura dos alertas (todos os papéis do cliente) e, para os incidentes, também a dos incidentes; sempre
+    pelo `prisma.scoped()`, o cliente da sessão.
+  - Intervalo: as duas pontas juntas, até 365 dias e dentro do histórico do plano (o mesmo 400 dos filtros das telas). Sem
+    intervalo, os últimos 30 dias. No alerta vale a data do evento; no incidente, a atividade que cruza o intervalo.
+  - Teto por página: 1.000 alertas (padrão 500) ou 200 incidentes (padrão 100). O cursor é opaco e leva só a posição: a
+    data que não muda (o evento no alerta, a criação no incidente) e o ID. Não pula nem repete os itens que já existiam
+    quando a exportação começou, mesmo com alerta novo chegando; o de um tipo não serve para o outro (400). O cursor
+    seguinte vem em `X-Next-Cursor` (sem ele, acabou) e o total, na primeira página, em `X-Total-Count`; o CORS expõe os
+    dois.
+  - **Retrato, não fluxo:** cada exportação é o intervalo pela data do evento, no estado atual. Não há filtro por
+    alteração: o alerta chega minutos depois do evento (a trilha da AWS, de 5 a 15 min; os achados lidos pela API da AWS
+    trazem a data da origem, que pode ser de horas antes), e o fechamento de um alerta antigo não muda a data do evento
+    dele. A importação periódica precisa sobrepor as janelas (exportar de novo o dia anterior, por exemplo) ou reexportar
+    o período; o SIEM fica com o estado certo pelo maior `time` de cada item.
+- **Painel:** "Exportar (OCSF)", discreto ao lado do "Exportar CSV" na lista da tela Detecções. Na visão Incidentes, os
+  incidentes; nas outras, os alertas (com as vulnerabilidades). Leva só o período da tela, não os outros filtros (é para o
+  SIEM do cliente, que filtra do lado dele), até 10.000 registros (`OCSF_EXPORT_MAX_RECORDS`): passou disso, pede um
+  período menor. Cada linha é conferida (classe e versão) antes de entrar no arquivo `.jsonl`. Quem integra pela API segue
+  o cursor sem esse teto. A dica do botão avisa que é o retrato do período pela data do evento.
+- **Esquema oficial nos testes:** `packages/shared/src/ocsf/schema/` tem um recorte do JSON Schema oficial das três
+  classes (Apache-2.0, com o `LICENSE`, o `NOTICE`, a atribuição e a modificação descritas no `README.md` da pasta),
+  gerado por `scripts/update-ocsf-schema.mjs`. O validador mínimo dos testes (`json-schema.ts`) para em palavra-chave que
+  não conhece, em vez de passar sem conferir. O recorte não vai para o pacote do painel.
+- **Fica para depois:** a postura como Compliance Finding (2003); o Parquet para o Security Lake (fonte própria na conta
+  do cliente); os filtros da tela na exportação; um modo "alterados desde" (pelo `updatedAt`, com cursor próprio, porque
+  essa data muda) para a importação periódica sem sobrepor janelas; o tipo da conta do Cloudflare e o tipo do usuário da
+  origem (IAMUser, AssumedRole...) saem como Other (99), com o nome, porque o OCSF não tem par.
+
 ## Tela Detecções: arrumação e leitura (auditoria de UX de 25/11/2026)
 
 _(propostas aprovadas da auditoria de UX, implementadas em 26/11/2026; a E-01, o mapa em faixa compacta, foi recusada: a
