@@ -71,13 +71,8 @@ export function TenantsPage() {
   return (
     <AdminShell
       title="Clientes"
-      description="Empresas atendidas pela Verax."
-      details={
-        <p>
-          Cada cliente nasce com o primeiro administrador dele. Desativar um cliente bloqueia o acesso dos
-          usuários dele, sem apagar o histórico.
-        </p>
-      }
+      description="Empresas atendidas pela Verax. Desativar um cliente bloqueia o acesso dos usuários dele, sem apagar o histórico."
+      details={<p>Cada cliente nasce com o primeiro administrador dele.</p>}
       needsTenant={false}
       action={<Button onClick={() => setOpen(NEW)}>Novo cliente</Button>}
     >
