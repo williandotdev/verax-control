@@ -5,7 +5,7 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
   return (
     <input
       className={cn(
-        'h-10 w-full rounded-md border border-border-strong bg-surface-raised px-3 text-sm placeholder:text-subtle-foreground disabled:opacity-50 aria-invalid:border-critical',
+        'h-10 w-full rounded-field border border-border-strong bg-surface-raised px-3.5 text-sm placeholder:text-subtle-foreground disabled:opacity-50 aria-invalid:border-critical',
         className,
       )}
       {...props}
@@ -17,7 +17,7 @@ export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
   return (
     <textarea
       className={cn(
-        'min-h-20 w-full rounded-md border border-border-strong bg-surface-raised px-3 py-2 text-sm placeholder:text-subtle-foreground disabled:opacity-50 aria-invalid:border-critical',
+        'min-h-20 w-full rounded-field border border-border-strong bg-surface-raised px-3.5 py-2.5 text-sm placeholder:text-subtle-foreground disabled:opacity-50 aria-invalid:border-critical',
         className,
       )}
       {...props}

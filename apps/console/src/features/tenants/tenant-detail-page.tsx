@@ -161,7 +161,7 @@ export function TenantDetailPage() {
       <header className="space-y-3">
         <BackLink />
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold">{data.company.legalName}</h1>
+          <h1 className="text-page">{data.company.legalName}</h1>
           <TenantStateBadge state={data.state} />
           <BillingBadge mode={data.billingMode} />
           <HostingBadge hosting={data.hosting} />

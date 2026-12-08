@@ -46,7 +46,7 @@ export function ConfirmDialog({
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
       <Dialog.Portal>
-        <div aria-hidden className="pointer-events-auto fixed inset-0 z-50 bg-foreground/30" />
+        <div aria-hidden className="overlay pointer-events-auto fixed inset-0 z-50" />
         <Dialog.Content
           data-sheet=""
           onOpenAutoFocus={() => {
@@ -59,11 +59,13 @@ export function ConfirmDialog({
             if (target?.isConnected && !target.hasAttribute('disabled')) target.focus();
             else fallbackFocus?.current?.focus();
           }}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-surface shadow-lg focus:outline-none"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col rounded-panel border bg-surface shadow-float focus:outline-none"
         >
           <header className="flex items-start justify-between gap-3 border-b px-5 py-4">
             <div className="min-w-0 space-y-1">
-              <Dialog.Title className="text-lg font-semibold wrap-anywhere">{title}</Dialog.Title>
+              <Dialog.Title className="text-lg font-semibold tracking-tight wrap-anywhere">
+                {title}
+              </Dialog.Title>
               <Dialog.Description className="text-sm text-muted-foreground wrap-anywhere">
                 {description}
               </Dialog.Description>

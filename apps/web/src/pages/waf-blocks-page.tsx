@@ -120,7 +120,7 @@ export function WafBlocksPage() {
   if (entries.data === null || overview.data === null) {
     return (
       <section className="space-y-4">
-        <h1 className="text-2xl font-semibold">Bloqueios</h1>
+        <h1 className="text-page">Bloqueios</h1>
         <EmptyState
           title="Esta tela chega com a próxima versão do servidor"
           description="O servidor deste cliente ainda não lê o WAF. Depois da atualização, os bloqueios aparecem aqui sozinhos."
@@ -222,7 +222,7 @@ export function WafBlocksPage() {
   return (
     <section className="space-y-4">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Bloqueios</h1>
+        <h1 className="text-page">Bloqueios</h1>
         <p className="text-sm text-muted-foreground">
           O que o WAF da sua conta AWS já barra: os IPs e as impressões digitais de TLS (JA4/JA3) das listas
           usadas por regras de bloqueio, de onde cada lista vem e desde quando cada valor está nela. Só

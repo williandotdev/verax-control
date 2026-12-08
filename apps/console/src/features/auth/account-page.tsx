@@ -290,7 +290,7 @@ function TotpCard() {
 export function AccountPage() {
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Minha conta</h1>
+      <h1 className="text-page">Minha conta</h1>
       <PasswordCard />
       <TotpCard />
     </div>

@@ -40,7 +40,7 @@ function History({ config }: { config: LegalKindConfig }) {
             Textos legais
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">Histórico: {config.title}</h1>
+        <h1 className="text-page">Histórico: {config.title}</h1>
       </header>
       {audit.isPending && <LoadingState label="Carregando o histórico" />}
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
