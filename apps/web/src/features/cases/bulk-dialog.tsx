@@ -263,7 +263,7 @@ function BulkForm({
             <label
               key={option}
               className={cn(
-                'flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring',
+                'flex min-h-11 cursor-pointer items-start gap-2 rounded-field border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring',
                 action === option && 'border-primary bg-primary/5',
               )}
             >
@@ -317,7 +317,7 @@ function BulkForm({
         ))}
 
       {critical > 0 && (
-        <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-md border border-critical/50 bg-critical/5 p-3 text-sm">
+        <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-field border border-critical/50 bg-critical/5 p-3 text-sm">
           <input
             type="checkbox"
             className={cn(CHECKBOX, 'mt-0.5')}
@@ -341,7 +341,7 @@ function BulkForm({
       )}
 
       {protectedCount > 0 && (
-        <div className="flex items-start gap-2 rounded-md border border-medium/70 bg-medium/15 p-3 text-sm">
+        <div className="flex items-start gap-2 rounded-field border border-medium/70 bg-medium/15 p-3 text-sm">
           <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0">
             <p className="font-medium">
@@ -388,7 +388,7 @@ function BulkForm({
               <label
                 key={option}
                 className={cn(
-                  'flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring',
+                  'flex min-h-11 cursor-pointer items-start gap-2 rounded-field border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring',
                   closeReason === option && 'border-primary bg-primary/5',
                 )}
               >
@@ -437,7 +437,7 @@ function BulkForm({
       </div>
 
       {inParts !== null && (
-        <p role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+        <p role="status" className="rounded-field border p-3 text-sm text-muted-foreground">
           {inParts}
         </p>
       )}
@@ -464,7 +464,7 @@ function BulkForm({
         </p>
       )}
       {problem !== null && (
-        <p role="alert" className="rounded-md border border-critical/40 bg-critical/5 p-3 text-sm">
+        <p role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {problem.message}
         </p>
       )}
@@ -478,7 +478,7 @@ function ScopeSummary({ scope, changed }: { scope: BulkScope; changed: number | 
   return (
     <section
       aria-label="O que vai ser tratado"
-      className="space-y-2 rounded-md border bg-foreground/[0.03] p-3 text-sm"
+      className="space-y-2 rounded-field border bg-foreground/[0.03] p-3 text-sm"
     >
       <p>
         {scope.cases !== null && (

@@ -164,7 +164,7 @@ export function DetectionDetailModal({
       }}
     >
       <Dialog.Portal>
-        <div aria-hidden className="pointer-events-auto fixed inset-0 z-40 bg-foreground/30" />
+        <div aria-hidden className="overlay pointer-events-auto fixed inset-0 z-40" />
         <Dialog.Content
           ref={container}
           data-sheet=""
@@ -190,10 +190,10 @@ export function DetectionDetailModal({
           // Um clique no fundo não fecha (e não perde o texto ainda não enviado): só Esc ou o X.
           onPointerDownOutside={(event) => event.preventDefault()}
           className={cn(
-            'fixed z-50 flex flex-col bg-surface shadow-lg focus:outline-none',
+            'fixed z-50 flex flex-col bg-surface shadow-float focus:outline-none',
             // No celular, a tela inteira; do tablet para cima, uma janela grande no centro, da mesma altura em todo item.
             'max-md:inset-0 max-md:h-dvh max-md:w-full',
-            'md:top-1/2 md:left-1/2 md:h-[calc(100dvh-4rem)] md:max-h-240 md:w-[calc(100vw-4rem)] md:max-w-4xl md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl md:border',
+            'md:top-1/2 md:left-1/2 md:h-[calc(100dvh-4rem)] md:max-h-240 md:w-[calc(100vw-4rem)] md:max-w-4xl md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-panel md:border',
           )}
         >
           <header className="flex items-start justify-between gap-3 border-b px-4 py-3 md:px-6 md:py-4">

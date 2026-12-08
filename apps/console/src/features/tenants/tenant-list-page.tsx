@@ -2,6 +2,7 @@ import { UserPlus } from 'lucide-react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { Explainer } from '@/components/ui/explainer';
 import { formatDateTime, PLAN_LABELS, plural } from '@/lib/format';
 import { stepLabel } from './labels';
 import { useTenants } from './queries';
@@ -19,9 +20,11 @@ export function TenantListPage() {
         <div className="max-w-3xl space-y-1">
           <h1 className="text-page">Clientes</h1>
           <p className="text-sm text-muted-foreground">
-            Os ambientes dos clientes: os que compraram pelo site e os de contrato direto, cadastrados aqui. O
-            provisionamento é o mesmo para os dois; o detalhe mostra cada passo.
+            Os ambientes dos clientes, do site e de contrato direto.
           </p>
+          <Explainer about="Clientes">
+            <p>O provisionamento é o mesmo para os dois; o detalhe mostra cada passo.</p>
+          </Explainer>
         </div>
         <Link to="/clientes/novo" className={buttonVariants()}>
           <UserPlus aria-hidden />
@@ -44,7 +47,7 @@ export function TenantListPage() {
         />
       )}
       {tenants.data !== undefined && tenants.data.tenants.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border bg-surface">
+        <div className="overflow-x-auto rounded-field border bg-surface">
           <table className="w-full text-sm">
             <caption className="sr-only">Clientes, dos mais novos para os mais antigos</caption>
             <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">

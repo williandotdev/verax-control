@@ -38,7 +38,8 @@ export function PlanPage() {
   return (
     <AdminShell
       title="Plano e uso"
-      description="O plano do seu ambiente e quanto dele já está em uso. Os limites vêm da configuração do ambiente: para ampliar, fale com a Verax."
+      description="O plano do seu ambiente e quanto dele já está em uso."
+      details={<p>Os limites vêm da configuração do ambiente: para ampliar, fale com a Verax.</p>}
     >
       {hasTenant && <PlanContent />}
     </AdminShell>
@@ -104,7 +105,7 @@ function VolumeBand({ ratio, data }: { ratio: number; data: PlanUsage }) {
     <div
       role="status"
       className={cn(
-        'flex items-start gap-2 rounded-md border p-3 text-sm',
+        'flex items-start gap-2 rounded-field border p-3 text-sm',
         over ? 'border-high/60 bg-high/10' : 'border-medium/70 bg-medium/15',
       )}
     >

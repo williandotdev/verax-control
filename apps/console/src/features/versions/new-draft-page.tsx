@@ -125,7 +125,7 @@ export function NewDraftPage({ config, Form }: { config: KindConfig; Form: Compo
       {versions.isError && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
 
       <section
-        className="grid gap-4 rounded-xl border bg-surface p-4 sm:grid-cols-3"
+        className="grid gap-4 glass rounded-panel p-5 sm:grid-cols-3"
         aria-label="Versão e ponto de partida"
       >
         <div className="flex flex-col gap-1">

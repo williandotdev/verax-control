@@ -22,7 +22,7 @@ function share(value: number, whole: number): string {
 
 function Statement({ caption, rows, base }: { caption: string; rows: StatementRow[]; base: number }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto rounded-field border">
       <table className="w-full text-sm">
         <caption className="px-3 pt-2 text-left font-medium">{caption}</caption>
         <thead className="text-left text-xs text-muted-foreground">
@@ -144,7 +144,7 @@ export function DreStatement({ simulation }: { simulation: DreSimulation }) {
   const { quote, monthly, setup, twelveMonths } = dre;
   const mode = quote.configuration.mode;
   return (
-    <section aria-labelledby={titleId} className="space-y-4 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={titleId} className="space-y-4 glass rounded-panel p-5">
       <header className="space-y-2">
         <h2 id={titleId} className="text-base font-semibold">
           DRE por cliente e por mês
@@ -165,7 +165,7 @@ export function DreStatement({ simulation }: { simulation: DreSimulation }) {
         </div>
       </header>
 
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-field border">
         <table className="w-full text-sm">
           <caption className="px-3 pt-2 text-left font-medium">Itens cotados</caption>
           <thead className="text-left text-xs text-muted-foreground">
@@ -246,7 +246,7 @@ export function DreStatement({ simulation }: { simulation: DreSimulation }) {
         />
       )}
 
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto rounded-field border">
         <table className="w-full text-sm">
           <caption className="px-3 pt-2 text-left font-medium">
             Doze meses (a implantação entra no primeiro)
@@ -285,7 +285,7 @@ export function DreStatement({ simulation }: { simulation: DreSimulation }) {
       </div>
 
       {dre.customerCloudEstimate !== null && (
-        <div className="rounded-lg border border-dashed p-3 text-sm">
+        <div className="rounded-field border border-dashed p-3 text-sm">
           <p className="font-medium">
             Custo estimado da infraestrutura do cliente (paga direto por ele, fora da DRE)
           </p>

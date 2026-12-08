@@ -39,7 +39,7 @@ export function AlbLoggingSteps({
   const enable = target === null ? null : enableAccessLogsCommand(target, bucket);
 
   return (
-    <details className="rounded-md border text-sm">
+    <details className="rounded-field border text-sm">
       <summary className="cursor-pointer px-3 py-2 font-medium wrap-anywhere">
         {manual
           ? 'Prefere fazer você mesmo? Os passos na sua conta AWS'

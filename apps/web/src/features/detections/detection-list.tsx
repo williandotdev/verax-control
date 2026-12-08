@@ -139,7 +139,7 @@ export function Frame<T>({
         tabIndex={0}
         // `relative`: os textos só para leitor de tela (posição absoluta) ficam presos à área que rola, e não alargam a página.
         className={cn(
-          'relative overflow-x-auto rounded-lg border focus-visible:outline-2 focus-visible:outline-ring',
+          'relative overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring',
           // A altura vem do quadro ao lado, e não das linhas; num quadro baixo, há um mínimo para ler.
           'in-data-[fill=true]:h-0 in-data-[fill=true]:min-h-96 in-data-[fill=true]:shrink-0 in-data-[fill=true]:grow in-data-[fill=true]:basis-0',
           'in-data-[fill=true]:overflow-y-auto in-data-[fill=true]:rounded-none in-data-[fill=true]:border-0',
@@ -424,7 +424,7 @@ function IncidentFindings({
   if (incident.isError) return <ErrorState error={incident.error} onRetry={() => void incident.refetch()} />;
   if (!incident.data) return <LoadingState rows={2} label="Carregando os alertas do incidente" />;
   return (
-    <ul className="divide-y rounded-md border bg-foreground/[0.02]">
+    <ul className="divide-y rounded-field border bg-foreground/[0.02]">
       {[...incident.data.findings].reverse().map((finding) => (
         <li
           key={finding.id}

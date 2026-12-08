@@ -2,20 +2,27 @@ import type { ComponentProps, ReactNode } from 'react';
 import { useId, useState } from 'react';
 import { EmptyState } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { Textarea } from '@/components/ui/field';
 import { useMe } from '@/features/session/session';
 import { errorMessage } from '@/lib/errors';
 
-/** Moldura das telas de cadastro: título, explicação curta e o botão principal. */
+/**
+ * Moldura das telas de cadastro: título, uma linha curta e o botão principal. O que explica mais vai para "Como funciona",
+ * fechado ao lado da linha.
+ */
 export function AdminShell({
   title,
   description,
+  details,
   action,
   needsTenant = true,
   children,
 }: {
   title: string;
   description: string;
+  /** A explicação longa, em "Como funciona" (fechado). */
+  details?: ReactNode;
   action?: ReactNode;
   /** Os cadastros do cliente pedem o cliente da sessão; o de clientes, não. */
   needsTenant?: boolean;
@@ -29,6 +36,7 @@ export function AdminShell({
         <div className="space-y-1">
           <h1 className="text-page">{title}</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
+          {details !== undefined && <Explainer about={title}>{details}</Explainer>}
         </div>
         {!missingTenant && action}
       </header>
@@ -177,7 +185,7 @@ export function ConfirmButton({
   }
   return (
     <div
-      className="space-y-3 rounded-md border border-critical/40 bg-critical/5 p-3"
+      className="space-y-3 rounded-field border border-critical/40 bg-critical/5 p-3"
       role="group"
       aria-label="Confirmação"
       aria-describedby={warningId}

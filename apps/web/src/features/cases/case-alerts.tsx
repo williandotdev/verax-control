@@ -145,7 +145,7 @@ export function CaseAlerts({
       ) : items.length === 0 ? (
         <EmptyState title="Nenhum alerta com esses filtros" />
       ) : (
-        <ul ref={list} className="divide-y rounded-md border">
+        <ul ref={list} className="divide-y rounded-field border">
           {items.map((item) => (
             <AlertRow
               key={item.finding.id}
@@ -186,7 +186,7 @@ export function CaseAlerts({
         <div
           role="region"
           aria-label="Ações nos alertas marcados"
-          className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-md border bg-surface-raised p-2 shadow-sm"
+          className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-field border bg-surface-raised p-2 shadow-sm"
         >
           <p role="status" className="min-w-0 flex-1 basis-32 text-sm">
             <strong>{alertCount(chosen.length)}</strong> {chosen.length === 1 ? 'marcado' : 'marcados'}

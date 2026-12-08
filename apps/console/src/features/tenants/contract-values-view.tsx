@@ -46,7 +46,7 @@ export function ContractValuesSection({
 }) {
   const values = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
   return (
-    <section aria-labelledby="valores-contrato" className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby="valores-contrato" className="space-y-3 glass rounded-panel p-5">
       <div className="space-y-1">
         <h2 id="valores-contrato" className="text-base font-semibold">
           Valores do contrato

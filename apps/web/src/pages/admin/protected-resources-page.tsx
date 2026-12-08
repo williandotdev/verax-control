@@ -76,7 +76,8 @@ export function ProtectedResourcesPage() {
   return (
     <AdminShell
       title="Lista de proteção"
-      description="Contas, identidades e recursos críticos do cliente. Um incidente que envolva um deles ganha +15 na nota de risco."
+      description="Contas, identidades e recursos críticos do cliente."
+      details={<p>Um incidente que envolva um deles ganha +15 na nota de risco.</p>}
       action={canWrite && <Button onClick={() => setOpen(NEW)}>Incluir item</Button>}
     >
       <DataTable

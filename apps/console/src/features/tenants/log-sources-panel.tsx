@@ -155,13 +155,13 @@ function NodeDetails({ node }: { node: NodeSyncView }) {
         </div>
       )}
       {node.platformMismatch && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           O servidor informou a plataforma {PLATFORM_LABELS[node.platform]}, que não é a do lugar deste
           cliente: nenhuma chave é enviada daqui até conferir a instalação.
         </div>
       )}
       {node.error !== null && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {NODE_ERROR_MESSAGES[node.error]}
         </div>
       )}
@@ -177,7 +177,7 @@ function NodeSyncStatus({ overview }: { overview: NodeSyncOverview }) {
         role="group"
         aria-label="Situação da sincronização"
         className={cn(
-          'flex items-start gap-2 rounded-lg border p-3 text-sm',
+          'flex items-start gap-2 rounded-field border p-3 text-sm',
           situation.tone === 'warning' && 'border-high/60 bg-high/10',
         )}
       >
@@ -478,7 +478,7 @@ function SourceDetail({
     <section
       id={`fonte-${source.id}`}
       aria-labelledby={headingId}
-      className="space-y-4 rounded-xl border border-border-strong p-4"
+      className="space-y-4 rounded-panel border border-border-strong p-4"
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 id={headingId} className="text-base font-semibold">
@@ -487,7 +487,7 @@ function SourceDetail({
         <SourceStatusBadge status={source.status} />
       </div>
       {failure !== undefined && source.code !== null && (
-        <div className="space-y-1 rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div className="space-y-1 rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           <p className="font-medium">
             {failure.message} <span className="font-mono text-xs text-critical-text">{source.code}</span>
           </p>
@@ -584,7 +584,7 @@ function SourceDetail({
         </ConfirmBySlug>
       )}
       {error !== undefined && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {error}
         </div>
       )}
@@ -617,7 +617,7 @@ export function LogSourcesPanel({ tenant }: { tenant: TenantDetail }) {
 
   const open = overview?.sources.find((source) => source.id === selected);
   return (
-    <section aria-labelledby="fontes-de-log" className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby="fontes-de-log" className="space-y-3 glass rounded-panel p-5">
       <h2 id="fontes-de-log" className="text-base font-semibold">
         Fontes de log
       </h2>

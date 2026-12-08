@@ -142,7 +142,7 @@ function RouteForm({
       onSubmit={submit}
       noValidate
       aria-label={route === null ? 'Declarar uma rota' : `Alterar a rota ${routeName(route)}`}
-      className="space-y-3 rounded-md border border-border-strong p-3"
+      className="space-y-3 rounded-field border border-border-strong p-3"
     >
       {route !== null && (
         <p className="text-sm wrap-anywhere">
@@ -277,7 +277,7 @@ export function RoutesPanel({
         {plural(items.length, 'rota declarada', 'rotas declaradas')} de {limit}.
       </p>
       {items.length > 0 && (
-        <ul aria-label={`Rotas declaradas do ${name}`} className="divide-y rounded-md border">
+        <ul aria-label={`Rotas declaradas do ${name}`} className="divide-y rounded-field border">
           {items.map((route) => (
             <li key={route.id} className="space-y-1.5 px-3 py-2">
               {editing === route.id ? (
