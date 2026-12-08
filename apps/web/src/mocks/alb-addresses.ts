@@ -1,6 +1,12 @@
 import {
   analyzeAddresses,
+  DEFAULT_EXECUTIVE_PERIOD_KIND,
+  executiveAlb,
+  executiveReportQuerySchema,
+  executiveWindow,
   type FindingDetail,
+  isFuturePeriod,
+  lastClosedPeriodStart,
   type IpNetworkType,
   type IpReputation,
   quietHours,
@@ -20,6 +26,7 @@ import {
   webAddressesSchema,
   type WebAddressInput,
   type WebAddressWindow,
+  type WebAlbPeriodSummary,
   type WebReport,
   webReportSchema,
 } from '@verax/shared';
@@ -687,6 +694,40 @@ function withoutSources<T extends { sources: unknown[] }>(value: T): T {
   return { ...value, sources: [] };
 }
 
+/**
+ * O load balancer no relatório executivo da demonstração: o período da semana ou do mês sobre os mesmos endereços, pela
+ * mesma função pura da API (`executiveAlb`). Sem balanceador cadastrado, nenhuma requisição.
+ */
+export function demoExecutiveAlbSummary(
+  period: { from: string; to: string },
+  withSources: boolean,
+  findings: readonly FindingDetail[],
+): WebAlbPeriodSummary {
+  const to = new Date(period.to);
+  const days = (to.getTime() - Date.parse(period.from)) / (24 * HOUR_MS);
+  const window: WebAddressWindow = days <= 1 ? '24h' : days <= 7 ? '7d' : '30d';
+  const data = demoAlbAddresses(window, undefined, findings, to);
+  if (!withSources) {
+    return {
+      ...period,
+      totals: { ...data.totals, requests: 0, blocked: 0, addresses: 0, outliers: 0 },
+      top: [],
+      outliers: [],
+      throughProxy: null,
+    };
+  }
+  return {
+    ...period,
+    totals: data.totals,
+    top: data.addresses.slice(0, 10),
+    outliers: data.addresses
+      .filter((item) => item.analysis.state === 'outlier')
+      .sort((a, b) => b.analysis.score - a.analysis.score || b.requests - a.requests)
+      .slice(0, 10),
+    throughProxy: data.throughProxy,
+  };
+}
+
 export function createAlbAddressHandlers(state: MockState, findings: ReadonlyMap<string, FindingDetail[]>) {
   const gate = () => {
     if (!state.me) return problem(401, 'Não autenticado');
@@ -718,6 +759,20 @@ export function createAlbAddressHandlers(state: MockState, findings: ReadonlyMap
       const own = findings.get(state.me?.scopeTenantId ?? '') ?? [];
       const data = demoAlbAddresses(query.data.window, query.data.source, own, new Date());
       return HttpResponse.json(hasSources() ? data : withoutSources(data));
+    }),
+    // O load balancer no relatório executivo (dois segmentos depois de `reports`: não cai no `:kind`).
+    http.get(`${API_URL}/v1/reports/executive/alb`, ({ request }) => {
+      const refused = gate();
+      if (refused) return refused;
+      const query = executiveReportQuerySchema.safeParse(params(request));
+      if (!query.success) return problem(400, 'Período inválido');
+      const now = new Date();
+      const kind = query.data.kind ?? DEFAULT_EXECUTIVE_PERIOD_KIND;
+      const start = query.data.start ?? lastClosedPeriodStart(kind, now);
+      if (isFuturePeriod(kind, start, now)) return problem(400, 'O período do relatório ainda não começou');
+      const { from, to } = executiveWindow(kind, start, now);
+      const own = findings.get(state.me?.scopeTenantId ?? '') ?? [];
+      return HttpResponse.json(executiveAlb(demoExecutiveAlbSummary({ from, to }, hasSources(), own), now));
     }),
     http.get(`${API_URL}/v1/web-logs/report`, ({ request }) => {
       const refused = gate();

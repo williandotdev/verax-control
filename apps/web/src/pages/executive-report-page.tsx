@@ -33,6 +33,12 @@ import {
   periodTitle,
   topTactics,
 } from '@/features/executive-report/model';
+import { useAccessReview } from '@/features/executive-report/access-review';
+import { accessReviewPages } from '@/features/executive-report/access-review-pages';
+import { AccessReviewSection } from '@/features/executive-report/access-review-section';
+import { albPages } from '@/features/executive-report/alb-pages';
+import { AlbSection } from '@/features/executive-report/alb-section';
+import { useExecutiveAlb } from '@/features/executive-report/alb-summary';
 import { useCriticalGuidance } from '@/features/executive-report/critical-guidance';
 import { criticalGuidancePages } from '@/features/executive-report/critical-guidance-pages';
 import { CriticalGuidanceSection } from '@/features/executive-report/critical-guidance-section';
@@ -75,8 +81,15 @@ export function ExecutiveReportPage() {
   const remediation = usePeriodRemediation(report.data);
   const guidance = useCriticalGuidance(report.data);
   const riskMap = useRiskMapSummary(scope !== null);
+  const alb = useExecutiveAlb(report.data);
+  const accessReview = useAccessReview(scope !== null);
   // O PDF sai com todas as seções: o botão espera as rotas das outras seções responderem (ou faltarem).
-  const sectionsReady = remediation !== undefined && guidance !== undefined && riskMap !== undefined;
+  const sectionsReady =
+    remediation !== undefined &&
+    guidance !== undefined &&
+    riskMap !== undefined &&
+    alb !== undefined &&
+    accessReview !== undefined;
   const setPrintTitle = usePrintTitle(report.data ? executiveFileName(kind, start) : null);
 
   const update = (changes: Record<string, string | null>) =>
@@ -143,7 +156,9 @@ export function ExecutiveReportPage() {
           <Report report={data} posture={periodPostureData} coverage={periodCoverageData} />
           <RemediationSections kind={kind} plan={remediation ?? null} />
           <CriticalGuidanceSection kind={kind} summary={guidance ?? null} />
+          <AlbSection alb={alb ?? null} />
           <RiskMapSection summary={riskMap ?? null} />
+          <AccessReviewSection status={accessReview ?? null} />
           <ExecutiveDocument
             report={data}
             posture={periodPostureData}
@@ -152,6 +167,8 @@ export function ExecutiveReportPage() {
               ...remediationPages(kind, remediation ?? null),
               ...criticalGuidancePages(kind, guidance ?? null),
               ...riskMapPages(riskMap ?? null),
+              ...albPages(kind, alb ?? null),
+              ...accessReviewPages(accessReview ?? null),
             ]}
             generatedAt={now}
           />

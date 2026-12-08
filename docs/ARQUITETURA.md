@@ -4801,7 +4801,7 @@ de origens e do detalhe do alerta do ALB.
    guard dos ataques web (404 desligado ou no nó de antes, e o painel diz que o servidor ainda não tem o recurso). O cliente
    é sempre o da sessão; o balanceador de outro cliente responde 404. O relatório executivo usa
    `WebAddressReportService.periodSummary` (exportado pelo `WebLogsModule`): os totais, os 10 principais, os fora do padrão e
-   a CDN no período.
+   a CDN no período, por `GET /v1/reports/executive/alb` (ver "Relatório executivo").
 6. **Desde quando.** A contagem começa na instalação da versão (sem releitura do S3: o registro dos objetos já lidos é o que
    impede contar duas vezes o tráfego por país, e reler os objetos antigos só para os endereços exigiria um segundo
    registro). A resposta traz `since`, a primeira hora guardada.
@@ -5845,8 +5845,22 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   **Plano de correções, riscos aceitos e próximos passos** (`remediation-*.ts(x)`): `GET /v1/remediation-summary`, por
   mês; a semana pede o mês em que começa e o seguinte, se virar, e conta só as feitas dentro dela. Os próximos passos
   (atrasadas e as dos próximos 30 dias) fecham o PDF.
-- **Seções que dependem de outras entregas** (revisão de acessos, load balancer) entram quando a funcionalidade de cada
-  uma estiver na `main`.
+  **Load balancer** (`alb-*.ts(x)`): `GET /v1/reports/executive/alb?kind=week|month&start=AAAA-MM-DD` (mesma query e
+  mesma janela do relatório; o caminho tem dois segmentos depois de `reports`, então não cai no `:kind`), no
+  `WebLogsModule` (`map/executive-alb.controller.ts`), com `findings:read` (a permissão dos relatórios do ALB) e o guard
+  dos ataques web: com os logs do balanceador desligados ou no nó de antes, 404 e a seção some. O período tem de caber
+  no histórico do plano, como no relatório (o agregado guarda 35 dias; o menor histórico é de 30). Lê só o agregado por
+  endereço e hora que já existe (`WebAddressHour`, 35 dias) por `WebAddressReportService.periodSummary`, recortado por
+  `executiveAlb` em `@verax/shared` (`executive-alb.ts`, a mesma função na demonstração): os totais (requisições,
+  barradas pelo WAF, endereços, fora do padrão), até 10 principais e até 10 fora do padrão com endereço, país, contagens,
+  nota e os motivos em uma frase, e as requisições por CDN ou proxy. Nenhuma linha de log. `partial` marca o período que
+  começa antes dos 35 dias guardados (a tela e o PDF avisam que os números são parciais); sem requisição, a página não
+  entra no PDF.
+  **Revisão de acessos** (`access-review*.ts(x)`): `GET /v1/access-reviews/status`, a situação de hoje (em dia, vence em
+  breve, vencida ou nunca revisado), a última concluída (quando e quem), identidades e marcadas para remover, o
+  vencimento e a em andamento. Só quem lê os usuários (`users:read`: o administrador do cliente e a equipe da Verax) pede;
+  analista e somente leitura (que receberiam 403) ficam sem a seção, como o nó de antes (404). Sem revisão nenhuma, a
+  página não entra no PDF.
 
 ## Torre: semáforo, saúde da coleta e pulso da operação
 

@@ -471,3 +471,9 @@
   max-width: 5.4in;
   white-space: normal;
 }
+
+/* O endereço IP na tabela do load balancer, em mono, como na tela. */
+.exec-table td.exec-mono {
+  font-family: var(--exec-mono);
+  font-size: 10.5pt;
+}
