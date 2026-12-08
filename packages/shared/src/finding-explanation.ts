@@ -1088,6 +1088,7 @@ const RULE_FAMILIES: Readonly<Record<string, string>> = {
   '100311': 'guardduty',
   '100312': 'guardduty',
   '100313': 'guardduty',
+  '100329': 'guardduty',
   '100322': 'waf',
   '100323': 'waf',
 };
@@ -1142,6 +1143,24 @@ const IAM_EVENTS = new Set([
   'DeleteVirtualMFADevice',
 ]);
 
+/** As chamadas do CloudTrail reconhecidas pelo nome do evento, quando não há a alteração gravada. */
+const CLOUDTRAIL_EVENTS = new Set([
+  'StopLogging',
+  'DeleteTrail',
+  'UpdateTrail',
+  'PutEventSelectors',
+  'DeleteEventDataStore',
+  'StopEventDataStoreIngestion',
+]);
+
+/** O compartilhamento de snapshot e de imagem, pelo nome do evento, quando não há a alteração gravada. */
+const SNAPSHOT_EVENTS = new Set([
+  'ModifySnapshotAttribute',
+  'ModifyImageAttribute',
+  'ModifyDBSnapshotAttribute',
+  'ModifyDBClusterSnapshotAttribute',
+]);
+
 /** A família pelo serviço da alteração ou, sem ela, pela regra e pelo nome do evento. */
 function familyOf(finding: ExplainableFinding, change: FindingChange | null): string | null {
   if (finding.source === 'guardduty') return 'guardduty_finding';
@@ -1154,13 +1173,12 @@ function familyOf(finding: ExplainableFinding, change: FindingChange | null): st
   if (byRule !== undefined) return byRule;
   const event = finding.eventName ?? '';
   if (event.includes('SecurityGroup')) return 'security_group';
-  if (['StopLogging', 'DeleteTrail', 'DeleteEventDataStore', 'StopEventDataStoreIngestion'].includes(event)) {
-    return 'cloudtrail';
-  }
+  if (CLOUDTRAIL_EVENTS.has(event)) return 'cloudtrail';
   if (['ScheduleKeyDeletion', 'DisableKey', 'PutKeyPolicy', 'CreateGrant'].includes(event)) return 'kms';
   if (event.startsWith('PutBucket') || event.startsWith('DeleteBucket')) return 's3';
   if (event === 'ConsoleLogin') return 'console_login';
-  if (event.startsWith('Modify') && event.includes('Attribute')) return 'snapshot';
+  // Só os atributos de compartilhamento: o ModifyInstanceAttribute (o user data, 100340) não é snapshot.
+  if (SNAPSHOT_EVENTS.has(event)) return 'snapshot';
   if (IAM_EVENTS.has(event)) return 'iam';
   return null;
 }
