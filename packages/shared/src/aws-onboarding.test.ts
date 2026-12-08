@@ -640,10 +640,11 @@ describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por pad
     for (const category of ['metrics', 'codebuild'] as const) {
       expect(awsLogGroupWeight({ category }), category).toBe('noise');
     }
-    // Sem o leitor de passagem, nenhum grupo sai do Wazuh: a detecção que ele faz hoje não fica sem ninguém.
-    expect(AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES).toEqual([]);
+    // Só o log do WAF tem o leitor de passagem nesta versão (a tarefa `waf-insights`). Sem o leitor, nenhum grupo sai do
+    // Wazuh: a detecção que ele faz hoje não fica sem ninguém.
+    expect(AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES).toEqual(['waf']);
     for (const category of AWS_LOG_GROUP_CATEGORIES) {
-      expect(awsLogGroupReader({ category }), category).toBe('wazuh');
+      expect(awsLogGroupReader({ category }), category).toBe(category === 'waf' ? 'passthrough' : 'wazuh');
     }
     expect(awsLogGroupReader({})).toBe('wazuh');
     expect(AWS_MAX_AUTHORIZED_LOG_GROUPS).toBe(50);
@@ -670,7 +671,9 @@ describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por pad
     expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' }, features)).toBe('worker');
     expect(awsSourceCollector('cloudwatch_log_group', { category: 'metrics' }, features)).toBe('worker');
     expect(awsSourceCollector('cloudwatch_log_group', { category: 'other' }, features)).toBe('wazuh');
-    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' })).toBe('wazuh');
+    // Sem informar, o leitor desta versão: o log do WAF é do worker; a outra categoria pesada, ainda do Wazuh.
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'waf' })).toBe('worker');
+    expect(awsSourceCollector('cloudwatch_log_group', { category: 'containers' })).toBe('wazuh');
     expect(awsSourceCollector('cloudwatch_log_group', { category: 'cloudtrail' }, features)).toBe('wazuh');
     expect(awsSourceCollector('cloudwatch_log_group', {}, features)).toBe('wazuh');
     for (const kind of AWS_SOURCE_KINDS.filter((item) => item !== 'cloudwatch_log_group')) {
@@ -718,12 +721,16 @@ describe('modelo 6: o peso de cada grupo de logs, quem o lê e a leitura por pad
     });
 
     it('o grupo pesado só entra com o leitor de passagem da categoria; com ele, nem o volume alto o tira', () => {
-      for (const category of ['waf', 'vpc_flow_logs', 'containers', 'other', 'lambda'] as const) {
+      for (const category of ['vpc_flow_logs', 'containers', 'other', 'lambda'] as const) {
         expect(awsSourceReadByDefault(source({ details: { category } })), category).toBe(false);
         expect(awsSourceDefaultOutReason(source({ details: { category } })), category).toBe(
           'no_passthrough_reader',
         );
       }
+      // O log do WAF tem leitor nesta versão (a tarefa `waf-insights` do worker): nunca fica fora por falta dele.
+      const ownWaf = source({ details: { category: 'waf' }, notes: ['high_volume'] });
+      expect(awsSourceDefaultOutReason(ownWaf)).toBeNull();
+      expect(awsSourceReadByDefault(ownWaf)).toBe(true);
       const features = withReader('waf');
       const waf = source({ details: { category: 'waf' }, notes: ['high_volume'] });
       expect(awsSourceReadByDefault(waf, features)).toBe(true);

@@ -89,6 +89,8 @@ export const TENANT_SCOPED_MODELS = [
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
+  // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
+  'analyzedUsageDay',
   // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
   // escolhido; o cliente lê e comenta pelo dele.
   'risk',
@@ -144,6 +146,7 @@ export const SYSTEM_WRITTEN_MODELS = [
   'wafBlocker',
   'tenantBaselineTrack',
   'tenantBaseline',
+  'analyzedUsageDay',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);
 const READ_OPERATIONS = new Set([

@@ -4,6 +4,7 @@ import {
   type CloseReason,
   type ClosingStatus,
   type FindingDetail,
+  findingHasOwnEvidence,
   type FindingStatus,
   isClosingStatus,
   type Permission,
@@ -149,13 +150,13 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
         </section>
       )}
 
-      {finding.source === 'alb' && <FindingEvidenceSection finding={finding} />}
+      {findingHasOwnEvidence(finding) && <FindingEvidenceSection finding={finding} />}
 
       <FindingTriageTrail findingId={finding.id} />
 
       <Comments finding={finding} canComment={can('findings:triage')} />
 
-      {(finding.source !== 'alb' || finding.rawEvent) && (
+      {(!findingHasOwnEvidence(finding) || finding.rawEvent) && (
         <details className="rounded-md border">
           <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Evento do alerta</summary>
           <AlertEventNote event={finding.rawEvent} />
