@@ -471,7 +471,14 @@ export class RemediationService {
         if (!incident) throw new ApiError(HttpStatus.NOT_FOUND, 'Incidente não encontrado');
         return origin.label ?? `Incidente ${incident.id.slice(0, 8)}`;
       }
-      case 'risk':
+      case 'risk': {
+        // O risco do mapa de riscos do cliente (escopo da sessão): o nome é o título que a API conhece.
+        const id = z.uuid().safeParse(origin.id);
+        const risk =
+          id.success && (await db.risk.findUnique({ where: { id: id.data }, select: { title: true } }));
+        if (!risk) throw new ApiError(HttpStatus.NOT_FOUND, 'Risco não encontrado');
+        return risk.title;
+      }
       case 'access_review':
         return origin.label ?? null;
     }

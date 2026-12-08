@@ -3,6 +3,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   MATURITY_QUESTIONS,
   maturityHistorySchema,
+  remediationActionSchema,
+  riskAcceptanceSchema,
   riskCommentListSchema,
   riskCommentSchema,
   riskListSchema,
@@ -315,5 +317,51 @@ describe('mapa de riscos e maturidade', () => {
       (await get(veraxB, '/v1/maturity-assessments').expect(200)).body,
     );
     expect(other.items.every((item) => !history.items.some((mine) => mine.id === item.id))).toBe(true);
+  });
+  it('mitigar vira correção e aceitar vira aceite, com o título do risco do cliente; risco de outro cliente, 404', async () => {
+    const created = await post(app, veraxA, '/v1/risks', riskBody).expect(201);
+    const risk = riskSchema.parse(created.body);
+    const other = await post(app, veraxB, '/v1/risks', {
+      ...riskBody,
+      title: 'Risco do outro cliente',
+    }).expect(201);
+    const otherId = riskSchema.parse(other.body).id;
+    const due = new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10);
+    const action = (id: string) => ({
+      title: 'Ligar o MFA da conta root',
+      priority: 'critical',
+      origin: { kind: 'risk', id, label: 'nome que veio do corpo' },
+      dueDate: due,
+    });
+
+    // "Criar correção" com o risco como origem: o nome é o título que a API conhece, não o do corpo.
+    const remediation = await post(app, veraxA, '/v1/remediation-actions', action(risk.id)).expect(201);
+    expect(remediationActionSchema.parse(remediation.body).origin).toEqual({
+      kind: 'risk',
+      id: risk.id,
+      label: 'Conta root sem MFA',
+    });
+    await post(app, veraxA, '/v1/remediation-actions', action(otherId)).expect(404);
+    await post(app, veraxA, '/v1/remediation-actions', action('nao-e-uuid')).expect(404);
+    const listed = await get(veraxA, `/v1/remediation-actions?originKind=risk&originId=${risk.id}`).expect(
+      200,
+    );
+    expect((listed.body as { items: unknown[] }).items).toHaveLength(1);
+
+    // "Aceitar risco" com `kind` = `risk`: o administrador do cliente decide.
+    const admin = clients.get('admin_cliente');
+    if (!admin) throw new Error('sem o administrador do cliente');
+    const accept = (id: string) => ({
+      subject: { kind: 'risk', id, label: 'nome que veio do corpo' },
+      justification: 'O sistema sai de uso no próximo semestre.',
+      validityMonths: 6,
+    });
+    await post(app, admin, '/v1/risk-acceptances', accept(otherId)).expect(404);
+    const accepted = await post(app, admin, '/v1/risk-acceptances', accept(risk.id)).expect(201);
+    expect(riskAcceptanceSchema.parse(accepted.body).subject).toEqual({
+      kind: 'risk',
+      id: risk.id,
+      label: 'Conta root sem MFA',
+    });
   });
 });

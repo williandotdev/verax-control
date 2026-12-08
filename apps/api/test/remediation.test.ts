@@ -111,7 +111,7 @@ describe('plano de correções e aceite de risco', () => {
         title: 'Revisar acessos da diretoria',
         description: 'Tirar o acesso de quem saiu.',
         priority: 'high',
-        origin: { kind: 'risk', id: 'risco-123', label: 'Acesso privilegiado sem revisão' },
+        origin: { kind: 'access_review', id: 'revisao-123', label: 'Acesso privilegiado sem revisão' },
         dueDate: '2027-02-15',
       })
       .expect(201);
@@ -119,7 +119,7 @@ describe('plano de correções e aceite de risco', () => {
     expect(action).toMatchObject({
       status: 'todo',
       targetMonth: '2027-02',
-      origin: { kind: 'risk', id: 'risco-123', label: 'Acesso privilegiado sem revisão' },
+      origin: { kind: 'access_review', id: 'revisao-123', label: 'Acesso privilegiado sem revisão' },
       createdBy: { id: verax.userId },
       assignee: null,
     });

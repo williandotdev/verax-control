@@ -48,5 +48,9 @@
   regras de segurança ✔ (escopo da sessão, autor da sessão, nada de log bruto).
 - **Teste manual:** com um cliente de verdade, a Verax registra um risco, confirma uma sugestão da postura, faz o
   diagnóstico inicial e registra a revisão; o administrador do cliente comenta.
-- **Pendências:** a ligação com o plano de correções ("Criar correção" no tratamento "mitigar" e o aceite de risco com
-  `kind` = `risk`) depende do `feat/plano-de-correcoes` na `main`.
+- **Ligação com o plano de correções (PR seguinte, depois do `feat/plano-de-correcoes` na `main`):** no detalhe do risco,
+  "mitigar" mostra as correções com o risco como origem e o "Criar correção" da Verax; "aceitar" mostra o aceite do risco
+  (`kind` = `risk`), que o administrador do cliente registra (`features/risks/risk-treatment.tsx`). A API do plano
+  confere que o risco é do cliente (404 se não for) e grava o título que ela conhece, não o do corpo; o teste do plano
+  que usava um risco inventado passou a usar a origem "revisão de acessos". Testes: banco (`risks.test.ts`, no CI) e
+  tela (`risks-page.test.tsx`).

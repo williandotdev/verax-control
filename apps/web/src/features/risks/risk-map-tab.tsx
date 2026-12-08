@@ -35,6 +35,7 @@ import { fieldErrors } from '@/features/admin/forms';
 import { formatDate, formatMinute, plural } from '@/lib/format';
 import { cellKey, type MatrixCell, parseCellKey } from './matrix-cells';
 import { RiskMatrix } from './risk-matrix';
+import { RiskTreatmentLink } from './risk-treatment';
 import {
   isRiskMapUnavailable,
   useCommentRisk,
@@ -586,6 +587,7 @@ function RiskDetail({
         </dl>
       )}
       {risk.source.kind === 'posture' && <Tag>Da postura cloud</Tag>}
+      <RiskTreatmentLink risk={risk} />
       <RiskComments riskId={risk.id} canComment={canComment} />
     </div>
   );
