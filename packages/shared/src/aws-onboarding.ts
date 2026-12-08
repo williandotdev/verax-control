@@ -437,11 +437,12 @@ export const AWS_LOG_GROUP_CATEGORY_WEIGHT: Readonly<Record<AwsLogGroupCategory,
 
 /**
  * As categorias de grupo do CloudWatch Logs que o leitor de passagem do worker já lê nesta versão: só elas saem do
- * Wazuh. Nenhuma ainda: o log do WAF ganha o leitor dele numa versão própria (consultas agregadas do Logs Insights), e os
- * de aplicação, do ECS, da API e os flow logs no CloudWatch, depois. Quem traz o leitor de uma categoria a acrescenta
- * aqui, e com ela vêm a leitura por padrão do grupo e a saída dele do Wazuh. Só categoria que não é `standard` entra.
+ * Wazuh. Por enquanto, só o log do WAF (a tarefa `waf-insights`, com consultas agregadas do Logs Insights na conta do
+ * cliente); os de aplicação, do ECS, da API e os flow logs no CloudWatch, depois. Quem traz o leitor de uma categoria a
+ * acrescenta aqui, e com ela vêm a leitura por padrão do grupo e a saída dele do Wazuh. Só categoria que não é
+ * `standard` entra.
  */
-export const AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES: readonly AwsLogGroupCategory[] = [];
+export const AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES: readonly AwsLogGroupCategory[] = ['waf'];
 
 /**
  * Quem lê um grupo do CloudWatch Logs: `wazuh`, o módulo `aws-cloudwatchlogs` do manager do nó (a lista do

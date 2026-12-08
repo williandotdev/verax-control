@@ -19,13 +19,22 @@ import type { IpNetworkLookup } from './ip-network.js';
  * | `login_asn`      | O mesmo login, com a rede do IP (só com `ipNetwork`, a reputação de IP) | `AS64500`                 | `first_seen_asn`: só informa; eleva se hospedagem |
  * | `external_actor` | Alerta do CloudTrail com usuário e IP externo                           | Resumo do usuário (32 hex) | `first_seen_user`, fraco, eleva até alto         |
  * | `login_agent`    | Ataques às rotas de login pelos logs do ALB (990405 a 990407)          | Resumo do User-Agent      | `first_seen_agent`: só informa                   |
+ * | `waf_ja4`        | O log do WAF lido de passagem (`waf-insights/`), não os alertas         | Resumo da impressão JA4   | As regras 990700 a 990704 (não é sinal daqui)    |
+ *
+ * O `waf_ja4` é o único tipo que não sai dos alertas: as consultas agregadas do log do WAF trazem as impressões JA4 de
+ * cada janela (só a contagem por impressão, nenhuma linha), e é a tarefa delas quem lê e grava este tipo
+ * (`waf-insights/ja4-baseline.ts`), com o próprio aprendizado de 7 dias.
  *
  * **Por que fraco e no máximo até alto.** "Novo" não prova nada sozinho (viagem, troca de operadora, usuário recém-criado);
  * é contexto que pesa a favor do ataque. O User-Agent é escolhido por quem pede e nunca muda a severidade, e a rede só pesa
  * quando é de nuvem ou hospedagem (de onde vêm os logins roubados), que a reputação de IP diz.
  */
 
-export const BASELINE_KINDS = ['login_country', 'login_asn', 'external_actor', 'login_agent'] as const;
+/** Os tipos aprendidos dos alertas (`observationsOf`). */
+export const ALERT_BASELINE_KINDS = ['login_country', 'login_asn', 'external_actor', 'login_agent'] as const;
+/** Os tipos aprendidos do tráfego lido de passagem (as consultas agregadas do log do WAF). */
+export const TRAFFIC_BASELINE_KINDS = ['waf_ja4'] as const;
+export const BASELINE_KINDS = [...ALERT_BASELINE_KINDS, ...TRAFFIC_BASELINE_KINDS] as const;
 export type BaselineKind = (typeof BASELINE_KINDS)[number];
 
 /** Até quantos valores um cliente guarda de cada tipo. Cheio, o valor desconhecido não é gravado nem dito novo. */
@@ -35,6 +44,8 @@ export const BASELINE_CAPS: Readonly<Record<BaselineKind, number>> = {
   login_asn: 2_000,
   external_actor: 5_000,
   login_agent: 2_000,
+  // Os navegadores mudam de impressão a cada versão, e quem ataca troca de impressão em minutos.
+  waf_ja4: 20_000,
 };
 
 /** Nada de um tipo é "novo" antes de tantos dias da primeira observação dele no cliente (pelo relógio do servidor). */
@@ -229,7 +240,12 @@ export function observationsOf(draft: FindingDraft, lookups: ObserveLookups = {}
       },
     });
   }
-  if (draft.logSource === 'alb' && draft.evidence !== undefined && LOGIN_ROUTE_RULES.has(draft.ruleId)) {
+  if (
+    draft.logSource === 'alb' &&
+    draft.evidence !== undefined &&
+    draft.evidence.version === 1 &&
+    LOGIN_ROUTE_RULES.has(draft.ruleId)
+  ) {
     const { sample, families } = draft.evidence.userAgents;
     const agent = normalizeAgent(sample, families);
     if (agent !== null) {

@@ -1014,12 +1014,17 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
     expect(await monitorRegion()).toHaveTextContent('Security Hub');
   });
 
-  it('a fonte lida por padrão diz isso na linha, com o "Remover da leitura"; o grupo pesado sem leitor de passagem não se diz "de passagem"', async () => {
+  it('a fonte lida por padrão diz isso na linha, com o "Remover da leitura"; só o grupo com leitor de passagem se diz "de passagem"', async () => {
     const byDefault = authorizedSourceFixture('guardduty', 'collecting', {
       name: 'GuardDuty',
       authorization: { authorizedAt: new Date().toISOString(), authorizedBy: null, revokedAt: null },
     });
-    // O log do WAF no CloudWatch, lido porque alguém escolheu (o leitor de passagem dele ainda não existe nesta versão).
+    // O log do ECS no CloudWatch, lido porque alguém escolheu (o leitor de passagem dele ainda não existe nesta versão).
+    const app = authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
+      name: '/ecs/loja-api',
+      details: { logGroup: '/ecs/loja-api', category: 'containers' },
+    });
+    // O log do WAF no CloudWatch: o leitor de passagem dele existe (a tarefa `waf-insights`).
     const waf = authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
       name: 'aws-waf-logs-loja',
       details: { logGroup: 'aws-waf-logs-loja', category: 'waf' },
@@ -1028,17 +1033,19 @@ describe('fontes autorizadas: a saúde de cada uma, revogar e tentar de novo', (
       name: '/aws/rds/instance/loja-db/postgresql',
       details: { logGroup: '/aws/rds/instance/loja-db/postgresql', category: 'rds' },
     });
-    open([byDefault, waf, rds]);
+    open([byDefault, app, waf, rds]);
     const monitor = await monitorRegion();
     const row = (name: RegExp) => within(monitor).getByRole('rowheader', { name });
     expect(row(/GuardDuty/)).toHaveTextContent('Lida por padrão');
     expect(row(/GuardDuty/)).not.toHaveTextContent('Lida de passagem');
+    expect(row(/loja-api/)).not.toHaveTextContent('Lida por padrão');
+    expect(row(/loja-api/)).not.toHaveTextContent('Lida de passagem');
     expect(row(/aws-waf-logs-loja/)).not.toHaveTextContent('Lida por padrão');
-    expect(row(/aws-waf-logs-loja/)).not.toHaveTextContent('Lida de passagem');
+    expect(row(/aws-waf-logs-loja/)).toHaveTextContent('Lida de passagem');
     // O grupo de banco, autorizado por alguém, é do Wazuh do nó: nenhuma das duas marcas.
     expect(row(/loja-db/)).not.toHaveTextContent('Lida por padrão');
     expect(row(/loja-db/)).not.toHaveTextContent('Lida de passagem');
-    expect(within(monitor).getAllByRole('button', { name: /^Remover da leitura: / })).toHaveLength(3);
+    expect(within(monitor).getAllByRole('button', { name: /^Remover da leitura: / })).toHaveLength(4);
   });
 
   it('erro de permissão numa fonte autorizada: a correção fica na linha dela, e "Tentar de novo" pede a conferência', async () => {

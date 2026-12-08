@@ -7,6 +7,7 @@ import {
   detectionListEntriesAddSchema,
   detectionRuleCreateSchema,
   detectionRuleUpdateSchema,
+  detectionListFits,
   detectionSpecLists,
   detectionUaFamilies,
   iocMatchSpecSchema,
@@ -108,11 +109,29 @@ describe('regras de detecção por cliente: o contrato', () => {
       iocMatchSpecSchema.safeParse({ ...spec, listIds: Array.from({ length: 6 }, () => LIST) }).success,
     ).toBe(false);
     expect(detectionSpecLists('ioc_match', iocMatchSpecSchema.parse(spec))).toEqual([
-      { id: LIST, kind: 'ip_cidr', purpose: 'ioc' },
+      { id: LIST, kinds: ['ip_cidr', 'ja4'], purpose: 'ioc' },
     ]);
     expect(
       detectionSpecLists('route_rate', routeRateSpecSchema.parse(routeSpec({ allowListIds: [LIST] }))),
-    ).toEqual([{ id: LIST, kind: 'ip_cidr', purpose: 'allow' }]);
+    ).toEqual([{ id: LIST, kinds: ['ip_cidr'], purpose: 'allow' }]);
+  });
+
+  it('a lista de IOCs pode ser de endereços ou de impressões JA4; a de isenção, só de endereços', () => {
+    const [ioc] = detectionSpecLists(
+      'ioc_match',
+      iocMatchSpecSchema.parse({ specVersion: 1, listIds: [LIST], albTraffic: true, findings: false }),
+    );
+    const [allow] = detectionSpecLists(
+      'route_rate',
+      routeRateSpecSchema.parse(routeSpec({ allowListIds: [LIST] })),
+    );
+    if (ioc === undefined || allow === undefined) throw new Error('listas ausentes');
+    expect(detectionListFits(ioc, { kind: 'ja4', purpose: 'ioc' })).toBe(true);
+    expect(detectionListFits(ioc, { kind: 'ip_cidr', purpose: 'ioc' })).toBe(true);
+    expect(detectionListFits(ioc, { kind: 'ja4', purpose: 'allow' })).toBe(false);
+    expect(detectionListFits(ioc, { kind: 'domain', purpose: 'ioc' })).toBe(false);
+    expect(detectionListFits(allow, { kind: 'ja4', purpose: 'allow' })).toBe(false);
+    expect(detectionListFits(allow, { kind: 'ip_cidr', purpose: 'allow' })).toBe(true);
   });
 
   it('criar e alterar: o tipo decide a configuração; nível de 5 a 12; MITRE só técnica', () => {

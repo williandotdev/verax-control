@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  type AnalyzedUsage,
   type HistoryPeriod,
   PLAN_LIMIT_BOUNDS,
   type PlanHistory,
@@ -7,6 +8,7 @@ import {
   type PlanUsage,
   type ResolvedPlan,
   type VolumeAllowance,
+  WAF_INSIGHTS_USD_PER_GB_SCANNED,
 } from '@verax/shared';
 import { AuditContext } from '../common/audit/audit-context.service.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
@@ -180,6 +182,90 @@ export class PlanService {
         ),
       },
       ...(franchise !== null && { franchise }),
+    };
+  }
+
+  /**
+   * O volume "analisado" do mês (`GET /v1/plan/analyzed`): o que as consultas do log do WAF varreram na conta do cliente da
+   * sessão, por dia e por grupo. À parte do plano: não conta na franquia nem no volume do mês. Tudo pelo escopo.
+   */
+  async analyzed(now: Date = new Date()): Promise<AnalyzedUsage> {
+    const db = this.prisma.scoped();
+    const month = usageMonth(now);
+    const rows = await db.analyzedUsageDay.findMany({
+      where: { day: { gte: month } },
+      select: {
+        sourceId: true,
+        day: true,
+        bytesScanned: true,
+        records: true,
+        queries: true,
+        source: { select: { region: true, resourceId: true, cloudAccount: { select: { accountId: true } } } },
+      },
+      orderBy: [{ day: 'asc' }, { sourceId: 'asc' }],
+      take: 31 * 200,
+    });
+    const safe = (value: bigint): number =>
+      Number(value > BigInt(Number.MAX_SAFE_INTEGER) ? BigInt(Number.MAX_SAFE_INTEGER) : value);
+    const totals = { bytesScanned: 0n, records: 0n, queries: 0 };
+    const days = new Map<string, { bytesScanned: bigint; records: bigint; queries: number }>();
+    const sources = new Map<
+      string,
+      {
+        accountId: string;
+        region: string;
+        logGroup: string;
+        bytesScanned: bigint;
+        records: bigint;
+        queries: number;
+      }
+    >();
+    for (const row of rows) {
+      totals.bytesScanned += row.bytesScanned;
+      totals.records += row.records;
+      totals.queries += row.queries;
+      const day = row.day.toISOString().slice(0, 10);
+      const held = days.get(day) ?? { bytesScanned: 0n, records: 0n, queries: 0 };
+      held.bytesScanned += row.bytesScanned;
+      held.records += row.records;
+      held.queries += row.queries;
+      days.set(day, held);
+      const source = sources.get(row.sourceId) ?? {
+        accountId: row.source.cloudAccount.accountId,
+        region: row.source.region,
+        logGroup: row.source.resourceId,
+        bytesScanned: 0n,
+        records: 0n,
+        queries: 0,
+      };
+      source.bytesScanned += row.bytesScanned;
+      source.records += row.records;
+      source.queries += row.queries;
+      sources.set(row.sourceId, source);
+    }
+    return {
+      month: month.toISOString().slice(0, 7),
+      totals: {
+        bytesScanned: safe(totals.bytesScanned),
+        records: safe(totals.records),
+        queries: totals.queries,
+      },
+      days: [...days].map(([day, held]) => ({
+        day,
+        bytesScanned: safe(held.bytesScanned),
+        records: safe(held.records),
+        queries: held.queries,
+      })),
+      sources: [...sources].slice(0, 200).map(([sourceId, held]) => ({
+        sourceId,
+        accountId: held.accountId,
+        region: held.region,
+        logGroup: held.logGroup,
+        bytesScanned: safe(held.bytesScanned),
+        records: safe(held.records),
+        queries: held.queries,
+      })),
+      usdPerGbScanned: WAF_INSIGHTS_USD_PER_GB_SCANNED,
     };
   }
 

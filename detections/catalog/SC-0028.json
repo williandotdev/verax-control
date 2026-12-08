@@ -1,7 +1,7 @@
 {
   "id": "SC-0028",
-  "title": "Endereço de uma lista de IOCs do cliente",
-  "goal": "Detectar a volta de um endereço já ligado a um incidente do cliente (as listas de IOCs que a equipe da Verax mantém): no tráfego do balanceador, em qualquer requisição, e como origem de um alerta de qualquer outra fonte.",
+  "title": "Endereço ou impressão TLS de uma lista de IOCs do cliente",
+  "goal": "Detectar a volta de um endereço ou de uma impressão TLS já ligados a um incidente do cliente (as listas de IOCs que a equipe da Verax mantém): o endereço no tráfego do balanceador, em qualquer requisição, e como origem de um alerta de qualquer outra fonte; a impressão JA4 no log do WAF lido de passagem.",
   "logSources": [
     "alb",
     "cloudtrail",
@@ -14,7 +14,7 @@
     "cloudflare_waf",
     "wazuh_agent"
   ],
-  "rules": ["990601", "990602"],
+  "rules": ["990601", "990602", "990603"],
   "providerDetection": false,
   "mitre": {
     "tactics": [],
