@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { SEVERITY_STYLES } from '@/design/severity';
 
 /** Uma página do PDF: o rótulo numerado, o título, o subtítulo e o corpo (`executive-document.css`). */
@@ -35,14 +35,27 @@ export function SeverityCell({ severity }: { severity: keyof typeof SEVERITY_STY
   );
 }
 
+/** Só algarismos (sem expressão regular: a varredura de SAST não aceita regex sobre texto de fora). */
+function isNumber(part: string): boolean {
+  return part !== '' && [...part].every((char) => char >= '0' && char <= '9');
+}
+
 /** Uma duração ("1 h 30 min") com as unidades menores, para caber no cartão. */
 export function DurationValue({ text }: { text: string }) {
-  if (!/\d/.test(text)) return text;
+  const parts = text.split(' ');
+  if (!parts.some(isNumber)) return text;
   return (
     <>
-      {text
-        .split(/(\d+)/)
-        .map((part, index) => (/^\d+$/.test(part) || part === '' ? part : <small key={index}>{part}</small>))}
+      {parts.map((part, index) =>
+        isNumber(part) ? (
+          <Fragment key={index}>
+            {index > 0 ? ' ' : ''}
+            {part}
+          </Fragment>
+        ) : (
+          <small key={index}> {part}</small>
+        ),
+      )}
     </>
   );
 }
