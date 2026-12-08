@@ -147,7 +147,7 @@ function Shell({
       <header className="flex flex-wrap items-end justify-between gap-3">
         {/* R-03: a explicação lida uma vez sai da frente e fica em "Como funciona", ao lado do título. */}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-2xl font-semibold">Detecções</h1>
+          <h1 className="text-page">Detecções</h1>
           <Explainer about="Detecções" className="open:basis-full">
             <p>
               Cada evento suspeito vira um alerta para validar: pode ser falso positivo. Quando a ameaça é
@@ -364,9 +364,9 @@ function DetectionsContent({
       role="group"
       aria-label="Visão da lista"
       className={cn(
-        'inline-flex self-start rounded-md border p-0.5',
+        'pill-tabs self-start',
         // Quatro visões não cabem numa linha do celular: duas a duas, com a área de toque inteira.
-        cases.mode !== 'off' && 'max-sm:grid max-sm:w-full max-sm:grid-cols-2',
+        cases.mode !== 'off' && 'max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:rounded-panel',
         // E-11: no celular, cada visão com 44 px de altura.
         'max-md:[&>button]:min-h-11',
       )}
@@ -376,10 +376,7 @@ function DetectionsContent({
           key={value}
           type="button"
           aria-pressed={view === value}
-          className={cn(
-            'rounded px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
-            view === value && 'bg-foreground/10 font-medium text-foreground',
-          )}
+          className="pill-tab justify-center"
           onClick={() =>
             update({
               view: viewParam(value, cases.mode),
@@ -505,14 +502,10 @@ function DetectionsContent({
       data-tour="deteccoes-analise"
       aria-label="Como ver as detecções"
       // E-02: no celular, uma fileira só, que desliza de lado (a última aba aparece cortada, de propósito).
-      className="flex gap-1 border-b max-md:flex-nowrap max-md:overflow-x-auto md:flex-wrap"
+      className="pill-tabs"
     >
       {ANALYSIS_TABS.map((tab) => (
-        <Tabs.Trigger
-          key={tab.value}
-          value={tab.value}
-          className="-mb-px shrink-0 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:font-medium data-[state=active]:text-foreground max-md:min-h-11"
-        >
+        <Tabs.Trigger key={tab.value} value={tab.value} className="pill-tab max-md:min-h-11">
           {tab.label}
         </Tabs.Trigger>
       ))}
@@ -602,7 +595,7 @@ function DetectionsContent({
                 <div className={cn('min-w-0', besideRadar && 'flex flex-col')}>
                   {/* E-06: o nó de antes recusa a ordem e o tipo; a lista veio sem eles, e a tela diz isso. */}
                   {view === 'alerts' && findings.data?.unsupported && (
-                    <p role="status" className="mb-3 rounded-md border bg-foreground/[0.03] p-3 text-sm">
+                    <p role="status" className="mb-3 rounded-field border bg-foreground/[0.03] p-3 text-sm">
                       Este servidor ainda não ordena os alertas pela gravidade nem filtra pelo tipo: a lista
                       mostra todos os alertas dos outros filtros, do mais recente ao mais antigo.
                     </p>

@@ -98,7 +98,7 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
       <FindingExplanationSection finding={finding} />
       {/* E-03: a decisão num quadro só, logo depois de "O que aconteceu" (no alerta do balanceador, antes da evidência). */}
       {finding.incidentId && (
-        <p className="rounded-md border bg-foreground/[0.03] p-3 text-sm">
+        <p className="rounded-field border bg-foreground/[0.03] p-3 text-sm">
           Este alerta foi confirmado como parte de um incidente.{' '}
           <Link
             to={{ search: selectionSearch(params, { kind: 'incident', id: finding.incidentId }) }}
@@ -154,7 +154,7 @@ export function FindingDetailView({ finding }: { finding: FindingDetail }) {
       <Comments finding={finding} canComment={can('findings:triage')} />
 
       {(!findingHasOwnEvidence(finding) || finding.rawEvent) && (
-        <details className="rounded-md border">
+        <details className="rounded-field border">
           <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Evento do alerta</summary>
           <AlertEventNote event={finding.rawEvent} />
           {finding.rawEvent ? (
@@ -331,7 +331,7 @@ function AlertDecision({
     <section
       data-tour="achado-triagem"
       aria-labelledby={`${baseId}-titulo`}
-      className="space-y-3 rounded-md border bg-foreground/[0.03] p-3"
+      className="space-y-3 glass rounded-field p-3.5"
     >
       <h3 id={`${baseId}-titulo`} className="text-sm font-semibold">
         O que você decide?
@@ -345,7 +345,7 @@ function AlertDecision({
               aria-labelledby={`${baseId}-${option.key}-nome`}
               aria-describedby={`${baseId}-${option.key}`}
               onClick={option.run}
-              className="flex min-h-11 w-full flex-col items-start rounded-md border bg-surface px-3 py-2 text-left text-sm hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+              className="flex min-h-11 w-full flex-col items-start rounded-field border bg-surface px-3 py-2 text-left text-sm hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
             >
               <span id={`${baseId}-${option.key}-nome`} className="font-medium">
                 {option.title}
@@ -400,14 +400,14 @@ function AlertDecision({
         </p>
       </div>
       {closing !== null && (
-        <fieldset className="space-y-2 rounded-md border bg-surface p-3">
+        <fieldset className="space-y-2 rounded-field border bg-surface p-3">
           <legend className="px-1 text-sm font-medium">
             Por que marcar como {FINDING_STATUS_LABELS[closing].label.toLowerCase()}? (obrigatório)
           </legend>
           {CLOSE_REASONS_BY_STATUS[closing].map((reason) => (
             <label
               key={reason}
-              className="flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+              className="flex min-h-11 cursor-pointer items-start gap-2 rounded-field border p-2 text-sm hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring"
             >
               <input
                 type="radio"
@@ -489,7 +489,7 @@ function ExceptionOffer({ finding, onDone }: { finding: FindingDetail; onDone: (
 
   if (create.isSuccess) {
     return (
-      <div className="space-y-2 rounded-md border border-ok/50 bg-ok/10 p-3">
+      <div className="space-y-2 rounded-field border border-ok/50 bg-ok/10 p-3">
         <p role="status" className="text-sm">
           Exceção criada: alertas da regra {finding.ruleId} com {chosen?.label.toLowerCase()} {chosen?.value}{' '}
           passam a ser marcados como esperados.
@@ -517,7 +517,7 @@ function ExceptionOffer({ finding, onDone }: { finding: FindingDetail; onDone: (
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-md border bg-foreground/[0.03] p-3">
+    <form onSubmit={submit} className="space-y-3 rounded-field border bg-foreground/[0.03] p-3">
       <p className="text-sm font-medium">Criar exceção para alertas iguais?</p>
       <p className="text-xs text-muted-foreground">
         Alertas futuros da regra {finding.ruleId} com o mesmo valor entram como esperados, sem pedir decisão.
@@ -590,7 +590,7 @@ function Comments({ finding, canComment }: { finding: FindingDetail; canComment:
       ) : (
         <ol className="space-y-2">
           {finding.comments.map((comment) => (
-            <li key={comment.id} className="rounded-md border p-3 text-sm">
+            <li key={comment.id} className="rounded-field border p-3 text-sm">
               <p className="text-xs text-muted-foreground">
                 {comment.author.name} · {formatRelative(comment.createdAt)}
               </p>

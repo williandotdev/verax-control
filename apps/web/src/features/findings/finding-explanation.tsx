@@ -77,7 +77,7 @@ function ChangeView({ change }: { change: ExplanationChange }) {
   const total = change.currentTotal ?? change.current.length;
   const hiddenByCap = change.currentTotal !== null ? change.currentTotal - change.current.length : 0;
   return (
-    <section aria-labelledby={titleId} className="space-y-2 rounded-md border p-3">
+    <section aria-labelledby={titleId} className="space-y-2 rounded-field border bg-foreground/[0.03] p-3">
       <h4 id={titleId} className="text-sm font-medium">
         {CHANGE_TITLES[change.kind]}
       </h4>
@@ -115,7 +115,7 @@ export function FindingExplanationSection({ finding }: { finding: FindingDetail 
     <section
       aria-labelledby={titleId}
       data-testid="o-que-aconteceu"
-      className="space-y-3 rounded-md border bg-foreground/[0.03] p-3"
+      className="space-y-3 glass rounded-field p-3.5"
     >
       <h3 id={titleId} className="text-sm font-semibold">
         O que aconteceu
@@ -148,7 +148,7 @@ export function FindingExplanationSection({ finding }: { finding: FindingDetail 
         </p>
       </div>
       {explanation.suggestion && (
-        <p role="note" className="rounded-md border border-ok/50 bg-ok/10 p-2 text-sm">
+        <p role="note" className="rounded-field border border-ok/50 bg-ok/10 p-2 text-sm">
           {explanation.suggestion}
         </p>
       )}
