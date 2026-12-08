@@ -61,6 +61,16 @@ export const EVIDENCE_NOTES = [
   'bytes_include_headers',
   /** O cliente passou pela recuperação de senha entre as falhas e o sucesso: a 990406 desceu dois degraus. */
   'password_reset',
+  /** A contagem passou do normal da rota (a mesma hora dos 7 dias anteriores, `api-history.ts`). */
+  'above_baseline',
+  /** Família de User-Agent de automação sem histórico na rota nos últimos 30 dias. */
+  'new_agent',
+  /** País sem histórico na rota nos últimos 30 dias. */
+  'new_country',
+  /** Houve escrita (POST, PUT, PATCH ou DELETE) aceita com 2xx. */
+  'write_success',
+  /** A rota recusa (401 ou 403) quem não tem credencial: o 2xx quer dizer credencial válida. */
+  'protected_route',
 ] as const;
 export type EvidenceNote = (typeof EVIDENCE_NOTES)[number];
 

@@ -38,6 +38,14 @@ const NOTE_TEXTS: Readonly<Record<string, string>> = {
   bytes_include_headers: 'Os bytes de cada amostra incluem os cabeçalhos da resposta.',
   password_reset:
     'Senha redefinida: o endereço passou pela recuperação de senha entre as falhas e o sucesso, o que parece alguém que esqueceu a senha. Por isso a severidade foi reduzida. Confira se a redefinição foi pedida pelo dono da conta.',
+  above_baseline:
+    'A contagem passou muito do normal desta rota para o horário (a mesma hora dos 7 dias anteriores).',
+  new_agent:
+    'Um tipo de cliente (script, biblioteca ou sem User-Agent) que esta rota não tinha atendido nos últimos 30 dias.',
+  new_country: 'Um país que esta rota não tinha atendido nos últimos 30 dias.',
+  write_success: 'Houve escrita aceita (POST, PUT, PATCH ou DELETE com resposta de sucesso).',
+  protected_route:
+    'A rota recusa quem não tem credencial: a resposta de sucesso quer dizer que a credencial usada era válida.',
 };
 
 /** O que uma observação da evidência quer dizer; a que a tela não conhece aparece pelo código. */
@@ -106,6 +114,7 @@ const ROUTE_KIND_TEXTS: Readonly<Record<string, string>> = {
   signup: 'cadastro',
   api_token: 'emissão de token de API',
   ignore: 'não é login',
+  sensitive: 'sensível (dinheiro ou gestão)',
 };
 const ROUTE_SEMANTICS_TEXTS: Readonly<Record<string, string>> = {
   declared: 'declarada por você',
