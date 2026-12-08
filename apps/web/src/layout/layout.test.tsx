@@ -59,7 +59,8 @@ describe('menu e cabeçalho por papel', () => {
   // Contas cloud, Agentes, Lista de proteção e Exceções: leitura liberada para todos (matriz de permissões).
   // "Fontes" (26/11/2026) junta Contas cloud e Agentes numa entrada só.
   const shared = ['Fontes', 'Lista de proteção', 'Exceções'];
-  const operation = ['Detecções', 'Bloqueios', 'Postura cloud', 'Ativos e identidades'];
+  // Gestão (08/12/2026): os riscos e a maturidade, para todos os papéis.
+  const operation = ['Detecções', 'Bloqueios', 'Postura cloud', 'Ativos e identidades', 'Riscos'];
   // Os casos de uso (as regras de detecção do cliente): só quem administra (o filtro de papel da entrada).
   const rules = 'Casos de uso';
   const expectedMenu: Record<Role, string[]> = {

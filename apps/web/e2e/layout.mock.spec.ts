@@ -21,6 +21,8 @@ test.describe('estrutura e navegação (modo mock)', () => {
       'Bloqueios',
       'Postura cloud',
       'Ativos e identidades',
+      // Gestão (08/12/2026): os riscos e a maturidade.
+      'Riscos',
       // R-09: Fontes, Regras e Conta no lugar de "Administração"; Clientes no grupo da Verax.
       'Fontes',
       'Lista de proteção',
