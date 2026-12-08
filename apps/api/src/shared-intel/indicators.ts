@@ -31,7 +31,7 @@ import { indicatorAddress, isExcludedOnNode } from './excluded-networks.js';
  *   ficam de fora;
  * - de uma fonte de detecção, em que o endereço é de quem agiu (as do IOC, `IOC_FINDING_SOURCES`, e o balanceador), nos
  *   últimos `SHARED_INTEL_VALIDITY_DAYS` dias;
- * - fora os alertas da própria inteligência compartilhada (990603 e 990604): o que veio de outro cliente não volta como
+ * - fora os alertas da própria inteligência compartilhada (990604 e 990605): o que veio de outro cliente não volta como
  *   confirmação deste.
  *
  * Do alerta sai só o endereço (o IPv4, ou a rede /64 do IPv6), as famílias de ferramenta de ataque que a evidência do

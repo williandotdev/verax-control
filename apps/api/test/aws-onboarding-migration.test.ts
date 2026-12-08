@@ -51,6 +51,10 @@ const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const TRAIL_COPY_NOTE = '20261209170000_aws_source_note_covered_by_trail';
 /** A nota que ela acrescenta ao CHECK. */
 const TRAIL_COPY_NOTE_VALUE = 'covered_by_trail';
+/** O histórico do cliente (a linha de base): o CHECK dos tipos, que a do WAF de passagem troca. */
+const TENANT_BASELINE = '20261208120000_tenant_baseline';
+/** O log do WAF de passagem: a tabela do volume analisado e o tipo `waf_ja4` a mais no CHECK da linha de base. */
+const WAF_INSIGHTS = '20261209150000_waf_insights';
 /** A dos ataques web pelos logs do ALB, que criou o CHECK de `WebRoute` (`web-logs-migration.test.ts`). */
 const WEB_LOGS = '20261130120000_web_logs';
 /** A rota declarada `sensitive`: troca o CHECK de `WebRoute` pelo mesmo, com o tipo a mais. */
@@ -73,6 +77,9 @@ const NOT_ADDITIVE: readonly string[] = [
   READER_RUNTIME,
   // Troca o CHECK da descoberta pelo mesmo, com a nota da cópia da trilha a mais (o teste dela, abaixo).
   TRAIL_COPY_NOTE,
+  // Cria a tabela do volume analisado e troca o CHECK dos tipos da linha de base pelo mesmo, com o `waf_ja4` a mais (o
+  // teste do WAF de passagem, abaixo).
+  WAF_INSIGHTS,
   // Troca o CHECK de `WebRoute` pelo mesmo, com o tipo `sensitive` a mais (o teste dela, abaixo).
   WEB_ROUTE_SENSITIVE,
 ];
@@ -144,6 +151,41 @@ describe(`migration ${MIGRATION}`, () => {
     expect(statements).toEqual([
       'ALTER TABLE "AwsSource" ADD COLUMN     "lastProbeRequestAt" TIMESTAMPTZ(3);',
     ]);
+  });
+
+  it('a do WAF de passagem só cria a tabela do analisado e troca o CHECK da linha de base pelo mesmo, com o waf_ja4', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening =
+      'ALTER TABLE "TenantBaselineTrack" ADD CONSTRAINT "TenantBaselineTrack_kind_check" CHECK (';
+    const block = (lines: string[]) => {
+      const from = lines.indexOf(opening);
+      return lines.slice(from, lines.indexOf(');', from) + 1);
+    };
+    // O CHECK como a última migration que o tocou (a da linha de base) o deixou.
+    expect(migrations.filter((name) => sqlOf(name).includes('"TenantBaselineTrack_kind_check"'))).toEqual([
+      TENANT_BASELINE,
+      WAF_INSIGHTS,
+    ]);
+    const original = block(statements(TENANT_BASELINE));
+    expect(original.length).toBe(3);
+    const lines = statements(WAF_INSIGHTS);
+    // O CHECK sai e o mesmo volta, só com o tipo novo: nenhuma linha da linha de base é tocada.
+    const drop = 'ALTER TABLE "TenantBaselineTrack" DROP CONSTRAINT "TenantBaselineTrack_kind_check";';
+    expect(lines.filter((line) => /\bDROP\b/i.test(line))).toEqual([drop]);
+    expect(lines.slice(lines.indexOf(drop) + 1, lines.indexOf(drop) + 1 + original.length)).toEqual(
+      original.map((line) => line.replace("'login_agent')", "'login_agent', 'waf_ja4')")),
+    );
+    // O resto só cria: a tabela nova, o índice, as chaves estrangeiras e o CHECK dela.
+    expect(sqlOf(WAF_INSIGHTS)).not.toMatch(
+      /DELETE FROM|^\s*UPDATE\b|\bTRUNCATE\b|ALTER COLUMN|DROP COLUMN|DROP TABLE/im,
+    );
+    const altered = new Set(
+      lines.flatMap((line) => [...line.matchAll(/^ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1])),
+    );
+    expect([...altered].sort()).toEqual(['AnalyzedUsageDay', 'TenantBaselineTrack']);
   });
 
   it('a da rota sensível só troca o CHECK de WebRoute pelo mesmo, com o tipo a mais, numa transação', () => {

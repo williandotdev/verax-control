@@ -35,7 +35,7 @@ import { MINUTE, NOON, webLogsHarness } from './support/web-logs-harness.js';
 
 /**
  * Inteligência compartilhada no nó: o que sai (os indicadores dos alertas confirmados num incidente, sem nada do cliente),
- * a lista gerenciada que chega (conferida pela chave fixada) e o que ela faz (990603 no tráfego do balanceador, 990604 e o
+ * a lista gerenciada que chega (conferida pela chave fixada) e o que ela faz (990604 no tráfego do balanceador, 990605 e o
  * sinal na severidade nos outros alertas), a sincronização com o plano de controle e a situação no painel.
  *
  * Dados fictícios: IPs das faixas de documentação (RFC 5737 e RFC 3849), conta 111111111111, chave gerada no teste.
@@ -98,7 +98,7 @@ describe('inteligência compartilhada no nó', () => {
   });
 
   describe('a lista gerenciada nos alertas', () => {
-    it('o alerta de um indicador ganha o 990604 (alto) e sobe um degrau pelo sinal; outro endereço, nada', async () => {
+    it('o alerta de um indicador ganha o 990605 (alto) e sobe um degrau pelo sinal; outro endereço, nada', async () => {
       const tenantId = await h.newTenant('compartilhada nos alertas');
       const store = new FindingStore(prisma, undefined, {
         iocs: new IocWatch(prisma, { shared: sharedOf([`${ATTACKER}/32`]) }),
@@ -111,7 +111,7 @@ describe('inteligência compartilhada no nó', () => {
         where: { tenantId },
         orderBy: [{ ruleId: 'asc' }, { createdAt: 'asc' }],
       });
-      const companions = rows.filter((row) => row.ruleId === '990604');
+      const companions = rows.filter((row) => row.ruleId === '990605');
       expect(companions).toHaveLength(1);
       expect(companions[0]).toMatchObject({
         severity: 'high',
@@ -133,7 +133,7 @@ describe('inteligência compartilhada no nó', () => {
       expect(await prisma.detectionRule.count({ where: { tenantId } })).toBe(0);
     });
 
-    it('o indicador confirmado em clientes de menos só eleva a severidade: nenhum 990604', async () => {
+    it('o indicador confirmado em clientes de menos só eleva a severidade: nenhum 990605', async () => {
       const tenantId = await h.newTenant('compartilhada só no sinal');
       const store = new FindingStore(prisma, undefined, {
         iocs: new IocWatch(prisma, { shared: sharedOf([], [`${ATTACKER}/32`]) }),
@@ -148,10 +148,10 @@ describe('inteligência compartilhada no nó', () => {
       ]);
     });
 
-    it('no tráfego do balanceador, um pedido do indicador vira o 990603 (médio); a fonte confiável cala', async () => {
+    it('no tráfego do balanceador, um pedido do indicador vira o 990604 (médio); a fonte confiável cala', async () => {
       // O 203.0.113.0/24 é de CDN nos testes do balanceador (`TEST_RANGES`): aqui, outras faixas de documentação.
       const site = await h.newSite('compartilhada no alb');
-      // O 198.51.100.8 só eleva a severidade (confirmado em clientes de menos): nenhum 990603 dele.
+      // O 198.51.100.8 só eleva a severidade (confirmado em clientes de menos): nenhum 990604 dele.
       const iocs = new IocWatch(prisma, {
         shared: sharedOf(['198.51.100.7/32', '192.0.2.66/32'], ['198.51.100.8/32']),
       });
@@ -182,7 +182,7 @@ describe('inteligência compartilhada no nó', () => {
         ...line('198.51.100.99'),
       ]);
       await task.runOnce();
-      const found = (await h.findings(site)).filter((finding) => finding.ruleId === '990603');
+      const found = (await h.findings(site)).filter((finding) => finding.ruleId === '990604');
       expect(found).toHaveLength(1);
       expect(found[0]).toMatchObject({
         severity: 'medium',
@@ -268,7 +268,7 @@ describe('inteligência compartilhada no nó', () => {
       await finding('198.51.100.32', { status: 'resolved', closeReason: 'duplicate' });
       await finding('198.51.100.3', { status: 'legitimate', closeReason: 'expected' });
       await finding('198.51.100.4', { occurredAt: new Date(now.getTime() - 40 * DAY) });
-      await finding('198.51.100.5', { ruleId: '990604', ruleLevel: 10 });
+      await finding('198.51.100.5', { ruleId: '990605', ruleLevel: 10 });
       await finding('198.51.100.6', { logSource: 'inspector' });
       await finding('10.1.2.3');
       await finding('100.64.0.9');

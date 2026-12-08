@@ -298,7 +298,7 @@ Vão para o catálogo (passo 2 da ordem de migração).
 | `packages/shared/src/finding-explanation.ts:1082-1094`             | 100300 a 100302, 80254, 80255, 100311 a 100313, 100329, 100322 e 100323                                        | A família da explicação do alerta                                                   |
 | `packages/shared/src/scoped-exceptions.ts:58-70`                   | 100300 a 100324 e 80300 a 80309                                                                                | Exceção ampla proibida e exceção que exige o evento                                 |
 | `apps/api/src/detection-coverage/inventory/repository-rules.ts:75` | 550, 553, 2902 e 19007                                                                                         | Regras de fábrica dos agentes que viram achado                                      |
-| `detections/catalog/SC-0001.json` a `SC-0032.json`                 | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
+| `detections/catalog/SC-0001.json` a `SC-0037.json`                 | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
 
 ### 4.4 Regras de fábrica que viram achado
 

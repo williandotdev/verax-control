@@ -38,6 +38,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { relatedFindings } from '../incidents/correlation.js';
 import { findingReputation } from '../reputation/finding-reputation.js';
 import { ipContainment } from '../waf-blocks/ip-containment.js';
+import { wafEvidenceSchema } from '../waf-insights/evidence.js';
 import { webEvidenceSchema } from '../weblogs/evidence.js';
 import { isVulnerabilityFinding, notVulnerabilityFindingWhere } from '../cases/vulnerability-finding.js';
 import { findingWhere } from './finding-filters.js';
@@ -275,7 +276,10 @@ export class FindingsService {
     });
     if (!row) throw new ApiError(HttpStatus.NOT_FOUND, NOT_FOUND);
     if (row.evidence === null) return { evidence: null, samplesPurgedAt: null };
-    const parsed = webEvidenceSchema.safeParse(row.evidence.data);
+    // Cada versão pelo schema dela: a do ALB (1) e a do log do WAF lido de passagem (2).
+    const data = row.evidence.data as { version?: unknown } | null;
+    const parsed =
+      data?.version === 2 ? wafEvidenceSchema.safeParse(data) : webEvidenceSchema.safeParse(data);
     if (!parsed.success) {
       this.logger.warn({ findingId: id }, 'evidência fora do formato desta versão');
       return { evidence: null, samplesPurgedAt: null };

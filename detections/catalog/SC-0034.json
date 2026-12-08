@@ -1,27 +1,16 @@
 {
   "id": "SC-0034",
-  "title": "Indicador visto em outro cliente da Verax",
-  "goal": "Detectar a chegada de um atacante já confirmado em incidentes de outros clientes da Verax (a proteção compartilhada, lista gerenciada pela Verax e assinada, sem dizer de qual cliente veio; o alerta só sai do indicador confirmado em pelo menos dois outros clientes, e com um só ele apenas eleva a severidade): no tráfego do balanceador e como origem de um alerta de qualquer outra fonte.",
-  "logSources": [
-    "alb",
-    "cloudtrail",
-    "guardduty",
-    "waf",
-    "vpc_flow",
-    "cloudwatch_logs",
-    "gcp_audit",
-    "cloudflare_audit",
-    "cloudflare_waf",
-    "wazuh_agent"
-  ],
-  "rules": ["990603", "990604"],
+  "title": "Automação e sondagem que passam pelo WAF",
+  "goal": "Detectar, pelo log do WAF lido de passagem (consultas agregadas na conta do cliente), clientes de script ou ferramenta (python, curl, Go, Node.js, okhttp e outros) com requisições liberadas em rotas da aplicação, e a sondagem de caminhos sensíveis ou de administração que o WAF deixou chegar à aplicação.",
+  "logSources": ["waf"],
+  "rules": ["990700", "990701"],
   "providerDetection": false,
   "mitre": {
-    "tactics": [],
-    "techniques": []
+    "tactics": ["Reconnaissance"],
+    "techniques": ["T1595", "T1595.003"]
   },
   "severity": "high",
-  "expectedResponse": "Ver o que o endereço fez aqui (o alerta de origem e as requisições), conferir se houve acesso com sucesso e bloquear a origem. Se for um parceiro, um monitor ou um pentest do cliente, cadastrar como fonte confiável ou numa lista de isenção: a lista compartilhada deixa de valer para ele neste cliente.",
+  "expectedResponse": "Conferir no CloudWatch Logs Insights do cliente o que a aplicação recebeu nas rotas citadas. Se o cliente de script não é uma integração conhecida, bloquear a impressão JA4 ou os endereços no WAF e revisar por que a regra deixou passar.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
   "quietExpected": true,

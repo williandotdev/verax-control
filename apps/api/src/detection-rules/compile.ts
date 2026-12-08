@@ -7,6 +7,7 @@ import {
   type DetectionRateKey,
   type DetectionRuleKind,
   type DetectionRuleMode,
+  detectionListFits,
   detectionSpecLists,
   detectionUaFamilies,
   type IocMatchSpec,
@@ -57,11 +58,14 @@ export interface CompiledRouteRate extends CompiledRule {
 }
 
 export interface CompiledIoc extends CompiledRule {
+  /** Os endereços e as faixas das listas `ip_cidr`. */
   index: IpIndex;
+  /** As impressões JA4 das listas `ja4` (procuradas no log do WAF, 990603). */
+  ja4s: ReadonlySet<string>;
   albTraffic: boolean;
   findings: boolean;
   /**
-   * A lista gerenciada pela Verax (inteligência compartilhada, `shared-intel/`): os achados saem como 990603 e 990604, e
+   * A lista gerenciada pela Verax (inteligência compartilhada, `shared-intel/`): os achados saem como 990604 e 990605, e
    * nenhuma contagem é somada (não há linha de `DetectionRule`).
    */
   shared?: true;
@@ -144,13 +148,15 @@ export function compileDetections(
     const needed = detectionSpecLists(kind, parsed.data);
     const usable = needed.every((need) => {
       const list = lists.get(need.id);
-      return list !== undefined && list.kind === need.kind && list.purpose === need.purpose;
+      return list !== undefined && detectionListFits(need, list);
     });
     if (!usable) continue;
+    // Só as listas de endereços entram no índice de redes; as de JA4, num conjunto à parte.
     const index = (ids: readonly string[]): IpIndex | null => {
-      if (ids.length === 0) return null;
+      const addresses = ids.filter((id) => lists.get(id)?.kind === 'ip_cidr');
+      if (addresses.length === 0) return null;
       const built = new IpIndex();
-      for (const id of ids) for (const value of lists.get(id)?.values ?? []) built.add(value);
+      for (const id of addresses) for (const value of lists.get(id)?.values ?? []) built.add(value);
       return built;
     };
     const base: CompiledRule = {
@@ -198,6 +204,12 @@ export function compileDetections(
     out.iocs.push({
       ...base,
       index: index(spec.listIds) ?? new IpIndex(),
+      ja4s: new Set(
+        spec.listIds.flatMap((id) => {
+          const list = lists.get(id);
+          return list?.kind === 'ja4' ? list.values : [];
+        }),
+      ),
       albTraffic: spec.albTraffic,
       findings: spec.findings,
     });

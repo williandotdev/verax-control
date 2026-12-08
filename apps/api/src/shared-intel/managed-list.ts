@@ -21,7 +21,7 @@ import { openSharedIntelList, type SharedIntelRefusal } from './signed-list.js';
  * - os que têm algum endereço em comum com uma lista de isenção (`allow`) do cliente.
  *
  * Todo indicador em vigor eleva a severidade do alerta de origem (o sinal fraco `ip_seen_elsewhere`); só o confirmado em
- * `SHARED_INTEL_ALERT_MIN_CUSTOMERS` outros clientes gera os alertas 990603 e 990604 (o que um cliente só mandou não cria
+ * `SHARED_INTEL_ALERT_MIN_CUSTOMERS` outros clientes gera os alertas 990604 e 990605 (o que um cliente só mandou não cria
  * detecção nos outros).
  *
  * Só endereços nesta fase (o JA4 entra quando alguma fonte o tiver). O cliente não edita a lista: ela não está nas
@@ -46,7 +46,7 @@ export interface ManagedList {
 export interface TenantManagedList {
   version: string;
   issuedAt: string;
-  /** Os indicadores que geram alerta (990603 e 990604). */
+  /** Os indicadores que geram alerta (990604 e 990605). */
   index: IpIndex;
   /** Todos os indicadores em vigor para o cliente: elevam a severidade do alerta de origem. */
   signals: IpIndex;

@@ -627,25 +627,24 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         .map((item) => item.resourceId)
         .sort();
 
-    it('nesta versão (sem leitor de passagem): o grupo do Wazuh entra; o pesado e o ruído ficam fora', async () => {
+    it('nesta versão (o leitor de passagem só do log do WAF): o grupo do Wazuh e o do WAF entram; o outro pesado e o ruído ficam fora', async () => {
       const tenant = await createTenant(app, 'Cliente Demo A (leitura por padrão)');
       const cloud = await connectedAccount(tenant);
       const { task } = setup([tenant], account({ handlers: { 'logs:sa-east-1': groupsOf(names) } }));
       await request(cloud);
       await task.runOnce();
       const sources = await sourcesOf(cloud.id);
-      expect(sources['cloudwatch_log_group:sa-east-1:/aws/rds/instance/banco/postgresql']).toMatchObject(
-        readFields,
-      );
-      // O log do WAF e o do ECS são pesados, e o leitor de passagem deles ainda não existe: lidos agora, iriam para o
-      // Wazuh (um documento por evento). Ficam disponíveis, para o cliente decidir.
-      for (const name of ['aws-waf-logs-loja', '/ecs/loja-api']) {
-        expect(sources[`cloudwatch_log_group:sa-east-1:${name}`], name).toMatchObject({
-          permission: 'granted',
-          state: 'available',
-          authorizedAt: null,
-        });
+      // O log do WAF tem o leitor de passagem nesta versão (a tarefa `waf-insights`): entra como o grupo do Wazuh.
+      for (const name of ['/aws/rds/instance/banco/postgresql', 'aws-waf-logs-loja']) {
+        expect(sources[`cloudwatch_log_group:sa-east-1:${name}`], name).toMatchObject(readFields);
       }
+      // O do ECS é pesado, e o leitor de passagem dele ainda não existe: lido agora, iria para o Wazuh (um documento por
+      // evento). Fica disponível, para o cliente decidir.
+      expect(sources['cloudwatch_log_group:sa-east-1:/ecs/loja-api']).toMatchObject({
+        permission: 'granted',
+        state: 'available',
+        authorizedAt: null,
+      });
       // Métricas em forma de log: fora da leitura, com o motivo; o cliente o liga no painel, se quiser.
       expect(sources['cloudwatch_log_group:sa-east-1:RDSOSMetrics']).toMatchObject({
         permission: 'granted',
@@ -654,8 +653,8 @@ describe('tarefa aws-discovery: a descoberta das fontes de log da conta AWS (onb
         notes: ['not_security_events'],
       });
       const [first] = await readByDefaultAuditOf(cloud.id);
-      expect(first?.after).toMatchObject({ count: 3, collectFrom: '2026-11-22' });
-      expect(groupsReadIn(first)).toEqual(['/aws/rds/instance/banco/postgresql']);
+      expect(first?.after).toMatchObject({ count: 4, collectFrom: '2026-11-22' });
+      expect(groupsReadIn(first)).toEqual(['/aws/rds/instance/banco/postgresql', 'aws-waf-logs-loja']);
     });
 
     it('com o leitor de passagem da categoria, o pesado entra; o tirado pelo cliente não volta', async () => {

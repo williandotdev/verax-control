@@ -33,7 +33,7 @@ import {
  * Com a lista gerenciada da inteligência compartilhada (`shared`): o alerta de origem com um indicador em vigor ganha o
  * sinal `ip_seen_elsewhere` na severidade ajustada (`sharedSignal`, eleva um degrau, fraco: até alto); os indicadores
  * confirmados em clientes bastantes (`SHARED_INTEL_ALERT_MIN_CUSTOMERS`) entram também como mais uma regra de IOC, com o
- * achado acompanhante 990604 ("Indicador visto em outro cliente da Verax, em outro alerta", nível 10).
+ * achado acompanhante 990605 ("Indicador visto em outro cliente da Verax, em outro alerta", nível 10).
  */
 
 export interface IocCompanion {
@@ -60,7 +60,7 @@ interface TenantIocs {
 const MAX_COUNTED = 5_000;
 const NOTHING: TenantIocs = { rules: [], exceptions: [] };
 const SOURCES: ReadonlySet<string> = new Set(IOC_FINDING_SOURCES);
-/** O sinal da severidade vale também nos alertas do balanceador (o 990604 não: o tráfego já tem o 990603). */
+/** O sinal da severidade vale também nos alertas do balanceador (o 990605 não: o tráfego já tem o 990604). */
 const SIGNAL_SOURCES: ReadonlySet<string> = new Set([...IOC_FINDING_SOURCES, 'alb']);
 const IOC_COMPANION_RULES = [IOC_FINDING_RULE, SHARED_FINDING_RULE];
 const hourOf = (iso: string): string => {
@@ -192,7 +192,7 @@ export class IocWatch {
   }
 }
 
-/** O achado 990602 (990604, da lista gerenciada) de um alerta e de uma regra de IOC. */
+/** O achado 990602 (990605, da lista gerenciada) de um alerta e de uma regra de IOC. */
 export function companionOf(draft: FindingDraft, rule: CompiledIoc, ip: string): FindingDraft {
   const ruleId = rule.shared === true ? SHARED_FINDING_RULE : IOC_FINDING_RULE;
   const level = rule.shared === true ? SHARED_RULE_LEVELS[SHARED_FINDING_RULE] : rule.level;

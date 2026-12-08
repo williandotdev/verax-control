@@ -66,7 +66,7 @@ Conferir:
   Desligada, o quadro não aparece.
 
 Lembrete do que a lista faz: todo indicador eleva um degrau a severidade do alerta de origem; os alertas "Indicador
-visto em outro cliente da Verax" (990603 e 990604) só saem do indicador confirmado em pelo menos dois outros clientes.
+visto em outro cliente da Verax" (990604 e 990605) só saem do indicador confirmado em pelo menos dois outros clientes.
 
 ## Trocar a chave
 

@@ -393,7 +393,7 @@ export class WebLogsCollector {
       ...(scopedExceptions !== undefined && { scopedExceptions }),
       ...(iocs !== undefined && { iocs }),
     });
-    // A lista gerenciada da inteligência compartilhada entra nas regras de IOC do tráfego (990603).
+    // A lista gerenciada da inteligência compartilhada entra nas regras de IOC do tráfego (990604).
     this.shared = iocs?.shared;
     this.traffic = new WebTrafficStore(prisma);
     this.countries = countries;

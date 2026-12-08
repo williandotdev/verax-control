@@ -33,7 +33,7 @@ export const SHARED_INTEL_MAX_ENTRIES = 1000;
 /** Famílias de ferramenta por indicador. */
 export const SHARED_INTEL_MAX_TOOLS = 4;
 /**
- * Quantos clientes (fora o próprio nó) precisam ter confirmado o indicador para ele gerar alerta (990603 e 990604). Com
+ * Quantos clientes (fora o próprio nó) precisam ter confirmado o indicador para ele gerar alerta (990604 e 990605). Com
  * menos, o indicador só eleva a severidade do alerta de origem (o sinal fraco `ip_seen_elsewhere`): o que um cliente só
  * mandou não cria detecção nos outros (um cliente mal-intencionado, ou um erro de triagem, não acusa ninguém sozinho).
  */

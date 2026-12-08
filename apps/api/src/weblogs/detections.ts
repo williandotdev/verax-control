@@ -37,7 +37,7 @@ import { UA_FAMILIES } from './user-agent.js';
  *   endereço (`trusted`), e o endereço de uma lista de isenção da regra nem conta.
  * - **Endereço de IOC (990601):** qualquer requisição de um endereço de uma lista de IOCs da regra (cliente direto) vira
  *   achado. A fonte confiável não cala.
- * - **Indicador da inteligência compartilhada (990603):** o mesmo, com a lista gerenciada pela Verax (indicadores
+ * - **Indicador da inteligência compartilhada (990604):** o mesmo, com a lista gerenciada pela Verax (indicadores
  *   confirmados num incidente de outro cliente). Aqui a fonte confiável do cliente cala: o pentest ou o monitor que ele
  *   declarou podem ter sido acusados em outro cliente.
  *

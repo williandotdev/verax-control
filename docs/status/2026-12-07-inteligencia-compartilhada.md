@@ -6,10 +6,10 @@
 - **Desenho** (`docs/ARQUITETURA.md`, seção nova "Inteligência compartilhada"): o nó manda os indicadores pelo canal que já
   existe (`POST /v1/node-sync`, capacidade nova `shared_intel`), o plano de controle junta e publica uma lista assinada
   (Ed25519) igual para todos, e o nó a confere com a chave fixada no código e a usa como lista de IOCs gerenciada pela
-  Verax (990603 no tráfego do balanceador, 990604 nos alertas das outras fontes, sinal `ip_seen_elsewhere` na severidade).
+  Verax (990604 no tráfego do balanceador, 990605 nos alertas das outras fontes, sinal `ip_seen_elsewhere` na severidade).
 - **Critério de confirmado, alerta por alerta:** o alerta num incidente (a promoção por quem tem `incidents:write`) e
   resolvido como `true_positive` ou `contained`; das fontes de detecção; dos últimos 30 dias; fora os próprios alertas
-  990603 e 990604. Aberto ou em análise não basta: a promoção leva todos os alertas pendentes do caso, inclusive o IP do
+  990604 e 990605. Aberto ou em análise não basta: a promoção leva todos os alertas pendentes do caso, inclusive o IP do
   escritório do próprio cliente num caso de trilha.
 - **O que sai do nó:** só o IP (/32, ou a rede /64 do IPv6), as famílias de ferramenta de ataque da evidência do
   balanceador e os dias (sem hora), até 300, e só quando o plano de controle pede. Nunca o cliente, conta, usuário, rota,
@@ -19,7 +19,7 @@
   controle só aceita de quem chega com `gcp_identity`). O nó na VM do cliente (ele tem a chave e o banco) e o da Verax só
   recebem a lista. O log de cada sincronização traz, por cliente, `sharedIntelNew` (indicadores novos), para notar
   inundação.
-- **Efeito:** todo indicador em vigor eleva um degrau a severidade do alerta de origem; os alertas 990603 e 990604 só
+- **Efeito:** todo indicador em vigor eleva um degrau a severidade do alerta de origem; os alertas 990604 e 990605 só
   saem do indicador confirmado em pelo menos 2 outros clientes (`SHARED_INTEL_ALERT_MIN_CUSTOMERS`): um cliente sozinho
   não cria detecção nos outros.
 - **Plano de controle:** guarda o que cada nó mandou sob o cliente; refaz a lista de hora em hora (quantos clientes, a
@@ -41,7 +41,7 @@
   `apps/api/src/shared-intel/` (novo), `control-plane-sync/`, `detection-rules/` (`compile.ts`, `ioc-findings.ts`,
   `tenant-rules.ts`), `alerts/finding-store.ts`, `cases/case-key.ts`, `weblogs/` (`detections.ts`, `collect/`),
   `worker.ts`, `app.module.ts`, migration `20261209120000_shared_intel`; `apps/web` (o quadro, o hook e o mock);
-  `detections/catalog/SC-0034.json`; docs.
+  `detections/catalog/SC-0038.json`; docs.
 - **Dependências novas:** nenhuma (Ed25519 do `node:crypto`).
 - **Testes:** ver o corpo do PR (o que rodou aqui e o que fica para o CI).
 - **Limites:** o nó na AWS não sincroniza com o plano de controle (sem a identidade dele lá), então não manda nem recebe
@@ -50,3 +50,6 @@
   este nó como outro cliente até a lista seguinte (até 1 h); confirmado só por ele, isso só eleva a severidade, e com ele
   e mais um cliente sai o alerta nessa janela. Fora desta fase: JA4 (o contrato aceita, nenhuma fonte tem), bloqueio pela
   lista, lista de permissão no console e a opção de o cliente não contribuir.
+- **Desvio:** na junção com a main de 08/12/2026, o #277 passou a usar a 990603 (impressão JA4 no log do WAF) e o
+  catálogo até o SC-0037. As regras da inteligência compartilhada passaram a 990604 (no tráfego do balanceador) e 990605
+  (em outro alerta), e o cenário a SC-0038. Nada foi publicado com os números de antes.
