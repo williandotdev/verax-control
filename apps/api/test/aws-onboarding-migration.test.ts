@@ -75,6 +75,8 @@ const READER_RUNTIME = '20261206140000_aws_reader_runtime';
 const WAF_BLOCKS = '20261207120000_waf_blocks';
 /** O desfecho e o motivo do fechamento: colunas que aceitam nulo e CHECKs `NOT VALID` (só acrescenta). */
 const FINDING_OUTCOME = '20261207130000_finding_outcome';
+/** O prazo de orientação do incidente crítico: colunas que aceitam nulo, índices, uma chave estrangeira e um CHECK. */
+const INCIDENT_GUIDANCE = '20261208015934_incident_guidance_deadline';
 /** O bloqueio com aprovação: dois valores do enum dos avisos e três tabelas novas. */
 const WAF_BLOCK_NOTICES = '20261208100000_waf_block_notices';
 const WAF_BLOCKING = '20261208110000_waf_blocking';
@@ -156,6 +158,7 @@ describe(`migration ${MIGRATION}`, () => {
       READER_RUNTIME,
       WAF_BLOCKS,
       FINDING_OUTCOME,
+      INCIDENT_GUIDANCE,
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
@@ -180,6 +183,7 @@ describe(`migration ${MIGRATION}`, () => {
       WEB_ALB_LOGGING,
       DETECTION_RULES,
       WAF_BLOCKS,
+      INCIDENT_GUIDANCE,
       WAF_BLOCK_NOTICES,
       WAF_BLOCKING,
       TENANT_BASELINE,
