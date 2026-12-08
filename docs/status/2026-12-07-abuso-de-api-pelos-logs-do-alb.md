@@ -12,14 +12,14 @@
     /24 e /48 (a "fase 2" prevista no código). Cenário SC-0002, T1110.
   - **990409** cliente de script (curl, Python e httpx, Go, Node e undici, OkHttp...) sem histórico na rota com 2xx numa
     rota que recusa anônimo (401 ou 403 da aplicação; o 403 do WAF não conta). 3 em 15 min; abaixo disso, nível 5.
-    SC-0029 (novo), T1078 e T1119.
+    SC-0033 (novo), T1078 e T1119.
   - **990410** rotas administrativas e de dinheiro novas no balanceador (admin, sidekiq, payouts, withdraw, estorno...)
     que a aplicação responde com 2xx, 401 ou 403 em vez de 404; a linha barrada pelo WAF, a sem alvo e o 2xx que parece a
     página de qualquer caminho não contam; 5 em 24 h no nível 5. SC-0015, T1595.003.
   - **990411** enumeração distribuída: muitos identificadores distintos com 2xx na mesma rota acima do pico normal dela,
-    de 10 endereços ou mais (ou 200 identificadores com menos), sem teto por endereço. SC-0029, T1119.
+    de 10 endereços ou mais (ou 200 identificadores com menos), sem teto por endereço. SC-0033, T1119.
   - **990412** rota declarada `sensitive` (tipo novo: saldo, saque, conciliação, estorno, relatórios), casada pelo caminho
-    em qualquer SNI, com família de automação ou país sem histórico, ou volume acima do normal. SC-0029, T1213.
+    em qualquer SNI, com família de automação ou país sem histórico, ou volume acima do normal. SC-0033, T1213.
   - **Linha de base por rota** (`api-history.ts`) no estado do motor (`WebEngineState`), sem endereço, host, User-Agent
     em texto ou caminho fora do mascarado; recusada inteira quando foge do formato. No teto, chave nova não tira chave
     com história nem declarada (nota do motor `api_baseline_full`). O objeto atrasado não a ensina. A 990407 passa a usar
@@ -42,7 +42,7 @@
   `hostile.test.ts`, `engine.test.ts`, `collect/collect.test.ts`), `apps/api/test/detection-coverage/repository-rules.ts`,
   `apps/api/test/aws-onboarding-migration.test.ts`, a migration; `packages/shared/src/web-logs.ts`;
   `apps/web/src/features/web-attacks/` (`routes-panel.tsx`, `trusted-panel.tsx`, `evidence-labels.ts`,
-  `web-logs-labels.ts` e testes); `detections/catalog/SC-0002.json`, `SC-0015.json`, `SC-0029.json` (novo);
+  `web-logs-labels.ts` e testes); `detections/catalog/SC-0002.json`, `SC-0015.json`, `SC-0033.json` (novo);
   `docs/ARQUITETURA.md`, `docs/retencao-de-dados.md`, `docs/runbooks/ataques-web.md`.
 - **Dependências novas:** nenhuma. **Migration:** `20261209180000_web_route_sensitive`, só troca o CHECK de
   `WebRoute.kind` pelo mesmo, com `sensitive` a mais, numa transação; entra na lista `NOT_ADDITIVE` do

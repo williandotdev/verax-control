@@ -30,12 +30,12 @@ export function StatTile({
   return (
     <section
       aria-labelledby={labelId}
-      className={cn('flex min-w-0 flex-col gap-1 rounded-xl border bg-surface p-4 shadow-xs', className)}
+      className={cn('glass flex min-w-0 flex-col gap-1.5 rounded-panel p-5', className)}
     >
-      <h3 id={labelId} className="text-sm font-medium text-muted-foreground">
+      <h3 id={labelId} className="text-sm font-semibold tracking-tight">
         {label}
       </h3>
-      <p className="text-2xl font-semibold tabular-nums">{value}</p>
+      <p className="text-metric tabular-nums">{value}</p>
       {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
       {children && <div className="mt-1">{children}</div>}
       {link && (

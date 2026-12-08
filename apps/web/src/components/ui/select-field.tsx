@@ -31,7 +31,7 @@ export function SelectField({
       </label>
       <select
         id={id}
-        className="h-9 min-w-40 rounded-md border bg-surface-raised px-2 text-sm"
+        className="h-9 min-w-40 rounded-full border border-border-strong bg-surface-raised px-3 text-sm"
         value={value}
         aria-describedby={hint ? `${id}-dica` : undefined}
         onChange={(event) => onChange(event.target.value)}

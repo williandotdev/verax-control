@@ -115,7 +115,7 @@ export function SimulatorPage() {
   return (
     <div className="space-y-6">
       <header className="max-w-3xl space-y-1">
-        <h1 className="text-2xl font-semibold">Simulador de DRE</h1>
+        <h1 className="text-page">Simulador de DRE</h1>
         <p className="text-sm text-muted-foreground">
           A DRE por cliente e por mês de uma configuração: receita bruta, deduções, custos variáveis, margem
           de contribuição, custos fixos rateados e resultado. Os números vêm da tabela de preços e do modelo

@@ -169,7 +169,7 @@ function Tile({
       <CardTitle id={titleId} className="text-sm font-medium text-muted-foreground">
         {title}
       </CardTitle>
-      <p className="text-2xl font-semibold">{value}</p>
+      <p className="text-metric">{value}</p>
       {children}
     </Card>
   );

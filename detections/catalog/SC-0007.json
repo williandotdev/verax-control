@@ -1,9 +1,9 @@
 {
   "id": "SC-0007",
   "title": "Ferramentas de segurança desligadas",
-  "goal": "Detectar o desligamento ou o silenciamento de ferramentas de defesa: GuardDuty desligado, com detector apagado ou com filtro de supressão, API do Google desativada no projeto e notificação do Cloudflare desativada ou apagada.",
+  "goal": "Detectar o desligamento ou o silenciamento de ferramentas de defesa: GuardDuty desligado, com detector apagado, com filtro de supressão ou com um plano de proteção desligado, API do Google desativada no projeto e notificação do Cloudflare desativada ou apagada.",
   "logSources": ["cloudtrail", "gcp_audit", "cloudflare_audit"],
-  "rules": ["100311", "100312", "100313", "990114", "990321"],
+  "rules": ["100311", "100312", "100313", "100329", "990114", "990321"],
   "providerDetection": false,
   "mitre": {
     "tactics": ["Defense Evasion"],
