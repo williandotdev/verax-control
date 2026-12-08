@@ -5348,6 +5348,46 @@ mostra a métrica por regra (dias no degrau, decisões, desfeitas, disjuntor) e 
 2. O motor ligado às detecções do ALB (`990405`), em sombra, com o canário calculado e mostrado (sem agir).
 3. Depois de 7 dias de sombra limpa num cliente, `challenge`; depois, `block` só na `990405`.
 
+## Revisão trimestral dos acessos privilegiados (`apps/api/src/access-reviews/`, 08/12/2026)
+
+Promessa do playbook comercial: "a cada trimestre, revisão dos acessos privilegiados". Uma campanha por vez em cada
+cliente (`AccessReview`, com índice parcial único em `status = 'in_progress'`): ao iniciar, a API tira uma foto das
+identidades privilegiadas (`AccessReviewItem`); o administrador do cliente marca cada uma como "manter" (justificativa
+curta obrigatória, também por CHECK no banco) ou "remover"; ao concluir, ficam quem concluiu e quando, e a próxima vence
+90 dias depois (`@verax/shared`, `access-reviews.ts`: `never`, `ok`, `due_soon` nos últimos 14 dias, `overdue`).
+
+**O produto só lê.** "Remover" é a decisão registrada para a correção, nunca uma ação na conta do cliente. Da identidade
+fica só o mínimo (tipo, conta, ARN ou nome e os motivos), nunca o evento do log.
+
+**De onde vem cada identidade** (`privileged-identities.ts`, com as permissões que o papel de leitura já tem):
+
+| Identidade                                   | Fonte                                                                              |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Root de cada conta AWS (sempre entra)        | Retrato do inventário (`GetAccountSummary`): sem MFA, com chave                    |
+| Uso da root (90 dias)                        | Alertas do CloudTrail com `actorType = Root`                                       |
+| Usuário IAM com risco de acesso              | Retrato do inventário: console sem MFA, chave ativa com mais de 90 dias ou sem uso |
+| Usuário, papel ou grupo com administrador    | Alertas do CloudTrail (365 dias): `Finding.change` de `Attach*Policy` com          |
+| ou IAM total                                 | `AdministratorAccess`/`IAMFullAccess` ou `Put*Policy` que concede tudo em tudo     |
+| Membro da Cloudflare com papel administrador | Alertas da auditoria da Cloudflare (regra do produto 990313, 365 dias)             |
+| Administrador do painel                      | `User` com papel `admin_cliente` ativo, e "sem MFA" quando for o caso              |
+
+**Lacunas** (gravadas na revisão, `ACCESS_REVIEW_GAPS`, e mostradas na tela): o papel de leitura não tem
+`iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:ListGroupsForUser`, `iam:ListRoles`,
+`iam:ListAttachedRolePolicies` nem `iam:GetAccountAuthorizationDetails`, então administradores do IAM só entram quando a
+concessão foi vista no CloudTrail; não tem `iam:GenerateCredentialReport`/`iam:GetCredentialReport`, então o último login
+da root e das senhas não é lido; e os membros da conta Cloudflare não são listados. Fechar essas lacunas pede permissão
+nova no template do conector (fora deste módulo, decisão do responsável). Por conta: inventário ainda não rodou, IAM
+recusado ou acima do teto.
+
+**Papéis.** Sem permissão nova no `/v1/me` (enum fechado no painel de antes): ler é `users:read` (o administrador do
+cliente e a equipe da Verax, que acompanha); escrever é `users:write`, e o service recusa com 403 quem não é
+`admin_cliente` (também o `admin_verax` vendo como cliente). Toda escrita vai para a trilha (`access_review.start`,
+`access_review.decide` com antes e depois, `access_review.complete`).
+
+**Relatório executivo.** `GET /v1/access-reviews/status` e `AccessReviewsService.statusForTenant(tenantId)` (ou
+`accessReviewStatus(prisma.forTenant(id))`) devolvem a última concluída (quando e quem), o vencimento, quantas
+identidades e quantas marcadas para remover, e a em andamento.
+
 ## Mapa de riscos e maturidade (`apps/api/src/risks/`, 08/12/2026)
 
 As promessas do playbook do vCISO: "no início, diagnóstico de maturidade e mapa de riscos" e "a cada trimestre, revisão

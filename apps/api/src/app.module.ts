@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE, DiscoveryModule } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
+import { AccessReviewsModule } from './access-reviews/access-reviews.module.js';
 import { AgentsModule } from './agents/agents.module.js';
 import { AlertExceptionsModule } from './alert-exceptions/alert-exceptions.module.js';
 import { ScopedExceptionsModule } from './scoped-exceptions/scoped-exceptions.module.js';
@@ -87,6 +88,7 @@ export class AppModule {
         RisksModule,
         ProtectedResourcesModule,
         AlertExceptionsModule,
+        AccessReviewsModule,
         ScopedExceptionsModule,
         AgentsModule,
         PlanModule,

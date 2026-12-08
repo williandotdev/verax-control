@@ -71,10 +71,13 @@ describe('menu e cabeçalho por papel', () => {
   ];
   // Os casos de uso (as regras de detecção do cliente): só quem administra (o filtro de papel da entrada).
   const rules = 'Casos de uso';
+  // A revisão de acessos (08/12/2026): só quem administra (a equipe da Verax acompanha).
+  const access = 'Acessos';
   const expectedMenu: Record<Role, string[]> = {
     // R-09: Fontes, Regras e Conta no lugar de "Administração"; os clientes, no grupo da Verax.
     admin_verax: [
       ...operation,
+      access,
       ...shared,
       rules,
       'Usuários',
@@ -84,7 +87,16 @@ describe('menu e cabeçalho por papel', () => {
       'Clientes',
       'Alertas sem dono',
     ],
-    admin_cliente: [...operation, ...shared, rules, 'Usuários', 'Plano e uso', 'Escalonamento', 'Auditoria'],
+    admin_cliente: [
+      ...operation,
+      access,
+      ...shared,
+      rules,
+      'Usuários',
+      'Plano e uso',
+      'Escalonamento',
+      'Auditoria',
+    ],
     analista_cliente: [...operation, ...shared],
     leitura: [...operation, ...shared],
   };

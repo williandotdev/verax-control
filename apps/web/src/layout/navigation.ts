@@ -10,6 +10,7 @@ import {
   Gauge,
   Grid3x3,
   Inbox,
+  KeyRound,
   ListChecks,
   type LucideIcon,
   Radar,
@@ -87,6 +88,10 @@ export const NAVIGATION: NavGroup[] = [
         permission: 'posture:read',
         badge: 'Novo',
       },
+      // Acessos (08/12/2026): a revisão trimestral dos acessos privilegiados, a outra promessa da gestão no playbook. A
+      // permissão é a dos usuários (quem administra; a equipe da Verax acompanha): uma nova iria no `/v1/me`, que o painel
+      // de antes recusaria.
+      { to: '/acessos', label: 'Acessos', icon: KeyRound, permission: 'users:read', badge: 'Novo' },
     ],
   },
   // R-09: grupos curtos no lugar de "Administração" (nenhum endereço muda). Quem só lê deixa de ver "Administração".

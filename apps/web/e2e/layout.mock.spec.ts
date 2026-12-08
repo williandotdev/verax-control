@@ -21,10 +21,12 @@ test.describe('estrutura e navegação (modo mock)', () => {
       'Bloqueios',
       'Postura cloud',
       'Ativos e identidades',
-      // Gestão (08/12/2026): o relatório executivo, os riscos e a maturidade, e as correções, para todos os papéis.
+      // Gestão (08/12/2026): o relatório executivo, os riscos e a maturidade, e as correções, para todos os papéis; a
+      // revisão de acessos, só quem administra.
       'Relatório executivo',
       'Riscos',
       'Correções',
+      'Acessos',
       // R-09: Fontes, Regras e Conta no lugar de "Administração"; Clientes no grupo da Verax.
       'Fontes',
       'Lista de proteção',

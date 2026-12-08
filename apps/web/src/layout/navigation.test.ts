@@ -24,6 +24,7 @@ describe('menu (R-09)', () => {
     expect(addresses).toEqual(
       [
         '/',
+        '/acessos',
         '/alertas-sem-dono',
         '/ativos',
         '/auditoria',
@@ -61,5 +62,12 @@ describe('menu (R-09)', () => {
     // Sem o papel, a entrada não aparece (a tela não tem permissão própria).
     const withoutRole = visibleNavigation(permissionsOf('admin_cliente')).flatMap((group) => group.items);
     expect(withoutRole.map((item) => item.label)).not.toContain('Casos de uso');
+  });
+
+  it('a revisão de acessos só aparece para quem administra (a equipe da Verax acompanha)', () => {
+    for (const role of ROLES) {
+      const labels = groupsOf(role).flatMap(([, items]) => items);
+      expect(labels.includes('Acessos'), role).toBe(role === 'admin_verax' || role === 'admin_cliente');
+    }
   });
 });

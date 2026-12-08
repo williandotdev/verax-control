@@ -44,6 +44,7 @@ const PAGES: [string, string | RegExp][] = [
   ['/riscos', 'Riscos'],
   ['/riscos?aba=maturidade', 'Riscos'],
   ['/ativos?aba=security-groups', 'Ativos e identidades'],
+  ['/acessos', 'Revisão de acessos'],
   ['/cadastros/clientes', 'Clientes'],
   ['/cadastros/usuarios', 'Usuários'],
   ['/cadastros/contas', 'Contas cloud'],

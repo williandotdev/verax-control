@@ -96,6 +96,10 @@ export const TENANT_SCOPED_MODELS = [
   'riskAcceptance',
   // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'analyzedUsageDay',
+  // Revisão trimestral dos acessos privilegiados: o administrador do cliente inicia, decide e conclui (pelo escopo da
+  // sessão).
+  'accessReview',
+  'accessReviewItem',
   // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
   // escolhido; o cliente lê e comenta pelo dele.
   'risk',
