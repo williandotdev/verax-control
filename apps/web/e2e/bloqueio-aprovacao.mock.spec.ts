@@ -3,10 +3,10 @@ import { expect, type Page, test } from '@playwright/test';
 import { skipDemoTour } from './demo-tour';
 
 /**
- * O bloqueio de IP no WAF com aprovação sobre a demonstração (`dev:mock`): ligar para o cliente em Bloqueios (com a
- * regra para colar e o degrau atual), o botão "Bloquear IP" no alerta (as travas, o prazo, o degrau e a confirmação), a
- * entrada da Verax em Bloqueios e "Desfazer"; o IP que já está numa lista do cliente não tem botão; o analista não
- * aprova.
+ * O bloqueio de IP no WAF com aprovação sobre a demonstração (`dev:mock`, que mostra o recurso ligado no servidor): o
+ * botão "Bloquear IP" no alerta (as travas, o prazo, o degrau e a confirmação); o IP que já está numa lista do cliente
+ * não tem botão; o analista não aprova. A tela Bloqueios ficou só com a leitura do WAF (08/12/2026): nada do bloqueio
+ * com aprovação aparece nela.
  */
 
 /** "Grupo de segurança liberou a porta 22": o IP de origem não está em lista nenhuma. */
@@ -35,18 +35,8 @@ test.describe('Bloqueio no WAF com aprovação (modo mock)', () => {
     await skipDemoTour(page);
   });
 
-  test('ligar, aprovar no alerta, ver em Bloqueios e desfazer', async ({ page }) => {
+  test('aprovar no alerta: as travas, o prazo, o degrau e a confirmação', async ({ page }) => {
     await asRole(page, 'admin_cliente');
-    await page.goto('/bloqueios');
-    const section = page.getByRole('region', { name: 'Bloqueios aprovados na Verax' });
-    await expect(section).toContainText('Nenhum IP na lista da Verax.');
-    await expect(section).toContainText('Contar: o IP entra na lista e a regra só conta as requisições');
-    // O interruptor do cliente (a demonstração começa ligada na Alfa).
-    await section.getByRole('button', { name: 'Desligar para este cliente' }).click();
-    await section.getByRole('button', { name: 'Ligar para este cliente' }).click();
-    await expect(section.getByRole('button', { name: 'Desligar para este cliente' })).toBeVisible();
-
-    // A demonstração guarda o estado só na página: daqui em diante, a navegação é pelo próprio painel.
     await page.goto(`/?alerta=${FREE_ALERT}`);
     const action = page.getByTestId('bloqueio-waf');
     await action.getByRole('button', { name: 'Bloquear IP' }).click();
@@ -61,14 +51,17 @@ test.describe('Bloqueio no WAF com aprovação (modo mock)', () => {
     await dialog.getByRole('button', { name: 'Aprovar o bloqueio' }).click();
     await expect(dialog).toBeHidden();
     await expect(action).toContainText('Já está na lista da Verax.');
+  });
 
-    await action.getByRole('link', { name: 'Ver em Bloqueios' }).click();
-    const list = page.getByRole('list', { name: 'Bloqueios da Verax' });
-    await expect(list).toContainText('Na lista');
-    await list.getByRole('button', { name: 'Desfazer' }).click();
-    await expect(section).toContainText('Nenhum IP na lista da Verax.');
-    await section.getByRole('button', { name: 'Ver os que já saíram' }).click();
-    await expect(list).toContainText('desfeito');
+  test('a tela Bloqueios é só leitura: nada do bloqueio com aprovação', async ({ page }) => {
+    await asRole(page, 'admin_cliente');
+    await page.goto('/bloqueios');
+    await expect(page.getByRole('table', { name: 'Valores das listas do WAF' })).toContainText(
+      '198.51.100.23/32',
+    );
+    await expect(page.getByRole('region', { name: 'Bloqueios aprovados na Verax' })).toHaveCount(0);
+    await expect(page.getByText('Como ligar o bloqueio com aprovação')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Desfazer|Ligar para este cliente/ })).toHaveCount(0);
   });
 
   test('o IP que já está numa lista do cliente: o botão mostra a lista e não age', async ({ page }) => {

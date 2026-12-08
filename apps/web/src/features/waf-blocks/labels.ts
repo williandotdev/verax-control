@@ -1,19 +1,4 @@
-import type {
-  WafBlockGuard,
-  WafEntryKind,
-  WafListOrigin,
-  WafListUsage,
-  WafReadState,
-  WafStep,
-} from '@verax/shared';
-
-export const WAF_USAGE_LABELS: Readonly<Record<WafListUsage, string>> = {
-  block: 'Bloqueio',
-  allow: 'Liberação',
-  challenge: 'Desafio',
-  count: 'Só contagem',
-  unused: 'Sem uso',
-};
+import type { WafBlockGuard, WafEntryKind, WafListOrigin, WafReadState, WafStep } from '@verax/shared';
 
 export const WAF_ORIGIN_LABELS: Readonly<Record<WafListOrigin, string>> = {
   customer_automation: 'Automação do cliente',

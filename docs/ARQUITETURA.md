@@ -5221,18 +5221,26 @@ do cliente.
   ACL, a prioridade e "desde"), `allowed` (liberações) e `contained` (um bloqueio que vale: sem Allow de prioridade
   anterior na mesma Web ACL, `shadowedBy`). Desafio e contagem não contêm. As faixas contam (`203.0.113.0/24` contém
   `203.0.113.7`).
-- **Rotas (`findings:read`, cliente da sessão):** `GET /v1/waf-blocks` (os valores, com uso, tipo, origem, situação e
-  busca pelo começo), `GET /v1/waf-blocks/overview` (o estado da leitura de cada conta, as Web ACLs e as listas) e
+- **Rotas (`findings:read`, cliente da sessão):** `GET /v1/waf-blocks` (os valores, com uso, tipo, origem, situação,
+  busca pelo começo e, desde 08/12/2026, uma lista só por `listId`, que o nó de antes recusa com 400),
+  `GET /v1/waf-blocks/overview` (o estado da leitura de cada conta, as Web ACLs e as listas, com a conta de cada uma) e
   `GET /v1/findings/:id/containment` (o selo; à parte do detalhe, que é estrito). O painel novo num nó de antes recebe
   404: a tela diz que chega com a versão nova, e o selo não aparece. A permissão é a dos alertas: uma nova iria no
   `/v1/me`, que o painel de antes recusaria.
 - **Requisições barradas por IP:** o contrato já tem `blockedRequests`, sempre `null` por ora. Somar exige o log do WAF
   coletado e uma contagem por IP e `terminatingRuleId` com a ação BLOCK; o log hoje vai para o Wazuh, sem essa
-  agregação. Fica para o passo seguinte.
+  agregação. Fica para o passo seguinte (a tela não mostra a coluna enquanto isso).
+- **A tela (08/12/2026, a pedido do responsável):** só a leitura das listas de bloqueio que já existem no WAF do
+  cliente: os valores das listas usadas por regra Block, na lista agora, com o filtro por lista e a busca pelo começo do
+  IP ou da impressão digital, o aviso da pilha anterior ao modelo 5 e a hora da última leitura de cada conta. O bloqueio
+  com aprovação saiu da tela (as entradas da Verax, "Desfazer", o interruptor do cliente e "Como ligar"); o backend
+  continua no código, desligado.
 
 ### Bloqueio de IP com aprovação (degraus 1 e 2)
 
-_(Etapa 2, 03/12/2026. Nasce desligado: `WAF_BLOCKING=false` no nó e o interruptor do cliente desligado.)_
+_(Etapa 2, 03/12/2026. Nasce desligado: `WAF_BLOCKING=false` no nó e o interruptor do cliente desligado. Desde
+08/12/2026 o painel não mostra mais as entradas da Verax, "Desfazer", o interruptor nem "Como ligar": só o botão
+"Bloquear IP" e as dicas em volta dele, e só com `WAF_BLOCKING=true`. As rotas, as tabelas e a tarefa ficam.)_
 
 - **A pilha à parte (`infra/cloudformation/verax-control-blocker.yaml`):** quatro IP sets só da Verax
   (`verax-bloqueio-v4/-v6`, `verax-desafio-v4/-v6`) e o papel `verax-control-blocker`, com a confiança do papel de

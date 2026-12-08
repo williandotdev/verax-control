@@ -3,9 +3,9 @@ import { expect, type Page, test } from '@playwright/test';
 import { skipDemoTour } from './demo-tour';
 
 /**
- * Bloqueios do WAF sobre a demonstração (`dev:mock`): a tela (o que a automação e o cliente já barram, os filtros, a
- * conta com a pilha anterior ao modelo 5) e o selo "IP já bloqueado no WAF" no detalhe do alerta. Sem violação de
- * acessibilidade e sem rolagem de lado a 360 px.
+ * Bloqueios do WAF sobre a demonstração (`dev:mock`): a tela, só a leitura das listas de bloqueio que já existem no WAF
+ * (o que a automação e o cliente já barram, o filtro por lista, a busca, a conta com a pilha anterior ao modelo 5), e o
+ * selo "IP já bloqueado no WAF" no detalhe do alerta. Sem violação de acessibilidade e sem rolagem de lado a 360 px.
  */
 
 /** "Tentativa de desligar a trilha do CloudTrail": o IP de origem está na lista da automação. */
@@ -31,7 +31,7 @@ test.describe('Bloqueios do WAF (modo mock)', () => {
     await skipDemoTour(page);
   });
 
-  test('a tela: os bloqueios por lista, a origem, os filtros e o que saiu', async ({ page }) => {
+  test('a tela: só a leitura das listas de bloqueio, com o filtro por lista e a busca', async ({ page }) => {
     await page.goto('/bloqueios');
     await expect(page.getByRole('heading', { level: 1, name: 'Bloqueios' })).toBeVisible();
     const table = page.getByRole('table', { name: 'Valores das listas do WAF' });
@@ -41,14 +41,16 @@ test.describe('Bloqueios do WAF (modo mock)', () => {
     await expect(table).toContainText('192.0.2.0/28');
     await expect(table).toContainText('Manual do cliente');
     await expect(table).toContainText('t13d1516h2_8daaf6152771_b186095e22b6');
-    // O que saiu da lista da automação.
-    await page.getByLabel('Situação').selectOption({ label: 'Saíram da lista' });
-    await expect(table).toContainText('198.51.100.77/32');
-    await expect(page.getByRole('columnheader', { name: 'Saiu em' })).toBeVisible();
-    await page.getByLabel('Situação').selectOption({ label: 'Na lista agora' });
+    // Só as listas de bloqueio, as que estão no WAF agora; sem o bloqueio com aprovação da Verax.
+    await expect(table).not.toContainText('Escritorio-Liberado');
     await expect(table).not.toContainText('198.51.100.77/32');
-    // Só JA4.
-    await page.getByLabel('Tipo').selectOption({ label: 'JA4' });
+    for (const removed of ['Uso', 'Tipo', 'Origem', 'Situação']) {
+      await expect(page.getByLabel(removed, { exact: true })).toHaveCount(0);
+    }
+    await expect(page.getByRole('region', { name: 'Bloqueios aprovados na Verax' })).toHaveCount(0);
+    await expect(page.getByText('verax-control-blocker')).toHaveCount(0);
+    // Uma lista só.
+    await page.getByLabel('Lista', { exact: true }).selectOption({ label: 'Bloquear-JA4-Auto (1)' });
     await expect(page.getByText('1–1 de 1')).toBeVisible();
     await expect(table).toContainText('t13d1516h2_8daaf6152771_b186095e22b6');
     await expect(table).not.toContainText('198.51.100.23/32');
@@ -58,10 +60,7 @@ test.describe('Bloqueios do WAF (modo mock)', () => {
     await page.getByRole('button', { name: 'Buscar' }).click();
     await expect(table).toContainText('203.0.113.99/32');
     await expect(table).not.toContainText('198.51.100.23/32');
-    // As liberações, pelo filtro de uso.
-    await page.getByRole('button', { name: 'Limpar filtros' }).click();
-    await page.getByLabel('Uso').selectOption({ label: 'Liberação' });
-    await expect(table).toContainText('Escritorio-Liberado');
+    await expect(page.getByText(/^Conta \d{12}: lida /)).toBeVisible();
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
     expect(await violations(page)).toEqual([]);
   });

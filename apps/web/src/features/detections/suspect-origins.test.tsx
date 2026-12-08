@@ -59,9 +59,25 @@ const list = (origins: WebSuspectOrigin[], over: Partial<WebSuspectOrigins> = {}
   ...over,
 });
 
-/** As respostas da API, e os pedidos que chegaram. */
+/** O bloqueio com aprovação ligado ou não no servidor (`nodeEnabled`): as dicas do "Bloquear IP" dependem dele. */
+function blocking(nodeEnabled: boolean) {
+  server.use(
+    http.get(`${API_URL}/v1/waf-blocks/settings`, () =>
+      HttpResponse.json({
+        nodeEnabled,
+        tenantEnabled: false,
+        canChange: false,
+        maxEntries: 500,
+        accounts: [],
+      }),
+    ),
+  );
+}
+
+/** As respostas da API, e os pedidos que chegaram. O bloqueio nasce desligado no servidor. */
 function answer(reply: (params: URLSearchParams) => Response | WebSuspectOrigins) {
   const asked: string[] = [];
+  blocking(false);
   server.use(
     http.get(`${API_URL}/v1/web-logs/traffic/origins`, ({ request }) => {
       const params = new URL(request.url).searchParams;
@@ -118,6 +134,7 @@ describe('quem mandou as suspeitas de um país', () => {
         }),
       ]),
     );
+    blocking(true);
     renderList();
     expect(await screen.findByText('203.0.113.12')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Quem mandou as suspeitas: Brasil' })).toHaveFocus();
@@ -144,7 +161,7 @@ describe('quem mandou as suspeitas de um país', () => {
     expect(first.getByRole('button', { name: 'Marcar como esperado' })).toBeVisible();
 
     await userEvent.click(second.getByRole('button', { name: 'Detalhes e ações de 192.0.2.200' }));
-    expect(second.getByText(/Nenhum alerta deste endereço no período/)).toBeVisible();
+    expect(await second.findByText(/Nenhum alerta deste endereço no período/)).toBeVisible();
     expect(second.getByText(/Já é uma fonte confiável em vigor/)).toBeVisible();
     expect(second.queryByRole('button', { name: 'Marcar como esperado' })).toBeNull();
   });
@@ -168,6 +185,7 @@ describe('quem mandou as suspeitas de um país', () => {
           )
         : list([origin()]),
     );
+    blocking(true);
     renderList('leitura');
     await screen.findByText('203.0.113.12');
     await userEvent.click(screen.getByRole('button', { name: 'Ataque' }));
@@ -177,7 +195,7 @@ describe('quem mandou as suspeitas de um país', () => {
     );
     expect(row.getByText(/rede \/24, 3 endereços/)).toBeVisible();
     await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
-    expect(row.getByText(/O bloqueio no WAF é por endereço/)).toBeVisible();
+    expect(await row.findByText(/O bloqueio no WAF é por endereço/)).toBeVisible();
     expect(row.getByRole('link', { name: 'Procurar alertas desta rede' })).toHaveAttribute(
       'href',
       '/?visao=alertas&busca=203.0.113.',
@@ -302,13 +320,31 @@ describe('quem mandou as suspeitas de um país', () => {
 
   it('o alerta só de outra fonte (CloudTrail) conta, mas não dá o Bloquear IP', async () => {
     answer(() => list([origin({ alerts: 1, latestAlertId: null })]));
+    blocking(true);
     renderList();
     const row = within((await screen.findByText('203.0.113.12')).closest('[data-origin-row]') as HTMLElement);
     await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
     expect(row.getByRole('link', { name: 'Ver 1 alerta deste endereço' })).toBeVisible();
     expect(
-      row.getByText(/Nenhum dos alertas deste endereço no período é dos logs do balanceador/),
+      await row.findByText(/Nenhum dos alertas deste endereço no período é dos logs do balanceador/),
     ).toBeVisible();
+  });
+
+  it('com o bloqueio desligado no servidor (o padrão), nenhuma dica do Bloquear IP', async () => {
+    answer(() =>
+      list([
+        origin({ alerts: 0, latestAlertId: null }),
+        origin({ origin: '198.51.100.0/24', kind: 'ipv4_24', members: 2, alerts: 0, latestAlertId: null }),
+      ]),
+    );
+    renderList();
+    for (const address of ['203.0.113.12', '198.51.100.0/24']) {
+      const row = within((await screen.findByText(address)).closest('[data-origin-row]') as HTMLElement);
+      await userEvent.click(row.getByRole('button', { name: /^Detalhes e ações/ }));
+      expect(row.getByRole('link', { name: /^Procurar alertas/ })).toBeVisible();
+      expect(row.queryByText(/O bloqueio no WAF/)).toBeNull();
+      expect(row.queryByText(/Nenhum alerta deste endereço no período/)).toBeNull();
+    }
   });
 
   it('nenhuma origem guardada na janela', async () => {
