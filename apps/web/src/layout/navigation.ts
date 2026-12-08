@@ -4,6 +4,7 @@ import {
   BellRing,
   Boxes,
   Building2,
+  ClipboardCheck,
   Cloud,
   FileText,
   Gauge,
@@ -77,6 +78,15 @@ export const NAVIGATION: NavGroup[] = [
       // Riscos: o mapa de riscos (com a revisão trimestral) e a maturidade do vCISO. A permissão é a da postura (todos os
       // papéis leem): uma nova iria no `/v1/me`, que o painel de antes recusaria. Quem escreve, a API confere.
       { to: '/riscos', label: 'Riscos', icon: Grid3x3, permission: 'posture:read', badge: 'Novo' },
+      // Correções: o plano de correções com responsável e prazo, os 12 meses e os riscos aceitos. A permissão é a da
+      // postura (todos os papéis leem); quem muda o quê, a API confere pelo papel (`REMEDIATION_ROLES`).
+      {
+        to: '/correcoes',
+        label: 'Correções',
+        icon: ClipboardCheck,
+        permission: 'posture:read',
+        badge: 'Novo',
+      },
     ],
   },
   // R-09: grupos curtos no lugar de "Administração" (nenhum endereço muda). Quem só lê deixa de ver "Administração".
