@@ -28,6 +28,7 @@ import { AdminShell, FormError } from '@/features/admin/admin-ui';
 import { useMe } from '@/features/session/session';
 import { errorMessage } from '@/lib/errors';
 import { formatDate, formatCount, plural } from '@/lib/format';
+import { useClientPage } from '@/lib/use-client-page';
 
 const STATE_TONES: Readonly<Record<AccessReviewState, Tone>> = {
   never: 'medium',
@@ -353,6 +354,8 @@ function History({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const completed = reviews?.filter((review) => review.status === 'completed');
+  // As últimas 20 revisões vêm inteiras da API: a página é cortada aqui.
+  const paged = useClientPage(completed, { pageSize: 10 });
   const opened = completed?.find((review) => review.id === openId) ?? null;
   const columns: Column<AccessReviewSummary>[] = [
     {
@@ -386,12 +389,8 @@ function History({
       <DataTable
         caption="Revisões concluídas"
         columns={columns}
-        rows={completed}
         rowKey={(review) => review.id}
-        page={1}
-        pageSize={Math.max(1, completed?.length ?? 1)}
-        total={completed?.length ?? 0}
-        onPageChange={() => undefined}
+        {...paged}
         loading={reviews === undefined && !error}
         error={error}
         onRetry={onRetry}

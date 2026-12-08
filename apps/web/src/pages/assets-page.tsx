@@ -33,6 +33,7 @@ import {
 import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { formatList, formatRelative, plural } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 20;
 const DAY = 86_400_000;
@@ -52,7 +53,7 @@ export function AssetsPage() {
     accountId: account && /^\d{12}$/.test(account) ? account : undefined,
     atRisk: params.get('risco') === 'sim' ? 'true' : undefined,
     page: Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1),
-    pageSize: PAGE_SIZE,
+    pageSize: pageSizeFrom(params, PAGE_SIZE),
   };
   const summary = useInventorySummary(scope !== null);
 
@@ -186,6 +187,7 @@ export function AssetsPage() {
             query={query}
             enabled={scope !== null}
             onPage={(page) => update({ pagina: String(page) }, { keepPage: true })}
+            onPageSize={(size) => update({ [PAGE_SIZE_PARAM]: String(size) })}
           />
         </Tabs.Content>
       </Tabs.Root>
@@ -198,19 +200,22 @@ function AssetTable({
   query,
   enabled,
   onPage,
+  onPageSize,
 }: {
   kind: AssetKind;
   query: AssetListQuery;
   enabled: boolean;
   onPage: (page: number) => void;
+  onPageSize: (pageSize: number) => void;
 }) {
   const assets = useAssets(kind, query, enabled);
   const common = {
     caption: ASSET_KIND_LABELS[kind],
     page: query.page,
-    pageSize: PAGE_SIZE,
+    pageSize: query.pageSize,
     total: assets.data?.total ?? 0,
     onPageChange: onPage,
+    onPageSizeChange: onPageSize,
     loading: assets.isPending,
     error: assets.error,
     onRetry: () => void assets.refetch(),

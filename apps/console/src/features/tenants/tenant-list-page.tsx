@@ -1,8 +1,10 @@
 import { UserPlus } from 'lucide-react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Explainer } from '@/components/ui/explainer';
+import type { TenantListItem } from '@/lib/api-types';
 import { formatDateTime, PLAN_LABELS, plural } from '@/lib/format';
 import { stepLabel } from './labels';
 import { useTenants } from './queries';
@@ -47,84 +49,90 @@ export function TenantListPage() {
         />
       )}
       {tenants.data !== undefined && tenants.data.tenants.length > 0 && (
-        <div className="overflow-x-auto rounded-field border bg-surface">
-          <table className="w-full text-sm">
-            <caption className="sr-only">Clientes, dos mais novos para os mais antigos</caption>
-            <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Cliente
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Estado
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Cobrança
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Onde roda
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Provisionamento
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Criado em
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {tenants.data.tenants.map((tenant) => (
-                <tr key={tenant.id} className="border-t">
-                  <th scope="row" className="px-3 py-2 text-left font-medium">
-                    <Link
-                      to={`/clientes/${tenant.id}`}
-                      className="text-primary underline-offset-2 hover:underline"
-                    >
-                      {tenant.companyName}
-                    </Link>
-                    <span className="block font-mono text-xs font-normal text-muted-foreground">
-                      {tenant.slug} ·{' '}
-                      {tenant.plan === undefined ? 'modelo anterior' : PLAN_LABELS[tenant.plan]} · porte{' '}
-                      {tenant.size}
-                    </span>
-                    {tenant.ssoStartUrl !== undefined && (
-                      // A entrada única no painel do cliente: o nó dele começa o login e volta aqui para o MFA do
-                      // console; quem entra é o suporte da Verax daquele nó, e o cliente vê o acesso na auditoria.
-                      <a
-                        href={tenant.ssoStartUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 inline-block text-xs font-normal text-primary underline-offset-2 hover:underline"
-                        aria-label={`Entrar no painel de ${tenant.companyName} como o suporte da Verax`}
-                      >
-                        Entrar
-                      </a>
-                    )}
-                  </th>
-                  <td className="px-3 py-2">
-                    <TenantStateBadge state={tenant.state} />
-                  </td>
-                  <td className="px-3 py-2">
-                    <BillingBadge mode={tenant.billingMode} />
-                  </td>
-                  <td className="px-3 py-2">
-                    <HostingBadge hosting={tenant.hosting} />
-                  </td>
-                  <td className="px-3 py-2">
-                    {tenant.step === undefined ? '—' : stepLabel(tenant.step)}
-                    {tenant.lastErrorCode !== undefined && (
-                      <span className="block font-mono text-xs text-critical-text">
-                        {tenant.lastErrorCode}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">{formatDateTime(tenant.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TenantTable tenants={tenants.data.tenants} />
       )}
     </div>
+  );
+}
+
+/** A tabela dos clientes, no quadro que rola por dentro, em páginas. */
+function TenantTable({ tenants }: { tenants: readonly TenantListItem[] }) {
+  return (
+    <PagedTable label="Tabela: Clientes" rows={tenants}>
+      {(rows) => (
+        <table className="w-full text-sm">
+          <caption className="sr-only">Clientes, dos mais novos para os mais antigos</caption>
+          <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Cliente
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Estado
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Cobrança
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Onde roda
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Provisionamento
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Criado em
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((tenant) => (
+              <tr key={tenant.id} className="border-t">
+                <th scope="row" className="px-3 py-2 text-left font-medium">
+                  <Link
+                    to={`/clientes/${tenant.id}`}
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    {tenant.companyName}
+                  </Link>
+                  <span className="block font-mono text-xs font-normal text-muted-foreground">
+                    {tenant.slug} · {tenant.plan === undefined ? 'modelo anterior' : PLAN_LABELS[tenant.plan]}{' '}
+                    · porte {tenant.size}
+                  </span>
+                  {tenant.ssoStartUrl !== undefined && (
+                    // A entrada única no painel do cliente: o nó dele começa o login e volta aqui para o MFA do
+                    // console; quem entra é o suporte da Verax daquele nó, e o cliente vê o acesso na auditoria.
+                    <a
+                      href={tenant.ssoStartUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-block text-xs font-normal text-primary underline-offset-2 hover:underline"
+                      aria-label={`Entrar no painel de ${tenant.companyName} como o suporte da Verax`}
+                    >
+                      Entrar
+                    </a>
+                  )}
+                </th>
+                <td className="px-3 py-2">
+                  <TenantStateBadge state={tenant.state} />
+                </td>
+                <td className="px-3 py-2">
+                  <BillingBadge mode={tenant.billingMode} />
+                </td>
+                <td className="px-3 py-2">
+                  <HostingBadge hosting={tenant.hosting} />
+                </td>
+                <td className="px-3 py-2">
+                  {tenant.step === undefined ? '—' : stepLabel(tenant.step)}
+                  {tenant.lastErrorCode !== undefined && (
+                    <span className="block font-mono text-xs text-critical-text">{tenant.lastErrorCode}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 tabular-nums">{formatDateTime(tenant.createdAt)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </PagedTable>
   );
 }

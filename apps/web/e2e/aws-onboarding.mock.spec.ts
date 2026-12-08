@@ -351,7 +351,7 @@ test.describe('onboarding self-service da AWS (modo mock)', () => {
     // que faz a regra `scrollable-region-focusable` valer aqui, e não só na integração contínua.
     // Cada quadro é uma região com o nome da tabela dele, alcançável pelo teclado (sem mouse, é o foco no quadro que
     // deixa rolar até as colunas da direita). Cada um fica numa aba (E-04).
-    await expect(sheet.locator('.overflow-x-auto')).toHaveCount(TABLE_FRAMES.length);
+    await expect(sheet.locator('.table-frame')).toHaveCount(TABLE_FRAMES.length);
     for (const { name, tab } of TABLE_FRAMES) {
       await showTab(sheet, tab);
       const frame = sheet.getByRole('region', { name, exact: true });

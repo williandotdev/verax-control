@@ -27,6 +27,7 @@ import {
 } from '@/features/audit/labels';
 import { useMe } from '@/features/session/session';
 import { formatRelative, formatTimestamp } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 25;
 
@@ -57,7 +58,8 @@ export function AuditPage() {
   const areas = AUDIT_RESOURCE_TYPES.filter(
     (type) => cases.mode !== 'off' || !CASE_AUDIT_AREAS.includes(type),
   );
-  const query: AuditListQuery = { ...filters, actorId, page, pageSize: PAGE_SIZE };
+  const pageSize = pageSizeFrom(params, PAGE_SIZE);
+  const query: AuditListQuery = { ...filters, actorId, page, pageSize };
   const entries = useAuditEntries(query, !periods.waiting && !(caseArea && cases.loading));
 
   const update = (changes: Record<string, string | null>, { keepPage = false } = {}) =>
@@ -177,9 +179,10 @@ export function AuditPage() {
         rows={entries.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={PAGE_SIZE}
+        pageSize={pageSize}
         total={entries.data?.total ?? 0}
         onPageChange={(next) => update({ pagina: String(next) }, { keepPage: true })}
+        onPageSizeChange={(size) => update({ [PAGE_SIZE_PARAM]: String(size) })}
         loading={entries.isPending}
         error={entries.error}
         onRetry={() => void entries.refetch()}

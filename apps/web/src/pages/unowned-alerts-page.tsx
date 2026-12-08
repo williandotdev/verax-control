@@ -18,6 +18,7 @@ import { ReportTable } from '@/features/reports/report-table';
 import { UNOWNED_PERIOD_LABELS, UNOWNED_REASON_LABELS } from '@/features/unowned/labels';
 import { useUnownedAccounts, useUnownedAlerts } from '@/features/unowned/unowned-api';
 import { formatRelative, formatTimestamp } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 25;
 
@@ -36,7 +37,8 @@ export function UnownedAlertsPage() {
   const account = params.get('conta') || undefined;
   const reason = pick(UNOWNED_REASONS, params.get('motivo'));
   const period = pick(UNOWNED_PERIODS, params.get('periodo'));
-  const query: UnownedAlertListQuery = { reason, period, account, page, pageSize: PAGE_SIZE };
+  const pageSize = pageSizeFrom(params, PAGE_SIZE);
+  const query: UnownedAlertListQuery = { reason, period, account, page, pageSize };
   const alerts = useUnownedAlerts(query);
 
   const update = (changes: Record<string, string | null>, { keepPage = false } = {}) =>
@@ -155,9 +157,10 @@ export function UnownedAlertsPage() {
           rows={alerts.data?.items}
           rowKey={(row) => row.id}
           page={page}
-          pageSize={PAGE_SIZE}
+          pageSize={pageSize}
           total={alerts.data?.total ?? 0}
           onPageChange={(next) => update({ pagina: String(next) }, { keepPage: true })}
+          onPageSizeChange={(size) => update({ [PAGE_SIZE_PARAM]: String(size) })}
           loading={alerts.isPending}
           error={alerts.error}
           onRetry={() => void alerts.refetch()}

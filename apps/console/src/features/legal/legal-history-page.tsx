@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import type { LegalAuditEntry } from '@/lib/api-types';
 import { formatDateTime } from '@/lib/format';
 import { NotFoundPage } from '@/not-found-page';
@@ -46,54 +47,56 @@ function History({ config }: { config: LegalKindConfig }) {
       {audit.isError && <ErrorState error={audit.error} onRetry={() => void audit.refetch()} />}
       {audit.data?.length === 0 && <EmptyState title="Nada registrado ainda" />}
       {audit.data !== undefined && audit.data.length > 0 && (
-        <div className="overflow-x-auto rounded-field border bg-surface">
-          <table className="w-full text-sm">
-            <caption className="sr-only">{`Histórico: ${config.title}`}</caption>
-            <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Quando
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  O quê
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Versão
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Quem
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  Detalhe
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {audit.data.map((entry) => (
-                <tr key={entry.id} className="border-t align-top">
-                  <td className="px-3 py-2 tabular-nums">{formatDateTime(entry.at)}</td>
-                  <td className="px-3 py-2">{EVENT_LABELS[entry.event]}</td>
-                  <td className="px-3 py-2">
-                    <Link
-                      to={`${config.basePath}/${encodeURIComponent(entry.version)}`}
-                      className="font-mono text-primary underline-offset-2 hover:underline"
-                    >
-                      {entry.version}
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2">{actorOf(entry.actor)}</td>
-                  <td className="px-3 py-2 text-xs">
-                    {entry.basedOn !== undefined && <span className="block">Cópia de {entry.basedOn}</span>}
-                    {entry.bytes !== undefined && <span className="block">{formatBytes(entry.bytes)}</span>}
-                    {entry.contentSha256 !== undefined && (
-                      <span className="block font-mono break-all">SHA-256 {entry.contentSha256}</span>
-                    )}
-                  </td>
+        <PagedTable label={`Tabela: histórico de ${config.title}`} rows={audit.data}>
+          {(rows) => (
+            <table className="w-full text-sm">
+              <caption className="sr-only">{`Histórico: ${config.title}`}</caption>
+              <thead className="bg-foreground/[0.03] text-left text-xs text-muted-foreground">
+                <tr>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Quando
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    O quê
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Versão
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Quem
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Detalhe
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((entry) => (
+                  <tr key={entry.id} className="border-t align-top">
+                    <td className="px-3 py-2 tabular-nums">{formatDateTime(entry.at)}</td>
+                    <td className="px-3 py-2">{EVENT_LABELS[entry.event]}</td>
+                    <td className="px-3 py-2">
+                      <Link
+                        to={`${config.basePath}/${encodeURIComponent(entry.version)}`}
+                        className="font-mono text-primary underline-offset-2 hover:underline"
+                      >
+                        {entry.version}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2">{actorOf(entry.actor)}</td>
+                    <td className="px-3 py-2 text-xs">
+                      {entry.basedOn !== undefined && <span className="block">Cópia de {entry.basedOn}</span>}
+                      {entry.bytes !== undefined && <span className="block">{formatBytes(entry.bytes)}</span>}
+                      {entry.contentSha256 !== undefined && (
+                        <span className="block font-mono break-all">SHA-256 {entry.contentSha256}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </PagedTable>
       )}
     </div>
   );

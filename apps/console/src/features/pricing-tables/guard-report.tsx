@@ -1,6 +1,7 @@
 import { CircleCheck, OctagonX } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { MarginBadge } from '@/components/badges';
+import { TableFrame } from '@/components/table-frame';
 import type { DeploymentMode, GuardConfiguration, GuardReport } from '@/lib/api-types';
 import { configurationSummary, MODE_LABELS, PLAN_LABELS, PLANS } from '@/lib/format';
 import { formatCents, formatInteger, formatRatio } from '@/lib/numbers';
@@ -49,7 +50,7 @@ function ConfigurationTable({
     );
   }
   return (
-    <div className="overflow-x-auto rounded-field border">
+    <TableFrame label={`Tabela: ${caption}`} className="bg-transparent">
       <table className="w-full text-sm">
         <caption className="px-3 pt-2 text-left font-medium">{caption}</caption>
         <thead className="text-left text-xs text-muted-foreground">
@@ -93,7 +94,7 @@ function ConfigurationTable({
           ))}
         </tbody>
       </table>
-    </div>
+    </TableFrame>
   );
 }
 

@@ -66,6 +66,22 @@ describe('Correções', () => {
     expect(within(table).queryByRole('button', { name: 'Revogar' })).not.toBeInTheDocument();
   });
 
+  it('os riscos aceitos vêm em páginas da API, com o tamanho à escolha (antes, só os 50 primeiros)', async () => {
+    const asked: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      const address = new URL(request.url);
+      if (address.pathname.endsWith('/v1/risk-acceptances')) asked.push(address.search);
+    });
+    renderAt('/correcoes', { me: demoMe('leitura') });
+    const frame = await screen.findByRole('region', { name: 'Tabela: Riscos aceitos' });
+    expect(frame).toHaveClass('table-frame');
+    await waitFor(() => expect(asked.at(-1)).toContain('page=1&pageSize=25'));
+    const nav = within(frame.parentElement ?? document.body).getByRole('navigation', { name: 'Paginação' });
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '10');
+    await waitFor(() => expect(asked.at(-1)).toContain('page=1&pageSize=10'));
+    server.events.removeAllListeners();
+  });
+
   it('a Verax cria uma correção manual; o cliente não vê o botão', async () => {
     renderAt('/correcoes', { me: verax() });
     await userEvent.click(await screen.findByRole('button', { name: 'Nova correção' }));
