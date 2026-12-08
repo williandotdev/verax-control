@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { mitreTacticsOfTechnique } from '@verax/shared';
 import { severityOfLevel } from '../alerts/finding-draft.js';
 import type { CompiledIoc, CompiledRouteRate, EngineDetections } from '../detection-rules/compile.js';
 import {
@@ -622,7 +623,8 @@ export function toDetectionDraft(source: WebSource, hit: DetectionHit): Detectio
     actorType: null,
     accessKeyId: null,
     sourceIp: hit.client?.cls === 'direct' ? hit.client.ip : null,
-    mitreTactics: [],
+    // A regra do cliente só traz a técnica: a tática sai da matriz do ATT&CK (`mitreTacticsOfTechnique`).
+    mitreTactics: mitreTacticsOfTechnique(hit.rule.technique),
     mitreTechniques: hit.rule.technique === null ? [] : [hit.rule.technique],
     recurrence: { lastSeenAt: version, chainKey: key, sourceEventId: `${key}@${version}` },
     evidence: evidenceOf(hit),

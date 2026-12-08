@@ -120,12 +120,13 @@ const add = (held: WebTrafficCounts, row: CountryTraffic): WebTrafficCounts => (
   requests: sum(held.requests, row.requests),
   blocked: sum(held.blocked, row.blocked),
   flagged: sum(held.flagged, row.flagged),
+  loginFailures: sum(held.loginFailures ?? 0, row.loginFailures),
 });
 
 const isCountryCode = (code: string): boolean =>
   code !== UNKNOWN_COUNTRY && code.length === 2 && [...code].every((char) => char >= 'A' && char <= 'Z');
 
-const NONE: WebTrafficCounts = { requests: 0, blocked: 0, flagged: 0 };
+const NONE: WebTrafficCounts = { requests: 0, blocked: 0, flagged: 0, loginFailures: 0 };
 
 function stateOf(view: TrafficSourcesView, hasTraffic: boolean): WebTrafficState {
   if (view.counts.authorized === 0) return 'no_source';

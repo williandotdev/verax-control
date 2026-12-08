@@ -80,6 +80,10 @@ const WAF_BLOCKING = '20261208110000_waf_blocking';
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
 // A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
 const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
+/** As origens suspeitas do mapa: uma tabela nova e a falha de login à parte no tráfego (coluna com padrão 0). */
+const WEB_SUSPECT_ORIGINS = '20261209100000_web_suspect_origins';
+/** O ponto de retomada da leitura pelo Wazuh do nó: uma coluna `DATE` que aceita nulo, nada mais. */
+const AWS_SOURCE_RESUME_FROM = '20261209120000_aws_source_resume_from';
 /** A inteligência compartilhada: cinco colunas em `ControlPlaneSync`, com padrão ou nulas. */
 const SHARED_INTEL = '20261209120000_shared_intel';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
@@ -152,6 +156,8 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCKING,
       TENANT_BASELINE,
       SESSION_CONSOLE_MFA,
+      WEB_SUSPECT_ORIGINS,
+      AWS_SOURCE_RESUME_FROM,
       SHARED_INTEL,
     ]);
     const additive = [
@@ -173,6 +179,8 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCKING,
       TENANT_BASELINE,
       SESSION_CONSOLE_MFA,
+      WEB_SUSPECT_ORIGINS,
+      AWS_SOURCE_RESUME_FROM,
       SHARED_INTEL,
     ];
     for (const name of additive) {

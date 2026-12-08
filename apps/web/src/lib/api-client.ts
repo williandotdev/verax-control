@@ -89,6 +89,15 @@ export class ApiClient {
     return this.request(path, { method: 'GET', schema });
   }
 
+  /**
+   * GET de uma resposta em texto (ex.: a exportação em OCSF, em JSON Lines), com os headers dela (o cursor da página
+   * seguinte). Os mesmos erros e desvios das outras chamadas; quem chama valida o conteúdo antes de usar.
+   */
+  async getText(path: string, accept: string): Promise<{ text: string; headers: Headers }> {
+    const response = await this.send(path, { method: 'GET', headers: { Accept: accept } });
+    return { text: await response.text(), headers: response.headers };
+  }
+
   post<T>(path: string, body?: unknown, schema?: z.ZodType<T>, options: PostOptions = {}): Promise<T> {
     return this.request(path, { method: 'POST', body, schema, ...options });
   }
@@ -110,7 +119,20 @@ export class ApiClient {
     this.csrfToken = undefined;
   }
 
-  async request<T>(path: string, options: RequestOptions<T> = {}, retried = false): Promise<T> {
+  async request<T>(path: string, options: RequestOptions<T> = {}): Promise<T> {
+    const response = await this.send(path, options);
+    if (response.status === 204 || !options.schema) return undefined as T;
+    const parsed = options.schema.safeParse(await response.json().catch(() => undefined));
+    if (!parsed.success) throw new UnexpectedResponseError();
+    return parsed.data;
+  }
+
+  /** Faz a chamada e devolve a resposta de sucesso; erro vira `ApiRequestError`, com os desvios de sessão e CSRF. */
+  private async send(
+    path: string,
+    options: Omit<RequestOptions<unknown>, 'schema'>,
+    retried = false,
+  ): Promise<Response> {
     // Build único aberto fora do endereço de um cliente: sem API resolvida, nenhuma chamada sai. O `main.tsx` nem
     // monta o app nesse caso; esta é a segunda trava.
     if (!this.baseUrl) throw new ApiRequestError(0, 'Endereço do painel não reconhecido');
@@ -134,7 +156,7 @@ export class ApiClient {
       const error = await this.toError(response);
       if (error.code === 'CSRF_INVALID' && !retried) {
         this.resetCsrf();
-        return this.request(path, options, true);
+        return this.send(path, options, true);
       }
       // Nas rotas de autenticação, 401 é resposta do próprio fluxo (senha ou código errados), não sessão expirada.
       const authRoute = SESSIONLESS_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -145,11 +167,7 @@ export class ApiClient {
       if (error.code === CREDENTIAL_CHANGE_REQUIRED_CODE) this.hooks.onPasswordChangeRequired?.();
       throw error;
     }
-
-    if (response.status === 204 || !options.schema) return undefined as T;
-    const parsed = options.schema.safeParse(await response.json().catch(() => undefined));
-    if (!parsed.success) throw new UnexpectedResponseError();
-    return parsed.data;
+    return response;
   }
 
   private csrf(): Promise<string> {

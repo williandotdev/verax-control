@@ -8,7 +8,9 @@ import type { Prisma } from '../generated/prisma/client.js';
 import {
   awsAssumedRoleSessions,
   awsSessions,
+  sessionExpiration,
   type SessionSts,
+  WAZUH_SESSION_CLOCK_SKEW_SECONDS,
   WAZUH_SESSION_NAME,
   WAZUH_SESSION_SECONDS,
 } from './aws-sessions.js';
@@ -18,6 +20,10 @@ const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const keyId = (prefix: string) =>
   `${prefix}${Array.from(randomBytes(16), (byte) => BASE32.charAt(byte % 32)).join('')}`;
 const secret = () => randomBytes(30).toString('base64');
+/** O relógio dos testes e a validade de uma sessão que o STS acabou de emitir (1 hora). */
+const NOW = new Date('2026-12-04T12:00:00.000Z');
+const now = () => NOW;
+const inSeconds = (seconds: number) => new Date(NOW.getTime() + seconds * 1000);
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 3072 });
 const publicKey = parsePublicKey(
@@ -63,7 +69,7 @@ function fakeDb(accounts: Account[]): Prisma.TransactionClient {
 }
 
 describe('as sessões do Wazuh na VM própria (CLI aws-sessions)', () => {
-  it('uma sessão de 1 hora por conta, no formato do credentials; só a sessão sai, nunca a chave', async () => {
+  it('uma sessão de 1 hora por conta, com a validade dela; só a sessão sai, nunca a chave', async () => {
     const keyA = new AwsAccessKey(keyId('AKIA'), secret());
     const keyB = new AwsAccessKey(keyId('AKIA'), secret());
     const used: string[] = [];
@@ -80,7 +86,8 @@ describe('as sessões do Wazuh na VM própria (CLI aws-sessions)', () => {
               AccessKeyId: session.id,
               SecretAccessKey: session.secret,
               SessionToken: session.token,
-              Expiration: new Date(),
+              // O STS devolve a validade com a hora cheia, sem fração de segundo.
+              Expiration: inSeconds(WAZUH_SESSION_SECONDS),
             },
           });
         },
@@ -90,22 +97,77 @@ describe('as sessões do Wazuh na VM própria (CLI aws-sessions)', () => {
       fakeDb([account('111111111111', keyA), account('222222222222', keyB), account('333333333333')]),
       keyring,
       sts,
+      undefined,
+      now,
     );
     expect(report).toMatchObject({ accounts: 3, written: 2, skipped: { key_missing: 1 } });
     expect(used).toEqual([keyA.accessKeyId, keyB.accessKeyId]);
     const a = sessions.get(keyA.accessKeyId);
-    expect(report.content.split('\n').slice(0, 4)).toEqual([
+    // O bloco de cada conta: as cinco linhas que o aws-token.sh e o aws-session.py conferem, nesta ordem, e uma linha
+    // em branco entre os blocos.
+    expect(report.content.split('\n').slice(0, 7)).toEqual([
       '[verax-111111111111]',
       `aws_access_key_id = ${a?.id}`,
       `aws_secret_access_key = ${a?.secret}`,
       `aws_session_token = ${a?.token}`,
+      'expiration = 2026-12-04T13:00:00Z',
+      '',
+      '[verax-222222222222]',
     ]);
-    expect(report.content).toContain('[verax-222222222222]');
+    expect(report.content.endsWith('expiration = 2026-12-04T13:00:00Z\n')).toBe(true);
     expect(report.content).not.toContain('333333333333');
     for (const key of [keyA, keyB]) {
       expect(report.content).not.toContain(key.accessKeyId);
       expect(report.content).not.toContain(key.secret());
     }
+  });
+
+  it('a validade vai em UTC, sem a fração de segundo, e nunca arredondada para depois', () => {
+    expect(sessionExpiration(new Date('2026-12-04T13:00:00.000Z'))).toBe('2026-12-04T13:00:00Z');
+    expect(sessionExpiration(new Date('2026-12-04T13:00:00.999Z'))).toBe('2026-12-04T13:00:00Z');
+    expect(sessionExpiration(new Date('2026-12-04T10:00:00.000-03:00'))).toBe('2026-12-04T13:00:00Z');
+  });
+
+  it('a sessão sem validade, vencida ou com mais de 1 hora fica de fora: o manager só recebe a de 1 hora', async () => {
+    // Cada conta com uma resposta do STS: sem `Expiration`; vencida; no limite da folga de relógio (entra); além dele.
+    const expirations: (Date | undefined)[] = [
+      undefined,
+      inSeconds(0),
+      inSeconds(WAZUH_SESSION_SECONDS + WAZUH_SESSION_CLOCK_SKEW_SECONDS),
+      inSeconds(WAZUH_SESSION_SECONDS + WAZUH_SESSION_CLOCK_SKEW_SECONDS + 1),
+      new Date(Number.NaN),
+    ];
+    let call = 0;
+    const sts: SessionSts = () => {
+      const expiration = expirations[call];
+      call += 1;
+      return Promise.resolve({
+        send: () =>
+          Promise.resolve({
+            Credentials: {
+              AccessKeyId: keyId('ASIA'),
+              SecretAccessKey: secret(),
+              SessionToken: randomBytes(200).toString('base64'),
+              ...(expiration !== undefined && { Expiration: expiration }),
+            },
+          }),
+      } as never);
+    };
+    const accounts = ['111111111111', '222222222222', '333333333333', '444444444444', '555555555555'];
+    const report = await awsSessions(
+      fakeDb(accounts.map((id) => account(id, new AwsAccessKey(keyId('AKIA'), secret())))),
+      keyring,
+      sts,
+      undefined,
+      now,
+    );
+    expect(report).toMatchObject({
+      accounts: 5,
+      written: 1,
+      skipped: { bad_response: 2, bad_expiration: 2 },
+    });
+    expect(report.content.split('\n')[0]).toBe('[verax-333333333333]');
+    expect(report.content).toContain('expiration = 2026-12-04T13:15:00Z\n');
   });
 
   it('a chave recusada pela AWS ou uma resposta fora do formato deixam a conta de fora, só com o tipo do erro', async () => {
@@ -129,6 +191,8 @@ describe('as sessões do Wazuh na VM própria (CLI aws-sessions)', () => {
       ]),
       keyring,
       sts,
+      undefined,
+      now,
     );
     expect(report).toEqual({
       content: '',
@@ -170,7 +234,7 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
               AccessKeyId: session.id,
               SecretAccessKey: session.secret,
               SessionToken: session.token,
-              Expiration: new Date(Date.now() + 3_600_000),
+              Expiration: inSeconds(WAZUH_SESSION_SECONDS),
             },
           });
         },
@@ -184,6 +248,7 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
       externalId: EXTERNAL_ID,
       sessionName: WAZUH_SESSION_NAME,
       sts,
+      now,
     });
     const report = await awsAssumedRoleSessions(
       roleDb([
@@ -191,6 +256,8 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
         { accountId: '222222222222', regions: [] },
       ]),
       credentials,
+      undefined,
+      now,
     );
     expect(report).toMatchObject({ accounts: 2, written: 2, skipped: {} });
     expect(calls).toHaveLength(2);
@@ -209,11 +276,13 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
       input: { RoleArn: 'arn:aws:iam::222222222222:role/verax/verax-control-reader' },
     });
     const first = issued.get('arn:aws:iam::111111111111:role/verax/verax-control-reader');
-    expect(report.content.split('\n').slice(0, 4)).toEqual([
+    // A validade é a que o STS devolveu para a sessão de 1 hora do papel (o máximo de uma sessão encadeada).
+    expect(report.content.split('\n').slice(0, 5)).toEqual([
       '[verax-111111111111]',
       `aws_access_key_id = ${first?.id}`,
       `aws_secret_access_key = ${first?.secret}`,
       `aws_session_token = ${first?.token}`,
+      'expiration = 2026-12-04T13:00:00Z',
     ]);
     expect(report.content).toContain('[verax-222222222222]');
     // O ExternalId não é segredo, mas não tem por que ir para o manager.
@@ -230,6 +299,7 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
       externalId: EXTERNAL_ID,
       sessionName: WAZUH_SESSION_NAME,
       sts,
+      now,
     });
     const report = await awsAssumedRoleSessions(
       roleDb([
@@ -237,6 +307,8 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
         { accountId: '222222222222', regions: ['sa-east-1'] },
       ]),
       credentials,
+      undefined,
+      now,
     );
     expect(report).toMatchObject({ accounts: 2, written: 1, skipped: { trust_denied: 1 } });
     expect(report.content).not.toContain('111111111111');
@@ -254,7 +326,39 @@ describe('as sessões do Wazuh no nó na AWS (CLI aws-sessions --assume-role)', 
       forget: () => undefined,
     } as unknown as AssumeRoleCredentials;
     expect(
-      await awsAssumedRoleSessions(roleDb([{ accountId: '111111111111', regions: [] }]), strange),
+      await awsAssumedRoleSessions(
+        roleDb([{ accountId: '111111111111', regions: [] }]),
+        strange,
+        undefined,
+        now,
+      ),
     ).toEqual({ content: '', accounts: 1, written: 0, skipped: { bad_response: 1 } });
+
+    // Uma sessão no formato, com a validade além de 1 hora (mais a folga de relógio), também não.
+    const tooLong = {
+      session: () =>
+        Promise.resolve({
+          credentials: {
+            identity: () => ({
+              accessKeyId: keyId('ASIA'),
+              secretAccessKey: secret(),
+              sessionToken: randomBytes(300).toString('base64'),
+              expiration: inSeconds(12 * 3600),
+            }),
+          },
+          stsRegion: 'sa-east-1',
+          regionFallback: false,
+        }),
+      credentialsFor: () => () => Promise.reject(new Error('não usado')),
+      forget: () => undefined,
+    } as unknown as AssumeRoleCredentials;
+    expect(
+      await awsAssumedRoleSessions(
+        roleDb([{ accountId: '111111111111', regions: [] }]),
+        tooLong,
+        undefined,
+        now,
+      ),
+    ).toEqual({ content: '', accounts: 1, written: 0, skipped: { bad_expiration: 1 } });
   });
 });

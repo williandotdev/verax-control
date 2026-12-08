@@ -154,6 +154,8 @@ export interface WebLogsReport extends ReadCounts {
   transitions: number;
   /** Linhas do tráfego por país que passaram para as horas. */
   rolledUp: number;
+  /** Origens suspeitas que saíram do corte por hora e país (só quando saiu alguma). */
+  prunedOrigins?: number;
   failures?: Record<string, number>;
 }
 
@@ -1384,12 +1386,17 @@ export class WebLogsCollector {
     return replaced;
   }
 
-  /** De hora em hora, as contagens por país com mais de 48 h passam para as horas. */
+  /**
+   * De hora em hora, as contagens por país com mais de 48 h passam para as horas, e cada hora fechada fica só com as maiores
+   * origens suspeitas de cada país.
+   */
   private async rollUp(context: RunContext): Promise<void> {
     const now = this.now();
     if (this.rolledAt !== null && now.getTime() - this.rolledAt < WEB_LOGS_ROLLUP_INTERVAL_MS) return;
     try {
       context.report.rolledUp = await this.traffic.rollup(now, this.tenantIds, context.signal);
+      const pruned = await this.traffic.pruneOrigins(now, this.tenantIds, context.signal);
+      if (pruned > 0) context.report.prunedOrigins = pruned;
       this.rolledAt = now.getTime();
     } catch (error) {
       // O expurgo diário também passa; e a próxima execução tenta de novo.

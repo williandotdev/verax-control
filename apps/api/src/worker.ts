@@ -561,6 +561,7 @@ async function main(): Promise<void> {
       const wazuhConfig = new WazuhConfig(prisma, config.WAZUH_SIGNAL_DIR, {
         sourceHealth: awsOnboarding,
         stallProbe,
+        logger,
       });
       tasks.push({
         name: 'wazuh-config',

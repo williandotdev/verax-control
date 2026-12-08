@@ -1,13 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { awsAlertMitre } from '../../src/alerts/aws-mitre.js';
-import { AWS_RULE_TITLES } from '../../src/alerts/aws-rule-titles.js';
+import { awsAlertMitre } from '../../alerts/aws-mitre.js';
+import { AWS_RULE_TITLES } from '../../alerts/aws-rule-titles.js';
 import type { FindingSource } from '@verax/shared';
-import { DEFAULT_SYNC_SETTINGS } from '../../src/alerts/sync-query.js';
-import { AWS_FINDING_RULES } from '../../src/aws/findings/finding-rules.js';
-import { GUARDDUTY_PORT_PROBE, guardDutyWazuhRule } from '../../src/aws/findings/finding-keys.js';
-import { HOST_LOGIN_RULES } from '../../src/cases/case-key.js';
-import { CLOUDFLARE_RULES } from '../../src/cloudflare/cloudflare-rules.js';
-import { CLOUDFLARE_SECURITY_RULES } from '../../src/cloudflare/cloudflare-security-rules.js';
+import { DEFAULT_SYNC_SETTINGS } from '../../alerts/sync-query.js';
+import { AWS_FINDING_RULES } from '../../aws/findings/finding-rules.js';
+import { GUARDDUTY_PORT_PROBE, guardDutyWazuhRule } from '../../aws/findings/finding-keys.js';
+import { HOST_LOGIN_RULES } from '../../cases/case-key.js';
+import { CLOUDFLARE_RULES } from '../../cloudflare/cloudflare-rules.js';
+import { CLOUDFLARE_SECURITY_RULES } from '../../cloudflare/cloudflare-security-rules.js';
 import {
   builtinRuleFingerprint,
   managerImageOf,
@@ -18,8 +18,8 @@ import {
   xmlRules,
   type WorkerRuleMetadata,
 } from './rule-fingerprints.js';
-import { GCP_RULES } from '../../src/gcp/gcp-rules.js';
-import { WEB_RULES } from '../../src/weblogs/rules.js';
+import { GCP_RULES } from '../../gcp/gcp-rules.js';
+import { WEB_RULES } from '../../weblogs/rules.js';
 import { DETECTION_RULE_LEVEL_MAX } from '@verax/shared';
 import {
   IOC_FINDING_RULE,
@@ -27,20 +27,28 @@ import {
   SHARED_FINDING_RULE,
   SHARED_RULE_LEVELS,
   TENANT_RULES,
-} from '../../src/detection-rules/tenant-rules.js';
+} from '../../detection-rules/tenant-rules.js';
 
 /**
  * O inventário das regras de detecção do repositório (Cobertura de detecção, UC-1): o que o catálogo
  * (`detections/catalog/`) tem de cobrir, com o MITRE que o código mapeia e a fingerprint atual de cada regra.
  */
 
-export const REPO_ROOT = new URL('../../../../', import.meta.url);
+/** A raiz do repositório: daqui (`apps/api/src` ou `apps/api/dist`, `detection-coverage/inventory/`), cinco acima. */
+export const REPO_ROOT = new URL('../../../../../', import.meta.url);
 const RULES_DIR = 'infra/wazuh/config/manager/rules/';
+
+/** O que já foi lido do repositório neste processo: o fecho dos imports de cada família relê os mesmos módulos. */
+const repoFiles = new Map<string, string | undefined>();
 
 /** Lê um arquivo do repositório pelo caminho relativo à raiz (com `/`); `undefined` se não existe. */
 export function readRepoFile(path: string): string | undefined {
+  if (repoFiles.has(path)) return repoFiles.get(path);
   const url = new URL(path, REPO_ROOT);
-  return existsSync(url) ? readFileSync(url, 'utf8') : undefined;
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- arquivo do repositório, no build; nunca do request
+  const text = existsSync(url) ? readFileSync(url, 'utf8') : undefined;
+  repoFiles.set(path, text);
+  return text;
 }
 
 export type RuleOrigin = 'wazuh-verax' | 'wazuh-builtin' | 'worker' | 'provider';
@@ -113,11 +121,19 @@ const TENANT_RULE_MODULES = [
 /** Os módulos que montam o achado do GuardDuty pela API: a regra do Wazuh, a severidade e o MITRE pelo tipo. */
 const GUARDDUTY_MODULES = ['apps/api/src/aws/findings/finding-keys.ts', 'apps/api/src/alerts/aws-mitre.ts'];
 
+/** Todas as entradas de fecho de imports das fingerprints (o teste confere que nenhum fecho alcança o código gerado). */
+export const FINGERPRINT_ENTRY_MODULES: readonly (readonly string[])[] = [
+  ...Object.values(WORKER_MODULES).map((entry) => [entry]),
+  TENANT_RULE_MODULES,
+  GUARDDUTY_MODULES,
+];
+
 export function managerImage(): string {
   return managerImageOf(readRepoFile('infra/wazuh/docker-compose.yml') ?? '');
 }
 
 export function xmlRuleFiles(): { name: string; text: string }[] {
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- pasta fixa do repositório, no build
   return readdirSync(new URL(RULES_DIR, REPO_ROOT))
     .filter((name) => name.endsWith('.xml') || name.endsWith('.xml.tmpl'))
     .sort()

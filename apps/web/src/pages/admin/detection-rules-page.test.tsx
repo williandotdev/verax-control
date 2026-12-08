@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DetectionList, DetectionRule, SharedIntelStatus } from '@verax/shared';
-import { http, type HttpHandler, HttpResponse } from 'msw';
+import { http, HttpResponse, type RequestHandler } from 'msw';
 import { setupServer } from 'msw/node';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -69,14 +69,15 @@ afterAll(() => server.close());
 function renderAs(
   role: 'admin_verax' | 'admin_cliente' | 'analista_cliente',
   posted: unknown[] = [],
-  extra: HttpHandler[] = [],
+  /** Respostas que valem antes das da demonstração (a primeira da lista ganha). */
+  first: RequestHandler[] = [],
 ) {
   const me = demoMe(
     role,
     role === 'admin_verax' ? { scopeTenantId: '018f2c1e-0000-7000-8000-00000000a1fa' } : {},
   );
   server.use(
-    ...extra,
+    ...first,
     http.get(`${API_URL}/v1/detection-rules`, () => HttpResponse.json({ items: [RULE], limit: 50 })),
     http.get(`${API_URL}/v1/detection-lists`, () => HttpResponse.json({ items: [LIST], limit: 20 })),
     http.post(`${API_URL}/v1/detection-rules`, async ({ request }) => {
@@ -122,13 +123,112 @@ describe('regras de detecção do cliente (painel)', () => {
 
   it('o administrador do cliente vê as regras e as listas, sem cadastrar', async () => {
     renderAs('admin_cliente');
-    expect(await screen.findByRole('heading', { name: 'Regras de detecção do cliente' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Casos de uso' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Exclusivos deste cliente' })).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Regras de detecção do cliente' });
     expect(within(table).getByText('Consulta pública')).toBeInTheDocument();
     expect(within(table).getByText('10 (alta)')).toBeInTheDocument();
     expect(await screen.findByText('IOCs do incidente')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Nova regra' })).not.toBeInTheDocument();
   });
+
+  it('o padrão da Verax: cada caso de uso com a situação neste cliente, e o detalhe diz o que fazer', async () => {
+    const user = userEvent.setup();
+    renderAs('admin_cliente');
+    const table = await screen.findByRole('table', { name: 'Casos de uso do padrão Verax' });
+    // A Alfa da demonstração coleta o GuardDuty e não tem o Inspector (o catálogo é o do repositório, todo em teste):
+    // com a fonte coletando, o caso está ativo, e a homologação vai à parte.
+    const guardduty = within(table).getByRole('row', { name: /Ameaças detectadas pelo GuardDuty/ });
+    expect(within(guardduty).getByText('Ativo')).toBeInTheDocument();
+    expect(within(guardduty).getByText('Em teste')).toBeInTheDocument();
+    const inspector = within(table).getByRole('row', { name: /Vulnerabilidades apontadas pelo Inspector/ });
+    expect(within(inspector).getByText('Precisa de fonte')).toBeInTheDocument();
+    // O resumo do topo: os casos com fonte ligada contam como ativos, mesmo em teste.
+    const summary = screen.getByLabelText('Resumo dos casos de uso');
+    expect(Number(within(summary).getByText('Ativos').nextElementSibling?.textContent)).toBeGreaterThan(0);
+    // O detector das regras do cliente vai com as regras exclusivas, não no padrão.
+    expect(within(table).queryByText(/regra do cliente/)).not.toBeInTheDocument();
+    await user.click(
+      within(inspector).getByRole('button', { name: /Vulnerabilidades apontadas pelo Inspector/ }),
+    );
+    const sheet = await screen.findByRole('dialog', { name: /Vulnerabilidades apontadas pelo Inspector/ });
+    expect(within(sheet).getByText('Inspector: Não ligada')).toBeInTheDocument();
+    expect(within(sheet).getByText(/Ligue o Inspector na conta AWS/)).toBeInTheDocument();
+  });
+
+  it('as sugestões: o cliente pede à Verax, e o pedido aparece', async () => {
+    const user = userEvent.setup();
+    renderAs('admin_cliente');
+    const section = await screen.findByRole('region', { name: 'Sugestões' });
+    const item = (await within(section).findByText('Ligar Inspector')).closest('li');
+    if (item === null) throw new Error('sugestão sem item');
+    // O cliente não vê o trabalho de homologar (é da Verax).
+    expect(within(section).queryByText(/Homologar/)).not.toBeInTheDocument();
+    await user.click(within(item).getByRole('button', { name: 'Pedir à Verax' }));
+    expect(await within(item).findByText(/Pedido à Verax/)).toBeInTheDocument();
+    expect(within(item).getByRole('button', { name: 'Pedir de novo' })).toBeInTheDocument();
+  });
+
+  it(
+    'a Verax cria a regra sugerida para a rota de login, já preenchida',
+    async () => {
+      const posted: unknown[] = [];
+      const user = userEvent.setup();
+      renderAs('admin_verax', posted);
+      const section = await screen.findByRole('region', { name: 'Sugestões' });
+      expect(await within(section).findByText(/Homologar \d+ casos de uso em teste/)).toBeInTheDocument();
+      const item = (
+        await within(section).findByText('Limite próprio na rota de login /minha-conta/entrar')
+      ).closest('li');
+      if (item === null) throw new Error('sugestão sem item');
+      await user.click(within(item).getByRole('button', { name: 'Criar regra' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Nova regra' });
+      expect(within(sheet).getByLabelText('Rota', { exact: false })).toHaveValue('/minha-conta/entrar');
+      await user.click(within(sheet).getByRole('button', { name: 'Criar regra' }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({
+        kind: 'route_rate',
+        name: 'Limite no login /minha-conta/entrar',
+        mitre: 'T1110',
+        spec: { path: '/minha-conta/entrar', methods: ['POST'], statusClasses: ['4xx'] },
+      });
+    },
+    FORM_TIMEOUT,
+  );
+
+  it('o nó numa versão sem os casos de uso (404): aviso no padrão, sem sugestões, e os exclusivos seguem', async () => {
+    renderAs(
+      'admin_cliente',
+      [],
+      [
+        http.get(`${API_URL}/v1/detection-coverage`, () =>
+          HttpResponse.json({ statusCode: 404, message: 'Não encontrado' }, { status: 404 }),
+        ),
+      ],
+    );
+    expect(await screen.findByText('Ainda não disponível neste ambiente')).toBeInTheDocument();
+    expect(screen.queryByText('Não encontrado.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Sugestões' })).not.toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Regras de detecção do cliente' });
+    expect(within(table).getByText('Consulta pública')).toBeInTheDocument();
+  });
+
+  it(
+    'a rota vista pelo motor vem mascarada: a regra sugerida leva * no lugar do marcador',
+    async () => {
+      const user = userEvent.setup();
+      renderAs('admin_verax');
+      const section = await screen.findByRole('region', { name: 'Sugestões' });
+      const item = (
+        await within(section).findByText('Limite próprio na rota de login /api/v2/lojas/{num}/entrar')
+      ).closest('li');
+      if (item === null) throw new Error('sugestão sem item');
+      await user.click(within(item).getByRole('button', { name: 'Criar regra' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Nova regra' });
+      expect(within(sheet).getByLabelText('Rota', { exact: false })).toHaveValue('/api/v2/lojas/*/entrar');
+    },
+    FORM_TIMEOUT,
+  );
 
   const sharedIntelAs = (status: SharedIntelStatus) => [
     http.get(`${API_URL}/v1/shared-intel`, () => HttpResponse.json(status)),

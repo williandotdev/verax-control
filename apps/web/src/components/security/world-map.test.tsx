@@ -88,7 +88,7 @@ describe('mapa de origens', () => {
     renderMap();
     const headline = screen.getByText('1.000 requisições').closest('p');
     expect(headline).toHaveTextContent(
-      '1.000 requisições nas últimas 24 horas, de 3 países identificados: 46 suspeitas (1 país marcado) e 21 bloqueadas.',
+      '1.000 requisições nas últimas 24 horas, de 3 países identificados: 46 suspeitas (1 país marcado) e 21 bloqueadas pelo WAF.',
     );
     expect(screen.getByText('Atualizado às 14:30')).toBeInTheDocument();
     expect(map()).toHaveAccessibleName(
@@ -125,7 +125,7 @@ describe('mapa de origens', () => {
       'Brasil: 2 requisições, 3,8% do total; 0 bloqueadas, 1 suspeita; nenhuma no último minuto',
     );
     expect(screen.getByText('52 requisições').closest('p')).toHaveTextContent(
-      '52 requisições na última hora, de 1 país identificado: 2 suspeitas e nenhuma bloqueada.',
+      '52 requisições na última hora, de 1 país identificado: 2 suspeitas e nenhuma bloqueada pelo WAF.',
     );
   });
 
@@ -149,7 +149,7 @@ describe('mapa de origens', () => {
     expect(tip(container)).toHaveTextContent('Suspeitas49');
     expect(tip(container)?.querySelector('svg')).toBeNull();
     expect(screen.getByText('49 suspeitas').closest('p')).toHaveTextContent(
-      /: 49 suspeitas e nenhuma bloqueada.$/,
+      /: 49 suspeitas e nenhuma bloqueada pelo WAF.$/,
     );
   });
 
@@ -432,7 +432,7 @@ describe('mouse e toque', () => {
     await user.pointer({ target: map(), coords: at('RU', 6) });
     expect(tip(container)).toHaveTextContent('Rússia');
     expect(tip(container)).toHaveTextContent('Requisições100 (10%)');
-    expect(tip(container)).toHaveTextContent('Bloqueadas20');
+    expect(tip(container)).toHaveTextContent('Bloqueadas pelo WAF20');
     expect(tip(container)).toHaveTextContent('Suspeitas45');
     expect(tip(container)?.querySelector('svg')).not.toBeNull();
     expect(tip(container)).toHaveTextContent('Últimos 15 min7 (1 suspeita)');
@@ -578,6 +578,78 @@ describe('lista, fora do mapa e tabela', () => {
     expect(map()).toHaveAccessibleName(/1 país no mapa/);
   });
 
+  describe('quem mandou as suspeitas', () => {
+    const withFailures = traffic({
+      countries: [
+        country('US', 250, { recentRequests: 4, loginFailures: 0 }),
+        country('BR', 600, { blocked: 1, recentRequests: 30, loginFailures: 12 }),
+        country('RU', 100, {
+          blocked: 20,
+          flagged: 45,
+          recentRequests: 7,
+          recentFlagged: 1,
+          loginFailures: 0,
+        }),
+      ],
+      unknown: { requests: 20, blocked: 0, flagged: 1, loginFailures: 0 },
+    });
+
+    it('a falha de login aparece à parte: no resumo, na dica, na tabela e na nota', async () => {
+      const user = userEvent.setup();
+      renderMap(withFailures);
+      expect(screen.getByText(/46 suspeitas/).closest('p')).toHaveTextContent(
+        '1.000 requisições nas últimas 24 horas, de 3 países identificados: 46 suspeitas (1 país marcado), ' +
+          '12 falhas de login e 21 bloqueadas pelo WAF.',
+      );
+      expect(dot('Brasil')).toHaveAccessibleName(
+        'Brasil: 600 requisições, 60% do total; 1 bloqueada, 0 suspeitas, 12 falhas de login; 30 nos últimos 15 minutos',
+      );
+      expect(screen.getByText(/^Suspeita é a requisição com sinal de ataque/)).toHaveTextContent(
+        /Falha de login conta à parte\./,
+      );
+      await user.click(screen.getByText(/^Ver em tabela/));
+      const table = screen.getByRole('table', { name: 'Origem das requisições nas últimas 24 horas' });
+      const header = within(table).getAllByRole('row')[0];
+      expect([...(header?.children ?? [])].map((cell) => cell.textContent)).toContain('Falhas de login');
+      expect(within(table).getByRole('row', { name: /^Brasil/ })).toHaveTextContent('12');
+    });
+
+    it('sem quem abre a lista, nada é botão; com ela, o ponto (clique e Enter), a lista e a tabela abrem o país', async () => {
+      const user = userEvent.setup();
+      mockMapBox();
+      const { unmount } = renderMap(withFailures);
+      expect(document.querySelector('[data-suspects]')).toBeNull();
+      expect(map()).toHaveAccessibleName(/do maior volume ao menor\.$/);
+      unmount();
+
+      const picked: string[] = [];
+      render(
+        <WorldMap traffic={withFailures} userId="pessoa-a" onPickCountry={(code) => picked.push(code)} />,
+      );
+      expect(map()).toHaveAccessibleName(/e Enter para ver quem mandou as suspeitas\.$/);
+      // Na lista ao lado do mapa: só quem tem suspeita ou falha de login.
+      expect(
+        [...document.querySelectorAll<HTMLElement>('[data-suspects]')].map(
+          (item) => item.dataset['suspects'],
+        ),
+      ).toEqual(['BR', 'RU']);
+      await user.click(screen.getByRole('button', { name: '45 suspeitas: ver quem mandou, de Rússia' }));
+      await user.click(
+        screen.getByRole('button', { name: '0 suspeitas · 12 falhas de login: ver quem mandou, de Brasil' }),
+      );
+      // O clique do mouse no ponto.
+      await user.pointer({ keys: '[MouseLeft]', target: map(), coords: at('RU') });
+      // Enter no ponto com o foco.
+      dot('Estados Unidos').focus();
+      await user.keyboard('{Enter}');
+      // O número de suspeitas na tabela, e a origem desconhecida (ZZ).
+      await user.click(screen.getByText(/^Ver em tabela/));
+      await user.click(screen.getByRole('button', { name: '45: ver quem mandou, de Rússia' }));
+      await user.click(screen.getByRole('button', { name: '1: ver quem mandou, de Origem desconhecida' }));
+      expect(picked).toEqual(['RU', 'BR', 'RU', 'US', 'RU', 'ZZ']);
+    });
+  });
+
   it('a tabela tem todos os países e o que está fora do mapa, com os mesmos números', async () => {
     const user = userEvent.setup();
     renderMap(traffic({ countries: [...COUNTRIES, country('GI', 1)] }));
@@ -587,7 +659,7 @@ describe('lista, fora do mapa e tabela', () => {
       .getAllByRole('row')
       .map((row) => [...row.children].map((cell) => cell.textContent));
     expect(rows).toEqual([
-      ['Origem', 'Requisições', '% do total', 'Bloqueadas', 'Suspeitas', 'Últimos 15 min'],
+      ['Origem', 'Requisições', '% do total', 'Bloqueadas pelo WAF', 'Suspeitas', 'Últimos 15 min'],
       ['Brasil', '600', '60%', '1', '0', '30'],
       ['Estados Unidos', '250', '25%', '0', '0', '4'],
       ['Rússia', '100', '10%', '20', '45', '7'],
@@ -618,7 +690,7 @@ describe('estados', () => {
     const { container } = renderMap(traffic({ countries: [country('ZZ', 30)] }));
     expect(screen.getByText('Nenhuma requisição com país identificado.')).toBeInTheDocument();
     expect(screen.getByText('80 requisições').closest('p')).toHaveTextContent(
-      '80 requisições nas últimas 24 horas: 1 suspeita e nenhuma bloqueada.',
+      '80 requisições nas últimas 24 horas: 1 suspeita e nenhuma bloqueada pelo WAF.',
     );
     expect(container.querySelector('[data-off-map]')).toHaveTextContent(
       'Fora do mapa: 50 de origem desconhecida (63%)',
@@ -681,7 +753,7 @@ describe('estados', () => {
   it('sem nada suspeito, diz isso', () => {
     renderMap(traffic({ countries: [country('BR', 10, { blocked: 2 })], unknown: none }));
     expect(screen.getByText('40 requisições').closest('p')).toHaveTextContent(
-      '40 requisições nas últimas 24 horas, de 1 país identificado: nenhuma suspeita e 2 bloqueadas.',
+      '40 requisições nas últimas 24 horas, de 1 país identificado: nenhuma suspeita e 2 bloqueadas pelo WAF.',
     );
   });
 

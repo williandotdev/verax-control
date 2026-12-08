@@ -250,7 +250,7 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     ]);
     await page.getByRole('button', { name: 'Exportar CSV' }).focus();
     const focused: string[] = [];
-    for (let step = 0; step < 8; step += 1) {
+    for (let step = 0; step < 24; step += 1) {
       await page.keyboard.press('Tab');
       focused.push(
         await page.evaluate(
@@ -267,11 +267,56 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     expect(focused[3]).toMatch(/^Recolher/);
     expect(focused[4]).toMatch(/^Pausar/);
     expect(focused[5]).toMatch(/^Brasil: /);
-    expect(focused[6]).toMatch(/^Ver em tabela/);
-    expect(focused[7]).toMatch(/^Recolher/);
-    // O botão de recolher do resumo: a faixa inteira ficou para trás.
-    expect(await strip(page).evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    // Na lista ao lado do mapa, o número de suspeitas de cada país que tem alguma abre quem as mandou.
+    const table = focused.findIndex((text) => /^Ver em tabela/.test(text));
+    expect(table).toBeGreaterThan(6);
+    for (const text of focused.slice(6, table)) expect(text).toMatch(/: ver quem mandou, de /);
+    expect(focused[table + 1]).toMatch(/^Recolher/);
   });
+
+  for (const width of [360, 1280]) {
+    test(`quem mandou as suspeitas: a lista do país, as ações e o agrupamento, sem violação (${width} px)`, async ({
+      page,
+    }) => {
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width, height: 900 });
+      await prepare(page, { choice: 'aberto' });
+      await open(page);
+      await expect(map(page)).toBeVisible();
+      await settled(page);
+      const suspects = band(page).locator('[data-suspects]').first();
+      const code = await suspects.getAttribute('data-suspects');
+      await suspects.click();
+      const list = band(page).locator('[data-suspect-origins]');
+      await expect(list.getByRole('heading', { name: /^Quem mandou as suspeitas: / })).toBeFocused();
+      const first = list.locator('[data-origin-row="203.0.113.12"]');
+      await expect(first).toContainText('Sondagem');
+      await expect(first).toContainText('barradas pelo WAF');
+      await first.getByRole('button', { name: /^Detalhes e ações/ }).click();
+      await expect(first.getByText('/.env', { exact: true })).toBeVisible();
+      await expect(first.getByRole('link', { name: /deste endereço$/ })).toHaveAttribute(
+        'href',
+        '/?visao=alertas&busca=203.0.113.12',
+      );
+      // Quem analisa não cria fonte confiável (só quem administra o cliente).
+      await expect(first.getByRole('button', { name: 'Marcar como esperado' })).toHaveCount(0);
+      await settled(page);
+      expect(await violations(page)).toEqual([]);
+      await noHorizontalScroll(page);
+      // Só a falha de login, e por rede.
+      await list.getByRole('button', { name: 'Falha de login' }).click();
+      await expect(list.locator('[data-origin-row="192.0.2.61"]')).toBeVisible();
+      await expect(list.locator('[data-origin-row="203.0.113.12"]')).toHaveCount(0);
+      await list.getByRole('button', { name: 'Todas' }).click();
+      await list.getByRole('button', { name: 'Por rede (/24)' }).click();
+      await expect(list.locator('[data-origin-row="203.0.113.0/24"]')).toContainText('rede /24, 2 endereços');
+      expect(await violations(page)).toEqual([]);
+      await noHorizontalScroll(page);
+      await list.getByRole('button', { name: /^Fechar/ }).click();
+      await expect(list).toHaveCount(0);
+      expect(code).toMatch(/^[A-Z]{2}$/);
+    });
+  }
 
   test('a demonstração pisca, e anda com o relógio: noutro minuto, outros países', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -342,11 +387,16 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(page, { choice: 'aberto' });
-    await open(page, `/?alerta=${FINDING}`);
-    await expect(band(page).getByRole('button', { name: /^Mostrar/ })).toBeVisible();
-    const detail = page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' });
+    // O detalhe abre numa janela modal, que tira o resto da tela da árvore de acessibilidade: a faixa se confere depois
+    // de fechar.
+    await page.goto(`/?alerta=${FINDING}`);
+    const detail = page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' });
     await expect(detail).toBeVisible();
     expect((await detail.boundingBox())?.y ?? 900).toBeLessThan(450);
+    await page.keyboard.press('Escape');
+    await expect(detail).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Detecções' })).toBeVisible();
+    await expect(band(page).getByRole('button', { name: /^Mostrar/ })).toBeVisible();
     await open(page);
     await expect(band(page).getByRole('button', { name: /^Recolher/ })).toBeVisible();
   });

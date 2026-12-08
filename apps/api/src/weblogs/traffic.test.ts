@@ -62,6 +62,7 @@ const row = (country: string, clientClass: string, requests: number, over: Recor
   clientErrors: 0,
   serverErrors: 0,
   flagged: 0,
+  loginFailures: 0,
   ...over,
 });
 
@@ -122,24 +123,37 @@ describe('tráfego por país de um objeto', () => {
     ]);
   });
 
-  describe('marcada: sonda, ferramenta ou falha de login, uma vez por linha', () => {
+  describe('suspeita (sonda ou ferramenta, uma vez por linha) e falha de login, à parte', () => {
     const login = { method: 'POST', path: '/login' };
-    const cases: [string, LineSpec, boolean][] = [
-      ['página comum', { path: '/produtos', status: 200 }, false],
-      ['404 comum', { path: '/sumiu', status: 404 }, false],
-      ['sonda de família secreta, com qualquer resposta', { path: '/.env', status: 200 }, true],
-      ['sonda de plataforma recusada', { path: '/wp-login.php', status: 404 }, true],
-      ['ferramenta de ataque', { path: '/', userAgent: 'sqlmap/1.8' }, true],
-      ['curl não é ferramenta de ataque', { path: '/', userAgent: 'curl/8.0' }, false],
-      ['falha de login', { ...login, status: 401 }, true],
-      ['sucesso de login', { ...login, status: 302 }, false],
-      ['GET na página de login', { path: '/login', status: 200 }, false],
-      ['404 numa rota de login', { ...login, status: 404 }, false],
-      ['as três de uma vez', { method: 'POST', path: '/.env/login', status: 401, userAgent: 'nikto' }, true],
+    const cases: [string, LineSpec, boolean, boolean][] = [
+      ['página comum', { path: '/produtos', status: 200 }, false, false],
+      ['404 comum', { path: '/sumiu', status: 404 }, false, false],
+      ['sonda de família secreta, com qualquer resposta', { path: '/.env', status: 200 }, true, false],
+      ['sonda de plataforma recusada', { path: '/wp-login.php', status: 404 }, true, false],
+      ['ferramenta de ataque', { path: '/', userAgent: 'sqlmap/1.8' }, true, false],
+      ['curl não é ferramenta de ataque', { path: '/', userAgent: 'curl/8.0' }, false, false],
+      ['falha de login: não é suspeita', { ...login, status: 401 }, false, true],
+      ['sucesso de login', { ...login, status: 302 }, false, false],
+      ['GET na página de login', { path: '/login', status: 200 }, false, false],
+      ['404 numa rota de login', { ...login, status: 404 }, false, false],
+      // Um motivo só por linha: a falha de login com ferramenta é ataque, e `flagged + loginFailures` é o `flagged` de antes.
+      [
+        'as três de uma vez: conta como ataque',
+        { method: 'POST', path: '/.env/login', status: 401, userAgent: 'nikto' },
+        true,
+        false,
+      ],
+      [
+        'força bruta com ferramenta: ataque, e não falha de login',
+        { ...login, status: 401, userAgent: 'hydra' },
+        true,
+        false,
+      ],
     ];
-    it.each(cases)('%s', (_, spec, flagged) => {
+    it.each(cases)('%s', (_, spec, flagged, failure) => {
       const { rows } = countOf([{ client: '192.0.2.1', ...spec }]);
       expect(rows.reduce((sum, item) => sum + item.flagged, 0)).toBe(flagged ? 1 : 0);
+      expect(rows.reduce((sum, item) => sum + item.loginFailures, 0)).toBe(failure ? 1 : 0);
     });
 
     const declared = {
@@ -155,7 +169,7 @@ describe('tráfego por país de um objeto', () => {
     it('a rota declarada vale com os códigos dela, e a ignorada não conta', () => {
       const spec = { client: '192.0.2.1', path: '/entrar' };
       const flagged = (routes: (typeof declared)[], line: LineSpec) =>
-        countOf([{ ...spec, ...line }], { routes }).rows[0]?.flagged;
+        countOf([{ ...spec, ...line }], { routes }).rows[0]?.loginFailures;
       expect(flagged([declared], { status: 200 })).toBe(1);
       expect(flagged([declared], { status: 302 })).toBe(0);
       expect(flagged([{ ...declared, kind: 'ignore' as never }], { status: 200 })).toBe(0);
@@ -187,7 +201,13 @@ describe('tráfego por país de um objeto', () => {
     for (const line of lines) expect(harness.engine.recount(object, line)).toBe('counted');
     expect(harness.engine.recount(object, 'torta')).toBe('malformed');
     expect(harness.engine.recount(object, albLine({ lb: 'app/x/0123456789abcdef' }))).toBe('foreign');
-    expect(again.deltas(SOURCE, START)).toMatchObject([{ country: 'US', requests: 19, flagged: 19 }]);
+    expect(again.deltas(SOURCE, START)).toMatchObject([
+      { country: 'US', requests: 19, flagged: 0, loginFailures: 19 },
+    ]);
+    // As origens também: a linha recontada volta para a lista do objeto.
+    expect(again.originRows(SOURCE, START)).toMatchObject([
+      { country: 'US', origin: '198.51.100.7', lines: 19, loginFailures: 19, attacks: 0 },
+    ]);
     expect(harness.engine.usage).toEqual(usage);
     const result = harness.evaluate();
     expect(result.drafts).toEqual([]);
@@ -321,12 +341,14 @@ describe('tráfego por país de um objeto', () => {
         const cls: ClientClass = classifier.classify(ip);
         const country = COUNTRIES.code(countryIndex(COUNTRIES, ip.version, ip.words)) ?? 'ZZ';
         const key = `${slot}|${country}|${trafficClassOf(cls)}`;
-        const held = expected.get(key) ?? [0, 0, 0, 0, 0];
+        const held = expected.get(key) ?? [0, 0, 0, 0, 0, 0];
         held[0] = (held[0] ?? 0) + 1;
         if (blocked) held[1] = (held[1] ?? 0) + 1;
         if (status >= 400 && status < 500) held[2] = (held[2] ?? 0) + 1;
         if (status >= 500) held[3] = (held[3] ?? 0) + 1;
-        if (probe || tool || (login && [401, 403].includes(status))) held[4] = (held[4] ?? 0) + 1;
+        if (probe || tool) held[4] = (held[4] ?? 0) + 1;
+        // A falha de login com ferramenta conta como ataque, uma vez só.
+        if (login && !tool && [401, 403].includes(status)) held[5] = (held[5] ?? 0) + 1;
         expected.set(key, held);
       }
       for (const item of traffic.deltas(SOURCE, START)) {
@@ -336,6 +358,7 @@ describe('tráfego por país de um objeto', () => {
           item.clientErrors,
           item.serverErrors,
           item.flagged,
+          item.loginFailures,
         ]);
       }
       harness.engine.evaluate({ now: endMs + 60_000 });

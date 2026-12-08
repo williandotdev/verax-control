@@ -169,6 +169,7 @@ model Tenant {
   webEngineStates          WebEngineState[]
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
+  webSuspectOrigins        WebSuspectOrigin[]
   /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
   baselineTracks           TenantBaselineTrack[]
   baselineValues           TenantBaseline[]
@@ -654,6 +655,10 @@ model AwsSource {
   /// O dia a partir do qual a fonte é coletada: o da autorização (na linha de um bucket cadastrado, o `ingestFrom` da
   /// conta).
   collectFrom         DateTime?    @db.Date
+  /// O ponto de retomada da leitura pelo Wazuh do nó (`aws/wazuh-source-health.ts`): o dia do último evento lido, gravado
+  /// antes de o manager subir ou reiniciar com uma lista nova, ou quando o módulo perde o marcador da fonte. Quando é
+  /// depois do `collectFrom`, a leitura recomeça dele. Só anda para a frente, e nunca porque o dia virou.
+  resumeFrom          DateTime?    @db.Date
   state               String       @db.VarChar(24)
   stateCode           String?      @db.VarChar(64)
   stateSince          DateTime     @default(now()) @db.Timestamptz(3)
@@ -669,15 +674,16 @@ model AwsSource {
   updatedAt           DateTime     @updatedAt @db.Timestamptz(3)
 
   /// Ataques web pelos logs do ALB: o que só existe por este balanceador (`elb_logs`).
-  webSettings     WebSourceSettings?
-  webEstimate     WebSourceEstimate?
-  webAlbLogging   WebAlbLogging?
-  webTrusted      WebTrustedSource[]
-  webRoutes       WebRoute[]
-  webLogObjects   WebLogObject[]
-  webEngineState  WebEngineState?
-  webTrafficSlots WebTrafficSlot[]
-  webTrafficHours WebTrafficHour[]
+  webSettings       WebSourceSettings?
+  webEstimate       WebSourceEstimate?
+  webAlbLogging     WebAlbLogging?
+  webTrusted        WebTrustedSource[]
+  webRoutes         WebRoute[]
+  webLogObjects     WebLogObject[]
+  webEngineState    WebEngineState?
+  webTrafficSlots   WebTrafficSlot[]
+  webTrafficHours   WebTrafficHour[]
+  webSuspectOrigins WebSuspectOrigin[]
 
   @@unique([cloudAccountId, kind, region, resourceId])
   /// Alvo das chaves compostas do que é por fonte (`Web*`): a linha é sempre do mesmo cliente da fonte.
@@ -2208,22 +2214,24 @@ model WebEngineState {
 /// transação do objeto lido (`WebLogObject`); depois de 48 h, cada hora passa para o `WebTrafficHour` e sai daqui, na mesma
 /// instrução (`weblogs/store/web-traffic-store.ts`). Só o sistema grava.
 model WebTrafficSlot {
-  tenantId     String    @db.Uuid
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId      String    @db.Uuid
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   /// O balanceador (a conta é a da fonte).
-  sourceId     String    @db.Uuid
-  source       AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
-  slotStart    DateTime  @db.Timestamptz(3)
+  sourceId      String    @db.Uuid
+  source        AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  slotStart     DateTime  @db.Timestamptz(3)
   /// ISO 3166-1 alfa-2; `ZZ` é desconhecido.
-  country      String    @db.Char(2)
+  country       String    @db.Char(2)
   /// `direct`, `proxy` (qualquer CDN ou proxy do cliente), `private` ou `unverified` (sem a lista das CDNs; CHECK).
-  clientClass  String    @db.VarChar(10)
-  requests     BigInt
-  blocked      BigInt
-  clientErrors BigInt
-  serverErrors BigInt
-  /// Linhas que contaram como sonda, ferramenta de ataque ou falha de login.
-  flagged      BigInt
+  clientClass   String    @db.VarChar(10)
+  requests      BigInt
+  blocked       BigInt
+  clientErrors  BigInt
+  serverErrors  BigInt
+  /// Linhas que contaram como sonda a caminho sensível ou ferramenta de ataque (até 04/12/2026, também falha de login).
+  flagged       BigInt
+  /// Linhas que contaram como falha de login (à parte desde 04/12/2026: antes, entravam em `flagged`).
+  loginFailures BigInt    @default(0)
 
   @@id([tenantId, sourceId, slotStart, country, clientClass])
   /// O mapa: os últimos 15 minutos e as últimas 24 h do cliente; e a hora mais antiga, na passagem para as horas.
@@ -2232,20 +2240,60 @@ model WebTrafficSlot {
 
 /// O mesmo, por hora, de 48 h a 35 dias atrás. Cada contagem está nesta tabela ou na de 5 minutos, nunca nas duas.
 model WebTrafficHour {
-  tenantId     String    @db.Uuid
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sourceId     String    @db.Uuid
-  source       AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
-  hourStart    DateTime  @db.Timestamptz(3)
-  country      String    @db.Char(2)
-  clientClass  String    @db.VarChar(10)
-  requests     BigInt
-  blocked      BigInt
-  clientErrors BigInt
-  serverErrors BigInt
-  flagged      BigInt
+  tenantId      String    @db.Uuid
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId      String    @db.Uuid
+  source        AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  hourStart     DateTime  @db.Timestamptz(3)
+  country       String    @db.Char(2)
+  clientClass   String    @db.VarChar(10)
+  requests      BigInt
+  blocked       BigInt
+  clientErrors  BigInt
+  serverErrors  BigInt
+  flagged       BigInt
+  loginFailures BigInt    @default(0)
 
   @@id([tenantId, sourceId, hourStart, country, clientClass])
+  @@index([tenantId, hourStart])
+}
+
+/// As origens suspeitas de um balanceador, por hora e país (a lista do mapa): o IPv4 ou o /64 do IPv6 de quem sondou caminho
+/// sensível, usou ferramenta de ataque ou falhou no login, com as contagens, a primeira e a última vez e as rotas mais
+/// tocadas (mascaradas, até 5). Nunca a linha do log: só o agregado. Cada hora guarda as `SUSPECT_ORIGINS_PER_HOUR` maiores
+/// de cada país (a tarefa `web-logs` corta o resto), e tudo sai com 35 dias, como as horas do tráfego. Somado na transação
+/// do objeto lido, como o tráfego (`weblogs/store/web-traffic-store.ts`). Só o sistema grava.
+model WebSuspectOrigin {
+  tenantId      String    @db.Uuid
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId      String    @db.Uuid
+  source        AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  hourStart     DateTime  @db.Timestamptz(3)
+  /// ISO 3166-1 alfa-2; `ZZ` é desconhecido. Só o cliente direto.
+  country       String    @db.Char(2)
+  /// O IPv4 (`203.0.113.7`) ou o /64 do IPv6 (`2001:db8:0:1::/64`), a chave do motor (CHECK).
+  origin        String    @db.VarChar(49)
+  /// Linhas contadas, cada uma uma vez e num motivo só: `attacks + loginFailures` (CHECK).
+  lines         Int
+  /// Sonda a caminho sensível ou ferramenta de ataque: a "suspeita" do mapa.
+  attacks       Int
+  probes        Int
+  tools         Int
+  /// Falha de login que não é ataque (a com ferramenta conta em `attacks`).
+  loginFailures Int
+  /// Das linhas contadas, as barradas pelo WAF.
+  blocked       Int
+  /// Das linhas contadas, as que não dá para saber se o WAF barrou (a linha ambígua, `alb-line.ts`). Nunca em `blocked`.
+  ambiguous     Int
+  firstSeenAt   DateTime  @db.Timestamptz(3)
+  lastSeenAt    DateTime  @db.Timestamptz(3)
+  /// `[{"p": "/caminho/{num}", "n": 3}]`: as rotas mais tocadas, mascaradas, até 5 (CHECK).
+  routes        Json
+  /// As famílias de ferramenta vistas (`sqlmap`), até 3 (CHECK).
+  toolNames     Json
+
+  @@id([tenantId, sourceId, hourStart, country, origin])
+  /// A lista (o cliente, a janela e o país), o corte por hora e o expurgo.
   @@index([tenantId, hourStart])
 }
 

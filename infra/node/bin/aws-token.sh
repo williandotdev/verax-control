@@ -18,16 +18,23 @@
 # Na VM própria do cliente (NODE_PLATFORM=vm), não há identidade do Google: no lugar do token, o job `aws-sessions`
 # (imagem da API, ambiente do worker, o banco, o cofre de credenciais e o STS; compose.wazuh.yaml) troca a chave de
 # leitura de cada conta AWS que o manager lê (a que o admin colou no painel) por uma sessão de 1 hora (GetSessionToken)
-# e imprime o arquivo `credentials` dos profiles, com os mesmos nomes dos do `config`. A chave de longo prazo nunca sai
-# do job: só a sessão chega à pasta do manager, conferida linha a linha e trocada de uma vez (0600). O mesmo timer, a
-# mesma folga e o mesmo sinal para o worker.
+# e imprime o arquivo das sessões: um bloco por conta, com o nome do profile dela no `config` e a validade da sessão. A
+# chave de longo prazo nunca sai do job: só a sessão chega à pasta do manager, conferida linha a linha e trocada de uma
+# vez (0600). O mesmo timer, a mesma folga e o mesmo sinal para o worker.
 #
 # No nó na AWS (NODE_PLATFORM=aws), não há chave nem token do Google: a sessão de 1 hora de cada conta sai do papel de
 # leitura dela, assumido com o papel da instância e o ExternalId do nó, pelo CLI `aws-sessions --assume-role`, que roda
 # dentro do worker (`docker compose exec`): ele é o único contêiner que alcança o metadata da EC2
 # (aws-metadata-guard.sh), e o host não guarda credencial de cliente. O CLI divide a memória do contêiner com o worker:
-# roda com o heap limitado (SESSIONS_HEAP_MB). O mesmo arquivo `credentials`, a mesma conferência linha a linha, a mesma
+# roda com o heap limitado (SESSIONS_HEAP_MB). O mesmo arquivo das sessões, a mesma conferência linha a linha, a mesma
 # troca atômica, o mesmo timer e o mesmo sinal para o worker.
+#
+# O arquivo das sessões é o `sessions` da pasta do manager, e não o `credentials` do botocore: a credencial que o
+# botocore lê pronta do `credentials` vale para a execução inteira do módulo aws-s3, e uma leitura atrasada que passa de
+# 1 hora morria com a sessão vencida, sem gravar marcador nenhum (o módulo só os grava no fim), e recomeçava do zero. O
+# profile de cada conta pede a sessão ao /verax/aws-session.py (infra/wazuh/scripts, montado só leitura no manager), que
+# lê este arquivo e a devolve com a validade: o botocore volta a pedir quando faltam menos de 15 min para ela vencer, e
+# a essa altura a sessão seguinte já está aqui. O manager continua só com a sessão de 1 hora de cada conta.
 set -euo pipefail
 umask 077
 
@@ -50,6 +57,11 @@ IDENTITY_URL=http://metadata.google.internal/computeMetadata/v1/instance/service
 MAX_TOKEN_BYTES=8192
 # O heap do CLI aws-sessions dentro do worker (nó na AWS), em MB: a memória do contêiner é a do worker.
 SESSIONS_HEAP_MB=128
+# A sessão de cada conta vale 1 hora (WAZUH_SESSION_SECONDS no CLI aws-sessions; é também o máximo de uma sessão de
+# papel encadeado). A folga é a diferença de relógio que o S3 aceita numa requisição assinada: além dela, nada
+# funcionaria. O aws-session.py confere a validade com os mesmos números.
+SESSION_SECONDS=3600
+CLOCK_SKEW_SECONDS=900
 
 if [[ ! -d $dir ]]; then
   echo "Sem $dir (o Wazuh não está no ar): nada a renovar."
@@ -68,28 +80,59 @@ signal_renewed() {
   mv -fT "$file" "$signal/aws-token"
 }
 
-# As sessões (o arquivo `credentials` que veio da VM própria ou do nó na AWS) na pasta do manager: cada linha no formato
-# do arquivo, e nada mais (o nome do profile, o do config; a chave temporária, ASIA; o segredo e o token da sessão), com
-# um teto para 100 contas, e o arquivo trocado de uma vez. <origem> só entra nas mensagens; nenhuma traz o conteúdo.
+# As sessões (o que o CLI aws-sessions imprimiu, na VM própria ou no nó na AWS) na pasta do manager, no arquivo
+# `sessions`, que só o /verax/aws-session.py lê. O que entra é conferido linha a linha, e nada mais passa: um bloco por
+# conta, uma vez só, com as cinco linhas nesta ordem (o nome do profile, o do config; a chave temporária, ASIA; o
+# segredo; o token da sessão; a validade), e uma linha em branco entre dois blocos. A validade tem de estar no futuro e
+# a no máximo 1 hora daqui (mais a folga de relógio): só a sessão de 1 hora chega ao manager. Com um teto para 100
+# contas, e o arquivo trocado de uma vez. <origem> só entra nas mensagens; nenhuma traz o conteúdo.
 write_sessions() { # <conteúdo> <origem>
-  local sessions=$1 origin=$2 line file
+  local sessions=$1 origin=$2 line file now expires step=0 valid=true
+  local -A seen=()
   if ((${#sessions} > 1048576)); then
     echo "$origin devolveu um arquivo grande demais: as sessões anteriores ficam até vencer." >&2
     return 1
   fi
+  now=$(date -u +%s)
+  # step é a linha esperada: 0, o nome do profile (ou a linha em branco entre dois blocos); de 1 a 4, as da sessão.
   while IFS= read -r line; do
-    [[ -z $line || $line =~ ^\[verax-[0-9]{12}\]$ || $line =~ ^aws_access_key_id\ =\ ASIA[A-Z0-9]{16}$ ||
-      $line =~ ^aws_secret_access_key\ =\ [A-Za-z0-9/+]{40}$ ||
-      $line =~ ^aws_session_token\ =\ [A-Za-z0-9/+=]{16,4096}$ ]] || {
-      echo "$origin devolveu uma linha fora do formato: as sessões anteriores ficam até vencer." >&2
-      return 1
-    }
+    valid=false
+    case $step in
+      0)
+        if [[ -z $line ]]; then
+          valid=true
+          continue
+        fi
+        # O profile de uma conta que ainda não apareceu neste arquivo.
+        [[ $line =~ ^\[verax-([0-9]{12})\]$ && -z ${seen[${BASH_REMATCH[1]}]:-} ]] || break
+        seen[${BASH_REMATCH[1]}]=1
+        ;;
+      1) [[ $line =~ ^aws_access_key_id\ =\ ASIA[A-Z0-9]{16}$ ]] || break ;;
+      2) [[ $line =~ ^aws_secret_access_key\ =\ [A-Za-z0-9/+]{40}$ ]] || break ;;
+      3) [[ $line =~ ^aws_session_token\ =\ [A-Za-z0-9/+=]{16,4096}$ ]] || break ;;
+      4)
+        [[ $line =~ ^expiration\ =\ ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)$ ]] || break
+        # Uma data que não existe (mês 13) para aqui, como qualquer linha fora do formato.
+        expires=$(date -u -d "${BASH_REMATCH[1]}" +%s 2>/dev/null) || break
+        if ((expires <= now || expires > now + SESSION_SECONDS + CLOCK_SKEW_SECONDS)); then
+          echo "$origin devolveu uma sessão vencida ou com mais de 1 hora de validade: as anteriores ficam até vencer." >&2
+          return 1
+        fi
+        ;;
+    esac
+    valid=true
+    step=$(((step + 1) % 5))
   done <<<"$sessions"
+  # A última linha lida fora do formato, ou o último bloco pela metade.
+  if ! $valid || ((step != 0)); then
+    echo "$origin devolveu uma linha fora do formato: as sessões anteriores ficam até vencer." >&2
+    return 1
+  fi
   chmod 0700 "$dir"
-  file=$(mktemp "$dir/.credentials.XXXXXX")
+  file=$(mktemp "$dir/.sessions.XXXXXX")
   if [[ -n $sessions ]]; then printf '%s\n' "$sessions" >"$file"; fi
   # 0600 pelo umask; o rename troca o arquivo de uma vez (o manager monta a pasta, e não o arquivo).
-  mv -fT "$file" "$dir/credentials"
+  mv -fT "$file" "$dir/sessions"
 }
 
 if [[ ${NODE_PLATFORM:-gcp} == vm ]]; then

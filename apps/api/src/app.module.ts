@@ -17,11 +17,13 @@ import { UndeclaredInputInterceptor } from './common/http/undeclared-input.inter
 import { AppValidationPipe } from './common/http/validation.pipe.js';
 import { buildLoggerParams, type LoggerParamsOptions } from './common/logger/logger.options.js';
 import { PrismaModule } from './common/prisma/prisma.module.js';
+import { DetectionCoverageModule } from './detection-coverage/detection-coverage.module.js';
 import { DetectionRulesModule } from './detection-rules/detection-rules.module.js';
 import { SharedIntelModule } from './shared-intel/shared-intel.module.js';
 import { WafBlocksModule } from './waf-blocks/waf-blocks.module.js';
 import { DetectionsModule } from './detections/detections.module.js';
 import { EscalationModule } from './escalation/escalation.module.js';
+import { ExportModule } from './export/export.module.js';
 import { FindingsModule } from './findings/findings.module.js';
 import type { RawEventReader } from './findings/raw-events.js';
 import { HealthModule } from './health/health.module.js';
@@ -67,7 +69,9 @@ export class AppModule {
         FindingsModule.register(options.rawEvents),
         IncidentsModule,
         DetectionsModule,
+        ExportModule,
         DetectionRulesModule,
+        DetectionCoverageModule,
         SharedIntelModule,
         WafBlocksModule,
         CasesModule,

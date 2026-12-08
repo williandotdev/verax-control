@@ -235,8 +235,15 @@ function resolveImport(from: string, specifier: string, read: (path: string) => 
 }
 
 /**
+ * O código gerado (o cliente do Prisma, `prisma generate`): muda com qualquer migration, em qualquer tabela, e não diz
+ * nada da regra. Fora do fecho, senão toda versão com migration tiraria da homologação as regras que importam um tipo
+ * do banco (`rule_changed` sem mudança nenhuma na regra).
+ */
+export const GENERATED_CODE_DIR = 'apps/api/src/generated/';
+
+/**
  * O módulo e o fecho dos imports relativos dele, em ordem de caminho. Os imports de pacote (`@verax/shared`, `zod`)
- * ficam de fora: mudam pelo lockfile, não pela regra.
+ * ficam de fora: mudam pelo lockfile, não pela regra; o código gerado (`GENERATED_CODE_DIR`) também.
  */
 export function moduleClosure(
   entries: readonly string[],
@@ -252,9 +259,10 @@ export function moduleClosure(
     const text = unixText(raw);
     seen.set(path, text);
     for (const imported of ts.preProcessFile(text, true, true).importedFiles) {
-      if (imported.fileName.startsWith('./') || imported.fileName.startsWith('../')) {
-        pending.push(resolveImport(path, imported.fileName, read));
-      }
+      if (!imported.fileName.startsWith('./') && !imported.fileName.startsWith('../')) continue;
+      const target = posix.normalize(posix.join(posix.dirname(path), imported.fileName));
+      if (target.startsWith(GENERATED_CODE_DIR)) continue;
+      pending.push(resolveImport(path, imported.fileName, read));
     }
   }
   return [...seen.entries()]
