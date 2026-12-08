@@ -242,8 +242,8 @@ na ARQUITETURA).
   grava o nível do motor em `src/alerts/alert-sync.ts:93`, `src/alerts/agent-alert-sync.ts:60` e
   `src/alerts/cloudwatch-alert-sync.ts:79`.
 - Painel: `apps/web/src/features/findings/finding-detail.tsx:82` ("regra (nível N)").
-- Cobertura: `apps/api/test/detection-coverage/repository-rules.ts:157` (pode virar achado = nível do XML acima do corte
-  do sync).
+- Cobertura: `apps/api/src/detection-coverage/inventory/repository-rules.ts:166` (pode virar achado = nível do XML
+  acima do corte do sync).
 - Na 5.0 não existe nível numérico: a regra tem severidade em palavra, e os níveis 4, 5 e 6 viram todos `low`.
 
 ### 4.2 O ID da regra como dado e como chave
@@ -266,26 +266,26 @@ na ARQUITETURA).
 
 Vão para o catálogo (passo 2 da ordem de migração).
 
-| Onde                                                      | IDs                                                                                                            | Para quê                                                                            |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `src/alerts/aws-rule-titles.ts:14-64`                     | 80252, 80254, 80255, 80443, 100202 a 100205, 100300 a 100324, 100400, 100401, 100500 a 100504, 100510 a 100512 | Título fixo do achado                                                               |
-| `src/alerts/aws-mitre.ts:151-153`                         | 80443                                                                                                          | ATT&CK que a regra de fábrica não tem                                               |
-| `src/alerts/wazuh-alert.ts:39`                            | 100400 e 100401                                                                                                | Identidade do achado da correlação dos flow logs                                    |
-| `src/alerts/wazuh-alert.ts:47`                            | 100510 a 100512                                                                                                | Identidade do achado da injeção barrada pelo WAF                                    |
-| `src/alerts/severity-adjust.ts:276-279`                   | 100300 a 100302, 80254 e 80255                                                                                 | Login no console depois de falhas                                                   |
-| `src/alerts/finding-store.ts:342-345`                     | 80254 e 80255                                                                                                  | A consulta da janela desse sinal                                                    |
-| `src/aws/findings/finding-keys.ts:76-79`                  | 80301 a 80303 e 80305 a 80307                                                                                  | O GuardDuty lido pela API leva a regra de fábrica para dividir a chave com o bucket |
-| `src/cases/case-key.ts:371`                               | 80254 e 80255                                                                                                  | Caso de login no console                                                            |
-| `src/cases/case-key.ts:377-386`                           | 80443 e 100510 a 100512 (mais quatro do Cloudflare)                                                            | Caso por IP no WAF                                                                  |
-| `src/cases/case-key.ts:406-413`                           | 57 regras de fábrica de falha de login nos agentes                                                             | Caso pela rede de origem                                                            |
-| `src/cases/case-key.ts:416`                               | 23501 a 23508                                                                                                  | Vulnerabilidade nas instâncias                                                      |
-| `src/cases/case-key.ts:418`                               | 19000 a 19015                                                                                                  | Avaliação de configuração (SCA)                                                     |
-| `src/cases/vulnerability-finding.ts:31-34`                | 23501 a 23508                                                                                                  | A consulta dos riscos de vulnerabilidade                                            |
-| `src/cases/case-titles.ts:60-67`                          | Os de `AWS_RULE_TITLES`                                                                                        | Título do caso por regra                                                            |
-| `packages/shared/src/finding-explanation.ts:1082-1093`    | 100300 a 100302, 80254, 80255, 100311 a 100313, 100322 e 100323                                                | A família da explicação do alerta                                                   |
-| `packages/shared/src/scoped-exceptions.ts:58-70`          | 100300 a 100324 e 80300 a 80309                                                                                | Exceção ampla proibida e exceção que exige o evento                                 |
-| `apps/api/test/detection-coverage/repository-rules.ts:67` | 550, 553, 2902 e 19007                                                                                         | Regras de fábrica dos agentes que viram achado                                      |
-| `detections/catalog/SC-0001.json` a `SC-0026.json`        | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
+| Onde                                                               | IDs                                                                                                            | Para quê                                                                            |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `src/alerts/aws-rule-titles.ts:14-64`                              | 80252, 80254, 80255, 80443, 100202 a 100205, 100300 a 100324, 100400, 100401, 100500 a 100504, 100510 a 100512 | Título fixo do achado                                                               |
+| `src/alerts/aws-mitre.ts:151-153`                                  | 80443                                                                                                          | ATT&CK que a regra de fábrica não tem                                               |
+| `src/alerts/wazuh-alert.ts:39`                                     | 100400 e 100401                                                                                                | Identidade do achado da correlação dos flow logs                                    |
+| `src/alerts/wazuh-alert.ts:47`                                     | 100510 a 100512                                                                                                | Identidade do achado da injeção barrada pelo WAF                                    |
+| `src/alerts/severity-adjust.ts:276-279`                            | 100300 a 100302, 80254 e 80255                                                                                 | Login no console depois de falhas                                                   |
+| `src/alerts/finding-store.ts:342-345`                              | 80254 e 80255                                                                                                  | A consulta da janela desse sinal                                                    |
+| `src/aws/findings/finding-keys.ts:76-79`                           | 80301 a 80303 e 80305 a 80307                                                                                  | O GuardDuty lido pela API leva a regra de fábrica para dividir a chave com o bucket |
+| `src/cases/case-key.ts:371`                                        | 80254 e 80255                                                                                                  | Caso de login no console                                                            |
+| `src/cases/case-key.ts:377-386`                                    | 80443 e 100510 a 100512 (mais quatro do Cloudflare)                                                            | Caso por IP no WAF                                                                  |
+| `src/cases/case-key.ts:406-413`                                    | 57 regras de fábrica de falha de login nos agentes                                                             | Caso pela rede de origem                                                            |
+| `src/cases/case-key.ts:416`                                        | 23501 a 23508                                                                                                  | Vulnerabilidade nas instâncias                                                      |
+| `src/cases/case-key.ts:418`                                        | 19000 a 19015                                                                                                  | Avaliação de configuração (SCA)                                                     |
+| `src/cases/vulnerability-finding.ts:31-34`                         | 23501 a 23508                                                                                                  | A consulta dos riscos de vulnerabilidade                                            |
+| `src/cases/case-titles.ts:60-67`                                   | Os de `AWS_RULE_TITLES`                                                                                        | Título do caso por regra                                                            |
+| `packages/shared/src/finding-explanation.ts:1082-1093`             | 100300 a 100302, 80254, 80255, 100311 a 100313, 100322 e 100323                                                | A família da explicação do alerta                                                   |
+| `packages/shared/src/scoped-exceptions.ts:58-70`                   | 100300 a 100324 e 80300 a 80309                                                                                | Exceção ampla proibida e exceção que exige o evento                                 |
+| `apps/api/src/detection-coverage/inventory/repository-rules.ts:75` | 550, 553, 2902 e 19007                                                                                         | Regras de fábrica dos agentes que viram achado                                      |
+| `detections/catalog/SC-0001.json` a `SC-0026.json`                 | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
 
 ### 4.4 Regras de fábrica que viram achado
 

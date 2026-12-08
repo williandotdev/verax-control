@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "prebuild": "prisma generate",
-    "build": "nest build",
+    "build": "nest build && node dist/detection-coverage/inventory/write-catalog.js",
     "predev": "prisma generate",
     "dev": "nest start --watch",
     "start": "node dist/main.js",
