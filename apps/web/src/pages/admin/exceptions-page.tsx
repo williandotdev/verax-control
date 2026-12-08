@@ -128,10 +128,7 @@ export function ExceptionsPage() {
   return (
     <AdminShell
       title="Exceções"
-      description="Comportamentos esperados do cliente."
-      details={
-        <p>Um alerta da regra com o mesmo usuário, IP ou recurso entra como legítimo, sem pedir decisão.</p>
-      }
+      description="Comportamentos esperados do cliente. Um alerta da regra com o mesmo usuário, IP ou recurso entra como legítimo, sem pedir decisão."
       action={canWrite && <Button onClick={() => setOpen(NEW)}>Nova exceção</Button>}
     >
       <DataTable

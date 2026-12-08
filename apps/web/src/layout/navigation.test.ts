@@ -38,6 +38,7 @@ describe('menu (R-09)', () => {
         '/cadastros/protecao',
         '/cadastros/regras',
         '/cadastros/usuarios',
+        '/correcoes',
         '/postura',
         '/relatorio-executivo',
         '/riscos',

@@ -15,6 +15,8 @@ async function open(page: Page, path: string) {
   await expect(page.getByRole('heading', { level: 1, name: 'Relatório executivo' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Resumo em números' })).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  // O botão só habilita com as seções das outras rotas (o prazo dos críticos) já respondidas.
+  await expect(page.getByRole('button', { name: 'Exportar PDF' })).toBeEnabled();
 }
 
 async function violations(page: Page): Promise<string[]> {
@@ -89,6 +91,11 @@ test.describe('relatório executivo (modo mock)', () => {
       await page.evaluate(() => document.fonts.ready);
       const sections = await page.locator('.exec-doc .exec-page').count();
       expect(sections).toBeGreaterThanOrEqual(3);
+      if (kind === 'mensal') {
+        // As seções das outras rotas aparecem na tela sempre que a rota existe (o PDF só leva as que têm dado no
+        // período: o prazo dos críticos depende de quando os críticos da demonstração caem nele).
+        await expect(page.getByRole('heading', { name: 'Prazo dos críticos', exact: true })).toBeVisible();
+      }
       const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
       const { count, boxes } = pdfPages(pdf);
       expect(count).toBe(sections);

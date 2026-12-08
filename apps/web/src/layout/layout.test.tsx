@@ -58,7 +58,8 @@ describe('menu e cabeçalho por papel', () => {
   // Contas cloud, Agentes, Lista de proteção e Exceções: leitura liberada para todos (matriz de permissões).
   // "Fontes" (26/11/2026) junta Contas cloud e Agentes numa entrada só.
   const shared = ['Fontes', 'Lista de proteção', 'Exceções'];
-  // O grupo Gestão (08/12/2026) vem logo depois: o relatório executivo e os riscos valem para todos os papéis.
+  // O grupo Gestão (08/12/2026) vem logo depois: o relatório executivo, os riscos e as correções valem para todos os
+  // papéis.
   const operation = [
     'Detecções',
     'Bloqueios',
@@ -66,6 +67,7 @@ describe('menu e cabeçalho por papel', () => {
     'Ativos e identidades',
     'Relatório executivo',
     'Riscos',
+    'Correções',
   ];
   // Os casos de uso (as regras de detecção do cliente): só quem administra (o filtro de papel da entrada).
   const rules = 'Casos de uso';

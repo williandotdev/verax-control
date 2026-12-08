@@ -2924,6 +2924,44 @@ sem conta AWS vê "em breve" em Postura e em Ativos.
   reprovada, não lida, não se aplica), somada nas contas ou de uma conta pelo filtro. A faixa de Ativos continua só
   com as partes do inventário.
 
+## Plano de correções e aceite de risco (`apps/api/src/remediation/`, 08/12/2026)
+
+O playbook promete o plano de correções com responsável e prazo, o plano de segurança de 12 meses e que o cliente
+decide quais riscos aceita. Três tabelas novas, todas no escopo do cliente (`scoped()`):
+
+- **`RemediationAction`:** a ação de correção, com título e descrição curtos, prioridade, origem (`posture_finding`,
+  `incident`, `risk`, `access_review` ou `manual`, com o id estável e o nome da origem), responsável (um usuário ativo
+  do cliente), prazo (data), mês do plano (`AAAA-MM`) e status (`todo`, `in_progress`, `done`, `cancelled`). Não se
+  apaga: sai do plano cancelada. O **plano de 12 meses** é esta lista agrupada pelo mês, sem entidade à parte. A
+  atrasada é a aberta com o prazo antes de hoje, no horário de Brasília (`isRemediationOverdue`).
+- **`RemediationEvent`:** o histórico de cada ação (criou, planejou, mudou o responsável, mudou o status), com o nome
+  de quem agiu gravado e as mudanças campo a campo. Toda escrita também vai para a trilha de auditoria.
+- **`RiskAcceptance`:** o aceite de risco, com assunto genérico (`subjectKind` + `subjectId`: o achado da postura ou o
+  risco do mapa de riscos), justificativa, quem aceitou, data e validade (6 meses se não informada, no máximo 12, com
+  CHECK no banco). Revogar não apaga. Vencido ou revogado, o risco volta a ficar aberto, sem tarefa: a situação sai da
+  data (`riskAcceptanceState`). Um aceite em vigor por assunto.
+
+**Quem faz o quê** fica em `REMEDIATION_ROLES` (`packages/shared/src/permissions.ts`), fora de `PERMISSIONS` para não
+mudar a lista do `/v1/me`: as rotas pedem `posture:read` (todos leem) e o service confere o papel. A Verax cria,
+prioriza, dá o prazo e cancela; o `admin_cliente` define o responsável, muda qualquer status e aceita ou revoga um
+risco; o `analista_cliente` muda o status das ações em que é o responsável (menos cancelar); `leitura` só vê.
+
+**A chave do achado da postura** é `conta|checagem|região|recurso` (`postureFindingKey`): o id da linha muda a cada
+varredura, a chave não. Ela é o `originId` da correção e o `subjectId` do aceite.
+
+**O que os outros módulos usam:**
+
+- criar ação a partir de uma origem: `POST /v1/remediation-actions` (só a Verax) ou `RemediationService.create`;
+- aceitar risco de `{kind, id}`: `POST /v1/risk-acceptances` (só o `admin_cliente`) ou `RiskAcceptancesService.accept`;
+  os aceites em vigor de um tipo, por id: `activeRiskAcceptances(db, kind)` (`risk-acceptance-view.ts`);
+- o resumo do mês do relatório executivo: `GET /v1/remediation-summary?month=AAAA-MM` ou `RemediationService.summary`
+  (feitas no mês, atrasadas e próximas na data de referência, aceites em vigor nela). O status é o de hoje: o resumo de
+  um mês passado não reconstrói o status daquele dia.
+
+O painel tem a tela **Correções** (grupo "Gestão" do menu), com a visão "Lista" (filtros de status, só atrasadas e só
+as minhas) e a "12 meses" (um cartão por mês, e as abertas de meses anteriores no topo), o detalhe com o histórico e os
+riscos aceitos. O modo `dev:mock` tem o plano da Alfa com atrasadas, feitas no mês e um risco aceito.
+
 ## SOC da própria Verax (fontes da GCP)
 
 A base do nó da Verax na GCP está em `infra/gcp/envs/verax`, pelo módulo `infra/gcp/modules/node`, com o passo a
@@ -5603,8 +5641,12 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   visual (`@verax/ui-theme`); a mono, JetBrains Mono (`@fontsource/jetbrains-mono`, OFL), carregada pela API FontFace com
   nome próprio (`Verax Doc Mono`): não muda a fonte do painel. O "Exportar PDF" troca o título da página pelo nome do arquivo (`Relatorio-Verax-2026-11` ou
   `Relatorio-Verax-2026-S48`, semana ISO 8601) e chama `window.print()`. Página sem dado não entra.
-- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, prazo dos críticos, maturidade e mapa
-  de riscos, revisão de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
+- **Seções de outras rotas:** cada uma tem o seu gancho (`undefined` carregando, `null` sem a rota ou com erro: a seção
+  some), a seção da tela e as páginas do PDF (`DocumentPage`, em `document-parts.tsx`), na ordem de
+  `EXTRA_PAGE_ORDER`. O "Exportar PDF" espera todas responderem. **Prazo dos críticos** (`critical-guidance*.ts(x)`):
+  `GET /v1/incidents/guidance-summary` com a janela do relatório; sem crítico no período, a página não entra.
+- **Seções que dependem de outras entregas** (plano de correções, riscos aceitos, maturidade e mapa de riscos, revisão
+  de acessos, load balancer) entram quando a funcionalidade de cada uma estiver na `main`.
 
 ## Torre: semáforo, saúde da coleta e pulso da operação
 

@@ -66,6 +66,30 @@ export const PERMISSIONS = {
 
 export type Permission = keyof typeof PERMISSIONS;
 
+/**
+ * Plano de correções e aceite de risco (08/12/2026; `remediation.ts`): quem faz o quê. Fica fora de `PERMISSIONS` de
+ * propósito: uma permissão nova iria no `/v1/me`, cuja lista é um enum fechado no painel de antes. As rotas pedem
+ * `posture:read` (todos os papéis leem o plano e os aceites), e o service confere o papel por esta tabela.
+ */
+export const REMEDIATION_ROLES = {
+  /** Criar a ação (a partir de uma origem), priorizar, dar prazo e mês, editar o texto e cancelar: a Verax. */
+  plan: VERAX,
+  /** Definir o responsável: o administrador do cliente. */
+  assign: ['admin_cliente'],
+  /** Atualizar o status de qualquer ação do cliente, inclusive cancelar. */
+  status: ['admin_cliente'],
+  /** Atualizar o status (menos cancelar) das ações em que é o responsável. */
+  ownStatus: ['admin_cliente', 'analista_cliente'],
+  /** Aceitar um risco e revogar o aceite: o cliente decide, pelo administrador. */
+  acceptRisk: ['admin_cliente'],
+} as const satisfies Record<string, readonly Role[]>;
+
+export type RemediationAbility = keyof typeof REMEDIATION_ROLES;
+
+export function canRemediation(role: Role, ability: RemediationAbility): boolean {
+  return (REMEDIATION_ROLES[ability] as readonly Role[]).includes(role);
+}
+
 export function isRole(value: unknown): value is Role {
   return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
 }

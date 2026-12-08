@@ -32,6 +32,7 @@ import { AssetsModule } from './inventory/assets.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PlanModule } from './plan/plan.module.js';
 import { PostureModule } from './posture/posture.module.js';
+import { RemediationModule } from './remediation/remediation.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { RisksModule } from './risks/risks.module.js';
 import { TowerModule } from './tower/tower.module.js';
@@ -76,6 +77,7 @@ export class AppModule {
         WafBlocksModule,
         CasesModule,
         PostureModule,
+        RemediationModule,
         AssetsModule,
         TowerModule,
         AuditTrailModule,
