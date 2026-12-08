@@ -2,6 +2,7 @@ import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_MAX_AUTHORIZED_WEB_SOURCES,
+  AWS_MAX_PASSTHROUGH_LOG_GROUPS,
   AWS_ONBOARDING_CHECK_CODES,
   AWS_SOURCE_PERMISSION_CODES,
   AWS_SOURCE_STATE_CODES,
@@ -34,7 +35,7 @@ import {
 import type { Tone as StatusTone } from '@/components/ui/status';
 import { ApiRequestError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
-import { isFindingSource } from './aws-sources';
+import { type AwsSourceOutReason, isFindingSource } from './aws-sources';
 import { awsCollectionErrorHint, awsConnectionErrorHint } from './labels';
 
 /**
@@ -82,9 +83,9 @@ export const AWS_ONBOARDING_STATE_TEXTS: Readonly<Record<AwsOnboardingState, Sta
     tone: 'progress',
   },
   awaiting_sources: {
-    label: 'Aguardando autorização de fontes',
+    label: 'Nenhuma fonte na leitura',
     description:
-      'A descoberta terminou. Nada é coletado até você escolher e autorizar as fontes, em "Fontes de log".',
+      'A descoberta terminou, e nenhuma fonte está na leitura. O que o Verax consegue ler entra sozinho; o resto fica em "Fora da leitura", com o motivo.',
     tone: 'medium',
   },
   configuring: {
@@ -431,7 +432,7 @@ export const AWS_SOURCE_KIND_TEXTS: Readonly<Record<AwsSourceKind, KindText>> = 
   },
   cloudwatch_log_group: {
     label: 'Grupo do CloudWatch Logs',
-    description: 'Os eventos de um grupo de logs que você etiquetar.',
+    description: 'Os eventos de um grupo de logs da conta.',
   },
   config: {
     label: 'AWS Config',
@@ -625,7 +626,7 @@ export const AWS_SOURCE_LOGGING_STATE_LABELS: Readonly<Record<AwsSourceLoggingSt
 /** Por que a permissão falta, numa frase que cabe depois de "porque". O que fazer fica na tela das fontes. */
 export const AWS_SOURCE_PERMISSION_CODE_TEXTS: Readonly<Record<AwsSourcePermissionCode, string>> = {
   capability_off: 'a autorização deste tipo de fonte está desligada na pilha',
-  tag_missing: 'o grupo não tem a etiqueta verax-control = leitura',
+  tag_missing: 'a pilha é de antes e só lê os grupos com a etiqueta verax-control = leitura',
   kms_denied: 'a chave KMS do bucket não decifra os logs para o Verax',
   bucket_denied: 'o bucket não deixa o Verax listar nem ler os arquivos',
   bucket_missing: 'o bucket de destino não existe mais',
@@ -741,7 +742,8 @@ export const AWS_SOURCE_NOTE_TEXTS: Readonly<Record<AwsSourceNote, string>> = {
   high_volume: 'Volume alto: pode aumentar o volume mensal do seu plano.',
   flow_logs_read_together:
     'Ao autorizar este Flow Log, o Verax lê todos os Flow Logs desta conta e região que gravam no mesmo bucket.',
-  tag_required: 'Só é lido com a etiqueta verax-control = leitura no grupo.',
+  tag_required:
+    'Com a pilha de antes, só é lido com a etiqueta. Atualize a pilha: o Verax passa a ler todos os grupos.',
   stack_update_required: 'Precisa da pilha atualizada, com a autorização deste tipo ligada.',
   additional_bucket_required:
     'Há um prefixo antes de AWSLogs/: o bucket precisa entrar em "Avançado: buckets fora do padrão".',
@@ -749,9 +751,37 @@ export const AWS_SOURCE_NOTE_TEXTS: Readonly<Record<AwsSourceNote, string>> = {
     'Trilha de organização: o bucket fica em outra conta, e a política dele precisa citar o papel de leitura.',
   covered_by_api: 'Coberto pela API: os mesmos achados já chegam pela API do GuardDuty.',
   covered_by_legacy: 'Já é lido pelo bucket cadastrado manualmente.',
+  covered_by_trail:
+    'Cópia de uma trilha que o Verax já lê pelo bucket: fica fora da leitura para não ler os mesmos eventos duas vezes.',
   recommended: 'Recomendada',
-  not_security_events: 'Métricas de desempenho, não eventos de segurança.',
+  not_security_events:
+    'Métricas de desempenho ou saída de build, não eventos de segurança: fica fora da leitura, e você liga se quiser.',
   not_collected_yet: 'Encontrada, ainda não coletada nesta versão.',
+};
+
+/**
+ * A marca curta de uma fonte disponível que ficou fora da leitura sem ninguém a ter tirado, pelo motivo
+ * (`awsSourceOutReason`).
+ */
+export const AWS_SOURCE_OUT_REASON_BADGES: Readonly<Record<AwsSourceOutReason, string>> = {
+  volume_estimate: 'fora da leitura por padrão: pede a estimativa de volume',
+  repeats_other_reading: 'fora da leitura por padrão: repete outra leitura',
+  not_security_events: 'fora da leitura por padrão',
+  no_passthrough_reader: 'fora da leitura por padrão: volume alto',
+  high_volume: 'fora da leitura por padrão: volume alto',
+  read_limit: 'fora pelo teto de leitura',
+};
+
+/**
+ * A explicação do motivo, quando a nota da fonte ainda não o diz (o ruído, a repetição e o balanceador já têm a nota ou
+ * o passo deles).
+ */
+export const AWS_SOURCE_OUT_REASON_TEXTS: Readonly<Partial<Record<AwsSourceOutReason, string>>> = {
+  high_volume:
+    'Volume alto (um evento por requisição ou por conexão): fica fora da leitura por padrão. Se você ler, o que for coletado conta no volume mensal do plano.',
+  no_passthrough_reader:
+    'Grupo de volume alto (log do WAF, de aplicação, do ECS, da API ou flow logs): fica fora da leitura por padrão até o Verax ter o leitor de passagem deste tipo de grupo. Se você ler agora, o que for coletado conta no volume mensal do plano.',
+  read_limit: `A conta chegou ao teto de leitura (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos de logs pelo nó, ${AWS_MAX_PASSTHROUGH_LOG_GROUPS} de passagem e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes de bucket). A descoberta pôs primeiro as de mais valor para a segurança; para ler esta, tire outra da leitura.`,
 };
 
 /** As notas de custo: ligar o serviço é decisão do cliente (o log do ALB, a Verax só liga a pedido no painel). */
@@ -780,6 +810,8 @@ export const AWS_LOG_GROUP_CATEGORY_LABELS: Readonly<Record<AwsLogGroupCategory,
   lambda: 'Lambda',
   eks: 'EKS',
   amplify: 'Amplify',
+  containers: 'Contêineres (ECS)',
+  codebuild: 'CodeBuild',
   metrics: 'Métricas',
   other: 'Aplicação ou outro',
 };
@@ -840,16 +872,19 @@ export const AWS_AUTHORIZATION_TEXTS: Readonly<Record<AwsReaderAuthorization, Au
     ],
   },
   'log-groups': {
-    label: 'Grupos do CloudWatch Logs marcados',
+    label: 'Grupos do CloudWatch Logs da conta',
     lines: [
       {
         label: 'Lê',
-        text: 'só os grupos de logs em que você puser a etiqueta verax-control = leitura, um a um.',
+        text: 'todos os grupos de logs da conta, sem etiqueta e sem comando na AWS. O que fica fora da leitura você escolhe aqui no painel, grupo a grupo.',
       },
-      { label: 'Não lê', text: 'Sem a etiqueta, o Verax vê o nome e o tamanho do grupo, nunca o conteúdo.' },
+      {
+        label: 'Não guarda',
+        text: 'O log bruto: o Verax lê de passagem e guarda só o alerta e a evidência mínima que o explica. O dado mascarado na AWS continua mascarado.',
+      },
       {
         label: 'Dado pessoal',
-        text: 'Logs de aplicação podem conter dados pessoais: por isso a escolha é sua, grupo a grupo.',
+        text: 'Logs de aplicação podem conter dados pessoais: cada grupo tem "Remover da leitura", com o registro de quem mudou.',
       },
     ],
   },
@@ -947,7 +982,7 @@ export const AWS_ONBOARDING_ERROR_TEXTS: Readonly<Record<AwsOnboardingErrorCode,
   SOURCE_NOT_AUTHORIZED: 'Esta fonte não está autorizada: a autorização já tinha sido retirada.',
   SENSITIVE_CONFIRMATION_REQUIRED:
     'Os grupos do CloudWatch Logs precisam ser confirmados um a um. Marque a confirmação e autorize de novo.',
-  SOURCE_LIMIT_REACHED: `Esta conta chegou ao limite de fontes autorizadas (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos do CloudWatch Logs e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes do S3, das quais até ${AWS_MAX_AUTHORIZED_WEB_SOURCES} balanceadores). Retire a autorização de uma fonte para autorizar outra.`,
+  SOURCE_LIMIT_REACHED: `Esta conta chegou ao limite de fontes lidas (${AWS_MAX_AUTHORIZED_LOG_GROUPS} grupos do CloudWatch Logs lidos pelo nó, ${AWS_MAX_PASSTHROUGH_LOG_GROUPS} lidos de passagem e ${AWS_MAX_AUTHORIZED_S3_SOURCES} fontes do S3, das quais até ${AWS_MAX_AUTHORIZED_WEB_SOURCES} balanceadores). Tire uma fonte da leitura para ler outra.`,
   WEB_LOGS_ESTIMATE_REQUIRED:
     'Um dos balanceadores escolhidos ainda não tem a estimativa de volume, ou ela tem mais de 7 dias. Peça a estimativa e autorize de novo.',
   WEB_LOGS_ESTIMATE_CHANGED:

@@ -15,6 +15,7 @@ import {
   AWS_SOURCE_COLLECTION_NOTES,
   AWS_SOURCE_KIND_TEXTS,
   AWS_SOURCE_NOTE_TEXTS,
+  AWS_SOURCE_OUT_REASON_TEXTS,
   awsAvailabilityText,
   awsOnboardingErrorText,
   awsSourceName,
@@ -22,16 +23,19 @@ import {
 } from '@/features/admin/aws-onboarding-labels';
 import {
   PermissionFix,
+  ReadSourceButton,
   RetryButton,
   RetryError,
   SensitiveTag,
   SourceCollectionNote,
   SourceLocation,
   SourceNotes,
+  SourceOutReason,
   SourceRegion,
   SourceTitle,
 } from '@/features/admin/aws-source-parts';
 import {
+  awsSourceOutReason,
   groupAwsSources,
   isFirstOfKind,
   isAuthorizableSource,
@@ -171,7 +175,8 @@ function AuthorizeConfirmation({
         <Notice tone="medium" title="Pode aumentar o volume mensal do seu plano.">
           <p>
             {plural(highVolume.length, 'fonte escolhida costuma', 'fontes escolhidas costumam')} gerar muito
-            volume (VPC Flow Logs e grupos do CloudWatch Logs). O que for coletado conta no volume do plano.
+            volume (o log do WAF, os VPC Flow Logs e os grupos do CloudWatch Logs). O que for coletado conta
+            no volume do plano.
           </p>
         </Notice>
       )}
@@ -288,8 +293,10 @@ interface Balancer {
 const ESTIMATE_CLOCK_MS = 30_000;
 
 /**
- * "Fontes de log": o que a descoberta achou e ainda não está autorizado, em grupos: as disponíveis para coletar (com a
- * caixa de marcar e o "Autorizar selecionadas"), os grupos do CloudWatch Logs (a lista com busca), as que precisam de
+ * "Fontes de log": o que a descoberta achou e está fora da leitura, em grupos (com a pilha do modelo 6, toda fonte que o
+ * Verax lê entra na leitura por padrão; aqui ficam as que alguém tirou, as que nascem fora e as que faltam permissão):
+ * as disponíveis para ler (cada uma com o "Ler" ou o "Voltar a ler", e a caixa de marcar do "Autorizar selecionadas"),
+ * os grupos do CloudWatch Logs (a lista com busca), as que precisam de
  * permissão adicional (com a correção exata de cada uma e o "Verificar de novo"), as não habilitadas na AWS (com o
  * aviso de custo: ligar é decisão do cliente; o log do ALB, a Verax liga só a pedido), as que gravam onde o Verax não lê e as ainda
  * não coletadas. Nada é marcado de antemão, e a autorização só vale quando a API responde com o estado novo.
@@ -333,6 +340,15 @@ export function AwsSourceGroups({
     return estimate === null ? [] : [{ source, estimate, key: estimateKey(source.id, estimate) }];
   });
 
+  // "Ler" e "Voltar a ler" de uma fonte só (o grupo de logs vai citado também na confirmação do dado pessoal).
+  const read = {
+    busy: authorize.isPending,
+    onRead: (source: AwsSource) =>
+      authorize.mutate({
+        sourceIds: [source.id],
+        ...(source.sensitive && { sensitiveSourceIds: [source.id] }),
+      }),
+  };
   const toggle = (sourceId: string) => {
     const next = new Set(picked);
     if (next.has(sourceId)) next.delete(sourceId);
@@ -393,6 +409,10 @@ export function AwsSourceGroups({
     canAuthorize ? <RetryButton source={source} retry={retry} /> : undefined;
 
   const total = Object.values(groups).reduce((sum, list) => sum + list.length, 0) + logGroups.length;
+  // O que a regra da leitura por padrão aceitava e não coube no teto: o aviso vem antes das listas.
+  const overLimit = [...groups.available, ...logGroups].filter(
+    (source) => awsSourceOutReason(source, sources) === 'read_limit',
+  ).length;
   const tooMany = selected.length > AWS_AUTHORIZE_MAX_SOURCES;
   const authorizedBalancers = authorized.filter((source) => source.kind === 'elb_logs').length;
   const tooManyBalancers =
@@ -404,19 +424,31 @@ export function AwsSourceGroups({
         <p className="text-sm text-muted-foreground">
           {onboarding.discovery.lastCompletedAt === null
             ? 'As fontes de log da conta aparecem aqui quando a descoberta terminar.'
-            : 'Não há fonte de log para autorizar agora: tudo o que a descoberta encontrou já está em "Fontes autorizadas".'}
+            : 'Não há fonte fora da leitura: tudo o que a descoberta encontrou e o Verax consegue ler já está em "Fontes autorizadas".'}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          O que a descoberta encontrou nesta conta e ainda não é coletado. Nada é lido até você autorizar, e a
-          coleta de cada fonte começa no dia da autorização.
+          O Verax lê por padrão toda fonte que encontra nesta conta e consegue ler (com a pilha atualizada).
+          Aqui ficam as que estão fora da leitura: as que alguém removeu, as que nascem fora (métricas e saída
+          de build, o que repetiria outra leitura, as de volume alto, como o log do WAF e os flow logs, que
+          você liga com o aviso de volume), as que não couberam no teto de leitura da conta e as que ainda
+          precisam de permissão. Cada uma diz o motivo. A leitura de cada uma começa no dia em que ela entra,
+          sem histórico.
         </p>
+      )}
+      {overLimit > 0 && (
+        <Notice
+          tone="medium"
+          title={`${plural(overLimit, 'fonte ficou', 'fontes ficaram')} fora da leitura pelo teto da conta.`}
+        >
+          <p>{AWS_SOURCE_OUT_REASON_TEXTS.read_limit}</p>
+        </Notice>
       )}
 
       <SourceGroup
         title="Disponíveis para coletar"
         count={groups.available.length}
-        description="Existem na conta, e o Verax conferiu que consegue ler. Marque as que quiser e autorize."
+        description="Existem na conta, e o Verax conferiu que consegue ler. Use Ler (ou Voltar a ler) em cada uma, ou marque várias e autorize."
       >
         {hasBalancers && web.isPending && (
           <p role="status" className="text-xs text-muted-foreground">
@@ -481,8 +513,14 @@ export function AwsSourceGroups({
                   )}
                   <SourceNotes
                     source={source}
-                    omit={repeatsHighVolumeNote(groups.available, index) ? ['high_volume'] : []}
+                    omit={
+                      repeatsHighVolumeNote(groups.available, index) ||
+                      awsSourceOutReason(source, sources) === 'high_volume'
+                        ? ['high_volume']
+                        : []
+                    }
                   />
+                  <SourceOutReason source={source} sources={sources} />
                   {balancer && (
                     <EstimateStep source={source} web={webById.get(source.id)} canWrite={canAuthorize} />
                   )}
@@ -491,9 +529,13 @@ export function AwsSourceGroups({
                   )}
                   {source.authorization.revokedAt !== null && (
                     <p className="text-xs text-muted-foreground">
-                      Autorização retirada em {formatDate(source.authorization.revokedAt)}. Pode ser
-                      autorizada de novo.
+                      Removida da leitura em {formatDate(source.authorization.revokedAt)}. Pode voltar a ser
+                      lida.
                     </p>
+                  )}
+                  {/* O balanceador entra só pela caixa: ele pede a ciência da estimativa de volume. */}
+                  {selectable && !balancer && (
+                    <ReadSourceButton source={source} busy={read.busy} onRead={read.onRead} />
                   )}
                 </div>
               </li>
@@ -505,7 +547,7 @@ export function AwsSourceGroups({
       <SourceGroup
         title="Grupos do CloudWatch Logs"
         count={logGroups.length}
-        description="Todos os grupos de logs da conta, pelo nome. O Verax só lê os que você etiquetar e autorizar aqui."
+        description="Os grupos de logs da conta que estão fora da leitura. Os outros o Verax já lê, e aparecem em Fontes autorizadas."
       >
         <AwsLogGroupList
           account={account}
@@ -515,6 +557,7 @@ export function AwsSourceGroups({
           onToggle={toggle}
           canAuthorize={canAuthorize}
           retry={retry}
+          read={read}
         />
       </SourceGroup>
 
@@ -560,7 +603,9 @@ export function AwsSourceGroups({
         </div>
       )}
       {!canWrite && total > 0 && (
-        <p className="text-sm text-muted-foreground">Quem administra as contas autoriza as fontes.</p>
+        <p className="text-sm text-muted-foreground">
+          Quem administra as contas põe e tira as fontes da leitura.
+        </p>
       )}
       <RetryError retry={retry} sources={[...groups.needs_permission, ...logGroups]} />
 

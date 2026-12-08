@@ -147,13 +147,17 @@ painel não monta o arquivo da pilha (a tela diz "peça à Verax") e o worker n�
    valores, marcar a confirmação de IAM e criar. Leva 1 ou 2 minutos.
 4. **Espera, sem clicar em nada.** O nó tenta entrar no papel por até 60 min. Quando a pilha termina, a tela avança
    sozinha: a autenticação, a descoberta (segundos a poucos minutos) e a lista das fontes.
-5. **Autoriza as fontes**, em "Fontes de log": marca as que quer e confirma. Os grupos do CloudWatch Logs são
-   escolhidos um a um, com uma confirmação a mais (log de aplicação pode ter dado pessoal), e só aparecem como
-   disponíveis depois de ele pôr a tag no grupo, com o comando que a tela mostra:
-   `aws logs tag-resource --resource-arn '<arn do grupo>' --tags verax-control=leitura`. A coleta de cada fonte
-   começa no dia da autorização, sem histórico.
+5. **Não precisa autorizar uma a uma** (pilha do modelo 6, decisão de 04/12/2026): a descoberta já põe na leitura
+   toda fonte que o Verax consegue ler, inclusive todos os grupos do CloudWatch Logs da conta, sem etiqueta nem
+   comando na AWS. Ficam fora, em "Fontes de log", cada uma com o motivo e o "Ler": os grupos de métricas e de build,
+   o que repetiria outra leitura (a cópia da trilha no CloudWatch Logs), o balanceador (pede a estimativa de volume),
+   as fontes de volume alto (o log do WAF e os flow logs no S3, os grupos de aplicação, do ECS e da API enquanto o
+   leitor de passagem deles não existe), o que não coube no teto de leitura da conta e o que ainda falta permissão. A
+   leitura de cada fonte começa no dia em que ela entra, sem histórico.
 6. **Acompanha**, em "Fontes autorizadas": o estado, o último evento, a última leitura, o atraso e o volume de cada
-   fonte. "Revogar" tira uma fonte da coleta a qualquer momento.
+   fonte ("Lida por padrão" diz que a descoberta a pôs na leitura; "Lida de passagem", que o leitor de passagem do
+   worker a lê, e não o Wazuh do nó). "Remover da leitura" tira uma
+   fonte a qualquer momento, e ela não volta sozinha; "Voltar a ler", em "Fontes de log", desfaz.
 
 O que avisar ao cliente antes: a Verax nunca liga nada na conta dele (GuardDuty, Security Hub, Inspector, uma trilha,
 flow logs e o logging do WAF têm custo na AWS, e a decisão é dele); autorizar um Flow Log lê todos os Flow Logs
@@ -217,17 +221,17 @@ O motivo fica na fonte (`permissionDetail`), e a tela mostra a correção na lin
 novo" (ou "Tentar de novo", nas autorizadas), que faz o nó ler a fonte na AWS na hora. Um pedido a cada 30 s por
 fonte.
 
-| `permissionDetail`               | O que aconteceu                                                                       | O que o cliente faz                                                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `capability_off`                 | A autorização do tipo da fonte está desligada na pilha                                | Liga em "Pilha na AWS" → "Atualize a pilha" (abaixo) e clica em "Verificar de novo"                                                                                         |
-| `tag_missing`                    | O grupo de logs não tem a tag `verax-control = leitura`                               | Roda o comando da tela (`aws logs tag-resource … --tags verax-control=leitura`) e clica em "Verificar de novo"                                                              |
-| `kms_denied`                     | O papel lista o bucket, mas a chave KMS não decifra para ele                          | Inclui na política da chave a declaração que a tela mostra (`kms:Decrypt` para o papel, só pelo S3). Numa chave de outra conta, é a política dela que precisa citar o papel |
-| `bucket_denied`                  | O bucket não deixa o papel listar nem ler (em geral, o bucket central de outra conta) | Inclui o papel (`arn:aws:iam::<conta>:role/verax/verax-control-reader`) na política do bucket                                                                               |
-| `bucket_missing`                 | O bucket de destino não existe mais                                                   | Corrige o destino do log na AWS                                                                                                                                             |
-| `outside_awslogs_prefix`         | Os objetos ficam atrás de um prefixo antes de `AWSLogs/`                              | Cadastra o bucket em "Avançado: buckets fora do padrão" e atualiza a pilha (o `LogBucketArns` sai com ele)                                                                  |
-| `probe_failed`                   | A AWS não respondeu à sondagem                                                        | "Verificar de novo"; a descoberta seguinte também tenta                                                                                                                     |
-| Uma ação do IAM (`serviço:Ação`) | A AWS negou essa ação                                                                 | Atualiza a pilha para o modelo atual; se já está atual, uma SCP da organização nega a ação (a decisão é dele)                                                               |
-| _(vazio)_                        | A permissão ainda não foi conferida                                                   | "Verificar de novo"                                                                                                                                                         |
+| `permissionDetail`               | O que aconteceu                                                                          | O que o cliente faz                                                                                                                                                         |
+| -------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capability_off`                 | A autorização do tipo da fonte está desligada na pilha                                   | Liga em "Pilha na AWS" → "Atualize a pilha" (abaixo) e clica em "Verificar de novo"                                                                                         |
+| `tag_missing`                    | A pilha é do modelo 5 ou anterior, que só lê o grupo com a tag `verax-control = leitura` | Atualiza a pilha com o arquivo do painel ("Atualize a pilha"): do modelo 6, todo grupo é lido, sem tag. Depois clica em "Verificar de novo"                                 |
+| `kms_denied`                     | O papel lista o bucket, mas a chave KMS não decifra para ele                             | Inclui na política da chave a declaração que a tela mostra (`kms:Decrypt` para o papel, só pelo S3). Numa chave de outra conta, é a política dela que precisa citar o papel |
+| `bucket_denied`                  | O bucket não deixa o papel listar nem ler (em geral, o bucket central de outra conta)    | Inclui o papel (`arn:aws:iam::<conta>:role/verax/verax-control-reader`) na política do bucket                                                                               |
+| `bucket_missing`                 | O bucket de destino não existe mais                                                      | Corrige o destino do log na AWS                                                                                                                                             |
+| `outside_awslogs_prefix`         | Os objetos ficam atrás de um prefixo antes de `AWSLogs/`                                 | Cadastra o bucket em "Avançado: buckets fora do padrão" e atualiza a pilha (o `LogBucketArns` sai com ele)                                                                  |
+| `probe_failed`                   | A AWS não respondeu à sondagem                                                           | "Verificar de novo"; a descoberta seguinte também tenta                                                                                                                     |
+| Uma ação do IAM (`serviço:Ação`) | A AWS negou essa ação                                                                    | Atualiza a pilha para o modelo atual; se já está atual, uma SCP da organização nega a ação (a decisão é dele)                                                               |
+| _(vazio)_                        | A permissão ainda não foi conferida                                                      | "Verificar de novo"                                                                                                                                                         |
 
 **Descoberta parcial.** "O que encontramos" lista cada leitura que ficou de fora (o serviço, a região e o motivo).
 `AccessDenied`/`UnauthorizedOperation`: a pilha é de um modelo anterior, ou uma SCP nega o serviço ou a região.
@@ -367,8 +371,8 @@ Tudo vale em instantes, também para a sessão que o nó já tem aberta (a AWS c
 
 | O que o cliente quer tirar | Como                                                                                                                     | O que acontece no painel                                                                                                                            |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Uma fonte                  | "Revogar", na linha dela em "Fontes autorizadas"                                                                         | A fonte sai da coleta (do manager, em até 1 min; dos achados, na leitura seguinte). O que já foi coletado fica, e nada é apagado na origem          |
-| Um grupo de logs           | Tira a tag: `aws logs untag-resource --resource-arn <arn> --tag-keys verax-control`                                      | Na leitura seguinte, a fonte fica "Erro de permissão" (`tag_missing`) e sai da coleta                                                               |
+| Uma fonte                  | "Remover da leitura", na linha dela em "Fontes autorizadas" (volta com "Voltar a ler", em "Fontes de log")               | A fonte sai da coleta (do manager, em até 1 min; dos achados, na leitura seguinte). O que já foi coletado fica, e nada é apagado na origem          |
+| Um grupo de logs           | "Remover da leitura", como qualquer fonte (do modelo 6, a tag não muda nada)                                             | O grupo sai da leitura e não volta sozinho na descoberta seguinte                                                                                   |
 | Uma autorização inteira    | Atualiza a pilha com o parâmetro dela em `false` ("Atualize a pilha")                                                    | As fontes daquele tipo ficam `capability_off` e saem da coleta; as outras seguem                                                                    |
 | Um bucket fora do padrão   | Tira o bucket do cadastro e atualiza a pilha                                                                             | A fonte "Cadastrada manualmente" some                                                                                                               |
 | Tudo                       | Desativa o monitoramento da conta no painel; no IAM, _Revoke active sessions_ no papel; no CloudFormation, apaga a pilha | A conta fica "Desconectada" (`trust_denied`). As fontes e as autorizações continuam guardadas, para uma reconexão; sem o papel, o nó não entra mais |

@@ -669,7 +669,7 @@
        o Wazuh 4.x não tem opção para não gravar. As bases não viraram alerta e não podem ser guardadas (regra "sem
        cópia de log bruto"): o pipeline dos alertas no indexer tira o previous_output antes de gravar
        (scripts/configure-indexer.sh, conferido no scripts/ci-test.sh). Ele continua no alerts.json do manager, o
-       arquivo de passagem que o filebeat lê, apagado em 7 dias. -->
+       arquivo de passagem que o filebeat lê, e nos diários compactados dele (até 3 dias). -->
 
   <rule id="100341" level="3">
     <if_sid>80200, 80202, 80203, 80250, 80251, 80253, 80254</if_sid>

@@ -9335,6 +9335,149 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   regras de fábrica saíram do ruleset da imagem `wazuh/wazuh-manager:4.14.9` fixada, por dois leitores diferentes.
   Nenhum código mudou.
 
+## CI mais rápido: navegador em 4 partes e PR só de documentação (07/12/2026)
+
+- **Por quê:** o job "Testes de navegador" era o caminho crítico dos PRs (~24 min sem fila, picos de 35, já passou
+  do limite de 45). Pedido do responsável em 07/12/2026: diminuir o tempo do PR até a `main`.
+- **Navegador em 4 partes:** matriz `e2e-parte` com o `test:e2e` do painel em `--shard=N/4` e as suítes pequenas
+  uma por parte (API real na 2, build único na 3, console na 4). O check obrigatório "Testes de navegador" virou o
+  agregador `e2e` (`always()`), que só passa com as 4 partes aprovadas ou puladas num PR só de documentação. Só a
+  parte 2 faz o `pnpm build`; o Playwright instala só o `chromium-headless-shell`. Timeout de 20 min por parte.
+- **PR só de documentação** (`docs/**` e `*.md` fora de `detections/`, `scripts/ci-mudancas.sh` com os cenários em
+  `scripts/test-ci-mudancas.sh`): os jobs pesados do `ci.yml` e do `iac.yml` ficam pulados pelo `if` do job, o que
+  conta como sucesso no check obrigatório. Lint, `security.yml` e Checkov rodam sempre; push na `main` e
+  `workflow_call` rodam tudo. Seção "CI dos PRs" da ARQUITETURA.
+- **Arquivos:** `.github/workflows/ci.yml`, `.github/workflows/iac.yml`, `scripts/ci-mudancas.sh`,
+  `scripts/test-ci-mudancas.sh`, `docs/ARQUITETURA.md` e `docs/STATUS.md`. Sem mudança no `release.yml`,
+  `deploy.yml`, `versao-no.yml`, nas permissões, no OIDC ou nos segredos. Os 18 nomes do ruleset continuam iguais.
+- **Dependências novas:** nenhuma (nenhuma action nova). **Migration:** nenhuma. **Infra e IAM:** nada.
+- **Testes:** `actionlint` 1.7.12 e `zizmor` 1.31.1 (persona regular) sem achado; `shellcheck` e os 20 cenários do
+  classificador; a divisão do Playwright conferida com `--list` (91, 91, 91 e 90 testes).
+- **Medido no CI do PR (#289):** as partes levaram 8,9, 7,0, 7,2 e 8,3 min, contra ~24 min do job único (mediana de
+  43 execuções). Os 367 testes de navegador passaram (363 do shard, mais 4, 7 e 30 das suítes pequenas). Do primeiro
+  workflow ao último job, 14,5 min, contra 27 a 34 min em 4 PRs de antes. O último job agora é o "Testes" (11,4 min).
+  No PR de rascunho só com um `.md` (#290, fechado sem mesclar), os 18 checks exigidos apareceram (11 com sucesso e
+  7 pulados pelo `if` do job), e tudo terminou em 5,1 min.
+
+## Leitura da conta AWS inteira (modelo 6 da pilha), com "Remover da leitura" no painel ⚠️ altera IAM e `infra/` (04/12/2026)
+
+- **Por quê:** decisão do responsável de 04/12/2026 ("liberei a conta, tem que ler a conta toda, e tem um botão para
+  remover se eu quiser; tudo dentro da Verax, sem rodar comando na AWS do cliente"). Num cliente piloto, os 66 grupos do
+  CloudWatch Logs descobertos ficaram sem permissão (só eram lidos com a etiqueta `verax-control = leitura`), entre eles
+  o do log do WAF e os da API.
+- **Pilha (modelo 6):** `ReadTaggedLogGroups` vira `ReadLogGroups`; a declaração `LerGruposDeLog` lê todo grupo desta
+  conta, sem etiqueta (`DescribeLogStreams`, `FilterLogEvents`, `GetLogEvents`, `StartQuery` e `GetQueryResults`), e a
+  `PararConsulta` dá o `StopQuery` em `*` (a ação não tem recurso no IAM). O `logs:Unmask` e toda escrita nos logs
+  seguem negados (regra nova do cfn-guard, `logs_sem_unmask_nem_escrita`). A etiqueta do papel passa a `6`, e o usuário
+  de leitura da VM própria ganha as mesmas declarações. O cliente atualiza a pilha uma vez ("Atualize a pilha").
+- **Leitura por padrão:** a descoberta põe na leitura, a partir do dia, a fonte que o papel lê, a menos que um motivo
+  a ponha de fora (`awsSourceDefaultOutReason`, mostrado no painel): ruído (métricas e saída de build), repetição de
+  outra leitura (o export do GuardDuty coberto pela API, o bucket do cadastro manual e o grupo com a cópia de uma trilha
+  lida pelo bucket, nota nova `covered_by_trail`), o balanceador (pede a estimativa), o grupo pesado sem o leitor de
+  passagem da categoria e o que o Wazuh leria em volume alto (o log do WAF e os flow logs de bucket, e toda fonte
+  `high_volume`). Vale também para a conhecida que ninguém decidiu ainda e para a que o "Tentar de novo" viu poder ser
+  lida. A fonte que o cliente tirou não volta sozinha. Trilha `cloud_account.aws_source_read_by_default` (sistema);
+  "Remover da leitura" e "Voltar a ler" são a revogação e a autorização de sempre, com a trilha de quem mudou. Tetos: 50
+  grupos no Wazuh, 200 de passagem, 200 de bucket, ocupados pela ordem de valor para a segurança (a trilha antes do
+  banco, o log do WAF antes das Lambdas), e não pela ordem alfabética; o que não cabe fica disponível, com o motivo na
+  linha e um aviso na seção, e a trilha conta quantos.
+- **Peso e roteamento:** cada grupo tem um peso pela categoria (`standard`, `heavy`, `noise`; categorias novas
+  `containers` e `codebuild`). O `standard` (CloudTrail, bancos, EKS) vai para o `aws-cloudwatchlogs` do Wazuh. O pesado
+  (WAF, VPC Flow Logs, API Gateway, Route 53, Lambda, Amplify, ECS e os de nome próprio) sai do Wazuh categoria a
+  categoria, quando o leitor de passagem do worker a lê (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`, vazia nesta versão; o
+  PR `feat/waf-de-passagem` acrescenta `waf`). Até lá, fica fora da leitura por padrão e, se o cliente o ligar, com o
+  Wazuh, como antes: nenhum grupo que o Wazuh lê hoje fica sem leitor, e as regras dos logs das aplicações (100500 a 100504) e os decoders de sshd, sudo e PAM continuam valendo nele.
+- **Migration:** `20261209170000_aws_source_note_covered_by_trail`, o CHECK da descoberta sai e volta igual, com a nota
+  `covered_by_trail` a mais, numa transação. Nenhuma linha muda.
+- **Painel:** "Remover da leitura" no lugar de "Revogar", "Ler" e "Voltar a ler" por fonte (com a confirmação na
+  linha, que avisa do volume na fonte pesada), a marca "Lida por padrão" ("Lida de passagem" só na categoria que o
+  leitor de passagem já lê), a aba "Fora da leitura" (antes "Para autorizar"), o estado "Nenhuma fonte na leitura", o
+  motivo de cada fonte fora da leitura (com "fora pelo teto de leitura") e a autorização "Grupos do CloudWatch Logs da
+  conta". Sai o comando da etiqueta: o `tag_missing` pede a pilha atualizada; no "Tentar de novo" com o `iam:GetRole`
+  fora do ar, vale o modelo gravado na conta, e o grupo de uma conta no modelo 6 não vira `tag_missing`. Nomes novos na
+  trilha de auditoria. A demonstração lê por padrão, na descoberta e no "Verificar de novo".
+- **Arquivos:** `infra/cloudformation/` (template, exemplo em JSON, cfn-guard e casos, testes, README e o guia do nó);
+  `packages/shared/src/aws-onboarding.ts`, `aws-reader.ts`, `read-keys.ts` e os testes; `apps/api/src/aws/discovery/`
+  (catálogo, descoberta, sondagens, releitura, gravação e tarefa), `aws/wazuh-sources.ts`,
+  `cloud-accounts/aws-onboarding.service.ts`, a migration e os testes (`test/aws-discovery.test.ts`,
+  `test/aws-onboarding.test.ts`, `test/aws-onboarding-migration.test.ts`, `test/aws/discovery/discovery.test.ts`,
+  `src/aws/wazuh-sources.test.ts`); `apps/web/src/features/admin/` (fontes, grupos, pilha,
+  visão geral, conexão), `features/audit/labels.ts`, `features/tour/steps.ts`, os mocks e os testes, o e2e
+  `aws-onboarding.mock.spec.ts`; `apps/console` (o texto do comando e da mensagem); `docs/ARQUITETURA.md` ("O modelo 6:
+  a conta inteira") e os runbooks de onboarding e de homologação.
+- **Testes:** o que rodou e o resultado, e o que fica para o CI, no PR.
+- **Fica para depois:** o leitor de passagem do WAF e o medidor "analisado" (`feat/waf-de-passagem`, que acrescenta
+  `waf` às categorias lidas de passagem e traz a passagem dos grupos do WAF que o Wazuh já lia); um leitor de passagem
+  para os outros pesados (aplicação, ECS, API Gateway, flow logs no CloudWatch), que também precisa aplicar as regras
+  dos logs das aplicações (100500 a 100504), hoje só no Wazuh; um leitor de passagem para o WAF e os flow logs de
+  bucket, que hoje ficam fora da leitura por padrão.
+
+## Sem cópia de log bruto: o nó guarda só alerta, incidente, risco e evidência mínima ⚠️ altera o banco (migration), IAM e `infra/` (07/12/2026)
+
+- **Por quê:** regra do responsável (04/12/2026): a Verax nunca guarda nem faz backup do log bruto do cliente. O tar do
+  volume de logs do manager de um nó antigo tinha `archives/2026` e `firewall/2026` com arquivos, e um roteiro de migração
+  copiou os volumes do Wazuh (indexer, snapshots e logs) para fora do nó. Desenho em `docs/ARQUITETURA.md` ("Sem cópia de
+  log bruto").
+- **De onde vinham `archives/` e `firewall/`:** padrão da imagem. O analysisd abre os dois todo dia mesmo com o `logall`
+  desligado (o do archives fica vazio), e o `analysisd.log_fw=1` do `internal_options.conf` grava no `firewall.log` todo
+  evento decodificado como firewall, com ou sem alerta. Conferido num manager 4.14.9 avulso: um evento do iptables sem
+  regra de nível 5 entrou no `firewall.log` e em nenhum alerta; com `analysisd.log_fw=0`, o mesmo evento não deixou rastro
+  em `logs`, `queue` nem `stats`, e a falha de login no sshd (nível 5) chegou ao `alerts.json`.
+- **O que mudou:**
+  - **Evento do alerta no achado:** coluna `Finding.alertEvent` (JSONB, CHECK de objeto e 8 KiB). Os três syncs que leem o
+    indexer gravam na chegada o evento reduzido (`apps/api/src/alerts/alert-event.ts`): horário, regra, agente, decoder,
+    origem e os campos decodificados dos mais rasos para os mais fundos, com texto de até 256 caracteres, listas de até 10,
+    até 80 campos e 6 KiB, nome de segredo sem valor, JWT solto mascarado e URLs mascaradas como o `raw-url-mask.ts`; nunca
+    o `full_log` nem o `previous_output`. O que ficou de fora é contado em `_excerpt.omitted`. O achado de IOC (990602)
+    leva o mesmo evento. O detalhe mostra o `alertEvent` sem consultar o indexer; só o achado gravado antes relê o indexer.
+  - **Retenção mínima:** índice do Wazuh com 7 dias (padrão e teto do `configure-indexer.sh` e do Terraform do EC2), sem
+    snapshot (a versão nova apaga a política `verax-diario`, os snapshots e o repositório de um nó de antes), sem cópia
+    para o S3. No manager, `logs/alerts/**/*.gz` e `*.sum` com mais de 3 dias saem, e em `archives` e `firewall` sai tudo
+    o que não é o arquivo do dia (o do dia com conteúdo é esvaziado, com aviso).
+  - **Guarda:** o `render-manager-config.py` para sem escrever nada se o `ossec.conf` final ligar `logall`,
+    `logall_json`, `alerts_log` ou `email_notification`, baixar o `log_alert_level` de 5 ou ganhar um bloco de primeiro
+    nível fora da lista (`<integration>`, `<syslog_output>`, `<database_output>`...), e escreve o
+    `local_internal_options.conf` com `analysisd.log_fw=0`. O `infra/wazuh/tests/test_raw_log_guard.py` (job do Wazuh no
+    `iac.yml`, todo PR) confere isso, o filebeat só em `wazuh-alerts-*`, os tetos de 7 e 3 dias, a ausência de snapshot e
+    que nenhum script de `infra/` cita o caminho no host dos volumes do Wazuh. Regra 11 no `CLAUDE.md`.
+  - **Runbooks:** "Migração e restauração de um nó: só o banco e os segredos" em `docs/runbooks/no-verax.md`, com a
+    conferência; `no-na-aws.md` e `instalacao-no-cliente.md` apontam para ela; sai o roteiro de restaurar snapshot do
+    indexer (`infra/wazuh/README.md` e `scripts/restore-snapshot.sh`).
+  - **Painel:** a seção do detalhe vira "Evento do alerta", diz que o log bruto fica na conta de origem e quantos campos
+    ficaram de fora; "Plano e uso" diz que o log bruto nunca é guardado.
+- **Depois da revisão (07/12/2026):**
+  - os testes de migration (`aws-onboarding-migration`, `alert-cases-migration`) conhecem a migration nova (o CI estava
+    vermelho por eles);
+  - o evento do alerta de integridade de arquivo (FIM) leva os campos escolhidos do `syscheck` (caminho, o que mudou, o
+    antes e o depois, hashes e quem mudou), nunca o `diff`;
+  - a máscara pelo nome do campo usa a lista da máscara das URLs (`senha`, `secret_key`, `sessionid`, `credential`,
+    `chave`, `signature`, e-mail, telefone, CPF), menos o que só identifica o segredo (`accessKeyId`, `keyName`,
+    `errorCode`, SID do Windows); o par `{ name, value }` é visto pelo nome que carrega; verdadeiro e falso ficam; CPF,
+    CNPJ, cartão e celular saem de todo texto. O painel diz só o que a máscara faz (quem agiu continua visível);
+  - a lista fica na ordem de origem;
+  - tarefa nova do worker, `alert-event-backfill`: grava o evento enxuto nos achados de antes da coluna (Wazuh, últimos
+    31 dias, em lotes de 100 pelo indexer, sem mexer no `updatedAt`); o detalhe de um achado antigo relido no indexer sai
+    no mesmo formato enxuto;
+  - o `configure-indexer.sh` não troca mais a política dos índices que já existem: os de antes seguem os 30 dias com que
+    nasceram até sair (o prazo do preenchimento), e os novos nascem com 7. Os snapshots saem antes da política `verax-diario`,
+    e de novo depois dela;
+  - a guarda recusa módulo fora da lista (`<wodle name="command">`); o comentário do `ossec.conf` fala dos prazos novos;
+  - o roteiro de migração leva também o marcador de leitura do módulo da AWS (`s3_cloudtrail.db` e `aws_services.db`,
+    só metadados), com a conferência das colunas; sem ele, o manager novo relia tudo desde o onboarding e os achados
+    repetiam. O "nada duplica" saiu da ARQUITETURA e do runbook.
+- **Infra e IAM:** `infra/terraform/modules/wazuh` (sem o bucket `wazuh-backup` e as permissões dele; retenção padrão 7 e
+  teto 7), `infra/wazuh/scripts/bootstrap-host.sh` (tira o timer `verax-snapshot-sync`),
+  `infra/cloudformation/verax-control-node.yaml` (o papel do nó perde `indexer-snapshots/*` no bucket do nó),
+  `infra/node/bin/wazuh-alerts-cleanup.sh`, `infra/wazuh/scripts/configure-indexer.sh` e `ci-test.sh`.
+- **Migration:** `20261209120000_finding_alert_event`, só acrescenta (coluna que aceita nulo e CHECK `NOT VALID`);
+  **revisar linha a linha antes do merge**. **Dependências novas:** nenhuma.
+- **Testes:** `infra/wazuh/tests` (93, 2 pulados por permissão POSIX no Windows), shellcheck dos scripts, a suíte
+  inteira da API com o banco, `alert-event` e `alert-event-backfill` inclusive, e os do painel (`finding-evidence`,
+  `plan-page`). O `ci-test.sh` de ponta a ponta e os e2e do painel ficam para o CI.
+- **Fica para o responsável:** apagar as cópias do Wazuh feitas fora do repositório numa migração (o `wazuh.tgz` do
+  resgate) e o disco da VM antiga; o snapshot diário do disco da VM (7 dias) inclui os volumes do Wazuh; o `path.repo` e o
+  volume `indexer-snapshots` vazios saem num PR seguinte.
+
 ## Regras de CloudTrail do consenso de mercado ⚠️ altera `infra/` (regras do Wazuh do nó e pipeline dos alertas no indexer) (07/12/2026)
 
 - **Por quê:** a pesquisa de 04/12/2026 cruzou as regras de CloudTrail de 12 fontes públicas e mostrou eventos de
@@ -9404,26 +9547,29 @@ cloudflare-oauth-steps.tsx,zone-health.tsx,labels.ts,oauth-return.ts,oauth-retur
   `src/cases`, `test/alerts` e `test/detection-coverage`, Postgres descartável): 28 arquivos e 697 testes passando, com
   limite de tempo maior (o teste de fingerprint do catálogo leva 84 s no Windows); `typecheck` da API sem erros. Da
   rodada anterior, sem mudança depois: `packages/shared` inteiro (839 testes) e `finding-explanation.test.tsx` do
-  painel. Depois de mesclar a main (até o #287): API (`src/alerts`, `src/cases`, `src/detection-coverage`, `test/alerts`
-  e `test/detection-coverage`, Postgres 18 descartável) com 30 arquivos e 713 testes passando; `typecheck` da API sem
-  erros; `finding-explanation` do shared com 37 testes; os 126 testes Python de `infra/wazuh/tests`; `shellcheck -x -S
-style` sem avisos nos três scripts. No CI do commit da primeira mesclagem (Wazuh 4.14.11), o `test-rules.sh` deu 361
-  verificações e 0 falhas e o `ci-test.sh` passou com as verificações do invólucro. A suíte inteira da API, os testes de
-  navegador, o `test-rules.sh` e o `ci-test.sh` depois do #287 ficam para o CI.
+  painel. Depois de mesclar a main até o #287: API (`src/alerts`, `src/cases`, `src/detection-coverage`, `test/alerts` e
+  `test/detection-coverage`, Postgres 18 descartável) com 30 arquivos e 713 testes passando. Depois de mesclar até o
+  #292 (sem cópia de log bruto, testes sem Docker): os mesmos caminhos no projeto `unit` do Vitest, sem banco e sem
+  Docker, com 30 arquivos e 761 testes passando; `typecheck` da API sem erros; os 140 testes Python de
+  `infra/wazuh/tests` (com o `test_raw_log_guard.py` da main); `shellcheck -x -S style` sem avisos nos três scripts. No
+  CI dos commits das mesclagens até o #287 (Wazuh 4.14.11), o `test-rules.sh` passou (361 e depois 363 verificações, 0
+  falhas) e o `ci-test.sh` passou com as verificações do invólucro. A suíte inteira da API, os testes de navegador, o
+  `test-rules.sh` e o `ci-test.sh` depois do #292 ficam para o CI.
 - **Riscos:** com mais de um seletor básico, um só sem gerenciamento já dá a 100326; nos seletores avançados, um texto
   `"Management"` em qualquer ponto deles (até no nome de um seletor) basta para a 100326 não casar, e o seletor de
-  gerenciamento só de leitura (`readOnly` igual a `true`) ainda não casa; o `different_field` do Wazuh não conta segredos
-  distintos (2 segredos bastam, e um script que lê um segredo sem parar alerta a cada leitura de um segundo que venha
-  depois de mais 9 do primeiro); as contagens são pela chegada ao analysisd; a exceção ampla segue proibida só nas 100300
-  a 100324; o `previous_output` continua no `alerts.json` do manager (arquivo de passagem que o filebeat lê, apagado em 7
-  dias), e os documentos indexados antes desta versão saem com a retenção de 30 dias; o ID do pipeline leva a versão do
-  filebeat da imagem (7.10.2), e uma versão nova derruba o `ci-test.sh` até o ID ser acertado.
+  gerenciamento só de leitura (`readOnly` igual a `true`) ainda não casa; o `different_field` do Wazuh não conta
+  segredos distintos (2 segredos bastam, e um script que lê um segredo sem parar alerta a cada leitura de um segundo que
+  venha depois de mais 9 do primeiro); as contagens são pela chegada ao analysisd; a exceção ampla segue proibida só nas
+  100300 a 100324; o `previous_output` continua no `alerts.json` do manager (arquivo de passagem que o filebeat lê) e
+  nos diários compactados dele, que saem com mais de 3 dias, e os documentos indexados antes desta versão saem com a
+  retenção do índice deles (7 dias; 30 nos índices de antes de 04/12/2026); o ID do pipeline leva a versão do filebeat
+  da imagem (7.10.2), e uma versão nova derruba o `ci-test.sh` até o ID ser acertado.
 - **A decidir:** se as três contagens ficam no XML: o `CLAUDE.md` mesclado na main depois de este PR abrir (#281) põe
   "correlação nova no XML" (`frequency`, `different_*` e companhia) na lista "Não faça", e a 100342, a 100344 e a 100350
   são a exceção declarada aqui (pede o OK do responsável, ou saem do PR e o SC-0029 e o SC-0030 ficam sem a contagem até
   o coletor próprio do CloudTrail); se a exceção ampla também fica proibida nas 100325 a 100350 (pede migration no CHECK
-  do banco); se o `previous_output` no `alerts.json` do manager por até 7 dias é aceitável até o coletor próprio do
-  CloudTrail; "IP novo" no Bedrock, a contagem de segredos distintos e as regras que pedem memória por identidade
-  (`GetCallerIdentity`, primeira chamada de uma chave), no coletor próprio do CloudTrail. Da revisão, ficaram para
-  depois os dois pontos de gravidade baixa: o `ModifyInstanceAttribute` na forma `attribute` igual a `userData` (a
-  100340 só casa a chave `userData`) e a faixa da exceção ampla.
+  do banco); se o `previous_output` no `alerts.json` do manager e nos diários dele (até 3 dias) é aceitável até o
+  coletor próprio do CloudTrail; "IP novo" no Bedrock, a contagem de segredos distintos e as regras que pedem memória
+  por identidade (`GetCallerIdentity`, primeira chamada de uma chave), no coletor próprio do CloudTrail. Da revisão,
+  ficaram para depois os dois pontos de gravidade baixa: o `ModifyInstanceAttribute` na forma `attribute` igual a
+  `userData` (a 100340 só casa a chave `userData`) e a faixa da exceção ampla.

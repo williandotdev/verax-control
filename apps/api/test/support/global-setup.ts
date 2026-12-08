@@ -52,7 +52,8 @@ async function createTestOnlyTables(url: string): Promise<void> {
 }
 
 /**
- * Antes da suíte: recria e aplica as migrations no banco de teste e entrega a URL aos testes via `inject`.
+ * Antes do grupo `db` (vitest.config.ts): recria e aplica as migrations no banco de teste e entrega a URL aos testes via
+ * `inject`.
  * Recusa qualquer banco cujo nome não termine em `_test`, para nunca rodar contra dados reais.
  */
 export default async function setup(project: TestProject): Promise<void> {
@@ -60,7 +61,11 @@ export default async function setup(project: TestProject): Promise<void> {
 
   const url = process.env['TEST_DATABASE_URL'];
   if (!url) {
-    fail('TEST_DATABASE_URL não definida. Rode `pnpm setup:env` e `docker compose up -d --wait` na raiz.');
+    // Também no CI: sem a variável, o grupo `db` quebra em vez de ser pulado.
+    fail(
+      'TEST_DATABASE_URL não definida: os testes com banco rodam no CI. Na máquina de desenvolvimento, sem Docker, ' +
+        'rode `pnpm --filter @verax/api test:unit` (os testes que não usam banco).',
+    );
   }
   const databaseName = new URL(url).pathname.slice(1);
   if (!databaseName.endsWith('_test')) {

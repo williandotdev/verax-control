@@ -98,6 +98,22 @@ e a saída de erro só diz quais arquivos diferem ou faltam, pelo nome. O que o 
 de escrever: o init da imagem copia, nunca apaga) fica fora da conta. A pasta é do manager, que processa log de fora
 como root: um link (no arquivo ou numa pasta do caminho), um arquivo que não é comum e um maior que o gerado contam
 como ausentes, sem ser seguidos nem lidos.
+
+Sem cópia de log bruto (regra de 04/12/2026: a Verax nunca guarda nem faz backup do log bruto do cliente; só alerta,
+incidente, risco e a evidência mínima que explica o alerta). Antes de escrever qualquer coisa, o ossec.conf final (com
+os agentes, se houver) passa por `check_alerts_only`, e o gerador para sem escrever nada se ele gravaria um evento que
+não virou alerta ou mandaria alertas para fora do caminho conhecido (filebeat → indexer → sincronização):
+- `<logall>`, `<logall_json>` e `<alerts_log>` escritos como `no` (o `alerts_log` nasce ligado no Wazuh) e nenhum `yes`
+  em bloco nenhum; `<email_notification>` nunca `yes`;
+- `<log_alert_level>` escrito, e de `ALERT_LEVEL_CUT` (5, o corte da sincronização dos achados) para cima;
+- só os blocos de primeiro nível de `ALLOWED_BLOCKS`: um destino novo (`<integration>`, `<syslog_output>`,
+  `<database_output>`, `<email_alerts>`, `<reports>`, `<socket>`, `<fluent-forward>`, `<cluster>`...) precisa entrar na
+  lista num PR revisado, com o motivo;
+- só os módulos (`<wodle name=...>`) de `ALLOWED_WODLES`: o `command`, por exemplo, roda um comando no manager e poderia
+  copiar os logs ou o alerts.json para fora.
+E escreve <config>/etc/local_internal_options.conf com `analysisd.log_fw=0`: sem isso, o analysisd grava em
+logs/firewall/firewall.log todo evento decodificado como firewall (iptables do kernel, ASA, Windows), mesmo sem alerta
+(conferido na 4.14.9). O arquivo é todo deste gerador: o init da imagem o copia por cima do padrão a cada partida.
 """
 
 import hashlib
@@ -108,6 +124,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import xml.etree.ElementTree as ElementTree
 from datetime import date, datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 
@@ -231,6 +248,7 @@ BLOCK_START = re.compile(r"^  <([a-z][a-z_-]*)(?: [^<>]*)?>$")
 # O volume da configuração: tudo o que fica em <config>/etc é deste gerador (o init da imagem copia para /var/ossec, e o
 # manager nunca escreve de volta). Os caminhos são relativos a <config>.
 OSSEC_CONF = os.path.join("etc", "ossec.conf")
+LOCAL_INTERNAL_OPTIONS = os.path.join("etc", "local_internal_options.conf")
 RULES_DIR = os.path.join("etc", "rules")
 AUTHD_PASS = os.path.join("etc", "authd.pass")
 SHARED_AGENT_CONF = os.path.join("etc", "shared", "default", "agent.conf")
@@ -245,8 +263,44 @@ PREVIOUS_PROFILES = "aws-config"
 EFFECTIVE_FLAG = "--effective"
 
 
+# Sem cópia de log bruto: o corte dos alertas (o mesmo da sincronização dos achados), as opções de `<global>` que
+# gravariam ou mandariam eventos e os blocos de primeiro nível que o ossec.conf pode ter (o do nó, o dos agentes e o
+# módulo aws-s3). Nenhum deles é um destino de eventos além do alerts.json que o filebeat lê.
+ALERT_LEVEL_CUT = 5
+GLOBAL_MUST_BE_NO = ("logall", "logall_json", "alerts_log")
+GLOBAL_NEVER_YES = ("email_notification",)
+ALLOWED_BLOCKS = frozenset({
+    "active-response",
+    "alerts",
+    "auth",
+    "global",
+    "indexer",
+    "logging",
+    "remote",
+    "rootcheck",
+    "rule_test",
+    "ruleset",
+    "sca",
+    "syscheck",
+    "vulnerability-detection",
+    "wodle",
+})
+# Os módulos que o ossec.conf pode ligar: o inventário (desligado no do nó) e o da AWS, que o gerador escreve.
+ALLOWED_WODLES = frozenset({"aws-s3", "syscollector"})
+LOCAL_INTERNAL_OPTIONS_TEXT = (
+    "# Verax Control (scripts/render-manager-config.py): reescrito a cada partida, nunca à mão.\n"
+    "# A Verax nunca guarda log bruto do cliente: sem o firewall.log, que guardaria todo evento de firewall\n"
+    "# decodificado (iptables, ASA, Windows), com ou sem alerta.\n"
+    "analysisd.log_fw=0\n"
+)
+
+
 class InvalidSources(ValueError):
     pass
+
+
+class RawLogConfig(ValueError):
+    """O ossec.conf gravaria evento que não virou alerta ou mandaria alertas para um destino fora da lista."""
 
 
 class InvalidAgentsConfig(ValueError):
@@ -888,6 +942,39 @@ def read_agents_settings():
     return fragment, agent_conf, password
 
 
+def check_alerts_only(text):
+    """Para (RawLogConfig) se o ossec.conf gravaria evento que não virou alerta ou o mandaria para outro destino.
+
+    O texto pode ter mais de um `<ossec_config>` (o base e o do módulo aws-s3): vale o conjunto, e um bloco seguinte não
+    pode religar o que o anterior desligou.
+    """
+    try:
+        root = ElementTree.fromstring(f"<verax>{text}</verax>")
+    except ElementTree.ParseError:
+        raise RawLogConfig("ossec.conf ilegível") from None
+    blocks = [child for config in root.findall("ossec_config") for child in config]
+    unknown = sorted({block.tag for block in blocks} - ALLOWED_BLOCKS)
+    if unknown:
+        raise RawLogConfig(f"bloco fora da lista (destino novo de eventos?): {', '.join(unknown)}")
+    wodles = sorted({block.get("name") or "" for block in blocks if block.tag == "wodle"} - ALLOWED_WODLES)
+    if wodles:
+        raise RawLogConfig(f"módulo fora da lista (comando ou destino novo?): {', '.join(wodles) or 'sem nome'}")
+    settings = {}
+    for block in blocks:
+        for child in block:
+            settings.setdefault(f"{block.tag}/{child.tag}", []).append((child.text or "").strip().lower())
+    for name in GLOBAL_MUST_BE_NO:
+        values = settings.get(f"global/{name}", [])
+        if not values or any(value != "no" for value in values):
+            raise RawLogConfig(f"<{name}> precisa estar escrito como no")
+    for name in GLOBAL_NEVER_YES:
+        if any(value != "no" for value in settings.get(f"global/{name}", [])):
+            raise RawLogConfig(f"<{name}> precisa ser no")
+    levels = settings.get("alerts/log_alert_level", [])
+    if not levels or any(not level.isdigit() or int(level) < ALERT_LEVEL_CUT for level in levels):
+        raise RawLogConfig(f"<log_alert_level> precisa estar escrito, de {ALERT_LEVEL_CUT} para cima")
+
+
 def bundle_rules(rules_dir):
     """As regras locais do bundle (os .xml da pasta) e o modelo das regras do papel de leitura."""
     rules = {}
@@ -1124,8 +1211,18 @@ def main(base_config, config_dir, aws_dir, rules_dir=None):
         print(f"ERRO: agentes: {error}", file=sys.stderr)
         return 1
 
+    ossec_conf = base.rstrip("\n") + "\n" + render_wodle(sources)
+    try:
+        check_alerts_only(ossec_conf)
+    except RawLogConfig as error:
+        print(f"ERRO: sem cópia de log bruto: {error}", file=sys.stderr)
+        return 1
+
     current = read_tree(config_dir)
-    files = {OSSEC_CONF: (base.rstrip("\n") + "\n" + render_wodle(sources)).encode("utf-8")}
+    files = {
+        OSSEC_CONF: ossec_conf.encode("utf-8"),
+        LOCAL_INTERNAL_OPTIONS: LOCAL_INTERNAL_OPTIONS_TEXT.encode("utf-8"),
+    }
     if rules:
         # Regras não são segredo (estão no repositório), e o analysisd as lê como o usuário wazuh.
         for name, content in rules[0].items():

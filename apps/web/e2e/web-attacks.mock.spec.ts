@@ -44,7 +44,7 @@ async function enter(
 }
 
 /**
- * Abre a conta já conectada na aba pedida (E-04): "Para autorizar" guarda as fontes de log; "Ataques web", os
+ * Abre a conta já conectada na aba pedida (E-04): "Fora da leitura" guarda as fontes de log; "Ataques web", os
  * balanceadores.
  */
 async function openAccount(page: Page, tab: 'autorizar' | 'ataques-web' = 'autorizar'): Promise<Locator> {
@@ -116,7 +116,7 @@ test.describe('ataques web pelos logs do ALB (modo mock)', () => {
         await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
         await expectNoSidewaysScroll(page, sheet);
         expect(await violations(page, '#aws-ataques-web')).toEqual([]);
-        await showTab(sheet, 'Para autorizar');
+        await showTab(sheet, 'Fora da leitura');
         await sources.getByText('Prefere fazer você mesmo? Os passos na sua conta AWS').click();
         await expectNoSidewaysScroll(page, sheet);
         expect(await violations(page, '#aws-fontes')).toEqual([]);
@@ -261,7 +261,7 @@ test.describe('ataques web pelos logs do ALB (modo mock)', () => {
       await expectNoSidewaysScroll(page, sheet);
     }
     await page.setViewportSize({ width: 1280, height: 900 });
-    await showTab(sheet, 'Para autorizar');
+    await showTab(sheet, 'Fora da leitura');
     await sources.getByText('Prefere fazer você mesmo? Os passos na sua conta AWS').click();
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 });
@@ -399,7 +399,7 @@ test.describe('ataques web pelos logs do ALB (modo mock)', () => {
         name: /Alterar|Remover|Renovar|Incluir|Declarar|Salvar|alertar|observar/,
       }),
     ).toHaveCount(0);
-    await showTab(sheet, 'Para autorizar');
+    await showTab(sheet, 'Fora da leitura');
     const sources = sheet.getByRole('region', { name: 'Fontes de log' });
     await expect(sources.getByRole('button', { name: /Estimar/ })).toHaveCount(0);
     await expect(sources.getByText('aparecem para quem administra o cliente').first()).toBeVisible();
@@ -434,7 +434,7 @@ test.describe('ataques web pelos logs do ALB (modo mock)', () => {
     await expect(evidence).toContainText('Abra no seu S3');
     await expect(evidence.getByRole('button', { name: /^Copiar a chave do arquivo/ })).toHaveCount(2);
     await expect(evidence.getByRole('link')).toHaveCount(0);
-    await expect(page.getByText('Evento bruto', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Evento do alerta', { exact: true })).toHaveCount(0);
     await page.goto(`/?alerta=${FINDINGS.distributed}`);
     await expect(evidence.getByRole('note')).toContainText(
       'As amostras e as indicações dos arquivos expiraram em',

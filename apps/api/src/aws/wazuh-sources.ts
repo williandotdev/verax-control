@@ -4,6 +4,9 @@ import {
   AWS_MAX_AUTHORIZED_S3_SOURCES,
   AWS_WAZUH_SOURCE_KINDS,
   type AwsSourceDetails,
+  awsSourceCollector,
+  type AwsSourceFeatures,
+  type AwsSourceKind,
   type AwsSourceState,
   bucketNameProblem,
   isAwsRegion,
@@ -23,7 +26,12 @@ import { sourceDetails } from './onboarding/onboarding-view.js';
  * A lista sai das fontes autorizadas (`AwsSource`, com a autorização valendo) lidas de bucket ou do CloudWatch Logs,
  * das contas AWS ativas, de clientes ativos, que passaram pela verificação ao menos uma vez (`ingestFrom`). Só os tipos
  * que o Wazuh lê (`collector`): o balanceador (`elb_logs`) também é lido de bucket, mas pelo worker, e nem a lista nem a
- * saúde gravada pela tarefa `wazuh-config` sabem que ele existe (`wazuh-isolation.test.ts`).
+ * saúde gravada pela tarefa `wazuh-config` sabem que ele existe (`wazuh-isolation.test.ts`). Do grupo do CloudWatch
+ * Logs, só o que o leitor de passagem do worker não lê (`awsSourceCollector`, decisão de 04/12/2026): o pesado (o log
+ * do WAF, os de aplicação, do ECS e da API, os VPC Flow Logs) sai do Wazuh categoria a categoria, quando o leitor dela
+ * existe (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`), e daí o Wazuh nunca o recebe (um documento por evento é pesado demais
+ * para o manager). Até lá, o grupo pesado que o cliente pôs na leitura continua aqui, como antes do modelo 6: tirá-lo
+ * sem outro leitor deixaria a detecção dele sem ninguém.
  *
  * - **As linhas dos buckets do cadastro anterior** (`origin = legacy`, o espelho de `cloudtrailBucket` e dos outros
  *   dois; `onboarding/legacy-sources.ts`) entram sempre, como entravam: a conexão de agora não conta, e um erro
@@ -614,12 +622,17 @@ function entryOrder(entry: WazuhS3Entry): string {
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * A fonte é da coleta do Wazuh: só os tipos dele (a busca já os filtra; aqui, o plano não depende dela); a linha do cadastro
- * anterior, sempre; a descoberta, enquanto o estado é da coleta.
+ * A fonte é da coleta do Wazuh: só os tipos dele (a busca já os filtra; aqui, o plano não depende dela) e, no grupo de
+ * logs, só o que o leitor de passagem não lê; a linha do cadastro anterior, sempre; a descoberta, enquanto o estado é da
+ * coleta.
  */
-function collected(row: WazuhSourceRow): boolean {
+function collected(row: WazuhSourceRow, features: Readonly<AwsSourceFeatures> | undefined): boolean {
   if (!WAZUH_KINDS.includes(row.kind)) return false;
   if (row.origin === 'legacy') return true;
+  // O grupo de logs lido de passagem é do worker, nunca do Wazuh.
+  if (awsSourceCollector(row.kind as AwsSourceKind, sourceDetails(row.details), features) !== 'wazuh') {
+    return false;
+  }
   return (WAZUH_COLLECTOR_STATES as readonly string[]).includes(row.state);
 }
 
@@ -628,11 +641,14 @@ function plan(row: WazuhSourceRow, account: WazuhAccountRow): Planned {
 }
 
 /** De quem é cada nome de grupo em cada região do nó: da fonte com a autorização mais antiga. */
-function claimLogGroups(rows: readonly WazuhAccountRow[]): Map<string, string> {
+function claimLogGroups(
+  rows: readonly WazuhAccountRow[],
+  features: Readonly<AwsSourceFeatures> | undefined,
+): Map<string, string> {
   const candidates = rows
     .flatMap((account) =>
       account.awsSources
-        .filter((row) => row.kind === 'cloudwatch_log_group' && collected(row))
+        .filter((row) => row.kind === 'cloudwatch_log_group' && collected(row, features))
         .map((row) => ({ row, account })),
     )
     .sort(
@@ -654,14 +670,18 @@ function claimLogGroups(rows: readonly WazuhAccountRow[]): Map<string, string> {
  * A lista que o gerador recebe e o que a coleta faz com cada fonte, só com o que está nas linhas: a mesma entrada dá
  * sempre a mesma lista (e a mesma geração). Nada aqui depende do estado que a própria coleta grava (`configuring`,
  * `collecting`, o motivo de uma fonte de fora) nem dos horários de cada leitura, para a lista não oscilar. Do que a
- * coleta grava, só o ponto de retomada entra, e ele só muda com motivo (`resumePoint`).
+ * coleta grava, só o ponto de retomada entra, e ele só muda com motivo (`resumePoint`). `features` diz o que o leitor
+ * de passagem lê (sem informar, o desta versão).
  */
-export function planWazuhSources(rows: readonly WazuhAccountRow[]): WazuhPlan {
+export function planWazuhSources(
+  rows: readonly WazuhAccountRow[],
+  features?: Readonly<AwsSourceFeatures>,
+): WazuhPlan {
   const sources: PlannedWazuhSource[] = [];
   const accounts: WazuhAccountRow[] = [];
   const list: WazuhSourceList = { version: WAZUH_SOURCES_VERSION, accounts: [] };
   // O nome de um grupo numa região só entra uma vez no nó: o marcador do módulo não tem a conta.
-  const claimed = claimLogGroups(rows);
+  const claimed = claimLogGroups(rows, features);
 
   for (const account of rows) {
     // A API exige ao menos uma região; a busca já exige o início da coleta.
@@ -676,7 +696,7 @@ export function planWazuhSources(rows: readonly WazuhAccountRow[]): WazuhPlan {
       (a, b) => Number(b.origin === 'legacy') - Number(a.origin === 'legacy'),
     );
     for (const row of ordered) {
-      if (!collected(row)) continue;
+      if (!collected(row, features)) continue;
       const planned = plan(row, account);
       const outcome = ((): WazuhSourceOutcome => {
         if (!planned.ok) return { included: false, code: planned.code };

@@ -8,7 +8,7 @@ import { isAgentAlert, parseAgentAlert, type WazuhAgentAlert } from './agent-ale
 import { AgentDirectory, resolveAgentAlertOwner } from './agent-owner.js';
 import { type AlertSearchClient, type AlertSyncOptions, eventIdOf } from './alert-sync.js';
 import { type ActiveException, matchingException } from './exception-match.js';
-import { toAgentFindingDraft } from './finding-draft.js';
+import { toAgentFindingDraft, withAlertEvent } from './finding-draft.js';
 import { FindingStore, storeOptions, SyncLease, type UnownedRecord } from './finding-store.js';
 import {
   agentSyncPage,
@@ -213,7 +213,7 @@ export class AgentAlertSync {
       return;
     }
 
-    const draft = toAgentFindingDraft(alert, owner);
+    const draft = withAlertEvent(toAgentFindingDraft(alert, owner), hit.source);
     const exception = matchingException(draft, exceptions.get(owner.tenantId) ?? [], now);
     const outcome = await this.store.persist(draft, exception, now);
     if (outcome === 'duplicate') {

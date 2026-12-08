@@ -351,13 +351,13 @@ describe('fontes de log', () => {
     expect(stack).toHaveTextContent('O que está abaixo é o caminho manual');
     // As quatro autorizações do comando, explicadas numa linha.
     expect(stack).toHaveTextContent(
-      'O comando leva as quatro autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em AWSLogs/), ReadSecurityFindings (os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer), ReadTaggedLogGroups (os grupos do CloudWatch Logs que o cliente marcar) e ReadRuntimeHealth (a saúde da operação: métricas e o estado do ECS, do ElastiCache e dos destinos dos balanceadores, sem conteúdo de log).',
+      'O comando leva as quatro autorizações ligadas: ReadAwsServiceLogs (os logs que a AWS grava no S3, em AWSLogs/), ReadSecurityFindings (os achados do GuardDuty, do Security Hub, do Inspector e do Access Analyzer), ReadLogGroups (todos os grupos do CloudWatch Logs da conta) e ReadRuntimeHealth (a saúde da operação: métricas e o estado do ECS, do ElastiCache e dos destinos dos balanceadores, sem conteúdo de log).',
     );
     const command = within(stack).getByLabelText('Comando da AWS CLI', { selector: 'pre' });
     for (const flag of [
       'ReadAwsServiceLogs=true',
       'ReadSecurityFindings=true',
-      'ReadTaggedLogGroups=true',
+      'ReadLogGroups=true',
       'ReadRuntimeHealth=true',
     ]) {
       expect(command).toHaveTextContent(flag);
@@ -398,9 +398,11 @@ describe('fontes de log', () => {
     );
     expect(message).toContain('Se preferir criar a pilha à mão, pelo console da AWS:');
     expect(message).toContain(
-      '   ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups e ReadRuntimeHealth: as quatro autorizações',
+      '   ReadAwsServiceLogs, ReadSecurityFindings, ReadLogGroups e ReadRuntimeHealth: as quatro autorizações',
     );
-    expect(message).toContain('Nada é coletado até você autorizar cada fonte no painel.');
+    expect(message).toContain(
+      'O Verax passa a ler o que encontrar e conseguir ler, sem histórico, e você tira qualquer fonte da leitura no painel.',
+    );
     expect(message.indexOf('pelo painel do Verax Control')).toBeLessThan(
       message.indexOf('1. Abra o CloudFormation'),
     );

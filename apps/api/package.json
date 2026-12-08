@@ -14,6 +14,8 @@
     "start:worker": "node dist/worker.js",
     "pretest": "prisma generate",
     "test": "vitest run",
+    "pretest:unit": "prisma generate",
+    "test:unit": "vitest run --project unit",
     "pretypecheck": "prisma generate",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "prisma generate",
