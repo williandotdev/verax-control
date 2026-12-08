@@ -24,6 +24,7 @@ caso() { # <true|false esperado> <descrição> [caminhos...]
 
 # Só documentação: os jobs pesados ficam pulados.
 caso false 'só o STATUS' docs/STATUS.md
+caso false 'uma entrada do registro em docs/status/' docs/status/2026-12-07-exemplo.md docs/status/README.md
 caso false 'docs, os .md da raiz e o guia da infra' docs/ARQUITETURA.md README.md CLAUDE.md infra/gcp/GUIA.md
 caso false 'arquivo que não é .md dentro de docs/' docs/runbooks/diagrama.png
 caso false 'nome com acento e espaço' 'docs/runbooks/instalação no cliente.md'
