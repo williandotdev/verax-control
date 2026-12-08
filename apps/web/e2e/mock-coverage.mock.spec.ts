@@ -39,6 +39,8 @@ const CLIENT_PATHS = [
   '/postura?severidade=critical',
   '/correcoes',
   '/correcoes?visao=meses',
+  '/riscos',
+  '/riscos?aba=maturidade',
   ...['users', 'keys', 'instances', 'buckets', 'security-groups'].map((tab) => `/ativos?aba=${tab}`),
   '/cadastros/contas',
   ...AWS_TABS.map((tab) => `/cadastros/contas?conta=${AWS_ACCOUNT}&aba=${tab}`),

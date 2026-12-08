@@ -21,6 +21,7 @@ import { createInventoryHandlers } from './inventory';
 import { createPlanHandlers } from './plan-handlers';
 import { createPostureHandlers } from './posture';
 import { createRemediationHandlers } from './remediation-handlers';
+import { createRiskHandlers } from './risks-handlers';
 import type { TriageScenario } from './triage-engine';
 import { createUnownedHandlers, demoUnownedAlerts } from './unowned-handlers';
 import { createWafBlocksHandlers } from './waf-blocks-handlers';
@@ -156,6 +157,7 @@ export function createHandlers(state: MockState) {
     ...createExportHandlers(state, findings, incidents),
     ...createPostureHandlers(state),
     ...createRemediationHandlers(state),
+    ...createRiskHandlers(state),
     ...createInventoryHandlers(state),
     ...createReportHandlers(state, findings, incidents, admin, worlds),
     ...createAuditHandlers(state),
