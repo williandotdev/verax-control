@@ -533,7 +533,7 @@ export class AddressStore {
     tenantId: string,
     range: AddressWindow,
     kind: 'routes' | 'agents',
-    order: 'requests' | 'serverErrors',
+    order: 'requests' | 'serverErrors' | 'blocked',
     limit: number,
   ): Promise<{ key: string; n: bigint; c: bigint; e: bigint; b: bigint }[]> {
     const column = kind === 'routes' ? Prisma.sql`"routes"` : Prisma.sql`"agents"`;
@@ -542,9 +542,19 @@ export class AddressStore {
       kind === 'routes'
         ? Prisma.sql`item(p text, n int, c int, e int, b int)`
         : Prisma.sql`item(f text, n int, c int, e int, b int)`;
+    // Pelos erros 5xx ou pelas barradas pelo WAF, só as que tiveram algum.
     const sorted =
-      order === 'requests' ? Prisma.sql`sum(item.n) DESC` : Prisma.sql`sum(item.e) DESC, sum(item.n) DESC`;
-    const keep = order === 'serverErrors' ? Prisma.sql`HAVING sum(item.e) > 0` : Prisma.empty;
+      order === 'requests'
+        ? Prisma.sql`sum(item.n) DESC`
+        : order === 'serverErrors'
+          ? Prisma.sql`sum(item.e) DESC, sum(item.n) DESC`
+          : Prisma.sql`sum(item.b) DESC, sum(item.n) DESC`;
+    const keep =
+      order === 'serverErrors'
+        ? Prisma.sql`HAVING sum(item.e) > 0`
+        : order === 'blocked'
+          ? Prisma.sql`HAVING sum(item.b) > 0`
+          : Prisma.empty;
     return this.prisma.db().$queryRaw`
       SELECT ${field} AS "key", sum(item.n)::bigint AS "n", sum(item.c)::bigint AS "c",
         sum(item.e)::bigint AS "e", sum(item.b)::bigint AS "b"

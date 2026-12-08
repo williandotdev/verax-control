@@ -14,13 +14,16 @@ const INCIDENT_STATUS_PARAM: Readonly<Record<string, string>> = {
   resolved: 'resolved',
 };
 
-/** As abas dos Relatórios e para onde cada uma foi. */
+/**
+ * As abas dos Relatórios e para onde cada uma foi. Desde 08/12/2026, o Resumo e a Resposta a incidentes compõem o
+ * relatório executivo, e o MITRE é uma faixa da tela: os três levam à lista.
+ */
 const REPORT_TAB_TARGET: Readonly<Record<string, { view?: string; analysis?: string; path?: string }>> = {
-  resumo: { analysis: 'resumo' },
-  mitre: { analysis: 'mitre' },
+  resumo: {},
+  mitre: {},
   deteccoes: { analysis: 'regras' },
   entidades: { analysis: 'entidades' },
-  incidentes: { analysis: 'resposta' },
+  incidentes: {},
   // Saíram de Detecções (26/11/2026): a cobertura repetia as Fontes, e as exceções, a tela delas.
   cobertura: { path: '/cadastros/contas' },
   excecoes: { path: '/cadastros/excecoes' },

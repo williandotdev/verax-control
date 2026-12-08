@@ -13,7 +13,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-const HEADING = 'Cobertura: o que as regras sabem detectar neste cliente';
+const HEADING = 'Cobertura: o que as regras sabem detectar';
 
 const tactic = (name: CoverageTactic['tactic'], over: Partial<CoverageTactic> = {}): CoverageTactic => ({
   tactic: name,

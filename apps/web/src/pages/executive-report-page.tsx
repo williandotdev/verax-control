@@ -5,8 +5,10 @@ import {
   executivePeriodChoices,
   executivePeriodLabel,
   FINDING_SEVERITIES,
+  type IncidentsReport,
   isPeriodStart,
   lastClosedPeriodStart,
+  type SummaryReport,
 } from '@verax/shared';
 import { FileDown } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react';
@@ -33,6 +35,7 @@ import {
   periodTitle,
   topTactics,
 } from '@/features/executive-report/model';
+import { PeriodAlertsCharts } from '@/features/executive-report/alerts-section';
 import { useAccessReview } from '@/features/executive-report/access-review';
 import { accessReviewPages } from '@/features/executive-report/access-review-pages';
 import { AccessReviewSection } from '@/features/executive-report/access-review-section';
@@ -45,7 +48,9 @@ import { CriticalGuidanceSection } from '@/features/executive-report/critical-gu
 import { remediationPages } from '@/features/executive-report/remediation-pages';
 import { RemediationSections } from '@/features/executive-report/remediation-section';
 import { usePeriodRemediation } from '@/features/executive-report/remediation-summary';
+import { usePeriodResponse, usePeriodSummary } from '@/features/executive-report/period-reports';
 import { ReportSection } from '@/features/executive-report/report-section';
+import { ResponseCharts } from '@/features/executive-report/response-section';
 import { riskMapPages } from '@/features/executive-report/risk-map-pages';
 import { RiskMapSection } from '@/features/executive-report/risk-map-section';
 import { useRiskMapSummary } from '@/features/executive-report/risk-map-summary';
@@ -83,8 +88,13 @@ export function ExecutiveReportPage() {
   const riskMap = useRiskMapSummary(scope !== null);
   const alb = useExecutiveAlb(report.data);
   const accessReview = useAccessReview(scope !== null);
+  // O Resumo e a Resposta a incidentes, que eram abas de Detecções (08/12/2026), no período do relatório.
+  const summary = usePeriodSummary(report.data);
+  const response = usePeriodResponse(report.data);
   // O PDF sai com todas as seções: o botão espera as rotas das outras seções responderem (ou faltarem).
   const sectionsReady =
+    summary !== undefined &&
+    response !== undefined &&
     remediation !== undefined &&
     guidance !== undefined &&
     riskMap !== undefined &&
@@ -153,7 +163,13 @@ export function ExecutiveReportPage() {
         <LoadingState rows={6} label="Carregando o relatório" />
       ) : (
         <>
-          <Report report={data} posture={periodPostureData} coverage={periodCoverageData} />
+          <Report
+            report={data}
+            posture={periodPostureData}
+            coverage={periodCoverageData}
+            summary={summary ?? null}
+            response={response ?? null}
+          />
           <RemediationSections kind={kind} plan={remediation ?? null} />
           <CriticalGuidanceSection kind={kind} summary={guidance ?? null} />
           <AlbSection alb={alb ?? null} />
@@ -163,6 +179,8 @@ export function ExecutiveReportPage() {
             report={data}
             posture={periodPostureData}
             coverage={periodCoverageData}
+            summary={summary ?? null}
+            response={response ?? null}
             extraPages={[
               ...remediationPages(kind, remediation ?? null),
               ...criticalGuidancePages(kind, guidance ?? null),
@@ -242,10 +260,14 @@ function Report({
   report,
   posture,
   coverage,
+  summary,
+  response,
 }: {
   report: ExecutiveReport;
   posture: PeriodPosture | null;
   coverage: PeriodCoverage | null;
+  summary: SummaryReport | null;
+  response: IncidentsReport | null;
 }) {
   const { kind, start, current, previous } = report;
   const compare = (now: number, before: number | undefined) => comparisonLine(now, before, kind, start);
@@ -329,21 +351,25 @@ function Report({
             ))}
           </tbody>
         </table>
+        <PeriodAlertsCharts summary={summary} start={report.start} end={report.end} />
       </ReportSection>
 
       <ReportSection
         id="executivo-incidentes"
-        title="Incidentes"
+        title="Resposta a incidentes"
         description={
           report.incidents.length === 0
             ? `Nenhum incidente aberto n${words.article} ${words.noun}.`
-            : 'Do maior risco para o menor.'
+            : undefined
         }
       >
+        <ResponseCharts response={response} />
         {report.incidents.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-sm">
-              <caption className="sr-only">Incidentes do período</caption>
+            <table className="w-full min-w-[40rem] text-sm">
+              <caption className="mb-2 text-left text-sm font-medium">
+                Incidentes abertos no período, do maior risco para o menor
+              </caption>
               <thead>
                 <tr className="text-left text-xs text-muted-foreground">
                   <th scope="col" className="py-1 font-medium">
@@ -361,6 +387,9 @@ function Report({
                   <th scope="col" className="py-1 font-medium">
                     Aberto em
                   </th>
+                  <th scope="col" className="py-1 font-medium">
+                    Resolvido em
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -375,6 +404,9 @@ function Report({
                     </td>
                     <td className="py-2">{incident.assignee?.name ?? 'Sem responsável'}</td>
                     <td className="py-2 tabular-nums">{formatDate(incident.firstSeenAt)}</td>
+                    <td className="py-2 tabular-nums">
+                      {incident.resolvedAt ? formatDate(incident.resolvedAt) : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

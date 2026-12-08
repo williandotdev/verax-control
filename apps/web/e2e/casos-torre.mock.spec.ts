@@ -30,6 +30,17 @@ async function open(page: Page, path = '/'): Promise<Locator> {
   return strip;
 }
 
+/** A faixa do MITRE ATT&CK (a terceira da tela, 08/12/2026), aberta: abaixo de 1280 px, ela começa recolhida. */
+async function showMitre(page: Page): Promise<Locator> {
+  const band = page.getByRole('region', { name: 'MITRE ATT&CK' });
+  const toggle = band.getByRole('button', { name: /o MITRE ATT&CK$/ });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  return band;
+}
+
 const radarOf = (strip: Locator) =>
   strip.getByRole('group', { name: /^Radar de casos das últimas 24 horas/ });
 
@@ -123,11 +134,9 @@ test.describe('casos na situação (modo mock): acessibilidade', () => {
         expect(await violations(page)).toEqual([]);
         await noHorizontalScroll(page, 'tabela');
 
-        await open(page, '/?analise=resumo');
-        await expect(page.getByRole('heading', { name: 'Casos abertos no período' })).toBeVisible();
-        expect(await violations(page)).toEqual([]);
-        await noHorizontalScroll(page, 'resumo do período');
-        await open(page, '/?analise=mitre&periodo=30d');
+        // O resumo do período foi para o relatório executivo (08/12/2026); o MITRE é a terceira faixa da tela.
+        await open(page, '/?periodo=30d');
+        await showMitre(page);
         const chart = page.getByRole('group', { name: /^Gráfico de radar das táticas do MITRE ATT&CK/ });
         await expect(page.getByRole('heading', { name: 'Casos por tática' })).toBeVisible();
         await chart.getByRole('link', { name: /^Descoberta \(TA0007\): \d+ casos?/ }).focus();
@@ -141,12 +150,17 @@ test.describe('casos na situação (modo mock): acessibilidade', () => {
   test('nenhuma largura de 320 a 1920 px rola para o lado, com o resumo aberto', async ({ page }) => {
     test.setTimeout(120_000);
     await prepare(page);
-    for (const path of ['/', '/?analise=resumo', '/?analise=mitre']) {
+    for (const path of ['/', '/?analise=regras']) {
       for (const width of [320, 360, 390, 640, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         const strip = await open(page, path);
         await expect(radarOf(strip)).toBeVisible();
         await noHorizontalScroll(page, `${path} em ${width} px`);
+        // Com a faixa do MITRE aberta, também.
+        if (path === '/') {
+          await showMitre(page);
+          await noHorizontalScroll(page, `o MITRE em ${width} px`);
+        }
         // Nada sai do cartão: o radar, a legenda e o resumo por origem cabem nele.
         expect(
           await strip.evaluate((element) => element.scrollWidth - element.clientWidth),

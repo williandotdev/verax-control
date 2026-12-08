@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EXECUTIVE_ALB_ROWS, executiveAlb, executiveAlbSchema } from './executive-alb.js';
-import type { WebAddress, WebAlbPeriodSummary } from './web-addresses.js';
+import type { WebAddress, WebAlbPeriodSummary, WebReportRoute } from './web-addresses.js';
 
 const address = (value: string, outlier: boolean, requests: number) =>
   ({
@@ -16,7 +16,20 @@ const address = (value: string, outlier: boolean, requests: number) =>
     },
   }) as unknown as WebAddress;
 
-const summary = (top: WebAddress[], outliers: WebAddress[]): WebAlbPeriodSummary =>
+const route = (path: string, requests: number, blocked = 0): WebReportRoute => ({
+  path,
+  requests,
+  clientErrors: 0,
+  serverErrors: 0,
+  blocked,
+});
+
+const summary = (
+  top: WebAddress[],
+  outliers: WebAddress[],
+  routes: WebReportRoute[] = [],
+  blockedRoutes: WebReportRoute[] = [],
+): WebAlbPeriodSummary =>
   ({
     from: '2026-11-01T03:00:00.000Z',
     to: '2026-12-01T02:59:59.999Z',
@@ -24,6 +37,8 @@ const summary = (top: WebAddress[], outliers: WebAddress[]): WebAlbPeriodSummary
     top,
     outliers,
     throughProxy: null,
+    routes,
+    blockedRoutes,
   }) as unknown as WebAlbPeriodSummary;
 
 /** Logo depois do fim do período de novembro: os 35 dias guardados cobrem o mês inteiro. */
@@ -59,5 +74,20 @@ describe('relatório executivo: o ALB no período', () => {
       address(`198.51.100.${index + 1}`, false, 100 - index),
     );
     expect(executiveAlb(summary(many, []), NOW).top).toHaveLength(EXECUTIVE_ALB_ROWS);
+  });
+
+  it('as 10 rotas mais pedidas e as 10 mais barradas (sem as que não tiveram nenhuma barrada)', () => {
+    const routes = Array.from({ length: 12 }, (_, index) => route(`/r/${index}`, 1000 - index));
+    const blocked = [route('/.env', 160, 144), route('/api/login', 3100, 31), route('/', 38_000, 0)];
+    const result = executiveAlb(summary([], [], routes, blocked), NOW);
+    expect(executiveAlbSchema.parse(result)).toEqual(result);
+    expect(result.routes).toHaveLength(EXECUTIVE_ALB_ROWS);
+    expect(result.routes?.[0]).toEqual(route('/r/0', 1000));
+    expect(result.blockedRoutes?.map((item) => item.path)).toEqual(['/.env', '/api/login']);
+  });
+
+  it('a resposta do nó de antes, sem as rotas, continua valendo', () => {
+    const { routes: _routes, blockedRoutes: _blocked, ...before } = executiveAlb(summary([], []), NOW);
+    expect(executiveAlbSchema.parse(before)).toEqual(before);
   });
 });

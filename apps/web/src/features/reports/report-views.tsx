@@ -1,57 +1,23 @@
-import {
-  FINDING_SEVERITIES,
-  FINDING_STATUSES,
-  type FindingStatus,
-  type MitreTactic,
-  type ReportWindowPeriod,
-  type SummaryReport,
-} from '@verax/shared';
-import { Printer } from 'lucide-react';
-import { type ReactNode, useContext, useId } from 'react';
-import { Link } from 'react-router';
-import { INK_RAMP } from '@/components/charts/chart-utils';
-import { LineChart } from '@/components/charts/line-chart';
-import { PieChart } from '@/components/charts/pie-chart';
+import type { MitreTactic, ReportWindowPeriod } from '@verax/shared';
+import { type ReactNode, useContext } from 'react';
 import { SeverityBadge } from '@/components/security/severity-badge';
 import { ErrorState, LoadingState } from '@/components/states';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Explainer } from '@/components/ui/explainer';
-import { SEVERITY_MARKS, SEVERITY_STYLES } from '@/design/severity';
-import { FINDING_SOURCE_LABELS, FINDING_STATUS_LABELS } from '@/features/findings/labels';
-import { INCIDENT_STATUS_LABELS } from '@/features/incidents/labels';
+import { SEVERITY_STYLES } from '@/design/severity';
 import { cn } from '@/lib/cn';
 import { formatCount, formatDate, formatMinute, formatTimestamp } from '@/lib/format';
-import { formatDuration } from './labels';
 import { MitreRadar } from './mitre-radar';
 import { RuleQualitySection } from './rule-quality';
 import { ReportContext } from './report-context';
-import { ReportSection, ReportTable } from './report-table';
+import { ReportTable } from './report-table';
 import { type ReportRange, useReport } from './reports-api';
 import { formatPart, type TacticShare, tacticShares } from './tactic-share';
 
 /**
- * As análises que vieram do menu Relatórios para a tela Detecções, na janela do filtro de período da tela: o resumo
- * (com os gráficos), o MITRE ATT&CK, as regras, as entidades, a resposta a incidentes, a cobertura das fontes e as
- * exceções. Todas as tabelas exportam em CSV.
+ * As análises que vieram do menu Relatórios para a tela Detecções, na janela do filtro de período da tela: o MITRE ATT&CK
+ * (a terceira faixa da tela desde 08/12/2026), as regras e as entidades. O Resumo e a Resposta a incidentes compõem o
+ * relatório executivo desde 08/12/2026. Todas as tabelas exportam em CSV.
  */
-
-const ALERTS = { one: 'alerta', many: 'alertas' };
-/** Os gráficos ficam sobre a superfície dos cartões: é contra ela que as cores foram validadas. */
-const CHART_FRAME = 'rounded-field border bg-surface p-3';
-/**
- * Status do alerta na pizza: a rampa de tinta, do "a validar" (mais tinta, mais atenção pendente) ao resolvido. Status
- * não é severidade, então não usa as cores dela.
- */
-const STATUS_TONES: Readonly<Record<FindingStatus, (typeof INK_RAMP)[number]>> = {
-  new: INK_RAMP[0],
-  investigating: INK_RAMP[1],
-  legitimate: INK_RAMP[2],
-  resolved: INK_RAMP[3],
-};
-/** Na ordem do ciclo do alerta (a mesma em todo período, para a cor seguir o status e não a posição). */
-const statusRows = (byStatus: Readonly<Record<FindingStatus, number>>) =>
-  FINDING_STATUSES.map((status) => ({ status, count: byStatus[status] }));
 
 /**
  * Estados comuns: carregando, erro e o conteúdo, com a janela do relatório no topo. Ao trocar de período, os números
@@ -102,42 +68,6 @@ function periodLine(from: string, to: string): string {
   const first = short ? formatMinute(start) : sameYear ? formatDate(start).slice(0, 5) : formatDate(start);
   const last = short ? formatMinute(end) : formatDate(end);
   return `Período: ${first} a ${last} (o do filtro da lista; sem filtro, os últimos 30 dias).`;
-}
-
-/**
- * "Baixar o relatório do período" (E-07): a folha de impressão do Resumo. Marca a página para o CSS de impressão mostrar
- * só a área do Resumo, abre a impressão do navegador (que salva em PDF) e tira a marca ao fechar. Os CSVs continuam.
- */
-function PrintReportButton({ disabled }: { disabled: boolean }) {
-  const hintId = useId();
-  const print = () => {
-    const root = document.documentElement;
-    root.dataset['printing'] = 'resumo';
-    const done = () => {
-      delete root.dataset['printing'];
-      window.removeEventListener('afterprint', done);
-    };
-    window.addEventListener('afterprint', done);
-    window.print();
-  };
-  return (
-    <>
-      <span id={hintId} className="text-xs text-muted-foreground">
-        Abre a impressão do navegador: escolha “Salvar como PDF”.
-      </span>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="max-sm:min-h-11"
-        disabled={disabled}
-        aria-describedby={hintId}
-        onClick={print}
-      >
-        <Printer aria-hidden />
-        Baixar o relatório do período
-      </Button>
-    </>
-  );
 }
 
 /** Por que um alerta pode ficar sem tática, em linguagem simples. */
@@ -260,160 +190,6 @@ export function MitreReportView({
   );
 }
 
-const sourceLabel = (source: string) =>
-  FINDING_SOURCE_LABELS[source as keyof typeof FINDING_SOURCE_LABELS] ?? source;
-
-function Kpi({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <Card className="space-y-1">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-2xl font-semibold tabular-nums">{value}</p>
-    </Card>
-  );
-}
-
-/**
- * Os casos abertos no período e em que pé estão agora. A mediana, e não a média: tratar milhares de alertas de uma vez
- * distorce a média por alerta que fica no topo.
- */
-function CasesSummary({ cases }: { cases: NonNullable<SummaryReport['cases']> }) {
-  return (
-    <ReportSection
-      caption="Casos abertos no período"
-      file="casos-do-periodo"
-      rows={[cases]}
-      csv={[
-        { header: 'Casos abertos', csv: (row) => row.opened },
-        { header: 'Tratados', csv: (row) => row.treated },
-        { header: 'Pendentes', csv: (row) => row.pending },
-        { header: 'Mediana até tratar (minutos)', csv: (row) => row.medianMinutesToTreat },
-      ]}
-    >
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Casos abertos" value={formatCount(cases.opened)} />
-        <Kpi label="Já tratados" value={formatCount(cases.treated)} />
-        <Kpi label="Ainda pendentes" value={formatCount(cases.pending)} />
-        <Kpi label="Tempo mediano até tratar" value={formatDuration(cases.medianMinutesToTreat)} />
-      </div>
-    </ReportSection>
-  );
-}
-
-/** O resumo do período: os números do topo, os alertas por severidade, status (pizza) e fonte, e por dia (linhas). */
-export function SummaryReportView({ range }: { range: ReportRange }) {
-  const report = useReport('summary', range, true);
-  return (
-    // E-07: o Resumo é a área que vai para a folha de impressão (o navegador salva em PDF), sem biblioteca nova.
-    <div data-print-area="resumo" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">
-        <PrintReportButton disabled={!report.data || report.isPlaceholderData} />
-      </div>
-      <p className="hidden text-lg font-semibold print:block">Verax Control · Relatório do período</p>
-      <Loaded query={report} label="o resumo">
-        {(data) => (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <Kpi label="Alertas no período" value={formatCount(data.findings.total)} />
-              <Kpi label="Incidentes abertos no período" value={formatCount(data.incidents.opened)} />
-              <Kpi label="Incidentes resolvidos" value={formatCount(data.incidents.resolved)} />
-              <Kpi label="Tempo médio até a validação" value={formatDuration(data.meanTimeToTriageMinutes)} />
-              <Kpi
-                label="Tempo médio até a resolução"
-                value={formatDuration(data.meanTimeToResolveMinutes)}
-              />
-            </div>
-            {data.cases && <CasesSummary cases={data.cases} />}
-            <div className="grid gap-6 lg:grid-cols-3">
-              <ReportTable
-                caption="Alertas por severidade"
-                file={'alertas-por-severidade'}
-                rows={FINDING_SEVERITIES.map((severity) => ({
-                  severity,
-                  count: data.findings.bySeverity[severity],
-                }))}
-                rowKey={(row) => row.severity}
-                columns={[
-                  {
-                    header: 'Severidade',
-                    cell: (row) => <SeverityBadge severity={row.severity} />,
-                    csv: (row) => SEVERITY_STYLES[row.severity].label,
-                  },
-                  { header: 'Alertas', cell: (row) => row.count, csv: (row) => row.count, align: 'right' },
-                ]}
-              />
-              <ReportSection
-                caption="Alertas por status"
-                file={'alertas-por-status'}
-                rows={statusRows(data.findings.byStatus)}
-                csv={[
-                  { header: 'Status', csv: (row) => FINDING_STATUS_LABELS[row.status].label },
-                  { header: 'Alertas', csv: (row) => row.count },
-                ]}
-              >
-                <PieChart
-                  title="Alertas por status"
-                  className={CHART_FRAME}
-                  unit={ALERTS}
-                  columns={{ category: 'Status', value: 'Alertas' }}
-                  empty="Nenhum alerta no período."
-                  slices={statusRows(data.findings.byStatus).map((row) => ({
-                    key: row.status,
-                    label: FINDING_STATUS_LABELS[row.status].label,
-                    icon: FINDING_STATUS_LABELS[row.status].icon,
-                    value: row.count,
-                    ...STATUS_TONES[row.status],
-                  }))}
-                />
-              </ReportSection>
-              <ReportTable
-                caption="Alertas por fonte"
-                file={'alertas-por-fonte'}
-                rows={data.findings.bySource}
-                rowKey={(row) => row.source}
-                columns={[
-                  {
-                    header: 'Fonte',
-                    cell: (row) => sourceLabel(row.source),
-                    csv: (row) => sourceLabel(row.source),
-                  },
-                  { header: 'Alertas', cell: (row) => row.count, csv: (row) => row.count, align: 'right' },
-                ]}
-              />
-            </div>
-            <ReportSection
-              caption="Alertas por dia"
-              file={'alertas-por-dia'}
-              rows={[...data.daily].reverse()}
-              csv={[
-                { header: 'Dia', csv: (row) => row.date },
-                ...FINDING_SEVERITIES.map((severity) => ({
-                  header: SEVERITY_STYLES[severity].label,
-                  csv: (row: (typeof data.daily)[number]) => row[severity],
-                })),
-              ]}
-            >
-              <LineChart
-                title="Alertas por dia"
-                className={CHART_FRAME}
-                rows={data.daily}
-                unit={ALERTS}
-                empty="Nenhum alerta no período."
-                series={FINDING_SEVERITIES.map((severity) => ({
-                  key: severity,
-                  label: SEVERITY_STYLES[severity].label,
-                  icon: SEVERITY_STYLES[severity].icon,
-                  iconClass: SEVERITY_STYLES[severity].tone,
-                  ...SEVERITY_MARKS[severity],
-                }))}
-              />
-            </ReportSection>
-          </>
-        )}
-      </Loaded>
-    </div>
-  );
-}
-
 /** As regras que mais geraram alertas no período, e a qualidade de cada uma. */
 export function RulesReportView({ range }: { range: ReportRange }) {
   const report = useReport('rules', range, true);
@@ -502,105 +278,6 @@ export function EntitiesReportView({ range }: { range: ReportRange }) {
             />
           ))}
         </div>
-      )}
-    </Loaded>
-  );
-}
-
-/** A resposta a incidentes: por severidade (com o tempo até resolver), por responsável e os abertos no período. */
-export function IncidentsReportView({ range }: { range: ReportRange }) {
-  const report = useReport('incidents', range, true);
-  return (
-    <Loaded query={report} label="a resposta a incidentes">
-      {(data) => (
-        <>
-          <div className="grid gap-6 lg:grid-cols-2">
-            <ReportTable
-              caption="Por severidade"
-              file={'incidentes-por-severidade'}
-              rows={data.bySeverity}
-              rowKey={(row) => row.severity}
-              columns={[
-                {
-                  header: 'Severidade',
-                  cell: (row) => <SeverityBadge severity={row.severity} />,
-                  csv: (row) => SEVERITY_STYLES[row.severity].label,
-                },
-                { header: 'Abertos', cell: (row) => row.opened, csv: (row) => row.opened, align: 'right' },
-                {
-                  header: 'Resolvidos',
-                  cell: (row) => row.resolved,
-                  csv: (row) => row.resolved,
-                  align: 'right',
-                },
-                {
-                  header: 'Tempo médio até resolver',
-                  cell: (row) => formatDuration(row.meanTimeToResolveMinutes),
-                  csv: (row) => row.meanTimeToResolveMinutes,
-                  align: 'right',
-                },
-              ]}
-            />
-            <ReportTable
-              caption="Por responsável"
-              file={'incidentes-por-responsavel'}
-              rows={data.byAssignee}
-              rowKey={(row) => row.assignee?.id ?? 'ninguem'}
-              columns={[
-                {
-                  header: 'Responsável',
-                  cell: (row) => row.assignee?.name ?? 'Ninguém',
-                  csv: (row) => row.assignee?.name ?? 'Ninguém',
-                },
-                { header: 'Em aberto', cell: (row) => row.open, csv: (row) => row.open, align: 'right' },
-                {
-                  header: 'Resolvidos no período',
-                  cell: (row) => row.resolved,
-                  csv: (row) => row.resolved,
-                  align: 'right',
-                },
-              ]}
-            />
-          </div>
-          <ReportTable
-            caption="Incidentes abertos no período"
-            file={'incidentes'}
-            rows={data.items}
-            rowKey={(row) => row.id}
-            columns={[
-              {
-                header: 'Incidente',
-                cell: (row) => (
-                  <Link to={`/?visao=incidentes&incidente=${row.id}`} className="underline">
-                    {formatTimestamp(row.firstSeenAt)}
-                  </Link>
-                ),
-                csv: (row) => row.id,
-              },
-              {
-                header: 'Severidade',
-                cell: (row) => <SeverityBadge severity={row.severity} />,
-                csv: (row) => SEVERITY_STYLES[row.severity].label,
-              },
-              { header: 'Nota', cell: (row) => row.riskScore, csv: (row) => row.riskScore, align: 'right' },
-              {
-                header: 'Status',
-                cell: (row) => INCIDENT_STATUS_LABELS[row.status].label,
-                csv: (row) => INCIDENT_STATUS_LABELS[row.status].label,
-              },
-              {
-                header: 'Responsável',
-                cell: (row) => row.assignee?.name ?? 'Ninguém',
-                csv: (row) => row.assignee?.name ?? '',
-              },
-              {
-                header: 'Resolvido em',
-                cell: (row) => (row.resolvedAt ? formatTimestamp(row.resolvedAt) : '—'),
-                csv: (row) => row.resolvedAt,
-              },
-            ]}
-          />
-        </>
       )}
     </Loaded>
   );

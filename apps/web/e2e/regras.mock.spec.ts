@@ -108,11 +108,14 @@ test.describe('casos de uso (modo mock)', () => {
     await expect(rules.getByRole('button', { name: 'Checkout em excesso (ajustada)' })).toBeVisible();
   });
 
-  test('a aba MITRE de Detecções mostra a cobertura das regras, à parte dos alertas', async ({ page }) => {
+  test('a faixa do MITRE de Detecções mostra a cobertura das regras, à parte dos alertas', async ({
+    page,
+  }) => {
     await page.addInitScript(() => window.localStorage.setItem('verax.mock.role', 'admin_cliente'));
-    await page.goto('/?analise=mitre');
+    // A faixa (a terceira da tela, 08/12/2026) começa aberta no computador.
+    await page.goto('/');
     await expect(
-      page.getByRole('heading', { name: 'Cobertura: o que as regras sabem detectar neste cliente' }),
+      page.getByRole('heading', { name: 'Cobertura: o que as regras sabem detectar' }),
     ).toBeVisible();
     const table = page.getByRole('table', { name: 'Cobertura de detecção por tática do MITRE ATT&CK' });
     await expect(table.getByRole('row')).toHaveCount(15);

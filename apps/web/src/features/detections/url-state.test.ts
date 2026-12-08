@@ -80,6 +80,13 @@ describe('estado da tela Detecções na URL', () => {
     expect(state.selection).toBeNull();
   });
 
+  it('as análises que saíram da tela (08/12/2026) caem na lista; as que ficaram, cada uma na sua', () => {
+    for (const slug of ['resumo', 'resposta', 'mitre']) expect(read(`analise=${slug}`).analysis).toBe('list');
+    expect(read('analise=regras').analysis).toBe('rules');
+    expect(read('analise=entidades').analysis).toBe('entities');
+    expect(read('analise=balanceador').analysis).toBe('alb');
+  });
+
   it('o intervalo personalizado vale com as duas datas, no começo e no fim do dia de quem escolheu', () => {
     const state = read('periodo=personalizado&de=2026-11-01&ate=2026-11-07');
     expect(state.periodChoice).toBe('custom');
@@ -301,11 +308,12 @@ describe('endereços de antes', () => {
       `?severidade=high&status=new&conta=111122223333&periodo=24h&achado=${FINDING}`,
       `/?visao=alertas&severidade=high&status=new&conta=111122223333&periodo=24h&alerta=${FINDING}`,
     ],
-    ['/relatorios', '', '/?analise=resumo'],
-    ['/relatorios', '?aba=mitre&periodo=90d', '/?analise=mitre&periodo=90d'],
+    // O Resumo e a Resposta a incidentes foram para o relatório executivo, e o MITRE virou uma faixa (08/12/2026): a lista.
+    ['/relatorios', '', '/'],
+    ['/relatorios', '?aba=mitre&periodo=90d', '/?periodo=90d'],
     // A cobertura e as exceções saíram de Detecções (26/11/2026): o endereço antigo leva às telas que ficaram.
     ['/relatorios', '?aba=cobertura', '/cadastros/contas'],
-    ['/relatorios', '?aba=incidentes&periodo=90d', '/?analise=resposta&periodo=90d'],
+    ['/relatorios', '?aba=incidentes&periodo=90d', '/?periodo=90d'],
     ['/relatorios', '?aba=deteccoes', '/?analise=regras'],
     ['/relatorios', '?aba=entidades', '/?analise=entidades'],
     ['/relatorios', '?aba=excecoes', '/cadastros/excecoes'],

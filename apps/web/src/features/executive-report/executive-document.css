@@ -491,3 +491,165 @@
   font-family: var(--exec-mono);
   font-size: 10.5pt;
 }
+
+/*
+ * Os gráficos dos top 10 e do período (08/12/2026): o cartão do gráfico (título, legenda e o desenho), as barras dos
+ * rankings, as colunas por dia e as tintas das séries. Duas colunas iguais em `exec-pair` (uma só ocupa a largura toda).
+ */
+.exec-chart-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9pt;
+  padding: 12pt 16pt;
+}
+
+.exec-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4pt 14pt;
+}
+
+.exec-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4pt 12pt;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--exec-ink-muted);
+  font-size: 9.5pt;
+}
+
+.exec-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5pt;
+}
+
+.exec-swatch {
+  width: 9pt;
+  height: 9pt;
+  border-radius: 2pt;
+}
+
+.exec-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13pt;
+}
+
+.exec-pair > :only-child {
+  grid-column: 1 / -1;
+}
+
+.exec-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12pt;
+}
+
+.exec-rank {
+  max-height: 3.35in;
+}
+
+.exec-columns {
+  max-height: 3.1in;
+}
+
+.exec-rank-label {
+  fill: var(--exec-ink);
+  font-size: 12px;
+}
+
+.exec-rank-mono {
+  font-family: var(--exec-mono);
+  font-size: 11px;
+}
+
+.exec-rank-value {
+  fill: var(--exec-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.exec-rank-small {
+  fill: var(--exec-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.exec-rank-note {
+  fill: var(--exec-ink-subtle);
+  font-size: 11px;
+}
+
+.exec-grid {
+  stroke: var(--exec-card-border);
+  stroke-width: 1;
+}
+
+.exec-tone--main {
+  fill: var(--exec-blue);
+}
+
+.exec-tone--soft {
+  fill: color-mix(in srgb, var(--exec-blue) 40%, white);
+}
+
+.exec-tone--ink {
+  fill: var(--exec-ink);
+}
+
+.exec-tone--ok {
+  fill: var(--exec-ok);
+}
+
+.exec-tone--critical {
+  fill: var(--exec-critical);
+}
+
+.exec-tone--high {
+  fill: var(--exec-high);
+}
+
+.exec-tone--medium {
+  fill: var(--exec-medium);
+}
+
+.exec-tone--low {
+  fill: var(--exec-low);
+}
+
+.exec-swatch--main {
+  background: var(--exec-blue);
+}
+
+.exec-swatch--soft {
+  background: color-mix(in srgb, var(--exec-blue) 40%, white);
+}
+
+.exec-swatch--ink {
+  background: var(--exec-ink);
+}
+
+.exec-swatch--ok {
+  background: var(--exec-ok);
+}
+
+.exec-swatch--critical {
+  background: var(--exec-critical);
+}
+
+.exec-swatch--high {
+  background: var(--exec-high);
+}
+
+.exec-swatch--medium {
+  background: var(--exec-medium);
+}
+
+.exec-swatch--low {
+  background: var(--exec-low);
+}

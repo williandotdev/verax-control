@@ -26,7 +26,7 @@ import { API_URL } from '@/lib/env';
 import type { AdminStore } from './admin';
 import type { DemoCases } from './case-store';
 import type { CaseWorlds } from './cases-handlers';
-import { demoExecutiveReport } from './executive-report';
+import { demoExecutiveInputs, demoExecutiveReport } from './executive-report';
 import { demoBaseSeverity, demoCloseReason } from './finding-assessment';
 import type { MockState } from './handlers';
 import { type IncidentState, incidentSummaries } from './incidents-handlers';
@@ -147,7 +147,12 @@ export function createReportHandlers(
 
       const now = new Date();
       const window = reportQueryWindow(query.data, now);
-      const inputs = reportInputs(tenantId, findings, incidents, now);
+      // O resumo e a resposta a incidentes do relatório executivo: os dados fictícios do período dele.
+      const executive =
+        (kind === 'summary' || kind === 'incidents') && query.data.from && query.data.to
+          ? demoExecutiveInputs(query.data.from, query.data.to)
+          : null;
+      const inputs = executive ?? reportInputs(tenantId, findings, incidents, now);
       const cases = worlds.requested(tenantId, query.data);
       switch (kind) {
         case 'summary':

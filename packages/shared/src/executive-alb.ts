@@ -5,6 +5,7 @@ import {
   type WebAddress,
   type WebAlbPeriodSummary,
   webAddressValueSchema,
+  webReportRouteSchema,
 } from './web-addresses.js';
 
 /**
@@ -14,6 +15,10 @@ import {
  *
  * Rota própria (`GET /v1/reports/executive/alb?kind=week|month&start=AAAA-MM-DD`), com a permissão de ler os alertas (a
  * mesma dos relatórios do ALB) e só com os logs do balanceador ligados no nó (senão, 404 e a seção sai do relatório).
+ *
+ * Desde 08/12/2026 (o relatório em gráficos, com os top 10), também as 10 rotas mais pedidas e as 10 mais barradas pelo
+ * WAF, mascaradas como nos relatórios do ALB (`/api/clientes/{num}`). Opcionais: o nó de antes não as manda, e o painel
+ * mostra só os endereços.
  */
 
 /** Quantos endereços em cada lista. */
@@ -45,6 +50,10 @@ export const executiveAlbSchema = z.strictObject({
   top: z.array(executiveAlbAddressSchema).max(EXECUTIVE_ALB_ROWS),
   /** Os fora do padrão, da maior nota para a menor. */
   outliers: z.array(executiveAlbAddressSchema).max(EXECUTIVE_ALB_ROWS),
+  /** As rotas mais pedidas, da maior para a menor; sem o campo, o nó de antes de 08/12/2026. */
+  routes: z.array(webReportRouteSchema).max(EXECUTIVE_ALB_ROWS).optional(),
+  /** As rotas com mais requisições barradas pelo WAF (só as com alguma), da maior para a menor. */
+  blockedRoutes: z.array(webReportRouteSchema).max(EXECUTIVE_ALB_ROWS).optional(),
   /** As requisições por CDN ou proxy (o endereço é o da borda); null sem elas. */
   proxyRequests: count.nullable(),
   /**
@@ -81,6 +90,11 @@ export function executiveAlb(summary: WebAlbPeriodSummary, now: Date): Executive
     },
     top: summary.top.slice(0, EXECUTIVE_ALB_ROWS).map(albAddress),
     outliers: summary.outliers.slice(0, EXECUTIVE_ALB_ROWS).map(albAddress),
+    routes: summary.routes.slice(0, EXECUTIVE_ALB_ROWS).map((route) => ({ ...route })),
+    blockedRoutes: summary.blockedRoutes
+      .filter((route) => route.blocked > 0)
+      .slice(0, EXECUTIVE_ALB_ROWS)
+      .map((route) => ({ ...route })),
     proxyRequests: summary.throughProxy?.requests ?? null,
     partial: Date.parse(summary.from) < keptSince,
   };

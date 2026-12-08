@@ -3,6 +3,7 @@ import {
   analyzeAddress,
   addressSet,
   AWS_SOURCE_ACTIVE_STATES,
+  EXECUTIVE_ALB_ROWS,
   quietHours,
   WEB_ADDRESS_HISTORY_DAYS,
   WEB_ADDRESS_LIST_LIMIT,
@@ -24,6 +25,7 @@ import {
   type WebAddressWindow,
   type WebAlbPeriodSummary,
   type WebReport,
+  type WebReportRoute,
   webAddressKind,
 } from '@verax/shared';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
@@ -57,6 +59,15 @@ const n = (value: bigint | number | null | undefined): number => {
   if (typeof value === 'number') return Math.max(0, Math.floor(value));
   return Number(value > SAFE ? SAFE : value < 0n ? 0n : value);
 };
+
+/** Uma rota somada entre os endereços guardados (`AddressStore.dimension`). */
+const routeOf = (row: { key: string; n: bigint; c: bigint; e: bigint; b: bigint }): WebReportRoute => ({
+  path: row.key.slice(0, 200) || '/',
+  requests: n(row.n),
+  clientErrors: n(row.c),
+  serverErrors: n(row.e),
+  blocked: n(row.b),
+});
 
 /** O nome do balanceador: `app/<nome>/<id>` (ou o ARN que termina assim) vira `<nome>`. */
 export function balancerName(resourceId: string): string {
@@ -164,19 +175,12 @@ export class WebAddressReportService {
       this.store.dimension(tenantId, context.range, 'routes', 'serverErrors', WEB_REPORT_ROUTES_LIMIT),
       this.store.dimension(tenantId, context.range, 'agents', 'requests', WEB_REPORT_AGENTS_LIMIT),
     ]);
-    const route = (row: { key: string; n: bigint; c: bigint; e: bigint; b: bigint }) => ({
-      path: row.key.slice(0, 200) || '/',
-      requests: n(row.n),
-      clientErrors: n(row.c),
-      serverErrors: n(row.e),
-      blocked: n(row.b),
-    });
     return {
       ...this.windowOf(context, since),
       bucketHours,
       timeline,
-      routes: routes.map(route),
-      serverErrorRoutes: failing.map(route),
+      routes: routes.map(routeOf),
+      serverErrorRoutes: failing.map(routeOf),
       agents: agents
         .filter((row) => /^[a-z0-9_-]{1,24}$/.test(row.key))
         .map((row) => ({
@@ -190,20 +194,20 @@ export class WebAddressReportService {
   }
 
   /**
-   * O ALB no período, para o relatório executivo: os totais, os 10 principais endereços, os fora do padrão e o tráfego por
-   * CDN ou proxy, de todos os balanceadores do cliente. `tenantId` é o da sessão de quem pede o relatório.
+   * O ALB no período, para o relatório executivo: os totais, os 10 principais endereços, os fora do padrão, o tráfego por
+   * CDN ou proxy e as 10 rotas mais pedidas e mais barradas pelo WAF, de todos os balanceadores do cliente. `tenantId` é o
+   * da sessão de quem pede o relatório.
    */
   async periodSummary(tenantId: string, period: { from: Date; to: Date }): Promise<WebAlbPeriodSummary> {
     const sources = await this.sources(tenantId);
     const days = (period.to.getTime() - period.from.getTime()) / DAY_MS;
     const window: WebAddressWindow = days <= 1 ? '24h' : days <= 7 ? '7d' : '30d';
-    const built = await this.build({
-      tenantId,
-      window,
-      range: { from: period.from, to: period.to, sourceId: null },
-      sources,
-      now: period.to,
-    });
+    const range = { from: period.from, to: period.to, sourceId: null };
+    const [built, routes, blockedRoutes] = await Promise.all([
+      this.build({ tenantId, window, range, sources, now: period.to }),
+      this.store.dimension(tenantId, range, 'routes', 'requests', EXECUTIVE_ALB_ROWS),
+      this.store.dimension(tenantId, range, 'routes', 'blocked', EXECUTIVE_ALB_ROWS),
+    ]);
     return {
       from: period.from.toISOString(),
       to: period.to.toISOString(),
@@ -214,6 +218,8 @@ export class WebAddressReportService {
         .sort((a, b) => b.analysis.score - a.analysis.score || b.requests - a.requests)
         .slice(0, 10),
       throughProxy: built.throughProxy,
+      routes: routes.map(routeOf),
+      blockedRoutes: blockedRoutes.map(routeOf),
     };
   }
 

@@ -788,7 +788,7 @@ lê os mesmos arquivos no build dele (`import.meta.glob`), sem fingerprint: lá 
   técnicas dele (`scenarioTactics`), pela matriz do ATT&CK (`MITRE_TECHNIQUE_TACTICS` em `packages/shared/src/mitre.ts`:
   a técnica sob as táticas em que a matriz a publica, a subtécnica sob as da mãe, a técnica fora da tabela sem tática).
 
-#### A tela "Casos de uso" (UC-5) e a aba MITRE
+#### A tela "Casos de uso" (UC-5) e a faixa MITRE
 
 A entrada "Casos de uso" (o antigo "Regras de detecção", em Fontes e regras, mesmo endereço `/cadastros/regras`, só para
 administradores) tem três partes: **Padrão Verax** (os cenários do catálogo, um por objetivo, com a situação, a
@@ -797,12 +797,12 @@ fazer), **Exclusivos deste cliente** (as regras e as listas de sempre, com a té
 **Sugestões** (o cliente pede à Verax e vê quando pediu; a Verax vê o pedido e cria a regra já preenchida, abre a lista
 vazia ou vai às fontes). No topo, os números: ativos, precisam de fonte, em teste, regras exclusivas e sugestões.
 
-Na aba MITRE de Detecções, abaixo dos alertas que ocorreram no período, a **cobertura**: por tática, os casos de uso ativos,
-os que precisam de fonte (à parte, fora da cobertura), as regras exclusivas e as técnicas cobertas. Não depende do período:
-é o que as regras disponíveis sabem detectar neste cliente.
+Na faixa MITRE de Detecções, abaixo dos alertas que ocorreram no período, a **cobertura**: por tática, os casos de uso
+ativos, os que precisam de fonte (à parte, fora da cobertura), as regras exclusivas e as técnicas cobertas. Não depende do
+período: é o que as regras disponíveis sabem detectar neste cliente.
 
 **Diferença de versão.** As rotas novas não mudam nenhuma resposta de antes. O painel novo num nó de antes recebe 404 na
-cobertura e o trata como "ainda não disponível" (`isCoverageUnavailable`), como os casos: na aba MITRE, a seção some; em
+cobertura e o trata como "ainda não disponível" (`isCoverageUnavailable`), como os casos: na faixa MITRE, a seção some; em
 Casos de uso, o padrão diz que o ambiente ainda não tem os casos de uso e que eles aparecem quando ele for atualizado, as
 sugestões não aparecem, e as regras exclusivas continuam (rotas de antes).
 
@@ -2743,7 +2743,7 @@ revogada sai na execução seguinte. Uma fonte com falha nunca para as outras.
   da ameaça, e a família quando ela diz mais), igual pela API e pelo bucket; no Security Hub, pelos tipos `TTPs/`; na
   rajada de bloqueios do WAF (80443), varredura ativa (T1595), como a do Cloudflare; nas outras regras do Wazuh, o da
   regra. O Inspector, o controle reprovado e o Access Analyzer ficam **sem tática**, de propósito: são fraquezas, e o
-  ATT&CK classifica ações de um atacante. A aba MITRE mostra as 14 táticas num gráfico de radar (`SpiderChart`): a
+  ATT&CK classifica ações de um atacante. A faixa MITRE mostra as 14 táticas num gráfico de radar (`SpiderChart`): a
   participação de cada uma na soma das marcações do período, em escala de raiz quadrada; sem nenhuma, explica a matriz
   vazia e diz quantos alertas não têm tática. O achado já gravado fica com a classificação de quando chegou.
 - **Volume:** os bytes do JSON de cada achado novo ou com versão nova entram no medidor da AWS (`IngestUsage` e
@@ -5783,13 +5783,21 @@ sempre à vista. O que mudou é a apresentação:
   (`NARROW_QUERY`), uma barra só no topo (Menu, a marca e a conta; o tema e "Sair" no menu), as abas numa fileira que
   desliza, os filtros atrás de "Filtros" (numa folha, com o "Exportar CSV"; os ativos como etiquetas removíveis) e a
   linha inteira do alerta como alvo do toque. Abaixo de 768 px, os controles antigos de Detecções e do menu têm 44 px.
-- **Análises** (decisão de 23/11/2026 revista): no computador também, as análises são abas no mesmo nível de "Lista"
-  (`?analise=`: Resumo, MITRE ATT&CK, Regras, Entidades e Resposta a incidentes), que trocam a área da lista; o radar e a
-  situação ficam. "Cobertura das fontes" e "Exceções" saíram (26/11/2026: repetiam as Fontes e a tela de Exceções); o
-  endereço antigo leva a `/cadastros/contas` e a `/cadastros/excecoes`. Nenhuma análise é pedida só por abrir a tela, e
-  o link direto abre na aba, perto do topo, sem rolar. A tática do MITRE volta para a lista filtrada. No Resumo, "Baixar
-  o relatório do período" abre a impressão do navegador só com o Resumo (o navegador salva em PDF); os CSVs continuam.
-  No MITRE, a tabela completa fica atrás de "Ver tabela completa"; o gráfico e a lista ao lado, à vista.
+- **Análises** (decisão de 23/11/2026 revista em 08/12/2026): no computador também, as análises são abas no mesmo nível
+  de "Lista" (`?analise=`: Regras, Entidades e Balanceador), que trocam a área da lista; o radar e a situação ficam.
+  "Cobertura das fontes" e "Exceções" saíram (26/11/2026: repetiam as Fontes e a tela de Exceções); o endereço antigo
+  leva a `/cadastros/contas` e a `/cadastros/excecoes`. Resumo e Resposta a incidentes saíram em 08/12/2026 (pedido do
+  responsável: eram relatório) e compõem o relatório executivo, no período dele (ver "Relatório executivo"); o endereço
+  antigo (`analise=resumo`, `analise=resposta`) cai na lista, sem erro. Nenhuma análise é pedida só por abrir a tela, e
+  o link direto abre na aba, perto do topo, sem rolar.
+- **Faixa MITRE ATT&CK** (pedido do responsável de 08/12/2026, `features/detections/mitre-band.tsx`): a terceira faixa da
+  tela (1 Mapa, 2 Radar, 3 MITRE), no período do filtro da lista; antes, uma aba ao lado de "Lista". Recolhível como as
+  outras duas: recolhida, uma linha ("N de 14 táticas com alertas · mais vista: X"); aberta, o gráfico, a lista ao lado,
+  a tabela completa atrás de "Ver tabela completa" e a cobertura das regras. A escolha fica no navegador, por pessoa
+  (`verax:deteccoes:mitre:<usuário>`); sem escolha, começa recolhida abaixo de 1280 px e no link direto, como o mapa. A
+  tática escolhida filtra a lista e a tela rola até ela. Com o radar ao lado da lista, a faixa vem depois dos dois; com a
+  tela empilhada, entre o radar e a lista: a ordem do teclado é a da tela. O endereço antigo (`analise=mitre`) cai na
+  lista.
 - **Detalhe numa janela** (pedido do responsável de 04/12/2026, `features/detections/detail-modal.tsx`): o caso, o alerta
   e o incidente abrem numa janela modal grande (até 56 rem de largura e 60 rem de altura, a mesma altura em todo item), em
   qualquer largura, por cima da tela: o radar, a situação, a lista e a análise aberta ficam onde estão, por trás. Antes, no
@@ -5872,7 +5880,18 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   `Relatorio-Verax-2026-S48`, semana ISO 8601) e chama `window.print()`. Página sem dado não entra.
 - **Seções de outras rotas:** cada uma tem o seu gancho (`undefined` carregando, `null` sem a rota ou com erro: a seção
   some), a seção da tela e as páginas do PDF (`DocumentPage`, em `document-parts.tsx`), na ordem de
-  `EXTRA_PAGE_ORDER`. O "Exportar PDF" espera todas responderem. **Prazo dos críticos** (`critical-guidance*.ts(x)`):
+  `EXTRA_PAGE_ORDER`. O "Exportar PDF" espera todas responderem. Os gráficos são barras de ranking (os top 10): na tela,
+  `bar-list.tsx` (o número sempre escrito e o texto falado de cada linha); no PDF, SVG com classes
+  (`document-charts.tsx`).
+  **Alertas e Resposta a incidentes** (`period-reports.ts`, `alerts-*.tsx`, `response-*.tsx`; o Resumo e a Resposta a
+  incidentes que eram abas de Detecções, 08/12/2026): as rotas de sempre, `GET /v1/reports/summary` e
+  `GET /v1/reports/incidents` com `from` e `to` da janela do relatório (existem em todo nó; com erro, a parte some). Em
+  "Resumo em números", os alertas por dia, por status e as 10 fontes com mais alertas; no PDF, a página "Alertas" (por
+  dia e severidade, por status, por fonte). "Resposta a incidentes" (o antigo "Incidentes" da tela): por severidade,
+  abertos e resolvidos no período com o tempo médio até resolver, e os responsáveis com mais incidentes (em aberto hoje e
+  resolvidos no período), antes da tabela dos incidentes abertos no período, que ganhou "Resolvido em"; no PDF, a página
+  "Resposta a incidentes", depois da dos incidentes.
+  **Prazo dos críticos** (`critical-guidance*.ts(x)`):
   `GET /v1/incidents/guidance-summary` com a janela do relatório; sem crítico no período, a página não entra.
   **Maturidade e mapa de riscos** (`risk-map-*.ts(x)`): `GET /v1/risk-map/summary`, a situação de hoje; no PDF, uma
   página com as barras das seis funções do NIST CSF 2.0 e outra com a matriz 5×5, em SVG com classes (sem `style` na
@@ -5888,9 +5907,12 @@ A promessa do playbook comercial ("todo mês: relatório executivo, reunião e p
   endereço e hora que já existe (`WebAddressHour`, 35 dias) por `WebAddressReportService.periodSummary`, recortado por
   `executiveAlb` em `@verax/shared` (`executive-alb.ts`, a mesma função na demonstração): os totais (requisições,
   barradas pelo WAF, endereços, fora do padrão), até 10 principais e até 10 fora do padrão com endereço, país, contagens,
-  nota e os motivos em uma frase, e as requisições por CDN ou proxy. Nenhuma linha de log. `partial` marca o período que
-  começa antes dos 35 dias guardados (a tela e o PDF avisam que os números são parciais); sem requisição, a página não
-  entra no PDF.
+  nota e os motivos em uma frase, as requisições por CDN ou proxy e (08/12/2026) as 10 rotas mais pedidas e as 10 mais
+  barradas pelo WAF (`routes` e `blockedRoutes`, do mesmo agregado por rota da aba Balanceador; opcionais: o nó de antes
+  não as manda, e as rotas ficam fora da tela e do PDF). Nenhuma linha de log. Na tela e no PDF, só gráficos: os
+  endereços com mais requisições (a parte barrada pelo WAF na mesma barra), os fora do padrão com o motivo principal e as
+  rotas. `partial` marca o período que começa antes dos 35 dias guardados (a tela e o PDF avisam que os números são
+  parciais); sem requisição, a página não entra no PDF.
   **Revisão de acessos** (`access-review*.ts(x)`): `GET /v1/access-reviews/status`, a situação de hoje (em dia, vence em
   breve, vencida ou nunca revisado), a última concluída (quando e quem), identidades e marcadas para remover, o
   vencimento e a em andamento. Só quem lê os usuários (`users:read`: o administrador do cliente e a equipe da Verax) pede;

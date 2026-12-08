@@ -40,3 +40,7 @@ export const useStripPreference = (userId: string) => usePanelPreference(`verax:
 /** A faixa do mapa de origens. */
 export const useOriginBandPreference = (userId: string, startCollapsed: boolean) =>
   usePanelPreference(`verax:deteccoes:origens:${userId}`, startCollapsed);
+
+/** A faixa do MITRE ATT&CK (08/12/2026). */
+export const useMitreBandPreference = (userId: string, startCollapsed: boolean) =>
+  usePanelPreference(`verax:deteccoes:mitre:${userId}`, startCollapsed);

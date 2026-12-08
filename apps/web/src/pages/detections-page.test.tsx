@@ -5,7 +5,7 @@ import { mitreReport, summaryReport } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/env';
 import { createQueryClient } from '@/lib/query-client';
@@ -26,6 +26,14 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 afterAll(() => server.close());
+
+/**
+ * A faixa do MITRE ATT&CK (08/12/2026) começa recolhida nestes testes, que são da lista e das outras faixas: aberta, ela
+ * desenha o gráfico em toda tela, e a suíte, em paralelo, passava do prazo. Os testes do MITRE a abrem (`withMitreOpen`).
+ */
+const MITRE_KEY = `verax:deteccoes:mitre:${demoMe('analista_cliente').userId}`;
+beforeEach(() => window.localStorage.setItem(MITRE_KEY, 'recolhido'));
+const withMitreOpen = () => window.localStorage.setItem(MITRE_KEY, 'aberto');
 
 const [, beta] = DEMO_TENANTS.map((tenant) => tenant.id);
 const INCIDENT = DEMO_INCIDENTS.chaveComprometida;
@@ -154,7 +162,7 @@ describe('Detecções: o mapa de origens no topo', () => {
         }, SLOW);
       const expanded = (region: HTMLElement) =>
         region.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded');
-      for (const path of [`/?alerta=${FINDING}`, `/?incidente=${INCIDENT}`, '/?analise=mitre']) {
+      for (const path of [`/?alerta=${FINDING}`, `/?incidente=${INCIDENT}`, '/?analise=regras']) {
         mockMedia((query) => query === SIDE_PANEL_QUERY);
         renderAt(path);
         expect(expanded(await behind()), path).toBe('false');
@@ -776,7 +784,8 @@ describe('Detecções: os endereços de antes', () => {
       '/incidentes?responsavel=nenhum',
       (s: URLSearchParams) => s.get('responsavel') === 'nenhum' && s.get('visao') === 'incidentes',
     ],
-    ['/relatorios?aba=mitre', (s: URLSearchParams) => s.get('analise') === 'mitre'],
+    // O MITRE virou uma faixa da tela (08/12/2026): a lista, com ela.
+    ['/relatorios?aba=mitre', (s: URLSearchParams) => s.get('analise') === null],
   ])('%s leva à visão equivalente', async (path, check) => {
     const router = renderAt(path);
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
@@ -795,7 +804,7 @@ describe('Detecções: os endereços de antes', () => {
 describe('Detecções: as explicações saem da frente (R-03)', () => {
   it('a explicação do título, a do radar e o período das análises: a um clique, numa linha', async () => {
     mockMedia((query) => query === SIDE_PANEL_QUERY);
-    renderAt('/?analise=resumo');
+    renderAt('/?analise=regras');
     const header = (await screen.findByRole('heading', { level: 1, name: 'Detecções' }, SLOW)).closest(
       'header',
     );
@@ -996,37 +1005,37 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     desktop();
     const asked: string[] = [];
     server.events.on('request:start', ({ request }) => {
-      if (new URL(request.url).pathname.includes('/v1/reports/')) asked.push(request.url);
+      const { pathname } = new URL(request.url);
+      if (pathname.includes('/v1/reports/')) asked.push(pathname);
     });
     const router = renderAt('/');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
     const table = await list();
     // A aba do balanceador aparece quando o cliente tem um ALB ligado (o Alfa da demonstração tem).
     expect(await screen.findByRole('tab', { name: 'Balanceador' }, SLOW)).toBeInTheDocument();
-    expect(await tabs()).toEqual([
-      'Lista',
-      'Resumo',
-      'MITRE ATT&CK',
-      'Regras',
-      'Entidades',
-      'Resposta a incidentes',
-      'Balanceador',
-    ]);
+    // O Resumo e a Resposta a incidentes foram para o relatório executivo, e o MITRE virou faixa (08/12/2026).
+    expect(await tabs()).toEqual(['Lista', 'Regras', 'Entidades', 'Balanceador']);
     expect(screen.getByRole('tab', { name: 'Lista' })).toHaveAttribute('aria-selected', 'true');
     expect(search(router).get('analise')).toBeNull();
-    // Na ordem da tela e da leitura: o radar e, ao lado, as abas e a lista.
+    // Na ordem da tela e da leitura: o radar e, ao lado, as abas e a lista; a faixa do MITRE vem depois dos dois.
     const follows = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(radar.compareDocumentPosition(table) & follows).toBeTruthy();
-    // Um filtro só na tela; nenhuma análise pedida só por abrir a tela.
+    const mitre = screen.getByRole('region', { name: 'MITRE ATT&CK' });
+    expect(table.compareDocumentPosition(mitre) & follows).toBeTruthy();
+    // Um filtro só na tela; das análises, só o MITRE da faixa (o resumo dela recolhida) é pedido ao abrir a tela.
     expect(screen.getAllByLabelText('Período')).toHaveLength(1);
-    expect(asked).toEqual([]);
+    await waitFor(() => expect(asked).toContain('/v1/reports/mitre'));
+    expect(new Set(asked)).toEqual(new Set(['/v1/reports/mitre']));
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Resumo' }));
-    await waitFor(() => expect(search(router).get('analise')).toBe('resumo'));
-    expect(await screen.findByText('Alertas no período', undefined, SLOW)).toBeInTheDocument();
-    // A análise troca a área da lista; o radar continua.
+    await userEvent.click(screen.getByRole('tab', { name: 'Regras' }));
+    await waitFor(() => expect(search(router).get('analise')).toBe('regras'));
+    expect(
+      await screen.findByRole('table', { name: 'Regras que mais dispararam' }, SLOW),
+    ).toBeInTheDocument();
+    // A análise troca a área da lista; o radar e a faixa do MITRE continuam.
     expect(screen.queryByRole('table', { name: /^Alertas do cliente/ })).toBeNull();
     expect(screen.getByRole('region', { name: 'Radar das últimas 24 horas' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'MITRE ATT&CK' })).toBeInTheDocument();
     server.events.removeAllListeners();
   });
 
@@ -1050,16 +1059,16 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
 
   it('o ponto do radar abre a janela, e o radar fica no lugar; ao fechar, o foco volta ao ponto', async () => {
     desktop();
-    const router = renderAt('/?analise=mitre');
+    const router = renderAt('/?analise=regras');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
     const point = within(radar).getAllByRole('link')[0] as HTMLElement;
     await userEvent.click(point);
     await waitFor(() => expect(search(router).get('alerta') ?? search(router).get('incidente')).toBeTruthy());
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     // A análise aberta continua a mesma, e o radar continua na tela, por trás da janela.
-    expect(search(router).get('analise')).toBe('mitre');
+    expect(search(router).get('analise')).toBe('regras');
     expect(radar).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'MITRE ATT&CK', hidden: true })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Regras', hidden: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -1084,14 +1093,22 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     window.localStorage.clear();
   });
 
-  it('um link para uma análise abre nela, na aba ao lado do radar, sem rolar (R-05); a tática volta para a lista filtrada', async () => {
+  it('um link para uma análise abre nela, na aba ao lado do radar, sem rolar (R-05); a tática do MITRE volta para a lista filtrada', async () => {
     desktop();
+    withMitreOpen();
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
-    const router = renderAt('/?analise=mitre&periodo=30d');
-    expect(await screen.findByRole('tab', { name: 'MITRE ATT&CK' })).toHaveAttribute('aria-selected', 'true');
-    await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
-    // O mapa do topo começa recolhido por ser um link direto: a análise fica perto do topo, sem rolar a tela.
+    const router = renderAt('/?analise=regras&periodo=30d');
+    expect(await screen.findByRole('tab', { name: 'Regras' })).toHaveAttribute('aria-selected', 'true');
+    await screen.findByRole('table', { name: 'Regras que mais dispararam' }, SLOW);
+    // O mapa do topo e a faixa do MITRE começam recolhidos por ser um link direto: a análise fica perto do topo, sem
+    // rolar a tela (a escolha guardada, aberta, fica como está).
     expect(scroll).not.toHaveBeenCalled();
+    const mitre = screen.getByRole('region', { name: 'MITRE ATT&CK' });
+    const toggle = within(mitre).getByRole('button', { name: /^Mostrar/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem(MITRE_KEY)).toBe('aberto');
+    await userEvent.click(toggle);
+    await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     await userEvent.click(screen.getByRole('link', { name: /^Evasão de defesas \(TA0005\)/ }));
     await waitFor(() => expect(search(router).get('tatica')).toBe('Defense Evasion'));
     expect(search(router).get('analise')).toBeNull();
@@ -1106,27 +1123,91 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     expect(await list()).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Situação agora' })).toBeNull();
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.queryByRole('region', { name: 'MITRE ATT&CK' })).toBeNull();
+  });
+});
+
+describe('Detecções: a faixa do MITRE ATT&CK (1 Mapa, 2 Radar, 3 MITRE)', () => {
+  const titles = () =>
+    screen
+      .getAllByRole('heading', { level: 2 })
+      .map((heading) => heading.textContent)
+      .filter((text) => ['Origem das requisições', 'Situação agora', 'MITRE ATT&CK'].includes(text ?? ''));
+  const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+
+  it('a terceira faixa, depois do mapa e do radar: no computador, depois da lista; empilhada, antes dela', async () => {
+    withMitreOpen();
+    mockMedia((query) => query === SIDE_PANEL_QUERY);
+    renderAt('/');
+    await screen.findByRole('region', { name: 'Origem das requisições' }, SLOW);
+    const wideTable = await list();
+    const wide = await screen.findByRole('region', { name: 'MITRE ATT&CK' });
+    expect(titles()).toEqual(['Origem das requisições', 'Situação agora', 'MITRE ATT&CK']);
+    // Com o radar ao lado da lista, a faixa vem depois dos dois, na largura toda: a ordem do foco é a da tela.
+    expect(wideTable.compareDocumentPosition(wide) & follows).toBeTruthy();
+    expect(
+      await within(wide).findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW),
+    ).toBeInTheDocument();
+    cleanup();
+
+    // A tela empilhada (abaixo de 1280 px, sem o radar ao lado).
+    window.matchMedia = originalMatchMedia;
+    withMitreOpen();
+    renderAt('/');
+    await screen.findByRole('region', { name: 'Origem das requisições' }, SLOW);
+    const stackedTable = await list();
+    const stacked = await screen.findByRole('region', { name: 'MITRE ATT&CK' });
+    expect(titles()).toEqual(['Origem das requisições', 'Situação agora', 'MITRE ATT&CK']);
+    // Empilhada: entre o radar e a lista.
+    expect(stacked.compareDocumentPosition(stackedTable) & follows).toBeTruthy();
+    const radar = screen.getByRole('region', { name: 'Situação agora' });
+    expect(radar.compareDocumentPosition(stacked) & follows).toBeTruthy();
+  });
+
+  it('recolhida, uma linha com as táticas vistas; a escolha fica para a próxima visita, por pessoa', async () => {
+    withMitreOpen();
+    renderAt('/');
+    const band = await screen.findByRole('region', { name: 'MITRE ATT&CK' }, SLOW);
+    const hide = within(band).getByRole('button', { name: /^Recolher/ });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(hide);
+    expect(window.localStorage.getItem(MITRE_KEY)).toBe('recolhido');
+    expect(within(band).queryByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' })).toBeNull();
+    expect(
+      await within(band).findByText(/^\d+ de 14 táticas com alertas · mais vista: .+$/, undefined, SLOW),
+    ).toBeInTheDocument();
+    cleanup();
+
+    renderAt('/');
+    const again = await screen.findByRole('region', { name: 'MITRE ATT&CK' }, SLOW);
+    const show = within(again).getByRole('button', { name: /^Mostrar/ });
+    expect(show).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(show);
+    expect(window.localStorage.getItem(MITRE_KEY)).toBe('aberto');
+    expect(
+      await within(again).findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW),
+    ).toBeInTheDocument();
+  });
+
+  it('a escolha não se perde quando o radar sai do lado da lista (a faixa muda de lugar)', async () => {
+    withMitreOpen();
+    mockMedia((query) => query === SIDE_PANEL_QUERY);
+    renderAt('/');
+    const band = await screen.findByRole('region', { name: 'MITRE ATT&CK' }, SLOW);
+    await userEvent.click(within(band).getByRole('button', { name: /^Recolher/ }));
+    // Recolher o radar empilha a tela: a faixa do MITRE vai para antes da lista, ainda recolhida.
+    const strip = screen.getByRole('region', { name: 'Situação agora' });
+    await userEvent.click(within(strip).getByRole('button', { name: /^Recolher/ }));
+    const moved = await screen.findByRole('region', { name: 'MITRE ATT&CK' });
+    expect(within(moved).getByRole('button', { name: /^Mostrar/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(moved.compareDocumentPosition(await list()) & follows).toBeTruthy();
   });
 });
 
 describe('Detecções: análise e exportação', () => {
-  it('E-07: "Baixar o relatório do período" abre a impressão só do Resumo; os CSVs continuam', async () => {
-    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
-    renderAt('/?analise=resumo&periodo=30d');
-    const button = await screen.findByRole('button', { name: 'Baixar o relatório do período' }, SLOW);
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(button).toHaveAccessibleDescription(/Salvar como PDF/);
-    expect(button.closest('[data-print-area="resumo"]')).not.toBeNull();
-    await userEvent.click(button);
-    expect(print).toHaveBeenCalledTimes(1);
-    expect(document.documentElement.dataset['printing']).toBe('resumo');
-    window.dispatchEvent(new Event('afterprint'));
-    expect(document.documentElement.dataset['printing']).toBeUndefined();
-    expect(screen.getAllByRole('button', { name: /^Exportar .* em CSV$/ }).length).toBeGreaterThan(0);
-  });
-
   it('R-11: a tabela completa do MITRE fica atrás de "Ver tabela completa"; o CSV e o gráfico continuam à vista', async () => {
-    renderAt('/?analise=mitre&periodo=30d');
+    withMitreOpen();
+    renderAt('/?periodo=30d');
     const table = await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     const details = table.closest('details');
     expect(details).not.toHaveAttribute('open');
@@ -1144,11 +1225,12 @@ describe('Detecções: análise e exportação', () => {
   });
 
   it('MITRE ATT&CK no período da tela; a tática filtra a lista', async () => {
-    const router = renderAt('/?analise=mitre&periodo=7d');
-    expect(screen.queryByRole('table', { name: /^Alertas do cliente/ })).toBeNull();
-    const tab = await screen.findByRole('tab', { name: 'MITRE ATT&CK' });
-    expect(tab).toHaveAttribute('aria-selected', 'true');
-    const table = await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' });
+    withMitreOpen();
+    const router = renderAt('/?periodo=7d');
+    // A faixa fica junto da lista (não é mais uma aba que troca a área dela).
+    expect(await list()).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'MITRE ATT&CK' })).toBeNull();
+    const table = await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     expect(
       within(table)
         .getAllByRole('columnheader')
@@ -1170,8 +1252,9 @@ describe('Detecções: análise e exportação', () => {
     });
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    const router = renderAt('/?analise=mitre&periodo=30d');
-    const seen = await screen.findByRole('list', { name: 'Táticas com alertas' });
+    withMitreOpen();
+    const router = renderAt('/?periodo=30d');
+    const seen = await screen.findByRole('list', { name: 'Táticas com alertas' }, SLOW);
     await userEvent.click(
       screen.getByRole('button', { name: 'Exportar Táticas e técnicas do MITRE ATT&CK em CSV' }),
     );
@@ -1185,8 +1268,9 @@ describe('Detecções: análise e exportação', () => {
   });
 
   it('MITRE sem período na URL: a tática leva a janela padrão da análise (30 dias), não todo o histórico', async () => {
-    const router = renderAt('/?analise=mitre');
-    await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' });
+    withMitreOpen();
+    const router = renderAt('/');
+    await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
     await userEvent.click(screen.getByRole('link', { name: /^Evasão de defesas \(TA0005\)/ }));
     await waitFor(() => expect(search(router).get('tatica')).toBe('Defense Evasion'));
     expect(search(router).get('periodo')).toBe('30d');
@@ -1216,7 +1300,8 @@ describe('Detecções: análise e exportação', () => {
       http.get(`${API_URL}/v1/reports/summary`, () => HttpResponse.json(summaryOf(total)));
 
     it('diz quantos alertas não têm tática, e por quê, em vez de 14 zeros sem explicação', async () => {
-      renderAt('/?analise=mitre&periodo=7d');
+      withMitreOpen();
+      renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(24_321));
       expect(
         await screen.findByText('Nenhum dos 24.321 alertas deste período tem tática do MITRE ATT&CK.'),
@@ -1231,20 +1316,23 @@ describe('Detecções: análise e exportação', () => {
     });
 
     it('um alerta só, no singular; sem alerta nenhum, diz isso', async () => {
-      renderAt('/?analise=mitre&periodo=7d');
+      withMitreOpen();
+      renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(1));
       expect(
         await screen.findByText('O único alerta deste período não tem tática do MITRE ATT&CK.'),
       ).toBeInTheDocument();
       cleanup();
 
-      renderAt('/?analise=mitre&periodo=7d');
+      withMitreOpen();
+      renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(0));
       expect(await screen.findByText('Nenhum alerta neste período.')).toBeInTheDocument();
     });
 
     it('sem o total (o resumo falhou), a explicação segue, sem número inventado', async () => {
-      renderAt('/?analise=mitre&periodo=7d');
+      withMitreOpen();
+      renderAt('/?periodo=7d');
       server.use(
         emptyMatrix(),
         http.get(`${API_URL}/v1/reports/summary`, () =>
@@ -1258,7 +1346,8 @@ describe('Detecções: análise e exportação', () => {
 
     it('com alguma tática, a matriz vem com a explicação curta, e o resumo nem é pedido', async () => {
       const asked = vi.fn();
-      renderAt('/?analise=mitre&periodo=7d');
+      withMitreOpen();
+      renderAt('/?periodo=7d');
       server.use(
         http.get(`${API_URL}/v1/reports/summary`, () => {
           asked();
@@ -1273,32 +1362,36 @@ describe('Detecções: análise e exportação', () => {
   });
 
   it('tela estreita: um ponto do radar aberto numa aba de análise abre a janela por cima da análise', async () => {
-    const router = renderAt('/?analise=mitre');
+    const router = renderAt('/?analise=regras');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
     await userEvent.click(within(radar).getAllByRole('link')[0] as HTMLElement);
     await waitFor(() => expect(search(router).get('alerta') ?? search(router).get('incidente')).toBeTruthy());
-    expect(search(router).get('analise')).toBe('mitre');
+    expect(search(router).get('analise')).toBe('regras');
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  });
-
-  it('resumo do período: os números, a pizza por status e as linhas por dia', async () => {
-    renderAt('/?analise=resumo');
-    expect(await screen.findByText('Alertas no período')).toBeInTheDocument();
-    expect(screen.getByText('Tempo médio até a validação')).toBeInTheDocument();
-    expect(await screen.findByRole('table', { name: 'Alertas por severidade' })).toBeInTheDocument();
-    expect(screen.getAllByText('Alertas por status').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Alertas por dia').length).toBeGreaterThan(0);
   });
 
   it.each([
     ['regras', 'Regras', 'Regras que mais dispararam'],
     ['entidades', 'Entidades', 'IPs de origem'],
-    ['resposta', 'Resposta a incidentes', 'Incidentes abertos no período'],
   ])('a análise "%s" volta com a tabela dela', async (slug, tab, table) => {
     renderAt(`/?analise=${slug}`);
     expect(await screen.findByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('table', { name: table })).toBeInTheDocument();
   });
+
+  // 08/12/2026: o Resumo e a Resposta a incidentes compõem o relatório executivo; o MITRE é a terceira faixa.
+  it.each(['resumo', 'resposta', 'mitre'])(
+    'o endereço antigo da análise "%s" cai na lista, sem erro',
+    async (slug) => {
+      renderAt(`/?analise=${slug}`);
+      expect(await list()).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Lista' })).toHaveAttribute('aria-selected', 'true');
+      for (const gone of ['Resumo', 'MITRE ATT&CK', 'Resposta a incidentes']) {
+        expect(screen.queryByRole('tab', { name: gone })).toBeNull();
+      }
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
 
   it.each([
     ['cobertura', '/cadastros/contas'],
@@ -1386,13 +1479,14 @@ describe('Detecções: análise e exportação', () => {
     );
   });
 
-  it('a análise só aparece para quem lê relatórios', async () => {
+  it('as análises e a faixa do MITRE só aparecem para quem lê relatórios', async () => {
     const me = demoMe('analista_cliente');
-    renderAt('/?analise=mitre', {
+    renderAt('/?analise=regras', {
       me: { ...me, permissions: me.permissions.filter((p) => p !== 'reports:read') },
     });
     await list();
-    expect(screen.queryByRole('tab', { name: 'MITRE ATT&CK' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Regras' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'MITRE ATT&CK' })).toBeNull();
   });
 });
 

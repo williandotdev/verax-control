@@ -1,9 +1,15 @@
-import { type ExecutiveReport, FINDING_SEVERITIES } from '@verax/shared';
+import {
+  type ExecutiveReport,
+  FINDING_SEVERITIES,
+  type IncidentsReport,
+  type SummaryReport,
+} from '@verax/shared';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VeraxWordmark } from '@/components/brand/logo';
 import { INCIDENT_STATUS_LABELS } from '@/features/incidents/labels';
 import { formatCount, formatDate, plural } from '@/lib/format';
+import { alertsPages } from './alerts-pages';
 import { Cards, type DocumentPage, DurationValue, NumberCard, SeverityCell } from './document-parts';
 import './executive-document.css';
 import { loadDocumentFonts } from './fonts';
@@ -17,6 +23,7 @@ import {
   periodTitle,
   topTactics,
 } from './model';
+import { responsePages } from './response-pages';
 
 const MAX_INCIDENT_ROWS = 8;
 
@@ -29,6 +36,8 @@ const EXTRA_PAGE_ORDER = [
   'riscos-aceitos',
   'prazo-dos-criticos',
   'load-balancer',
+  'load-balancer-fora-do-padrao',
+  'load-balancer-rotas',
   'maturidade',
   'mapa-de-riscos',
   'revisao-de-acessos',
@@ -41,15 +50,22 @@ function pageRank(page: DocumentPage): number {
   return index === -1 ? EXTRA_PAGE_ORDER.length - 1.5 : index;
 }
 
-/** As páginas do período, na ordem do playbook; a página sem dado não entra. */
+/**
+ * As páginas do período, na ordem do playbook; a página sem dado não entra. Os alertas do período em gráficos vêm logo
+ * depois do resumo, e a resposta a incidentes, depois da lista dos incidentes (08/12/2026: eram abas de Detecções).
+ */
 function documentPages({
   report,
   posture,
   coverage,
+  summary,
+  response,
 }: {
   report: ExecutiveReport;
   posture: PeriodPosture | null;
   coverage: PeriodCoverage | null;
+  summary: SummaryReport | null;
+  response: IncidentsReport | null;
 }): DocumentPage[] {
   const { kind, start, current, previous } = report;
   const words = KIND_WORDS[kind];
@@ -110,6 +126,8 @@ function documentPages({
     ),
   });
 
+  pages.push(...alertsPages(kind, start, report.end, summary));
+
   if (report.incidents.length > 0) {
     const rows = report.incidents.slice(0, MAX_INCIDENT_ROWS);
     const rest = report.incidents.length - rows.length;
@@ -159,6 +177,8 @@ function documentPages({
       ),
     });
   }
+
+  pages.push(...responsePages(kind, response));
 
   const tactics = topTactics(report);
   if (posture !== null || coverage !== null) {
@@ -235,19 +255,25 @@ export function ExecutiveDocument({
   report,
   posture,
   coverage,
+  summary = null,
+  response = null,
   extraPages = [],
   generatedAt,
 }: {
   report: ExecutiveReport;
   posture: PeriodPosture | null;
   coverage: PeriodCoverage | null;
+  /** Os alertas do período (`/v1/reports/summary`); null sem a rota. */
+  summary?: SummaryReport | null;
+  /** A resposta a incidentes do período (`/v1/reports/incidents`); null sem a rota. */
+  response?: IncidentsReport | null;
   /** As páginas das seções que vêm de outras rotas (correções, riscos aceitos...), depois das do período. */
   extraPages?: readonly DocumentPage[];
   generatedAt: Date;
 }) {
   useEffect(() => loadDocumentFonts(), []);
   const pages = [
-    ...documentPages({ report, posture, coverage }),
+    ...documentPages({ report, posture, coverage, summary, response }),
     ...[...extraPages].sort((a, b) => pageRank(a) - pageRank(b)),
   ];
   const words = KIND_WORDS[report.kind];

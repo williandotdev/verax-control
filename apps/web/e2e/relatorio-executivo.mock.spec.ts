@@ -104,8 +104,38 @@ test.describe('relatório executivo (modo mock)', () => {
         ]) {
           await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
         }
+        // O Resumo e a Resposta a incidentes que eram abas de Detecções e o load balancer em gráficos (os top 10), sem
+        // tabela no load balancer.
+        for (const name of ['Resposta a incidentes', 'Load balancer']) {
+          await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+        }
+        for (const name of [
+          /fontes com mais alertas$/,
+          'Por severidade',
+          /endereços com mais requisições$/,
+          /rotas mais pedidas$/,
+        ]) {
+          await expect(page.getByRole('figure', { name })).toBeVisible();
+        }
+        await expect(
+          page
+            .getByRole('table', { name: /^Incidentes abertos no período/ })
+            .getByRole('columnheader', { name: 'Resolvido em' }),
+        ).toBeVisible();
+        const balancer = page.locator('[aria-labelledby="executivo-load-balancer"]');
+        await expect(balancer).toHaveCount(1);
+        await expect(balancer.locator('table')).toHaveCount(0);
         const labels = (await page.locator('.exec-doc .exec-label').allTextContents()).join(' | ');
-        for (const label of ['Plano de correções', 'Riscos aceitos', 'Maturidade', 'Mapa de riscos']) {
+        for (const label of [
+          'Alertas',
+          'Resposta a incidentes',
+          'Load balancer',
+          'Load balancer · rotas',
+          'Plano de correções',
+          'Riscos aceitos',
+          'Maturidade',
+          'Mapa de riscos',
+        ]) {
           expect(labels).toContain(label);
         }
       }

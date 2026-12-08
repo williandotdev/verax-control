@@ -30,10 +30,11 @@ const PAGES: [string, string | RegExp][] = [
   // Detecções (16/11/2026): no lugar da Torre, de Incidentes, de Achados e de Relatórios.
   ['/', 'Detecções'],
   ['/?visao=incidentes', 'Detecções'],
-  ['/?analise=mitre', 'Detecções'],
-  ['/?analise=resumo', 'Detecções'],
   ['/?analise=regras', 'Detecções'],
   ['/?analise=entidades', 'Detecções'],
+  // As análises que saíram das abas (08/12/2026): o endereço antigo cai na lista.
+  ['/?analise=mitre', 'Detecções'],
+  ['/?analise=resumo', 'Detecções'],
   ['/?analise=resposta', 'Detecções'],
   ['/bloqueios', 'Bloqueios'],
   ['/bloqueios?situacao=removed', 'Bloqueios'],

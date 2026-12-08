@@ -27,11 +27,9 @@ const CLIENT_PATHS = [
   '/?visao=alertas',
   '/?visao=incidentes',
   '/?visao=vulnerabilidades',
-  '/?analise=resumo',
-  '/?analise=mitre',
+  // O MITRE é a terceira faixa da tela (em `/`); o Resumo e a Resposta a incidentes estão no relatório executivo.
   '/?analise=regras',
   '/?analise=entidades',
-  '/?analise=resposta',
   '/?analise=balanceador',
   `/?incidente=${INCIDENT}`,
   `/?alerta=${FINDING}`,
