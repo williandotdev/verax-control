@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   paginatedSchema,
+  postureAcceptancesSchema,
   type RemediationActionCreate,
   remediationActionDetailSchema,
   type RemediationActionListQuery,
@@ -76,6 +77,15 @@ export function useRiskAcceptances(query: Partial<RiskAcceptanceListQuery>, enab
     queryKey: ['risk-acceptances', query],
     queryFn: () => orNull(api.get(`/v1/risk-acceptances?${toSearch(query)}`, acceptancesSchema)),
     placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** Os achados da postura aceitos na última varredura (`GET /v1/risk-acceptances/posture`). */
+export function usePostureAcceptances(enabled: boolean) {
+  return useQuery({
+    queryKey: ['risk-acceptances', 'posture'],
+    queryFn: () => orNull(api.get('/v1/risk-acceptances/posture', postureAcceptancesSchema)),
     enabled,
   });
 }

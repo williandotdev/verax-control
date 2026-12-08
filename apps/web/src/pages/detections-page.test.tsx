@@ -482,7 +482,8 @@ describe('Detecções: o detalhe e a triagem', () => {
       expect(row).toHaveTextContent('Resolvido');
     });
     // Um alerta da linha do tempo abre na mesma janela.
-    await userEvent.click(within(dialog).getAllByRole('link')[0] as HTMLElement);
+    const timeline = within(dialog).getByRole('region', { name: /Linha do tempo/ });
+    await userEvent.click(within(timeline).getAllByRole('link')[0] as HTMLElement);
     await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(search(router).get('alerta')).toBeNull());
@@ -991,6 +992,8 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     const router = renderAt('/');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
     const table = await list();
+    // A aba do balanceador aparece quando o cliente tem um ALB ligado (o Alfa da demonstração tem).
+    expect(await screen.findByRole('tab', { name: 'Balanceador' }, SLOW)).toBeInTheDocument();
     expect(await tabs()).toEqual([
       'Lista',
       'Resumo',
@@ -998,6 +1001,7 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
       'Regras',
       'Entidades',
       'Resposta a incidentes',
+      'Balanceador',
     ]);
     expect(screen.getByRole('tab', { name: 'Lista' })).toHaveAttribute('aria-selected', 'true');
     expect(search(router).get('analise')).toBeNull();

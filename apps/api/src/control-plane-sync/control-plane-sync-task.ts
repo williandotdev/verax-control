@@ -55,6 +55,16 @@ export function announcesCloudflareOauth(
 }
 
 /**
+ * O nó manda os indicadores dos incidentes confirmados à inteligência compartilhada? Só o nó dedicado gerenciado de
+ * cliente (na GCP, com a identidade que o plano de controle confere). Fica de fora o nó na VM do cliente: o cliente tem a
+ * chave do nó e o banco, e poderia mandar endereços à escolha dele, que virariam detecção nos outros clientes. E o nó da
+ * própria Verax (`PLAN=interno`), onde a equipe simula ataques. Os dois recebem a lista do mesmo jeito.
+ */
+export function contributesSharedIntel(config: Pick<ControlPlaneSyncEnv, 'NODE_PLATFORM' | 'PLAN'>): boolean {
+  return config.NODE_PLATFORM === 'gcp' && config.PLAN !== 'interno';
+}
+
+/**
  * A tarefa `control-plane-sync` do worker, ou null com a sincronização desligada (`CONTROL_PLANE_SYNC`, que a
  * configuração recusa na célula e no nó na AWS). No nó da GCP, o token do Google vem do metadata (`fetchNodeSyncToken`;
  * o módulo, com o SDK do STS, só é carregado aqui); na VM própria, a chave do nó já lida pela configuração. As
@@ -83,6 +93,10 @@ export async function controlPlaneSyncTask(
     },
     plans: deps.plans,
     announceCloudflareOauth: announcesCloudflareOauth(config),
+    // A inteligência compartilhada em todo nó que sincroniza (todos recebem a lista); os indicadores só saem do nó
+    // gerenciado de cliente, e só quando o plano de controle pede.
+    announceSharedIntel: true,
+    contributeSharedIntel: contributesSharedIntel(config),
     checks:
       deps.checks ??
       panelCredentialChecks(

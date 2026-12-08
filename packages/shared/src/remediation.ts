@@ -340,6 +340,27 @@ export function riskAcceptanceState(
   return new Date(acceptance.expiresAt) > now ? 'active' : 'expired';
 }
 
+/**
+ * `GET /v1/risk-acceptances/posture`: os achados da postura aceitos na última varredura de cada conta. Por conta, quantos
+ * reprovaram e quantos estão aceitos (saem das pendências); e o aceite de cada achado aceito, pela chave
+ * (`postureFindingKey`), para a tela mostrar "aceito até …".
+ */
+export const postureAcceptancesSchema = z.strictObject({
+  accounts: z
+    .array(
+      z.strictObject({
+        accountId: z.string().max(32),
+        failed: z.number().int().min(0),
+        accepted: z.number().int().min(0),
+      }),
+    )
+    .max(200),
+  items: z
+    .array(z.strictObject({ key: z.string(), acceptance: riskAcceptanceSchema }))
+    .max(REMEDIATION_PLAN_MAX_ACTIONS),
+});
+export type PostureAcceptances = z.infer<typeof postureAcceptancesSchema>;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Resumo do mês (relatório executivo)
 // ---------------------------------------------------------------------------------------------------------------------

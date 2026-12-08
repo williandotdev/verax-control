@@ -35,6 +35,9 @@ function renderAt(path: string, state: MockState, extra: Parameters<typeof serve
 }
 
 const matrix = () => screen.findByRole('table', { name: /Matriz de riscos/ });
+/** O id de um risco da demonstração (`mocks/risks-handlers.ts`). */
+const demoRiskId = (index: number) =>
+  `018f2c1e-0000-7000-8000-0000000e${index.toString(16).padStart(4, '0')}`;
 
 describe('Riscos', () => {
   it('o cliente vê a matriz com número e rótulo em cada célula, sem os botões da Verax', async () => {
@@ -100,6 +103,38 @@ describe('Riscos', () => {
     expect(meters[0]).toHaveAttribute('aria-valuetext', expect.stringMatching(/de 5, .*; antes /));
     expect(screen.getAllByText(/desde a anterior/)).toHaveLength(6);
     expect(screen.queryByRole('button', { name: 'Nova reavaliação' })).toBeNull();
+  });
+
+  it('mitigar: a Verax cria a correção com o risco como origem', async () => {
+    // A conta root sem MFA (o primeiro risco da demonstração), com o tratamento "mitigar".
+    renderAt(`/riscos?risco=${demoRiskId(1)}`, { me: verax() });
+    await userEvent.click(await screen.findByRole('button', { name: 'Criar correção' }));
+    const section = screen.getByRole('region', { name: 'Correções' });
+    expect(within(section).getByLabelText('Título')).toHaveValue('Conta root sem MFA');
+    await userEvent.click(within(section).getByRole('button', { name: 'Criar correção' }));
+    expect(
+      await within(section).findByText('Correção criada. Ela aparece em Correções.'),
+    ).toBeInTheDocument();
+    expect(await within(section).findByRole('link', { name: 'Conta root sem MFA' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/correcoes\?correcao=/),
+    );
+  });
+
+  it('aceitar: o administrador do cliente aceita o risco; o analista não', async () => {
+    // O sistema legado (o sétimo risco da demonstração), com o tratamento "aceitar".
+    renderAt(`/riscos?risco=${demoRiskId(7)}`, { me: demoMe('admin_cliente') });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceitar risco' }));
+    await userEvent.type(screen.getByLabelText('Justificativa'), 'Sai de uso no próximo semestre.');
+    await userEvent.click(screen.getByRole('button', { name: 'Aceitar o risco' }));
+    expect(await screen.findByText(/^Aceito até /)).toBeInTheDocument();
+  });
+
+  it('aceitar: quem não decide não vê o botão', async () => {
+    renderAt(`/riscos?risco=${demoRiskId(7)}`, { me: demoMe('analista_cliente') });
+    expect(await screen.findByRole('heading', { name: 'Comentários' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aceitar risco' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Criar correção' })).toBeNull();
   });
 
   it('nó de antes, sem as rotas: "Ainda não disponível", sem erro', async () => {

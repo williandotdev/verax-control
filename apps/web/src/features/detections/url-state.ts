@@ -75,7 +75,7 @@ export const VULNERABILITIES_VIEW = 'vulnerabilidades';
  */
 export type DetectionView = 'cases' | 'alerts' | 'incidents' | 'vulnerabilities';
 /** A lista (o padrão) ou uma das análises que vieram dos Relatórios. */
-export type DetectionAnalysis = 'list' | 'summary' | 'mitre' | 'rules' | 'entities' | 'response';
+export type DetectionAnalysis = 'list' | 'summary' | 'mitre' | 'rules' | 'entities' | 'response' | 'alb';
 
 export const ANALYSIS_SLUGS: Readonly<Record<DetectionAnalysis, string | null>> = {
   list: null,
@@ -84,6 +84,8 @@ export const ANALYSIS_SLUGS: Readonly<Record<DetectionAnalysis, string | null>> 
   rules: 'regras',
   entities: 'entidades',
   response: 'resposta',
+  // Os relatórios padrão do balanceador (07/12/2026): os principais IPs e a análise de cada um.
+  alb: 'balanceador',
 };
 
 /**

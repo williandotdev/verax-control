@@ -12,7 +12,11 @@ import {
   failureRetryDelayMs,
   vaultKeyOf,
 } from './control-plane-sync.js';
-import { announcesCloudflareOauth, controlPlaneSyncTask } from './control-plane-sync-task.js';
+import {
+  announcesCloudflareOauth,
+  contributesSharedIntel,
+  controlPlaneSyncTask,
+} from './control-plane-sync-task.js';
 
 const silent = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const deps = { prisma: {} as PrismaService, plans: fixedTenantPlans(null), logger: silent };
@@ -68,6 +72,13 @@ describe('tarefa control-plane-sync no agendador do worker', () => {
     expect(announcesCloudflareOauth({ ...managed, NODE_PLATFORM: 'vm' })).toBe(false);
     expect(announcesCloudflareOauth({ ...managed, PLAN: 'interno' })).toBe(false);
     expect(announcesCloudflareOauth({ ...managed, SYNC_SOURCES: ['gcp', 'wazuh'] })).toBe(false);
+  });
+
+  it('manda os indicadores da inteligência compartilhada só do nó gerenciado de cliente', () => {
+    expect(contributesSharedIntel(base)).toBe(true);
+    // A VM do cliente (ele controla a chave e o banco) e o nó da própria Verax só recebem a lista.
+    expect(contributesSharedIntel({ ...base, NODE_PLATFORM: 'vm' })).toBe(false);
+    expect(contributesSharedIntel({ ...base, PLAN: 'interno' })).toBe(false);
   });
 
   it('esperas: 1, 2, 4... minutos, até 30', () => {

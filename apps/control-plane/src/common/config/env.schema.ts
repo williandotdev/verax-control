@@ -3,6 +3,7 @@ import {
   cloudflareOauthScopeSchema,
   cloudflareOauthScopesSchema,
   isCloudflareOauthRedirectUri,
+  isSharedIntelCidr,
   tenantSlugSchema,
 } from '@verax/shared';
 import { z } from 'zod';
@@ -571,6 +572,20 @@ const envShape = {
   CLOUDFLARE_OAUTH_TENANT_SLUGS: list(z.union([z.literal('*'), tenantSlugSchema]), 0)
     .refine((slugs) => slugs.length <= 1 || !slugs.includes('*'), { error: '* só sozinho' })
     .optional(),
+  // Inteligência compartilhada (`shared-intel/`, fase 1): o cp-worker pede aos nós os indicadores dos incidentes
+  // confirmados e publica a lista assinada. Desligada por padrão: só liga depois da linha nova dos Termos e do DPA
+  // publicada. Ligada, exige a chave de assinatura (Ed25519, PKCS #8 em PEM ou DER base64; só o cp-worker a lê, e a
+  // parte pública tem de estar fixada no código do nó, `SHARED_INTEL_PUBLIC_KEYS`). SHARED_INTEL_EXCLUDED_CIDRS: os
+  // endereços da própria Verax (além dos IPs de saída dos nós, que o plano de controle já conhece) e a lista de
+  // permissão, separados por vírgula; nenhum indicador que caia neles é publicado.
+  SHARED_INTEL_ENABLED: boolean('false'),
+  SHARED_INTEL_SIGNING_KEY: z.string().min(1).max(4096).optional(),
+  SHARED_INTEL_EXCLUDED_CIDRS: list(
+    z.string().refine((value) => isSharedIntelCidr(value), {
+      error: 'deve ser uma faixa IPv4 ou IPv6 (ex.: 203.0.113.0/24)',
+    }),
+    0,
+  ).optional(),
   // A conta do console do responsável (`cp-admin`, CP-11): o cp-worker aceita o token dela só nas operações do
   // responsável (`delete-now`, `export`, `resume`, cancelar, suspender e reativar um contrato direto), com quem agiu no
   // corpo. O console usa `WORKER_URL` para chamar.
@@ -598,8 +613,10 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
   {
     public: { secrets: ['STRIPE_WEBHOOK_SECRET', 'COOKIE_KEY'], settings: [] },
     worker: {
-      secrets: ['SMTP_PASSWORD', 'CLOUDFLARE_API_TOKEN'],
+      secrets: ['SMTP_PASSWORD', 'CLOUDFLARE_API_TOKEN', 'SHARED_INTEL_SIGNING_KEY'],
       settings: [
+        'SHARED_INTEL_ENABLED',
+        'SHARED_INTEL_EXCLUDED_CIDRS',
         'SMTP_HOST',
         'SMTP_USER',
         'MAIL_FROM',
@@ -783,6 +800,27 @@ export const envSchema = z.object(envShape).superRefine((env, ctx) => {
       path: ['NODE_SYNC_AUDIENCE'],
       message: 'com CLOUDFLARE_OAUTH_CLIENT_ID, a origem deve ser um domínio público em minúsculas',
     });
+  }
+  // A inteligência compartilhada ligada assina a lista: sem uma chave privada Ed25519, não sobe.
+  if (env.ROLE === 'worker' && env.SHARED_INTEL_ENABLED) {
+    const key = env.SHARED_INTEL_SIGNING_KEY;
+    if (key === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SHARED_INTEL_SIGNING_KEY'],
+        message: 'obrigatória com SHARED_INTEL_ENABLED=true',
+      });
+    } else {
+      try {
+        parseEd25519PrivateKey(key);
+      } catch {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SHARED_INTEL_SIGNING_KEY'],
+          message: 'deve ser uma chave privada Ed25519 (PKCS #8 em DER base64 ou PEM)',
+        });
+      }
+    }
   }
   // O grupo do SMTP é do worker (quem envia e-mail): informado o servidor, o resto é obrigatório.
   if (env.ROLE === 'worker' && env.SMTP_HOST !== undefined) {

@@ -473,6 +473,32 @@ export function createRemediationHandlers(state: MockState, stores: Map<string, 
         ),
       });
     }),
+    http.get(url('/v1/risk-acceptances/posture'), () => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const active = new Map(
+        scope.store.acceptances
+          .map(acceptanceView)
+          .filter((item) => item.subject.kind === 'posture_finding' && item.state === 'active')
+          .map((item) => [item.subject.id, item]),
+      );
+      const posture = demoPosture().get(scope.tenantId);
+      const accounts = (posture?.overview.accounts ?? []).map((account) => ({
+        accountId: account.accountId,
+        failed: account.failed,
+        accepted: 0,
+      }));
+      const items: { key: string; acceptance: RiskAcceptance }[] = [];
+      for (const check of posture?.checks ?? []) {
+        const key = postureFindingKey(check);
+        const acceptance = active.get(key);
+        if (!acceptance) continue;
+        const account = accounts.find((item) => item.accountId === check.accountId);
+        if (account) account.accepted += 1;
+        items.push({ key, acceptance });
+      }
+      return HttpResponse.json({ accounts, items });
+    }),
     http.get(url('/v1/risk-acceptances'), ({ request }) => {
       const scope = scoped();
       if ('error' in scope) return scope.error;

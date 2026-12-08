@@ -26,6 +26,7 @@ import type { TriageScenario } from './triage-engine';
 import { createUnownedHandlers, demoUnownedAlerts } from './unowned-handlers';
 import { createWafBlocksHandlers } from './waf-blocks-handlers';
 import { createWebTrafficHandlers, type MockTrafficMode } from './web-traffic';
+import { createAlbAddressHandlers } from './alb-addresses';
 
 /** Estado em memória do modo mock: quem está logado e qual cliente está selecionado. */
 export interface MockState {
@@ -165,6 +166,7 @@ export function createHandlers(state: MockState) {
     ...createAgentsHandlers(state),
     ...createPlanHandlers(state, admin),
     ...createWebTrafficHandlers(state, findings),
+    ...createAlbAddressHandlers(state, findings),
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
     ...createWafBlocksHandlers(state, findings),

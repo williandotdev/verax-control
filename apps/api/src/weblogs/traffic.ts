@@ -1,3 +1,4 @@
+import { type AddressHourRow, type AddressLine, AddressTally } from './addresses.js';
 import type { ClientClass } from './client-class.js';
 import { type SuspectLine, type SuspectOriginRow, SuspectOrigins } from './origins.js';
 
@@ -83,6 +84,8 @@ export class ObjectTraffic {
   /** O horário da linha mais recente; 0 sem nenhuma. */
   newestMs = 0;
   readonly origins = new SuspectOrigins();
+  /** Todo o tráfego por endereço (os relatórios do balanceador). */
+  readonly addresses = new AddressTally();
   private readonly lookup: CountryLookup | null;
   private readonly cells: Uint32Array;
 
@@ -114,6 +117,17 @@ export class ObjectTraffic {
   /** De onde veio a linha suspeita ou a falha de login (só o cliente direto: o endereço da CDN não diz quem foi). */
   suspect(line: SuspectLine): void {
     this.origins.see(line);
+  }
+
+  /** Uma linha na conta por endereço. */
+  address(line: AddressLine): void {
+    this.addresses.see(line);
+  }
+
+  /** Os endereços a somar no banco, na hora do intervalo. */
+  addressRows(source: { tenantId: string; sourceId: string }, slotStart: Date): AddressHourRow[] {
+    const { lookup } = this;
+    return this.addresses.rows(source, slotStart, (index) => lookup?.code(index) ?? UNKNOWN_COUNTRY);
   }
 
   /** As origens a somar no banco, na hora do intervalo. */

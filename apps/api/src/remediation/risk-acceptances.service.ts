@@ -6,6 +6,7 @@ import {
   type RiskAcceptanceCreateParsed,
   type RiskAcceptanceListQuery,
 } from '@verax/shared';
+import { z } from 'zod';
 import { AuditContext } from '../common/audit/audit-context.service.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
 import { ApiError } from '../common/http/api-error.js';
@@ -68,11 +69,12 @@ export class RiskAcceptancesService {
       select: { id: true },
     });
     if (current) throw new ApiError(HttpStatus.CONFLICT, 'Este risco já está aceito');
+    const subjectLabel = await this.subjectLabel(input.subject);
     const row = await db.riskAcceptance.create({
       data: {
         subjectKind: input.subject.kind,
         subjectId: input.subject.id,
-        subjectLabel: input.subject.label,
+        subjectLabel,
         justification: input.justification,
         // Quem aceitou vem da sessão, nunca do corpo.
         acceptedById: auth.userId,
@@ -89,6 +91,17 @@ export class RiskAcceptancesService {
       after: acceptance,
     });
     return acceptance;
+  }
+
+  /** O nome do assunto: num risco do mapa de riscos, o título que a API conhece (e 404 se não for do cliente). */
+  private async subjectLabel(subject: RiskAcceptanceCreateParsed['subject']): Promise<string> {
+    if (subject.kind !== 'risk') return subject.label;
+    const id = z.uuid().safeParse(subject.id);
+    const risk =
+      id.success &&
+      (await this.prisma.scoped().risk.findUnique({ where: { id: id.data }, select: { title: true } }));
+    if (!risk) throw new ApiError(HttpStatus.NOT_FOUND, 'Risco não encontrado');
+    return risk.title;
   }
 
   /** Revoga um aceite em vigor: o risco volta a ficar aberto na hora. */

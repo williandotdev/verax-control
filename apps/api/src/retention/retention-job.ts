@@ -52,6 +52,8 @@ export interface TenantPurgeCounts {
   baseline?: number;
   /** As origens suspeitas por hora (o mapa) com mais de 35 dias. Só aparece quando saiu alguma. */
   webSuspectOrigins?: number;
+  /** A conta por endereço e hora (os relatórios do balanceador) com mais de 35 dias. Só aparece quando saiu alguma. */
+  webAddressHours?: number;
   postureScans: number;
   postureFailures: number;
   inventorySnapshots: number;
@@ -107,6 +109,7 @@ export interface RetentionReport {
     triageOperations?: number;
     baseline?: number;
     webSuspectOrigins?: number;
+    webAddressHours?: number;
     postureScans: number;
     postureFailures: number;
     inventorySnapshots: number;
@@ -201,7 +204,7 @@ class RunBudget {
 
 const emptyTenantCounts = (): Omit<
   TenantPurgeCounts,
-  'cases' | 'triageOperations' | 'baseline' | 'webSuspectOrigins'
+  'cases' | 'triageOperations' | 'baseline' | 'webSuspectOrigins' | 'webAddressHours'
 > => ({
   incidents: 0,
   findings: 0,
@@ -583,6 +586,7 @@ export class RetentionJob {
     const triageOperations = runs.reduce((sum, { counts }) => sum + (counts.triageOperations ?? 0), 0);
     const baseline = runs.reduce((sum, { counts }) => sum + (counts.baseline ?? 0), 0);
     const webSuspectOrigins = runs.reduce((sum, { counts }) => sum + (counts.webSuspectOrigins ?? 0), 0);
+    const webAddressHours = runs.reduce((sum, { counts }) => sum + (counts.webAddressHours ?? 0), 0);
     const days = new Set(runs.flatMap(({ plan }) => (plan === null ? [] : [plan.decision.days])));
     const withoutPlan = runs.filter(({ plan }) => plan === null).length;
     return {
@@ -598,6 +602,7 @@ export class RetentionJob {
         ...(triageOperations > 0 && { triageOperations }),
         ...(baseline > 0 && { baseline }),
         ...(webSuspectOrigins > 0 && { webSuspectOrigins }),
+        ...(webAddressHours > 0 && { webAddressHours }),
         postureScans: totals.postureScans,
         postureFailures: totals.postureFailures,
         inventorySnapshots: totals.inventorySnapshots,
@@ -1144,6 +1149,11 @@ export class RetentionJob {
     if (run.canStartBatch()) {
       const origins = await this.traffic.origins.purge(tenantId, cutoffs.trafficHours);
       if (origins > 0) counts.webSuspectOrigins = (counts.webSuspectOrigins ?? 0) + origins;
+    }
+    // A conta por endereço (os relatórios do balanceador) também, com o mesmo corte.
+    if (run.canStartBatch()) {
+      const addresses = await this.traffic.addresses.purge(tenantId, cutoffs.trafficHours);
+      if (addresses > 0) counts.webAddressHours = (counts.webAddressHours ?? 0) + addresses;
     }
 
     const states: Prisma.WebEngineStateWhereInput = {
