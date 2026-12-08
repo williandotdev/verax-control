@@ -107,6 +107,11 @@ export const wafListSummarySchema = z.strictObject({
   entryCount: z.number().int().min(0),
   /** As regras que usam a lista: `<Web ACL>/<regra>`. */
   usedBy: z.array(z.string().max(260)).max(20),
+  /** A conta AWS da lista. O nó de antes (08/12/2026) não manda. */
+  accountId: z
+    .string()
+    .regex(/^\d{12}$/)
+    .optional(),
 });
 export type WafListSummary = z.infer<typeof wafListSummarySchema>;
 
@@ -139,6 +144,8 @@ export const wafBlocksQuerySchema = withPagination({
   state: z.enum(WAF_ENTRY_STATES).default('active'),
   /** Começo do endereço ou da impressão digital. */
   q: entryValue.optional(),
+  /** Uma lista só (o `id` de `overview.lists`). O nó de antes (08/12/2026) recusa o filtro (400). */
+  listId: z.uuid().optional(),
 });
 export type WafBlocksQuery = z.infer<typeof wafBlocksQuerySchema>;
 

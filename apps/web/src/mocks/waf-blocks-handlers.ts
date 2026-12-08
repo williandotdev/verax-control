@@ -12,7 +12,6 @@ import {
   type WafListSummary,
   type WafVeraxBlock,
   type WafVeraxRule,
-  wafVeraxBlocksQuerySchema,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
@@ -257,6 +256,7 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
         lists: listsOf(scope.tenantId).map((list) => ({
           ...list.summary,
           entryCount: list.entries.filter((entry) => entry.removedHoursAgo === undefined).length,
+          accountId: DEMO_ACCOUNTS.alfaProducao,
         })),
       });
     }),
@@ -270,6 +270,7 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
       const items: WafBlockEntry[] = listsOf(scope.tenantId)
         .filter((list) => list.summary.usage === query.usage)
         .filter((list) => query.origin === undefined || list.summary.origin === query.origin)
+        .filter((list) => query.listId === undefined || list.summary.id === query.listId)
         .flatMap((list) =>
           list.entries.map((entry, index) => ({
             // Um id por lista e valor: o fim do id da lista (f001...) e a posição do valor.
@@ -346,7 +347,7 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
       return HttpResponse.json(body);
     }),
 
-    // O bloqueio com aprovação (degraus 1 e 2), como na API: a prévia, a aprovação, as entradas, desfazer e o interruptor.
+    // O bloqueio com aprovação (degraus 1 e 2), como na API: a prévia, a aprovação e se o servidor tem o recurso ligado.
     http.get(url('/v1/findings/:id/waf-block'), ({ params }) => {
       const scope = scoped();
       if ('error' in scope) return scope.error;
@@ -422,75 +423,9 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
       return HttpResponse.json(block, { status: 201 });
     }),
 
-    http.get(url('/v1/waf-blocks/verax'), ({ request }) => {
-      const scope = scoped();
-      if ('error' in scope) return scope.error;
-      const parsed = wafVeraxBlocksQuerySchema.safeParse(
-        Object.fromEntries(new URL(request.url).searchParams),
-      );
-      if (!parsed.success) return problem(400, 'Filtro inválido');
-      const open = parsed.data.state === 'open';
-      const items = (verax.get(scope.tenantId) ?? []).filter((block) =>
-        open
-          ? ['pending', 'active', 'removing'].includes(block.state)
-          : ['removed', 'failed'].includes(block.state),
-      );
-      return HttpResponse.json({ items });
-    }),
-
-    http.post(url('/v1/waf-blocks/verax/undo-all'), () => {
-      const scope = scoped();
-      if ('error' in scope) return scope.error;
-      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
-        return problem(403, 'Só o administrador desfaz os bloqueios');
-      let removing = 0;
-      const now = new Date().toISOString();
-      verax.set(
-        scope.tenantId,
-        (verax.get(scope.tenantId) ?? []).map((block) => {
-          if (block.state !== 'active' && block.state !== 'pending') return block;
-          removing += 1;
-          return { ...block, state: 'removed', removedAt: now, removalReason: 'undo_all' };
-        }),
-      );
-      return HttpResponse.json({ removing, canceled: 0 }, { status: 201 });
-    }),
-
-    http.post(url('/v1/waf-blocks/verax/:id/undo'), ({ params }) => {
-      const scope = scoped();
-      if ('error' in scope) return scope.error;
-      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
-        return problem(403, 'Só o administrador desfaz um bloqueio');
-      const list = verax.get(scope.tenantId) ?? [];
-      const found = list.find((block) => block.id === params['id']);
-      if (found === undefined) return problem(404, 'Bloqueio não encontrado');
-      const undone: WafVeraxBlock = {
-        ...found,
-        state: 'removed',
-        removedAt: new Date().toISOString(),
-        removalReason: 'undo',
-      };
-      verax.set(
-        scope.tenantId,
-        list.map((block) => (block.id === found.id ? undone : block)),
-      );
-      return HttpResponse.json(undone, { status: 201 });
-    }),
-
     http.get(url('/v1/waf-blocks/settings'), () => {
       const scope = scoped();
       if ('error' in scope) return scope.error;
-      return HttpResponse.json(settingsOf(scope.tenantId));
-    }),
-
-    http.patch(url('/v1/waf-blocks/settings'), async ({ request }) => {
-      const scope = scoped();
-      if ('error' in scope) return scope.error;
-      if (!canApproveWafBlock(state.me?.role ?? 'leitura'))
-        return problem(403, 'Só o administrador liga ou desliga');
-      const body = (await request.json().catch(() => ({}))) as { enabled?: unknown };
-      if (typeof body.enabled !== 'boolean') return problem(400, 'Pedido inválido');
-      tenantEnabled.set(scope.tenantId, body.enabled);
       return HttpResponse.json(settingsOf(scope.tenantId));
     }),
   ];

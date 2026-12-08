@@ -316,12 +316,40 @@ describe('bloqueios do WAF: a leitura e a tela', () => {
     ]);
     expect(overview.accounts[0]?.webAcls[0]?.rules.map((rule) => rule.name)).toContain('BloquearAuto');
     expect(overview.lists).toHaveLength(5);
+    expect(overview.lists.every((list) => list.accountId === rowA.accountId)).toBe(true);
+
+    // Uma lista só, pelo id do resumo.
+    const auto = overview.lists.find((list) => list.name === 'BloquerAuto');
+    expect(auto).toBeDefined();
+    const onlyAuto = entriesSchema.parse(
+      (
+        await request(server)
+          .get(`/v1/waf-blocks?listId=${auto?.id ?? ''}`)
+          .set('Cookie', cookieA)
+          .expect(200)
+      ).body,
+    );
+    expect(onlyAuto.total).toBe(2);
+    expect(onlyAuto.items.every((item) => item.listId === auto?.id && item.listName === 'BloquerAuto')).toBe(
+      true,
+    );
+    await request(server).get('/v1/waf-blocks?listId=BloquerAuto').set('Cookie', cookieA).expect(400);
 
     // O cliente B não vê nada do A: a conta dele ainda não foi lida.
     const empty = entriesSchema.parse(
       (await request(server).get('/v1/waf-blocks').set('Cookie', cookieB).expect(200)).body,
     );
     expect(empty.total).toBe(0);
+    // Nem pelo id de uma lista do A.
+    const foreign = entriesSchema.parse(
+      (
+        await request(server)
+          .get(`/v1/waf-blocks?listId=${auto?.id ?? ''}`)
+          .set('Cookie', cookieB)
+          .expect(200)
+      ).body,
+    );
+    expect(foreign.total).toBe(0);
     const overviewB = wafBlocksOverviewSchema.parse(
       (await request(server).get('/v1/waf-blocks/overview').set('Cookie', cookieB).expect(200)).body,
     );

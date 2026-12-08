@@ -17,6 +17,7 @@ import { Notice, Tag } from '@/components/ui/status';
 import { useMe } from '@/features/session/session';
 import { AnalyzeAddressButton } from '@/features/alb-reports/analyze-address-button';
 import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
+import { useWafBlockingOn } from '@/features/waf-blocks/waf-blocking-api';
 import { formatCount, formatMinute, plural } from '@/lib/format';
 import { ExpectForm } from './expect-form';
 import { useSuspectOrigins } from './origin-traffic';
@@ -314,6 +315,8 @@ function Actions({
     [DETECTION_PARAMS.view]: 'alertas',
     [DETECTION_PARAMS.q]: searchOf(origin),
   });
+  // As dicas do "Bloquear IP" só com o bloqueio ligado no servidor (como o botão).
+  const blockingOn = useWafBlockingOn();
   return (
     <div className="space-y-3">
       {/* O detalhe do endereço no balanceador: todo o tráfego dele, a análise e os motivos (não a rede /24). */}
@@ -328,16 +331,20 @@ function Actions({
         </Link>
       </p>
       {origin.kind !== 'ipv4' ? (
-        <p className="text-xs text-muted-foreground">
-          O bloqueio no WAF é por endereço: agrupe por endereço para bloquear um deles.
-        </p>
+        blockingOn && (
+          <p className="text-xs text-muted-foreground">
+            O bloqueio no WAF é por endereço: agrupe por endereço para bloquear um deles.
+          </p>
+        )
       ) : origin.latestAlertId === null ? (
-        <p className="text-xs text-muted-foreground">
-          {origin.alerts === 0
-            ? 'Nenhum alerta deste endereço no período.'
-            : 'Nenhum dos alertas deste endereço no período é dos logs do balanceador.'}{' '}
-          O bloqueio no WAF sai de um alerta do balanceador, com as travas e a aprovação.
-        </p>
+        blockingOn && (
+          <p className="text-xs text-muted-foreground">
+            {origin.alerts === 0
+              ? 'Nenhum alerta deste endereço no período.'
+              : 'Nenhum dos alertas deste endereço no período é dos logs do balanceador.'}{' '}
+            O bloqueio no WAF sai de um alerta do balanceador, com as travas e a aprovação.
+          </p>
+        )
       ) : (
         <WafBlockAction findingId={origin.latestAlertId} ip={origin.origin} />
       )}

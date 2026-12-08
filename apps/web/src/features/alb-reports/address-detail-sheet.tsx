@@ -19,6 +19,7 @@ import { FINDING_STATUS_LABELS } from '@/features/findings/labels';
 import { IpReputationFacts } from '@/features/findings/finding-reputation';
 import { useMe } from '@/features/session/session';
 import { WafBlockAction } from '@/features/waf-blocks/waf-block-button';
+import { useWafBlockingOn } from '@/features/waf-blocks/waf-blocking-api';
 import { formatCount, formatMinute, plural } from '@/lib/format';
 import { ALB_WINDOW_LABELS } from './address-key';
 import { useAlbAddressDetail } from './alb-reports-api';
@@ -360,15 +361,21 @@ function Actions({ detail, canExpect }: { detail: WebAddressDetail; canExpect: b
   const ipv4 = !detail.address.includes(':');
   const latest = summary?.latestAlertId ?? null;
   const trusted = summary?.trusted === true;
+  // As dicas do "Bloquear IP" só com o bloqueio ligado no servidor (como o botão).
+  const blockingOn = useWafBlockingOn();
+  // Desligado, o botão também não aparece: sem fonte confiável a mostrar nem a marcar, o quadro não tem o que dizer.
+  if (!blockingOn && !trusted && !canExpect) return null;
   return (
     <Block title="Ações">
       {!ipv4 ? (
-        <p className="text-xs text-muted-foreground">O bloqueio no WAF é por endereço IPv4.</p>
+        blockingOn && <p className="text-xs text-muted-foreground">O bloqueio no WAF é por endereço IPv4.</p>
       ) : latest === null ? (
-        <p className="text-xs text-muted-foreground">
-          Nenhum alerta do balanceador deste endereço no período. O bloqueio no WAF sai de um alerta do
-          balanceador, com as travas e a aprovação.
-        </p>
+        blockingOn && (
+          <p className="text-xs text-muted-foreground">
+            Nenhum alerta do balanceador deste endereço no período. O bloqueio no WAF sai de um alerta do
+            balanceador, com as travas e a aprovação.
+          </p>
+        )
       ) : (
         <WafBlockAction findingId={latest} ip={detail.address} />
       )}

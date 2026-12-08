@@ -1,7 +1,6 @@
 import type { WafBlockPreview } from '@verax/shared';
 import { CircleCheck, CircleX, ShieldBan } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/status';
@@ -60,10 +59,7 @@ export function WafBlockAction({ findingId, ip }: { findingId: string; ip: strin
   if (data.veraxBlockId !== null) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="bloqueio-waf">
-        Já está na lista da Verax.{' '}
-        <Link className="underline" to="/bloqueios?verax=1">
-          Ver em Bloqueios
-        </Link>
+        Já está na lista da Verax.
       </p>
     );
   }
@@ -86,7 +82,7 @@ export function WafBlockAction({ findingId, ip }: { findingId: string; ip: strin
           if (!next) setConfirmShared(false);
         }}
         title={`Bloquear ${data.ip ?? ip} no WAF`}
-        description={`A Verax põe o IP na lista dela por ${durationText(data.durationMinutes)}${data.previousBlocks > 0 ? ` (${data.previousBlocks + 1}ª vez em 30 dias)` : ''} e tira sozinha no fim do prazo. Dá para desfazer a qualquer momento em Bloqueios.`}
+        description={`A Verax põe o IP na lista dela por ${durationText(data.durationMinutes)}${data.previousBlocks > 0 ? ` (${data.previousBlocks + 1}ª vez em 30 dias)` : ''} e tira sozinha no fim do prazo.`}
         confirmLabel="Aprovar o bloqueio"
         busyLabel="Aprovando…"
         busy={create.isPending}
@@ -104,10 +100,7 @@ export function WafBlockAction({ findingId, ip }: { findingId: string; ip: strin
         <div className="space-y-3">
           {steps.length === 0 ? (
             <Notice tone="medium" title="Nenhuma regra usa a lista da Verax">
-              <p>
-                Crie a regra na Web ACL (em Bloqueios, "Como ligar"). Sem ela, o IP não seria contado nem
-                barrado.
-              </p>
+              <p>Sem a regra da Verax na Web ACL, o IP não seria contado nem barrado.</p>
             </Notice>
           ) : (
             steps.map((rule) => (

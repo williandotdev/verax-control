@@ -3,15 +3,12 @@ import {
   type WafBlockCreate,
   wafBlockPreviewSchema,
   wafBlockSettingsSchema,
-  type WafBlockSettingsUpdate,
-  wafVeraxBlockListSchema,
   wafVeraxBlockSchema,
 } from '@verax/shared';
-import { z } from 'zod';
 import { api } from '@/lib/api';
 import { ApiRequestError } from '@/lib/api-client';
 
-/** O nó de antes do bloqueio responde 404: o botão e a seção não aparecem. */
+/** O nó de antes do bloqueio responde 404: o botão não aparece. */
 async function orNull<T>(request: Promise<T>): Promise<T | null> {
   try {
     return await request;
@@ -31,68 +28,24 @@ export function useWafBlockPreview(findingId: string, enabled: boolean) {
   });
 }
 
-function useInvalidateBlocks() {
-  const client = useQueryClient();
-  return () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ['waf-verax-blocks'] }),
-      client.invalidateQueries({ queryKey: ['waf-block-preview'] }),
-      client.invalidateQueries({ queryKey: ['waf-block-settings'] }),
-    ]);
-}
-
 export function useCreateWafBlock(findingId: string) {
-  const invalidate = useInvalidateBlocks();
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (body: WafBlockCreate) =>
       api.post(`/v1/findings/${encodeURIComponent(findingId)}/waf-block`, body, wafVeraxBlockSchema),
-    onSuccess: () => invalidate(),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['waf-block-preview'] }),
   });
 }
 
-/** As entradas da Verax (`GET /v1/waf-blocks/verax`). */
-export function useVeraxBlocks(state: 'open' | 'closed') {
-  return useQuery({
-    queryKey: ['waf-verax-blocks', state],
-    queryFn: () => orNull(api.get(`/v1/waf-blocks/verax?state=${state}`, wafVeraxBlockListSchema)),
-  });
-}
-
-export function useUndoVeraxBlock() {
-  const invalidate = useInvalidateBlocks();
-  return useMutation({
-    mutationFn: (id: string) =>
-      api.post(`/v1/waf-blocks/verax/${encodeURIComponent(id)}/undo`, {}, wafVeraxBlockSchema),
-    onSuccess: () => invalidate(),
-  });
-}
-
-export function useUndoAllVeraxBlocks() {
-  const invalidate = useInvalidateBlocks();
-  return useMutation({
-    mutationFn: () =>
-      api.post(
-        '/v1/waf-blocks/verax/undo-all',
-        {},
-        z.strictObject({ removing: z.number().int().min(0), canceled: z.number().int().min(0) }),
-      ),
-    onSuccess: () => invalidate(),
-  });
-}
-
-/** Os interruptores, a pilha de cada conta, o degrau e a regra para colar (`GET` e `PATCH /v1/waf-blocks/settings`). */
-export function useWafBlockSettings() {
-  return useQuery({
+/**
+ * Se o bloqueio com aprovação está ligado no servidor (`GET /v1/waf-blocks/settings`, `nodeEnabled`). Nasce desligado;
+ * no nó de antes (404) ou com erro, desligado. Diz se as dicas em volta do botão "Bloquear IP" aparecem.
+ */
+export function useWafBlockingOn(): boolean {
+  const settings = useQuery({
     queryKey: ['waf-block-settings'],
     queryFn: () => orNull(api.get('/v1/waf-blocks/settings', wafBlockSettingsSchema)),
+    staleTime: 5 * 60_000,
   });
-}
-
-export function useUpdateWafBlockSettings() {
-  const invalidate = useInvalidateBlocks();
-  return useMutation({
-    mutationFn: (body: WafBlockSettingsUpdate) =>
-      api.patch('/v1/waf-blocks/settings', body, wafBlockSettingsSchema),
-    onSuccess: () => invalidate(),
-  });
+  return settings.data?.nodeEnabled === true;
 }

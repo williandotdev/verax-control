@@ -26,10 +26,26 @@ afterAll(() => server.close());
 const SCOPE = '018f2c1e-0000-7000-8000-00000000a1fa';
 const NOW = new Date('2026-12-07T15:20:00.000Z');
 
-/** As respostas da demonstração, e os pedidos que chegaram. */
+/** O bloqueio com aprovação ligado ou não no servidor (`nodeEnabled`): as dicas do "Bloquear IP" dependem dele. */
+function blocking(nodeEnabled: boolean) {
+  server.use(
+    http.get(`${API_URL}/v1/waf-blocks/settings`, () =>
+      HttpResponse.json({
+        nodeEnabled,
+        tenantEnabled: false,
+        canChange: false,
+        maxEntries: 500,
+        accounts: [],
+      }),
+    ),
+  );
+}
+
+/** As respostas da demonstração, e os pedidos que chegaram. O bloqueio nasce desligado no servidor. */
 function answer({ missing = false, empty = false } = {}) {
   const asked: string[] = [];
   const params = (request: Request) => new URL(request.url).searchParams;
+  blocking(false);
   server.use(
     http.get(`${API_URL}/v1/web-logs/addresses/detail`, ({ request }) => {
       asked.push(`detail?${params(request).toString()}`);
@@ -107,6 +123,7 @@ describe('relatórios do balanceador', () => {
 
   it('o detalhe abre com a análise, a reputação e as ações', async () => {
     answer();
+    blocking(true);
     renderView();
     await screen.findByRole('region', { name: 'Tabela: Principais IPs' });
     await userEvent.click(
@@ -117,10 +134,23 @@ describe('relatórios do balanceador', () => {
       'ferramenta de ataque: nuclei',
     );
     expect(within(sheet).getByText('Spamhaus DROP')).toBeVisible();
-    expect(within(sheet).getByRole('heading', { name: 'Ações' })).toBeVisible();
+    expect(await within(sheet).findByRole('heading', { name: 'Ações' })).toBeVisible();
     // Sem alerta do balanceador, o bloqueio explica de onde ele sai; quem analisa não marca fonte confiável.
     expect(within(sheet).getByText(/O bloqueio no WAF sai de um alerta do balanceador/)).toBeVisible();
     expect(within(sheet).queryByRole('button', { name: 'Marcar como fonte confiável' })).toBeNull();
+  });
+
+  it('com o bloqueio desligado no servidor (o padrão), quem analisa não vê o quadro Ações vazio', async () => {
+    answer();
+    renderView();
+    await screen.findByRole('region', { name: 'Tabela: Principais IPs' });
+    await userEvent.click(
+      within(rowOf('203.0.113.12')).getByRole('button', { name: 'Abrir o detalhe de 203.0.113.12' }),
+    );
+    const sheet = await screen.findByRole('dialog', { name: '203.0.113.12' });
+    expect(await within(sheet).findByRole('list', { name: 'Motivos' })).toBeVisible();
+    expect(within(sheet).queryByRole('heading', { name: 'Ações' })).toBeNull();
+    expect(within(sheet).queryByText(/O bloqueio no WAF/)).toBeNull();
   });
 
   it('sem balanceador autorizado, o estado vazio; num nó de antes, o aviso', async () => {

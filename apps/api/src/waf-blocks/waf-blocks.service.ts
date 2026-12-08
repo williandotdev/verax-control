@@ -64,6 +64,7 @@ export class WafBlocksService {
           protected: true,
           entryCount: true,
           usedBy: true,
+          cloudAccount: { select: { accountId: true } },
         },
         orderBy: [{ usage: 'asc' }, { name: 'asc' }],
         take: 1000,
@@ -103,6 +104,7 @@ export class WafBlocksService {
         protected: list.protected,
         entryCount: list.entryCount,
         usedBy: usedByOf(list.usedBy),
+        accountId: list.cloudAccount.accountId,
       })),
     };
   }
@@ -113,6 +115,7 @@ export class WafBlocksService {
       removedAt: query.state === 'active' ? null : { not: null },
       ...(query.kind !== undefined && { kind: query.kind }),
       ...(query.q !== undefined && { value: { startsWith: query.q.toLowerCase() } }),
+      ...(query.listId !== undefined && { listId: query.listId }),
       list: {
         usage: query.usage,
         ...(query.state === 'active' && { missingSince: null }),
