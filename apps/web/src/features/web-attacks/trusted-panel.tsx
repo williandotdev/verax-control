@@ -28,6 +28,7 @@ import {
 } from './web-logs-api';
 import {
   NEVER_SILENCED_RULES,
+  NOT_COUNTED_RULES,
   SILENCED_RULES,
   WEB_TRUSTED_KIND_TEXTS,
   webLogsErrorText,
@@ -206,6 +207,11 @@ function TrustedForm({
             <strong>Nunca cala:</strong>{' '}
             {formatList(NEVER_SILENCED_RULES.map((rule) => inSentence(webRuleTitle(rule))))}. Um endereço de
             confiança também pode ser invadido.
+          </p>
+          <p>
+            Nas regras por rota, o tráfego desta fonte nem entra na conta:{' '}
+            {formatList(NOT_COUNTED_RULES.map((rule) => inSentence(webRuleTitle(rule))))}. É assim que a sua
+            integração por script deixa de parecer um cliente novo.
           </p>
         </Notice>
       )}

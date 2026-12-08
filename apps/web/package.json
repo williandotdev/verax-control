@@ -18,6 +18,7 @@
     "test:e2e:sites": "playwright test -c playwright.sites.config.ts"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "5.3.1",
     "@tanstack/react-query": "5.105.0",
     "@verax/shared": "workspace:*",
     "@verax/ui-theme": "workspace:*",

@@ -88,6 +88,12 @@ export const TENANT_SCOPED_MODELS = [
   // O histórico do cliente (a linha de base): só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'tenantBaselineTrack',
   'tenantBaseline',
+  // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
+  // escolhido; o cliente lê e comenta pelo dele.
+  'risk',
+  'riskComment',
+  'riskReview',
+  'maturityAssessment',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 

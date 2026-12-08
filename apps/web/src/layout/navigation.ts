@@ -5,7 +5,9 @@ import {
   Boxes,
   Building2,
   Cloud,
+  FileText,
   Gauge,
+  Grid3x3,
   Inbox,
   ListChecks,
   type LucideIcon,
@@ -59,6 +61,22 @@ export const NAVIGATION: NavGroup[] = [
       { to: '/bloqueios', label: 'Bloqueios', icon: ShieldBan, permission: 'findings:read', badge: 'Novo' },
       { to: '/postura', label: 'Postura cloud', icon: ShieldCheck, permission: 'posture:read' },
       { to: '/ativos', label: 'Ativos e identidades', icon: Boxes, permission: 'assets:read' },
+    ],
+  },
+  // Gestão (08/12/2026): o acompanhamento da Verax com o cliente, a "gestão" do playbook comercial. O relatório executivo
+  // (a semana ou o mês em poucos números e o PDF da reunião) vale para todos os papéis.
+  {
+    label: 'Gestão',
+    items: [
+      {
+        to: '/relatorio-executivo',
+        label: 'Relatório executivo',
+        icon: FileText,
+        permission: 'reports:read',
+      },
+      // Riscos: o mapa de riscos (com a revisão trimestral) e a maturidade do vCISO. A permissão é a da postura (todos os
+      // papéis leem): uma nova iria no `/v1/me`, que o painel de antes recusaria. Quem escreve, a API confere.
+      { to: '/riscos', label: 'Riscos', icon: Grid3x3, permission: 'posture:read', badge: 'Novo' },
     ],
   },
   // R-09: grupos curtos no lugar de "Administração" (nenhum endereço muda). Quem só lê deixa de ver "Administração".

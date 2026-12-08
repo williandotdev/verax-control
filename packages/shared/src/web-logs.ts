@@ -453,7 +453,20 @@ export type WebTrustedSourceUpdate = z.infer<typeof webTrustedSourceUpdateSchema
 
 // --- Rotas declaradas ---
 
-export const WEB_ROUTE_KINDS = ['login', 'mfa', 'reset', 'signup', 'api_token', 'ignore'] as const;
+/**
+ * O que a rota é. `login` a `api_token` são rotas de entrada (força bruta e acesso depois de falhas); `ignore` só diz que a
+ * rota não é de login; `sensitive` é a rota de dinheiro ou de gestão (saldo, saque, conciliação, estorno, relatórios): não é
+ * login, e o acesso fora do padrão dela vira alerta (990412). Os códigos de falha e de sucesso só valem nas de entrada.
+ */
+export const WEB_ROUTE_KINDS = [
+  'login',
+  'mfa',
+  'reset',
+  'signup',
+  'api_token',
+  'ignore',
+  'sensitive',
+] as const;
 export type WebRouteKind = (typeof WEB_ROUTE_KINDS)[number];
 export const WEB_ROUTE_METHODS = ['ANY', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type WebRouteMethod = (typeof WEB_ROUTE_METHODS)[number];

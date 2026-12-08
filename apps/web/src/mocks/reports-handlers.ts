@@ -1,5 +1,9 @@
 import {
   coverageReport,
+  DEFAULT_EXECUTIVE_PERIOD_KIND,
+  executiveReportQuerySchema,
+  isFuturePeriod,
+  lastClosedPeriodStart,
   entitiesReport,
   exceptionKey,
   exceptionsReport,
@@ -22,6 +26,7 @@ import { API_URL } from '@/lib/env';
 import type { AdminStore } from './admin';
 import type { DemoCases } from './case-store';
 import type { CaseWorlds } from './cases-handlers';
+import { demoExecutiveReport } from './executive-report';
 import { demoBaseSeverity, demoCloseReason } from './finding-assessment';
 import type { MockState } from './handlers';
 import { type IncidentState, incidentSummaries } from './incidents-handlers';
@@ -113,6 +118,23 @@ export function createReportHandlers(
   worlds: CaseWorlds,
 ) {
   return [
+    // O relatório executivo (08/12/2026): um período inteiro de dados fictícios, antes do `:kind` como na API.
+    http.get(url('/v1/reports/executive'), ({ request }) => {
+      if (!state.me) return problem(401, 'Não autenticado');
+      const tenantId = state.me.scopeTenantId;
+      if (!tenantId) return problem(409, 'Selecione um cliente para continuar', 'TENANT_REQUIRED');
+      const query = executiveReportQuerySchema.safeParse(
+        Object.fromEntries(new URL(request.url).searchParams),
+      );
+      if (!query.success) return problem(400, 'Período inválido');
+      const now = new Date();
+      const kind = query.data.kind ?? DEFAULT_EXECUTIVE_PERIOD_KIND;
+      const start = query.data.start ?? lastClosedPeriodStart(kind, now);
+      if (isFuturePeriod(kind, start, now)) return problem(400, 'O período do relatório ainda não começou');
+      const tenantName =
+        admin.tenants.find((tenant) => tenant.id === tenantId)?.name ?? 'Cliente de demonstração';
+      return HttpResponse.json(demoExecutiveReport(kind, start, now, tenantName));
+    }),
     http.get(url('/v1/reports/:kind'), ({ params, request }) => {
       if (!state.me) return problem(401, 'Não autenticado');
       const tenantId = state.me.scopeTenantId;

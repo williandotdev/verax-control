@@ -31,6 +31,8 @@ const METHOD_OPTIONS = WEB_ROUTE_METHODS.map((method) => ({
 }));
 /** O formulário da rota nova aberto, no lugar do ID da que está sendo alterada. */
 const NEW = 'nova';
+/** A rota sensível não é de login: os códigos de falha e de sucesso não valem nela. */
+const usesCodes = (kind: WebRouteKind): boolean => kind !== 'sensitive';
 
 interface FormValues {
   kind: WebRouteKind;
@@ -98,8 +100,9 @@ function RouteForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const failureCodes = parseCodes(values.failureCodes);
-    const successCodes = parseCodes(values.successCodes);
+    const codes = usesCodes(values.kind);
+    const failureCodes = codes ? parseCodes(values.failureCodes) : [];
+    const successCodes = codes ? parseCodes(values.successCodes) : [];
     const multiplier = parseMultiplier(values.multiplier);
     const found: Record<string, string> = {
       ...(failureCodes === null && { failureCodes: 'Códigos de 100 a 599, separados por vírgula.' }),
@@ -192,24 +195,28 @@ function RouteForm({
             />
           </>
         )}
-        <Field
-          label="Códigos de falha"
-          hint="As respostas que querem dizer que não entrou. Vazio: o Verax usa os de sempre."
-          value={values.failureCodes}
-          onChange={set('failureCodes')}
-          error={errors['failureCodes']}
-          inputMode="numeric"
-          autoComplete="off"
-        />
-        <Field
-          label="Códigos de sucesso"
-          hint="As respostas que querem dizer que entrou. O mesmo código não pode estar nos dois."
-          value={values.successCodes}
-          onChange={set('successCodes')}
-          error={errors['successCodes']}
-          inputMode="numeric"
-          autoComplete="off"
-        />
+        {usesCodes(values.kind) && (
+          <>
+            <Field
+              label="Códigos de falha"
+              hint="As respostas que querem dizer que não entrou. Vazio: o Verax usa os de sempre."
+              value={values.failureCodes}
+              onChange={set('failureCodes')}
+              error={errors['failureCodes']}
+              inputMode="numeric"
+              autoComplete="off"
+            />
+            <Field
+              label="Códigos de sucesso"
+              hint="As respostas que querem dizer que entrou. O mesmo código não pode estar nos dois."
+              value={values.successCodes}
+              onChange={set('successCodes')}
+              error={errors['successCodes']}
+              inputMode="numeric"
+              autoComplete="off"
+            />
+          </>
+        )}
         <Field
           label="Multiplicador dos limites desta rota"
           hint="1 é o padrão. Multiplica também o do balanceador."
@@ -271,7 +278,8 @@ export function RoutesPanel({
       <p className="text-muted-foreground">
         Diga onde se entra na sua aplicação e como ela responde: a força bruta e o acesso depois de muitas
         falhas ficam mais precisos. Sem nenhuma rota declarada, o Verax reconhece sozinho as de nome comum
-        (login, entrar, signin).
+        (login, entrar, signin). Declare também as rotas sensíveis (saldo, saque, conciliação, estorno,
+        relatórios): o acesso fora do padrão a elas vira alerta.
       </p>
       <p role="status" className="text-xs text-muted-foreground">
         {plural(items.length, 'rota declarada', 'rotas declaradas')} de {limit}.
@@ -290,10 +298,21 @@ export function RoutesPanel({
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {route.host === null ? 'Todos os hosts' : 'Só este host'}
-                    {route.method === 'ANY' && ', qualquer método'}. Falha:{' '}
-                    {route.failureCodes.length > 0 ? route.failureCodes.join(', ') : 'os códigos de sempre'}.
-                    Sucesso:{' '}
-                    {route.successCodes.length > 0 ? route.successCodes.join(', ') : 'os códigos de sempre'}.
+                    {route.method === 'ANY' && ', qualquer método'}.
+                    {usesCodes(route.kind) && (
+                      <>
+                        {' '}
+                        Falha:{' '}
+                        {route.failureCodes.length > 0
+                          ? route.failureCodes.join(', ')
+                          : 'os códigos de sempre'}
+                        . Sucesso:{' '}
+                        {route.successCodes.length > 0
+                          ? route.successCodes.join(', ')
+                          : 'os códigos de sempre'}
+                        .
+                      </>
+                    )}
                     {route.multiplier !== 1 && ` Multiplicador ${formatMultiplier(route.multiplier)}.`}
                   </p>
                   {canWrite && (

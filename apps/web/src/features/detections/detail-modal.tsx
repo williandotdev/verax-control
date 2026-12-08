@@ -1,3 +1,4 @@
+import { GUIDANCE_PERMISSION } from '@verax/shared';
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { type ReactNode, useEffect, useRef } from 'react';
@@ -43,6 +44,7 @@ function useIncidentContent(id: string | null): DetailContent {
         key={incident.data.id}
         incident={incident.data}
         canWrite={me?.permissions.includes('incidents:write') === true}
+        canGuide={me?.permissions.includes(GUIDANCE_PERMISSION) === true}
       />
     ),
   };

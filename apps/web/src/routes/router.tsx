@@ -33,6 +33,10 @@ const PosturePage = lazyPage(
   () => import('@/pages/posture-page'),
   (m) => m.PosturePage,
 );
+const ExecutiveReportPage = lazyPage(
+  () => import('@/pages/executive-report-page'),
+  (m) => m.ExecutiveReportPage,
+);
 const AssetsPage = lazyPage(
   () => import('@/pages/assets-page'),
   (m) => m.AssetsPage,
@@ -77,6 +81,10 @@ const AuditPage = lazyPage(
   () => import('@/pages/audit-page'),
   (m) => m.AuditPage,
 );
+const RisksPage = lazyPage(
+  () => import('@/pages/risks-page'),
+  (m) => m.RisksPage,
+);
 const WafBlocksPage = lazyPage(
   () => import('@/pages/waf-blocks-page'),
   (m) => m.WafBlocksPage,
@@ -114,6 +122,8 @@ const pageByPath: Partial<Record<string, ComponentType>> = {
   '/bloqueios': WafBlocksPage,
   '/postura': PosturePage,
   '/ativos': AssetsPage,
+  '/relatorio-executivo': ExecutiveReportPage,
+  '/riscos': RisksPage,
   '/cadastros/clientes': TenantsPage,
   '/cadastros/usuarios': UsersPage,
   '/cadastros/contas': CloudAccountsPage,
