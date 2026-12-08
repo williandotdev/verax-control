@@ -24,7 +24,13 @@ import {
   awsPermissionDetailText,
   awsSourceName,
 } from '@/features/admin/aws-onboarding-labels';
-import { awsSourceOutReason, isHighVolumeSource } from '@/features/admin/aws-sources';
+import { AWS_REGIONS_SECTION_ID } from '@/features/admin/aws-account-view';
+import {
+  type AwsExcludedRegions,
+  awsSourceOutReason,
+  isHighVolumeSource,
+  NO_EXCLUDED_REGIONS,
+} from '@/features/admin/aws-sources';
 import { Tag } from '@/features/admin/aws-ui';
 import { CommandBlock } from '@/features/admin/command-block';
 import { AlbPrefixFix } from '@/features/web-attacks/alb-logging-steps';
@@ -90,10 +96,31 @@ export function SourceNotes({ source, omit = [] }: { source: AwsSource; omit?: r
 
 /**
  * Por que uma fonte disponível ficou fora da leitura sem ninguém a ter tirado (`awsSourceOutReason`), quando a nota dela
- * ainda não diz: o volume alto, o grupo pesado à espera do leitor de passagem, o teto de leitura da conta.
+ * ainda não diz: o volume alto, o grupo pesado à espera do leitor de passagem, o teto de leitura da conta, a região
+ * fora da leitura (com o caminho para a aba "Regiões").
  */
-export function SourceOutReason({ source, sources }: { source: AwsSource; sources: readonly AwsSource[] }) {
-  const reason = awsSourceOutReason(source, sources);
+export function SourceOutReason({
+  source,
+  sources,
+  excluded = NO_EXCLUDED_REGIONS,
+}: {
+  source: AwsSource;
+  sources: readonly AwsSource[];
+  /** As regiões fora da leitura da conta (`useAwsExcludedRegions`). */
+  excluded?: AwsExcludedRegions;
+}) {
+  const reason = awsSourceOutReason(source, sources, excluded);
+  if (reason === 'region_excluded') {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Região fora da leitura: a região {source.region} foi tirada da leitura, em{' '}
+        <a href={`#${AWS_REGIONS_SECTION_ID}`} className="underline">
+          Regiões
+        </a>
+        . Para ler esta fonte, devolva a região à leitura antes.
+      </p>
+    );
+  }
   const text = reason === null ? undefined : AWS_SOURCE_OUT_REASON_TEXTS[reason];
   return text === undefined ? null : <p className="text-xs text-muted-foreground">{text}</p>;
 }

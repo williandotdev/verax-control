@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AWS_BUCKET_ERROR_CODES, type AwsConnectionErrorCode, parseAwsConnectionError } from '@verax/shared';
 import { SyncLease } from '../alerts/finding-store.js';
 import { AwsConnectionError, STS_FALLBACK_REGION, type WebIdentityCredentials } from '../aws/web-identity.js';
+import { readRegionsOf, REGION_EXCLUSIONS_SELECT } from '../aws/onboarding/region-exclusions.js';
 import { type Backoff, CollectorCursors, type CursorKey } from '../collectors/collector-cursor.js';
 import { errorKind } from '../common/logger/error-kind.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
@@ -115,6 +116,7 @@ const ACCOUNT_SELECT = {
   regions: true,
   connection: true,
   connectionError: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -341,7 +343,8 @@ export class AwsInventorySync {
     ownership: AbortController,
   ): Promise<string | null> {
     const startedAt = this.now();
-    const regions = inventoryRegions(row.regions);
+    // A região fora da leitura (a aba "Regiões") não é lida: nem o inventário, nem a postura, nem a entrada no papel.
+    const regions = inventoryRegions(readRegionsOf(row));
     const home = regions[0] ?? STS_FALLBACK_REGION;
     let clients: InventoryRunClients | null = null;
     try {

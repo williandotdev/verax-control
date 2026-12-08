@@ -112,14 +112,17 @@ function readByDefaultData(now: Date) {
   } as const;
 }
 
-/** Quanto ainda cabe de fontes lidas na conta: as de bucket e os grupos de logs de cada leitor. */
-interface ReadRoom {
+/**
+ * Quanto ainda cabe de fontes lidas na conta: as de bucket e os grupos de logs de cada leitor. Também é o que decide quem
+ * volta à leitura com uma região devolvida (`cloud-accounts/aws-regions.service.ts`).
+ */
+export interface ReadRoom {
   s3: number;
   wazuh: number;
   passthrough: number;
 }
 
-async function readRoom(
+export async function readRoom(
   db: Prisma.TransactionClient,
   cloudAccountId: string,
   features: Readonly<AwsSourceFeatures> | undefined,
@@ -140,7 +143,7 @@ async function readRoom(
 }
 
 /** Reserva o lugar da fonte nos tetos; false quando não cabe. A fonte lida por API não tem teto. */
-function takeRoom(
+export function takeRoom(
   room: ReadRoom,
   kind: AwsSourceKind,
   details: AwsSourceDetails,
@@ -179,7 +182,7 @@ const READ_PRIORITY_CATEGORIES: readonly AwsLogGroupCategory[] = [
 /** Nos buckets (um teto só): a trilha e o export do GuardDuty antes dos outros. */
 const READ_PRIORITY_KINDS: readonly AwsSourceKind[] = ['cloudtrail', 'guardduty_export'];
 
-function readPriority(source: Pick<DiscoveredSource, 'kind' | 'details'>): number {
+export function readPriority(source: Pick<DiscoveredSource, 'kind' | 'details'>): number {
   const rank = <T>(list: readonly T[], item: T | undefined): number => {
     const index = item === undefined ? -1 : list.indexOf(item);
     return index < 0 ? list.length : index;

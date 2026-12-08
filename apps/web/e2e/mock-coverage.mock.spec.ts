@@ -18,7 +18,7 @@ const AUDIT_ENTRY = '018f2c1e-0000-7000-8000-0000000d0002';
 const AWS_ACCOUNT = '018f2c1e-0000-7000-8000-0000000c0001';
 const GCP_ACCOUNT = '018f2c1e-0000-7000-8000-0000000c0004';
 const CLOUDFLARE_ACCOUNT = '018f2c1e-0000-7000-8000-0000000c0005';
-const AWS_TABS = ['visao-geral', 'fontes', 'autorizar', 'ataques-web', 'conexao', 'avancado'];
+const AWS_TABS = ['visao-geral', 'fontes', 'autorizar', 'regioes', 'ataques-web', 'conexao', 'avancado'];
 
 /** As telas de quem administra o cliente (a equipe da Verax vê também as do grupo Verax). */
 const CLIENT_PATHS = [

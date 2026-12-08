@@ -145,7 +145,8 @@ describe('balanceadores: a estimativa antes de autorizar', () => {
     const estimate = { ...pendingOf(ready(14)), requestedAt: iso(-ESTIMATE_SLOW_AFTER_MS + 1_000) };
     const { webLogs } = open({ sources: [source], web: [webSourceFixture(source, { estimate })] });
     await available();
-    expect(await row('loja-alb').findByText(/Costuma levar menos de um minuto/)).toBeInTheDocument();
+    // A linha ganha a caixa quando a estimativa chega (a leitura das regiões da conta corre junto).
+    expect(await screen.findByText(/Costuma levar menos de um minuto/)).toBeInTheDocument();
     expect(row('loja-alb').getByText(/Enquanto isso, a anterior/)).toBeInTheDocument();
     expect(box('loja-alb')).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(10_000));

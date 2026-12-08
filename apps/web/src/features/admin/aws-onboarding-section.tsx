@@ -18,9 +18,15 @@ import { AwsConnectPanel, AwsWaitingPanel } from '@/features/admin/aws-connect-p
 import { AwsDiscoveryResults } from '@/features/admin/aws-discovery-results';
 import { useSourceRetry } from '@/features/admin/aws-hooks';
 import { AwsKeySteps } from '@/features/admin/aws-key-steps';
-import { useAwsOnboarding, useAwsVerify } from '@/features/admin/aws-onboarding-api';
+import {
+  awsRegionsKey,
+  useAwsOnboarding,
+  useAwsRegions,
+  useAwsVerify,
+} from '@/features/admin/aws-onboarding-api';
 import { awsOnboardingErrorText } from '@/features/admin/aws-onboarding-labels';
 import { AwsOnboardingChecks, AwsOnboardingStatus } from '@/features/admin/aws-onboarding-status';
+import { AwsRegionsPanel } from '@/features/admin/aws-regions';
 import { AwsSourceGroups } from '@/features/admin/aws-source-groups';
 import { AwsSourceMonitor } from '@/features/admin/aws-source-monitor';
 import { groupAwsSources } from '@/features/admin/aws-sources';
@@ -43,7 +49,7 @@ const ACCOUNT_LIST_KEYS = ['admin-cloud-accounts', SOURCE_ATTENTION_KEY, 'cloud-
  * Quando o estado da conta, a descoberta ou as regiões mudam numa releitura, as listas de contas são relidas: o selo da
  * conexão e as regiões monitoradas do cadastro acompanham o que o servidor gravou.
  */
-function useAccountListRefresh(onboarding: AwsOnboarding | undefined): void {
+function useAccountListRefresh(accountId: string, onboarding: AwsOnboarding | undefined): void {
   const queryClient = useQueryClient();
   const signature =
     onboarding === undefined
@@ -54,9 +60,11 @@ function useAccountListRefresh(onboarding: AwsOnboarding | undefined): void {
     if (signature === null) return;
     if (previous.current !== null && previous.current !== signature) {
       for (const key of ACCOUNT_LIST_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+      // As regiões que a descoberta achou e as fontes de cada uma (a aba "Regiões") também.
+      void queryClient.invalidateQueries({ queryKey: awsRegionsKey(accountId) });
     }
     previous.current = signature;
-  }, [signature, queryClient]);
+  }, [signature, queryClient, accountId]);
 }
 
 /**
@@ -147,7 +155,9 @@ export function AwsOnboardingSection({
   const choice = useAwsChoice(account.id, query.data);
   // Um pedido de conferência para a conta inteira: a fonte muda de lista quando a resposta chega.
   const retry = useSourceRetry(account.id, query.data?.discoveryAvailable ?? true);
-  useAccountListRefresh(query.data);
+  useAccountListRefresh(account.id, query.data);
+  // As regiões da conta (a aba "Regiões"): null no nó de antes dela, que não tem a rota.
+  const regions = useAwsRegions(account.id);
   const { refetch } = query;
   useOnboardingRefresh(
     account,
@@ -193,6 +203,12 @@ export function AwsOnboardingSection({
   // A conta já conectada (entrou alguma vez e tem fonte autorizada) abre em abas. A primeira conexão segue o passo a
   // passo, do "Conectar" à autorização das primeiras fontes, numa página só.
   const { authorized, groups } = groupAwsSources(onboarding.sources);
+  const regionsPanel = (
+    <AwsRegionsPanel account={account} sources={onboarding.sources} canWrite={canWrite} query={regions} />
+  );
+  // A lista de regiões aparece quando chega (ou quando a leitura falha, com o erro); sem a rota (o nó de antes, 404),
+  // não aparece: nada ali seria verdade.
+  const hasRegions = regions.data != null || (regions.data === undefined && regions.error != null);
   if (layout && connectedBefore && authorized.length > 0) {
     const balancers = authorized.filter((source) => source.kind === 'elb_logs' && source.collectable).length;
     const listed = discovered || onboarding.sources.length > 0;
@@ -247,6 +263,16 @@ export function AwsOnboardingSection({
           </p>
         ),
       },
+      ...(hasRegions
+        ? [
+            {
+              value: 'regioes',
+              label: 'Regiões',
+              ...(regions.data != null && { count: regions.data.regions.length }),
+              content: regionsPanel,
+            } satisfies AwsAccountTabItem,
+          ]
+        : []),
       ...(balancers > 0
         ? [
             {
@@ -290,7 +316,8 @@ export function AwsOnboardingSection({
       },
       { value: 'avancado', label: 'Avançado', content: layout.advanced },
     ];
-    // Sem balanceador autorizado, a aba "Ataques web" não existe: o endereço que apontava para ela abre a visão geral.
+    // Sem balanceador autorizado, a aba "Ataques web" não existe (nem a "Regiões", no nó de antes dela): o endereço que
+    // apontava para ela abre a visão geral.
     const shown = items.some((item) => item.value === layout.tab) ? layout.tab : 'visao-geral';
     return <AwsAccountTabs tab={shown} onTabChange={layout.onTabChange} items={items} />;
   }
@@ -337,6 +364,9 @@ export function AwsOnboardingSection({
           <AwsSourceGroups account={account} onboarding={onboarding} canWrite={canWrite} retry={retry} />
         </>
       )}
+      {/* Sem as abas, a lista de regiões vem depois das fontes: é por ela que volta a região tirada da leitura (com
+          todas as fontes fora, a conta perde as abas). */}
+      {hasRegions && (discovered || onboarding.sources.length > 0) && regionsPanel}
 
       {!keyMode && (state === 'disconnected' || (state === 'not_started' && connectedBefore)) && (
         <details className="space-y-3">

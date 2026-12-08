@@ -32,6 +32,7 @@ import {
   serializeChosenCapabilities,
 } from '../aws/onboarding/chosen-capabilities.js';
 import { deriveAwsOnboarding } from '../aws/onboarding/onboarding-state.js';
+import { loadExcludedRegions } from '../aws/onboarding/region-exclusions.js';
 import {
   accountCapabilities,
   gatedSource,
@@ -306,6 +307,7 @@ export class AwsOnboardingService {
     // A fonte que já está autorizada fica como está (quem autorizou e desde quando não mudam).
     const pending = rows.filter((row) => !isAuthorizedRow(row) || row.state === 'source_missing');
     for (const row of pending) this.assertAuthorizable(row, confirmed);
+    await this.assertRegionsRead(id, pending);
     await this.assertWithinLimits(id, pending);
     const acknowledgements = new Map((input.webLogs ?? []).map((item) => [item.sourceId, item]));
     if (rows.some((row) => !isWebSource(row) && acknowledgements.has(row.id))) {
@@ -402,6 +404,8 @@ export class AwsOnboardingService {
     const row = await this.findSource(id, sourceId);
     this.assertNotLegacy(row);
     this.assertDiscovers(account);
+    // A fonte de uma região fora da leitura não é lida na AWS, nem para conferir a permissão.
+    await this.assertRegionsRead(id, [row]);
     const now = new Date();
     if (
       row.probeRequestedAt === null &&
@@ -507,6 +511,22 @@ export class AwsOnboardingService {
         HttpStatus.BAD_REQUEST,
         'Confirme cada fonte sensível, uma a uma, para autorizá-la.',
         'SENSITIVE_CONFIRMATION_REQUIRED',
+      );
+    }
+  }
+
+  /**
+   * Nenhuma fonte do pedido é de uma região fora da leitura (a aba "Regiões"): enquanto ela está fora, nada dela entra
+   * na leitura nem é conferido na AWS. A região volta antes.
+   */
+  private async assertRegionsRead(cloudAccountId: string, rows: readonly SourceRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    const excluded = await loadExcludedRegions(this.prisma.scoped(), cloudAccountId);
+    if (rows.some((row) => excluded.has(row.region))) {
+      throw refusal(
+        HttpStatus.CONFLICT,
+        'Esta fonte é de uma região fora da leitura. Devolva a região à leitura, na aba Regiões, antes.',
+        'SOURCE_REGION_EXCLUDED',
       );
     }
   }

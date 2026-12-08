@@ -52,6 +52,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'cloud_account.aws_source_revoked': 'Removeu uma fonte de log da conta AWS da leitura',
   'cloud_account.aws_source_retry': 'Pediu a conferência da permissão de uma fonte de log da conta AWS',
   'cloud_account.aws_source_collection': 'Mudou o estado da coleta de uma fonte da conta AWS',
+  'cloud_account.aws_region_excluded': 'Tirou uma região da conta AWS da leitura',
+  'cloud_account.aws_region_included': 'Devolveu uma região da conta AWS à leitura',
   // Ataques web pelos logs do balanceador: a configuração do cliente.
   'web_logs.settings_update': 'Alterou o modo ou os limites da detecção de ataques web de um balanceador',
   'web_logs.estimate_request': 'Pediu a estimativa de volume de um balanceador',

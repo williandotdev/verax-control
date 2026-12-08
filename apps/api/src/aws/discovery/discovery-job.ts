@@ -29,6 +29,13 @@ import {
 } from '../onboarding/onboarding-view.js';
 import type { AwsReaderFacts } from '../aws-connection-check.js';
 import { readerFactsChanged, recordReaderFacts } from '../onboarding/reader-facts.js';
+import {
+  excludedRegionsOf,
+  homeRegionOf,
+  loadExcludedRegions,
+  readRegionsOf,
+  REGION_EXCLUSIONS_SELECT,
+} from '../onboarding/region-exclusions.js';
 import { readReaderTags, TEMPLATE_V1_FACTS } from '../reader-tags.js';
 import { AwsConnectionError, type AwsReaderCredentials, STS_FALLBACK_REGION } from '../web-identity.js';
 import type { CatalogueContext } from './catalogue.js';
@@ -39,6 +46,7 @@ import {
   type DiscoveryResult,
   type DiscoveryTarget,
   DiscoveryUnavailable,
+  withoutExcludedRegions,
 } from './discovery.js';
 import {
   DISCOVERY_RUN_SELECT,
@@ -142,6 +150,7 @@ const ACCOUNT_SELECT = {
   awsCapabilities: true,
   awsCapabilitiesCheckedAt: true,
   awsDiscoveredRegions: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -180,7 +189,9 @@ function targetOf(account: AccountRow, features: Readonly<AwsSourceFeatures> | u
     account.awsCapabilitiesCheckedAt === null ? null : accountCapabilities(account.awsCapabilities);
   return {
     accountId: account.accountId,
-    regions: account.regions,
+    // A região fora da leitura não é lida, nem como a de partida.
+    regions: readRegionsOf(account),
+    excludedRegions: [...excludedRegionsOf(account)],
     capabilities,
     templateOutdated: isAwsTemplateOutdated(account.awsTemplateVersion),
     // Do modelo 6, todo grupo do CloudWatch Logs da conta; antes, só os etiquetados.
@@ -222,6 +233,8 @@ interface ProbeSession {
   clients: DiscoveryRunClients;
   context: CatalogueContext;
   templateOutdated: boolean;
+  /** As regiões fora da leitura da conta: a fonte de uma delas não é lida (o pedido só é desfeito). */
+  excludedRegions: ReadonlySet<string>;
 }
 
 /**
@@ -480,7 +493,7 @@ export class AwsDiscovery {
       await this.finish(run, startedAt, [{ service: 'run', region: 'global', code }]);
       return this.failed(report, code);
     }
-    const home = account.regions.find(isAwsRegion) ?? STS_FALLBACK_REGION;
+    const home = homeRegionOf(account, STS_FALLBACK_REGION);
     let clients: DiscoveryRunClients | null = null;
     try {
       // A entrada no papel primeiro: recusada, nenhuma outra chamada.
@@ -585,7 +598,7 @@ export class AwsDiscovery {
   private persist(
     run: DiscoveryRunRow,
     account: AccountRow,
-    result: DiscoveryResult,
+    found: DiscoveryResult,
     startedAt: Date,
     facts: AwsReaderFacts | null,
   ): Promise<ApplyReport | 'stale' | 'lost'> {
@@ -599,6 +612,8 @@ export class AwsDiscovery {
           select: { regions: true, awsDiscoveredRegions: true, origin: true },
         });
         if (current === null) return 'stale';
+        // A região tirada da leitura enquanto a descoberta rodava (o lock da conta é o mesmo do painel): nada dela entra.
+        const result = withoutExcludedRegions(found, await loadExcludedRegions(db, account.id));
         const now = this.now();
         // A execução já rodou com estas tags: a mudança entra na trilha, sem pedir outra descoberta.
         if (facts !== null) {
@@ -721,7 +736,8 @@ export class AwsDiscovery {
           sessions.set(row.cloudAccountId, session);
         }
         let reading: SourceReading | null = null;
-        if (session !== null) {
+        // A fonte de uma região fora da leitura não é lida na AWS: o pedido só é desfeito.
+        if (session !== null && !session.excludedRegions.has(row.region)) {
           try {
             reading = await readSource(
               {
@@ -784,7 +800,7 @@ export class AwsDiscovery {
       select: ACCOUNT_SELECT,
     });
     if (account === null || !entersRole(account)) return null;
-    const home = account.regions.find(isAwsRegion) ?? STS_FALLBACK_REGION;
+    const home = homeRegionOf(account, STS_FALLBACK_REGION);
     let clients: DiscoveryRunClients | null = null;
     try {
       const session = await this.credentials.session(account.accountId, home, signal);
@@ -816,6 +832,7 @@ export class AwsDiscovery {
       return {
         clients,
         templateOutdated: target.templateOutdated,
+        excludedRegions: excludedRegionsOf(account),
         context: {
           accountId: target.accountId,
           legacyBuckets: target.legacyBuckets,

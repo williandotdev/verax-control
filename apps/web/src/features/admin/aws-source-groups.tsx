@@ -4,12 +4,13 @@ import {
   type AwsOnboarding,
   type AwsSource,
   type CloudAccount,
+  isAwsSourceRegionExcluded,
 } from '@verax/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { AwsLogGroupList } from '@/features/admin/aws-log-groups';
-import { type SourceRetry, useNow } from '@/features/admin/aws-hooks';
+import { type SourceRetry, useAwsExcludedRegions, useNow } from '@/features/admin/aws-hooks';
 import { useAwsAuthorizeSources } from '@/features/admin/aws-onboarding-api';
 import {
   AWS_SOURCE_COLLECTION_NOTES,
@@ -41,6 +42,7 @@ import {
   isAuthorizableSource,
   isCoveredByGuardDutyApi,
   isHighVolumeSource,
+  isInExcludedRegion,
   isRecommendedSource,
   repeatsHighVolumeNote,
 } from '@/features/admin/aws-sources';
@@ -321,6 +323,8 @@ export function AwsSourceGroups({
   const authorize = useAwsAuthorizeSources(account.id);
   const { sources } = onboarding;
   const { authorized, groups, logGroups } = useMemo(() => groupAwsSources(sources), [sources]);
+  // A fonte de uma região fora da leitura (a aba "Regiões") diz o motivo e não tem "Ler": só volta com a região.
+  const excluded = useAwsExcludedRegions(account.id);
   const canAuthorize = canWrite && account.status === 'active';
   const queryClient = useQueryClient();
   const hasBalancers = groups.available.some((source) => source.kind === 'elb_logs');
@@ -331,7 +335,7 @@ export function AwsSourceGroups({
   const estimateOf = (source: AwsSource): UsableEstimate | null =>
     source.kind === 'elb_logs' ? usableEstimate(webById.get(source.id), now) : null;
   const isSelectable = (source: AwsSource): boolean =>
-    isAuthorizableSource(source) && (source.kind !== 'elb_logs' || estimateOf(source) !== null);
+    isAuthorizableSource(source, excluded) && (source.kind !== 'elb_logs' || estimateOf(source) !== null);
   // Só o que ainda pode ser autorizado conta como escolhido: a fonte que mudou numa releitura (ou a estimativa que venceu)
   // sai da escolha.
   const selected = sources.filter((source) => picked.has(source.id) && isSelectable(source));
@@ -406,12 +410,14 @@ export function AwsSourceGroups({
     );
   };
   const retryButton = (source: AwsSource) =>
-    canAuthorize ? <RetryButton source={source} retry={retry} /> : undefined;
+    canAuthorize && !isInExcludedRegion(source, excluded) ? (
+      <RetryButton source={source} retry={retry} />
+    ) : undefined;
 
   const total = Object.values(groups).reduce((sum, list) => sum + list.length, 0) + logGroups.length;
   // O que a regra da leitura por padrão aceitava e não coube no teto: o aviso vem antes das listas.
   const overLimit = [...groups.available, ...logGroups].filter(
-    (source) => awsSourceOutReason(source, sources) === 'read_limit',
+    (source) => awsSourceOutReason(source, sources, excluded) === 'read_limit',
   ).length;
   const tooMany = selected.length > AWS_AUTHORIZE_MAX_SOURCES;
   const authorizedBalancers = authorized.filter((source) => source.kind === 'elb_logs').length;
@@ -472,7 +478,7 @@ export function AwsSourceGroups({
             const covered = isCoveredByGuardDutyApi(source, sources);
             const balancer = source.kind === 'elb_logs';
             const selectable =
-              canAuthorize && isAuthorizableSource(source) && (!balancer || web.data != null);
+              canAuthorize && isAuthorizableSource(source, excluded) && (!balancer || web.data != null);
             const waiting = balancer && !isSelectable(source);
             return (
               <li key={source.id} className="flex items-start gap-2 px-3 py-2">
@@ -515,22 +521,27 @@ export function AwsSourceGroups({
                     source={source}
                     omit={
                       repeatsHighVolumeNote(groups.available, index) ||
-                      awsSourceOutReason(source, sources) === 'high_volume'
+                      awsSourceOutReason(source, sources, excluded) === 'high_volume'
                         ? ['high_volume']
                         : []
                     }
                   />
-                  <SourceOutReason source={source} sources={sources} />
+                  <SourceOutReason source={source} sources={sources} excluded={excluded} />
                   {balancer && (
                     <EstimateStep source={source} web={webById.get(source.id)} canWrite={canAuthorize} />
                   )}
                   {balancer && web.data != null && (
                     <AlbLoggingOwned source={source} canWrite={canAuthorize} />
                   )}
-                  {source.authorization.revokedAt !== null && (
+                  {source.authorization.revokedAt !== null && !isAwsSourceRegionExcluded(source) && (
                     <p className="text-xs text-muted-foreground">
                       Removida da leitura em {formatDate(source.authorization.revokedAt)}. Pode voltar a ser
                       lida.
+                    </p>
+                  )}
+                  {isAwsSourceRegionExcluded(source) && source.authorization.revokedAt !== null && (
+                    <p className="text-xs text-muted-foreground">
+                      Saiu da leitura junto com a região, em {formatDate(source.authorization.revokedAt)}.
                     </p>
                   )}
                   {/* O balanceador entra só pela caixa: ele pede a ciência da estimativa de volume. */}
@@ -552,6 +563,7 @@ export function AwsSourceGroups({
         <AwsLogGroupList
           account={account}
           onboarding={onboarding}
+          excluded={excluded}
           logGroups={logGroups}
           picked={picked}
           onToggle={toggle}

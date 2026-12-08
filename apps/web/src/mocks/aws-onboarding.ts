@@ -2,6 +2,8 @@ import {
   AWS_BUCKET_ERROR_CODES,
   AWS_CONNECT_WINDOW_MS,
   AWS_DISCOVERY_MANUAL_INTERVAL_MS,
+  AWS_MAX_EXCLUDED_REGIONS,
+  AWS_REGION_EXCLUDED_STATE_CODE,
   AWS_LOG_GROUP_CATEGORY_WEIGHT,
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
@@ -15,7 +17,9 @@ import {
   AWS_SOURCE_LEGACY_RESOURCE,
   AWS_SOURCE_NONE_RESOURCE,
   AWS_SOURCE_RETRY_INTERVAL_MS,
+  type AwsAccountRegions,
   awsConnectSchema,
+  awsRegionParamSchema,
   type AwsCredentialMode,
   type AwsDiscoveryError,
   type AwsDiscoveryRun,
@@ -42,6 +46,7 @@ import {
   type CloudAccount,
   isAwsSourceActiveState,
   isAwsSourceCollectable,
+  isAwsSourceRegionExcluded,
   isAwsTemplateOutdated,
   LOG_SOURCES,
   type LogSource,
@@ -140,6 +145,8 @@ export interface AwsFake {
   discoveryDueAt: number | null;
   /** Quando foi o último "Verificar de novo" de cada fonte: a API aceita um a cada 30 s por fonte. */
   probeRequests: Map<string, number>;
+  /** As regiões fora da leitura (a aba "Regiões"), com quando saíram: a descoberta e os coletores não passam por elas. */
+  excludedRegions: Map<string, string>;
 }
 
 export type AwsOnboardingStore = Map<string, AwsFake>;
@@ -769,7 +776,9 @@ const keyOf = (source: Pick<AwsSource, 'kind' | 'region' | 'resourceId'>): strin
  * estava autorizada, e some se não estava.
  */
 function storeDiscovery(account: CloudAccount, fake: AwsFake, now: number): void {
-  const found = discoveredSources(account, fake);
+  // Como na API: a região fora da leitura não é lida, e o que já se sabia dela fica como estava.
+  const excluded = (region: string) => fake.excludedRegions.has(region);
+  const found = discoveredSources(account, fake).filter((item) => !excluded(item.region));
   const seen = new Set<string>();
   for (const item of found) {
     const fresh = sourceRow(item, now);
@@ -802,6 +811,7 @@ function storeDiscovery(account: CloudAccount, fake: AwsFake, now: number): void
   }
   fake.sources = fake.sources.filter((row) => {
     if (row.origin === 'legacy' || seen.has(keyOf(row)) || fake.frozen.has(row.id)) return true;
+    if (excluded(row.region)) return true;
     if (isAuthorized(row)) {
       row.missingSince ??= iso(now);
       setState(row, 'source_missing', 'not_found', now);
@@ -1019,6 +1029,7 @@ function readByDefault(fake: AwsFake, now: number): void {
 /** Uma fonte só, pela regra da leitura por padrão (a descoberta e o "Verificar de novo"). */
 function readSourceByDefault(fake: AwsFake, source: AwsSource, now: number): void {
   if (source.origin !== 'discovered' || fake.frozen.has(source.id)) return;
+  if (fake.excludedRegions.has(source.region)) return;
   if (source.authorization.authorizedAt !== null || source.authorization.revokedAt !== null) return;
   if (!awsSourceReadByDefault(source, FEATURES)) return;
   source.authorization = { authorizedAt: iso(now), authorizedBy: null, revokedAt: null };
@@ -1178,6 +1189,7 @@ function emptyFake(accountId: string): AwsFake {
     troubled: null,
     discoveryDueAt: null,
     probeRequests: new Map(),
+    excludedRegions: new Map(),
   };
 }
 
@@ -1878,6 +1890,37 @@ export interface AwsOnboardingMockDeps {
 }
 
 /** As rotas do onboarding da AWS no mock, com os mesmos status e códigos de recusa da API. */
+/**
+ * A lista de regiões da conta, como a API (`AwsRegionsService`): as da descoberta, as do cadastro, as das fontes e as
+ * que estão fora, cada uma com as fontes e as lidas.
+ */
+export function awsRegionsView(account: CloudAccount, fake: AwsFake): AwsAccountRegions {
+  const names = new Set<string>([
+    ...fake.discoveredRegions,
+    ...account.regions,
+    ...fake.excludedRegions.keys(),
+  ]);
+  for (const source of fake.sources) {
+    if (source.origin === 'discovered' && source.region !== AWS_SOURCE_GLOBAL_REGION)
+      names.add(source.region);
+  }
+  const regions = [...names].map((region) => {
+    const inRegion = fake.sources.filter(
+      (source) => source.origin === 'discovered' && source.region === region,
+    );
+    const excludedAt = fake.excludedRegions.get(region) ?? null;
+    return {
+      region,
+      read: excludedAt === null,
+      excludedAt,
+      sources: inRegion.length,
+      readSources: inRegion.filter(isAuthorized).length,
+    };
+  });
+  regions.sort((a, b) => b.sources - a.sources || a.region.localeCompare(b.region));
+  return { cloudAccountId: account.id, regions };
+}
+
 export function createAwsOnboardingHandlers({
   store,
   findAccount,
@@ -1905,6 +1948,15 @@ export function createAwsOnboardingHandlers({
     source.origin === 'legacy'
       ? refusal(409, 'Esta fonte é um bucket do cadastro da conta: altere-o no cadastro.', 'SOURCE_LEGACY')
       : null;
+  const regionExcluded = (fake: AwsFake, rows: readonly AwsSource[]) =>
+    rows.some((row) => fake.excludedRegions.has(row.region))
+      ? refusal(
+          409,
+          'Esta fonte é de uma região fora da leitura. Devolva a região à leitura antes.',
+          'SOURCE_REGION_EXCLUDED',
+        )
+      : null;
+  const regionOf = (value: unknown) => awsRegionParamSchema.safeParse(value);
 
   return [
     http.get(url('/v1/cloud-accounts/:id/aws/onboarding'), ({ params }) => {
@@ -1984,6 +2036,8 @@ export function createAwsOnboardingHandlers({
         if (refusedLegacy) return refusedLegacy;
       }
       const pending = rows.filter((row) => !isAuthorized(row) || row.state === 'source_missing');
+      const outside = regionExcluded(fake, pending);
+      if (outside) return outside;
       for (const row of pending) {
         if (!row.collectable || (row.kind === 'elb_logs' && !webLogs.enabled())) {
           return refusal(409, 'Este tipo de fonte ainda não é coletado.', 'SOURCE_NOT_COLLECTABLE');
@@ -2089,7 +2143,7 @@ export function createAwsOnboardingHandlers({
       const fake = awsFakeOf(store, account);
       const row = fake.sources.find((source) => source.id === params['sourceId']);
       if (row === undefined) return problem(404, 'Fonte não encontrada');
-      const blocked = legacy(row) ?? notConnected(account);
+      const blocked = legacy(row) ?? notConnected(account) ?? regionExcluded(fake, [row]);
       if (blocked) return blocked;
       const now = Date.now();
       const last = fake.probeRequests.get(row.id);
@@ -2105,6 +2159,67 @@ export function createAwsOnboardingHandlers({
         fake.probeRequests.set(row.id, now);
       }
       return view(account, 202);
+    }),
+
+    // A aba "Regiões": a lista, e tirar ou devolver uma região inteira, com as mesmas recusas da API.
+    http.get(url('/v1/cloud-accounts/:id/aws/regions'), ({ params }) => {
+      const found = load(params['id'], null);
+      return found.ok
+        ? HttpResponse.json(awsRegionsView(found.account, awsFakeOf(store, found.account)))
+        : found.error;
+    }),
+
+    http.post(url('/v1/cloud-accounts/:id/aws/regions/:region/exclude'), ({ params, request }) => {
+      const found = load(params['id'], request);
+      if (!found.ok) return found.error;
+      const region = regionOf(params['region']);
+      if (!region.success) return problem(400, 'Dados inválidos');
+      const fake = awsFakeOf(store, found.account);
+      if (fake.excludedRegions.has(region.data)) {
+        return refusal(409, 'Esta região já está fora da leitura.', 'REGION_ALREADY_EXCLUDED');
+      }
+      if (fake.excludedRegions.size >= AWS_MAX_EXCLUDED_REGIONS) {
+        return refusal(409, 'Esta conta já tem o máximo de regiões fora da leitura.', 'REGION_LIMIT_REACHED');
+      }
+      const now = Date.now();
+      fake.excludedRegions.set(region.data, iso(now));
+      for (const row of fake.sources) {
+        if (row.region !== region.data) continue;
+        row.probeRequestedAt = null;
+        if (row.origin !== 'discovered' || !isAuthorized(row)) continue;
+        row.authorization = { ...row.authorization, revokedAt: iso(now) };
+        row.health = { ...NO_HEALTH };
+        fake.frozen.delete(row.id);
+        setState(row, 'revoked', AWS_REGION_EXCLUDED_STATE_CODE, now);
+      }
+      return HttpResponse.json(awsRegionsView(found.account, fake));
+    }),
+
+    http.post(url('/v1/cloud-accounts/:id/aws/regions/:region/include'), ({ params, request }) => {
+      const found = load(params['id'], request);
+      if (!found.ok) return found.error;
+      const { account } = found;
+      const region = regionOf(params['region']);
+      if (!region.success) return problem(400, 'Dados inválidos');
+      const refused = inactive(account, 'Reative o monitoramento antes de devolver uma região.');
+      if (refused) return refused;
+      const fake = awsFakeOf(store, account);
+      if (!fake.excludedRegions.delete(region.data)) {
+        return refusal(409, 'Esta região já está na leitura.', 'REGION_NOT_EXCLUDED');
+      }
+      // As fontes que saíram com a região voltam a partir de hoje; o balanceador não (pede a estimativa de novo).
+      const now = Date.now();
+      for (const row of fake.sources) {
+        if (row.region !== region.data || !isAwsSourceRegionExcluded(row)) continue;
+        if (row.kind === 'elb_logs' || !row.collectable) {
+          setState(row, 'revoked', null, now);
+          continue;
+        }
+        row.authorization = { ...row.authorization, revokedAt: null };
+        row.collectFrom = iso(now).slice(0, 10);
+        setState(row, 'authorized', 'awaiting_collector', now);
+      }
+      return HttpResponse.json(awsRegionsView(account, fake));
     }),
   ];
 }

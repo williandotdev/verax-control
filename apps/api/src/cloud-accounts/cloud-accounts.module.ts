@@ -8,6 +8,8 @@ import { GcpServiceAccountKeyCheck } from '../gcp/gcp-key-check.js';
 import { PlanModule } from '../plan/plan.module.js';
 import { AwsOnboardingController } from './aws-onboarding.controller.js';
 import { AwsOnboardingService } from './aws-onboarding.service.js';
+import { AwsRegionsController } from './aws-regions.controller.js';
+import { AwsRegionsService } from './aws-regions.service.js';
 import { CloudAccountsController } from './cloud-accounts.controller.js';
 import { CloudAccountsService } from './cloud-accounts.service.js';
 import { CloudCredentialsController } from './cloud-credentials.controller.js';
@@ -21,12 +23,14 @@ import { CloudflareOauthController } from './cloudflare-oauth.controller.js';
     CloudAccountsController,
     CloudCredentialsController,
     AwsOnboardingController,
+    AwsRegionsController,
     CloudflareOauthController,
     CloudflareAccountController,
   ],
   providers: [
     CloudAccountsService,
     AwsOnboardingService,
+    AwsRegionsService,
     CredentialIntakeService,
     CloudflareOauthSettings,
     CloudflareConnectService,

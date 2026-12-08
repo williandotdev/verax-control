@@ -151,6 +151,7 @@ model Tenant {
   /// Onboarding self-service da AWS: as execuções da descoberta e as fontes de log de cada conta.
   awsDiscoveryRuns         AwsDiscoveryRun[]
   awsSources               AwsSource[]
+  awsRegionExclusions      AwsRegionExclusion[]
   cloudflareAttempts       CloudflareConnectAttempt[]
   cloudflareGrants         CloudflareGrant[]
   cloudflareZones          CloudflareZone[]
@@ -465,6 +466,8 @@ model CloudAccount {
   credential               CloudCredential?
   awsDiscoveryRuns         AwsDiscoveryRun[]
   awsSources               AwsSource[]
+  /// As regiões fora da leitura (a aba "Regiões"): nenhuma fonte delas é lida nem descoberta.
+  awsRegionExclusions      AwsRegionExclusion[]
   /// Cloudflare: a autorização por OAuth de onde a conta é lida; null na conta com token colado. Só conta do Cloudflare
   /// (CHECK da migration). Chave estrangeira composta: o banco recusa a concessão de outro cliente e recusa apagar uma
   /// concessão ainda em uso (quem apaga solta as contas antes).
@@ -720,6 +723,29 @@ model AwsSource {
   @@unique([id, tenantId])
   @@index([tenantId])
   @@index([cloudAccountId, state])
+}
+
+/// Uma região da AWS fora da leitura de uma conta (a aba "Regiões" do painel, pedido do responsável de 08/12/2026;
+/// `packages/shared/src/aws-regions.ts`). Enquanto a linha existe, nenhuma fonte da região é lida nem descoberta, e o nó
+/// não chama a AWS nela: a regra fica num ponto só da API (`aws/onboarding/region-exclusions.ts`), que a descoberta, a
+/// sondagem, o inventário, a conferência da conexão e a lista do Wazuh usam. As fontes que estavam na leitura saem dela
+/// como na revogação pelo painel, com o motivo `region_excluded`, e voltam com a região. Devolver a região apaga a linha.
+/// Quem tirou e quando ficam aqui e na trilha (`cloud_account.aws_region_excluded` e `aws_region_included`).
+model AwsRegionExclusion {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @db.Uuid
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  cloudAccountId String       @db.Uuid
+  /// Chave estrangeira composta (conta e cliente): o banco recusa a exclusão de um cliente na conta de outro.
+  cloudAccount   CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  /// A região da AWS (nunca `global`: o que é da conta inteira não sai por região).
+  region         String       @db.VarChar(32)
+  excludedAt     DateTime     @default(now()) @db.Timestamptz(3)
+  /// O usuário que tirou a região da leitura.
+  excludedBy     String       @db.VarChar(64)
+
+  @@unique([cloudAccountId, region])
+  @@index([tenantId])
 }
 
 /// Cursor de um coletor (fase 2): até onde cada fluxo de cada conta já foi lido e quando ler de novo. Um por conta,

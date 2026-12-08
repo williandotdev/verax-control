@@ -2187,6 +2187,33 @@ pedida pelo sistema e não entra no limite de 5 min da manual; o que a contém �
 ou em curso por conta, e no máximo um "Tentar de novo" a cada 30 s por fonte (429 `SOURCE_RETRY_RATE_LIMITED`; o
 horário do último pedido fica em `lastProbeRequestAt`, que a resposta não desfaz).
 
+### Regiões fora da leitura (aba "Regiões", 08/12/2026)
+
+O cliente tira da leitura uma região inteira da conta e a devolve depois (`packages/shared/src/aws-regions.ts`). A
+escolha fica no banco do nó (`AwsRegionExclusion`: conta, região, quem e quando; com o escopo do cliente), e não no
+`node.conf`: o nó gerenciado não muda nada na instalação. As rotas são próprias, com as permissões de sempre:
+`GET …/aws/regions` (`cloud_accounts:read`), `POST …/aws/regions/:region/exclude` e `…/include`
+(`cloud_accounts:write`), auditadas como `cloud_account.aws_region_excluded` e `…_included`. A resposta do onboarding
+não ganhou campo (o painel de antes continua lendo o nó novo).
+
+- **Tirar:** as fontes da região que estavam na leitura saem dela como no "Remover da leitura" (revogadas), com o
+  motivo `region_excluded`; a sondagem pedida numa delas é desfeita. Assim, todo coletor que lê por fonte (o Wazuh do
+  nó, a API dos serviços de achados, a leitura de passagem, os logs do ALB) para sem regra própria. Na tela, elas saem
+  de "Fontes lidas" e aparecem em "Fora da leitura" com o motivo "região fora da leitura", sem o "Ler": a autorização e
+  o "Tentar de novo" de uma fonte da região são recusados (409 `SOURCE_REGION_EXCLUDED`).
+- **O que chama a AWS por região** respeita a lista pela regra única de `aws/onboarding/region-exclusions.ts`
+  (`readRegionsOf`, `homeRegionOf`): a descoberta (não lê a região, e a gravação a confere de novo sob o lock da conta,
+  sem marcar como sumido o que já se sabia dela), a sondagem, a conferência da conexão, o inventário e a postura, os
+  achados do Security Hub (o achado de uma região de fora é ignorado) e a região de partida das sessões. A trilha de
+  todas as regiões lida pelo Wazuh deixa de listar a região de fora; guardada nela, sai junto (a tela avisa antes).
+- **Devolver:** a exclusão sai, e as fontes que saíram com a região voltam a partir do dia da volta (sem histórico),
+  nos tetos e na ordem de valor da leitura por padrão; o balanceador (que pede a ciência da estimativa), o tipo que o nó
+  não coleta e o que não cabe no teto ficam fora, como o que alguém tirou. A que alguém tirou sozinha antes continua
+  fora. Na conta em que o nó entra, uma descoberta é pedida.
+- **Fica de fora:** o que não tem região (`global`: o IAM, as Web ACLs do CloudFront, os buckets do cadastro, lidos pelo
+  prefixo de todas as regiões) e as leituras pedidas à mão num balanceador (estimativa e log do ALB), que já são de uma
+  fonte só.
+
 ### Estado da conta e conferências
 
 `GET …/aws/onboarding` devolve o estado da conta, derivado pela API a cada leitura (`aws/onboarding/onboarding-state.ts`,

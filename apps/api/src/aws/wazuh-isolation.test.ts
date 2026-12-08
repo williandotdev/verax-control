@@ -83,6 +83,7 @@ function account(accountId: string, sources: WazuhSourceRow[]): WazuhAccountRow 
     collectionError: null,
     awsSources: sources,
     awsDiscoveryRuns: [{ regions: ['sa-east-1', 'us-east-1'] }],
+    awsRegionExclusions: [],
   };
 }
 

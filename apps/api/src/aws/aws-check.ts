@@ -20,6 +20,7 @@ import type {
 import { requestAwsDiscovery } from './discovery/discovery-runs.js';
 import { syncLegacyAwsSources } from './onboarding/legacy-sources.js';
 import { readerFactsChanged, recordReaderFacts } from './onboarding/reader-facts.js';
+import { readRegionsOf, REGION_EXCLUSIONS_SELECT } from './onboarding/region-exclusions.js';
 
 /** A cada 30 s: o "Verificar" do painel é respondido logo, e o painel consulta a conta enquanto espera. */
 export const AWS_CHECK_INTERVAL_MS = 30_000;
@@ -143,6 +144,7 @@ const ACCOUNT_SELECT = {
   awsConnectRequestedAt: true,
   awsTemplateVersion: true,
   awsCapabilities: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -192,7 +194,8 @@ function targetOf(row: AccountRow, daily: boolean): AwsCheckTarget {
   return {
     cloudAccountId: row.id,
     accountId: row.accountId,
-    regions: row.regions,
+    // As conferências por região (e a entrada no papel) não chamam a AWS numa região fora da leitura.
+    regions: readRegionsOf(row),
     buckets: { cloudtrail: row.cloudtrailBucket, guardduty: row.guarddutyBucket, waf: row.wafBucket },
     daily,
   };

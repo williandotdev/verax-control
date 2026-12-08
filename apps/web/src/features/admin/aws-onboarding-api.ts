@@ -1,5 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  type AwsAccountRegions,
+  awsAccountRegionsSchema,
   type AwsConnect,
   type AwsOnboarding,
   awsOnboardingSchema,
@@ -9,6 +11,7 @@ import {
   cloudAccountSchema,
 } from '@verax/shared';
 import { api } from '@/lib/api';
+import { ApiRequestError } from '@/lib/api-client';
 import { AWS_READER_TEMPLATE_URL } from './aws-reader-template';
 
 /**
@@ -91,6 +94,7 @@ export function awsOnboardingPollInterval(
 }
 
 const onboardingKey = (accountId: string) => ['aws-onboarding', accountId] as const;
+export const awsRegionsKey = (accountId: string) => ['aws-regions', accountId] as const;
 const connectKey = (accountId: string) => ['aws-connect', accountId] as const;
 const path = (accountId: string, rest: string) =>
   `/v1/cloud-accounts/${encodeURIComponent(accountId)}/aws/${rest}`;
@@ -125,6 +129,8 @@ function useOnboardingWrite<TInput>(
       await queryClient.cancelQueries({ queryKey: onboardingKey(accountId) });
       queryClient.setQueryData(onboardingKey(accountId), onboarding);
       for (const key of ACCOUNT_LIST_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+      // A contagem de fontes de cada região (a aba "Regiões") acompanha a leitura.
+      void queryClient.invalidateQueries({ queryKey: awsRegionsKey(accountId) });
     },
   });
 }
@@ -221,3 +227,50 @@ export function useAwsReaderTemplate(enabled = true) {
     refetchOnWindowFocus: false,
   });
 }
+
+/**
+ * As regiões da conta, lidas e fora da leitura, com as fontes de cada uma (`GET …/aws/regions`, a aba "Regiões"). O nó
+ * de antes da aba responde 404: aqui isso é `null` ("não existe neste nó"), e nunca um erro na tela.
+ */
+export function useAwsRegions(accountId: string, enabled = true) {
+  return useQuery({
+    queryKey: awsRegionsKey(accountId),
+    queryFn: async (): Promise<AwsAccountRegions | null> => {
+      try {
+        return await api.get(path(accountId, 'regions'), awsAccountRegionsSchema);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    enabled,
+  });
+}
+
+/**
+ * Tirar uma região da leitura ou devolvê-la: a resposta é a lista de regiões já gravada, e é ela que a tela passa a
+ * mostrar. As fontes da região mudaram de lugar (saíram da leitura, ou voltaram): o estado do onboarding é relido.
+ */
+function useRegionWrite(accountId: string, action: 'exclude' | 'include') {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (region: string) =>
+      api.post(
+        path(accountId, `regions/${encodeURIComponent(region)}/${action}`),
+        undefined,
+        awsAccountRegionsSchema,
+      ),
+    onSuccess: async (regions) => {
+      await queryClient.cancelQueries({ queryKey: awsRegionsKey(accountId) });
+      queryClient.setQueryData(awsRegionsKey(accountId), regions);
+      void queryClient.invalidateQueries({ queryKey: onboardingKey(accountId) });
+      for (const key of ACCOUNT_LIST_KEYS) void queryClient.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+/** "Tirar da leitura" uma região inteira. */
+export const useAwsExcludeRegion = (accountId: string) => useRegionWrite(accountId, 'exclude');
+
+/** "Devolver à leitura" uma região que estava fora. */
+export const useAwsIncludeRegion = (accountId: string) => useRegionWrite(accountId, 'include');

@@ -17,6 +17,11 @@ import {
 import type { Prisma } from '../generated/prisma/client.js';
 import { COLLECTING_TENANT } from '../tenants/tenant-status.js';
 import { sourceDetails } from './onboarding/onboarding-view.js';
+import {
+  excludedRegionsOf,
+  readRegionsOf,
+  REGION_EXCLUSIONS_SELECT,
+} from './onboarding/region-exclusions.js';
 
 /**
  * As fontes da AWS que o Wazuh do nó lê (fase 2, PR-V4', e o onboarding self-service): o que o CLI `wazuh-sources`
@@ -250,6 +255,8 @@ export const WAZUH_ACCOUNT_SELECT = {
     orderBy: { finishedAt: 'desc' },
     take: 1,
   },
+  // As regiões fora da leitura: saem das regiões da trilha de todas as regiões e do profile da conta.
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 export type WazuhAccountRow = Prisma.CloudAccountGetPayload<{ select: typeof WAZUH_ACCOUNT_SELECT }>;
 
@@ -419,13 +426,18 @@ function prefixOf(
   return valid ? { ok: true, prefix } : { ok: false, code: 'unsupported_name' };
 }
 
-/** As regiões de uma trilha: a dela ou, na de todas as regiões, as habilitadas na conta (as que o módulo aceita). */
+/**
+ * As regiões de uma trilha: a dela ou, na de todas as regiões, as habilitadas na conta (as que o módulo aceita), sem as
+ * fora da leitura (a aba "Regiões": os eventos delas ficam no bucket, sem leitura).
+ */
 function trailRegions(row: WazuhSourceRow, details: AwsSourceDetails, account: WazuhAccountRow): string[] {
   if (details.multiRegion !== true) return supportedRegion(row.region) ? [row.region] : [];
   const enabled = account.awsDiscoveryRuns[0]?.regions ?? [];
-  // Sem as regiões da descoberta, as monitoradas da conta. A da trilha entra sempre.
+  const excluded = excludedRegionsOf(account);
+  // Sem as regiões da descoberta, as monitoradas da conta. A da trilha entra sempre (fora da leitura, a trilha também
+  // estaria: a região levou a fonte junto).
   const regions = new Set([row.region, ...(enabled.length > 0 ? enabled : account.regions)]);
-  return [...regions].filter(supportedRegion).sort();
+  return [...regions].filter((region) => supportedRegion(region) && !excluded.has(region)).sort();
 }
 
 function awsLogsObjects(
@@ -693,7 +705,8 @@ export function planWazuhSources(
 
   for (const account of rows) {
     // A API exige ao menos uma região; a busca já exige o início da coleta.
-    const region = account.regions[0];
+    // A primeira região lida do cadastro (com todas fora da leitura, a primeira do cadastro: as fontes da conta inteira).
+    const region = readRegionsOf(account)[0] ?? account.regions[0];
     if (region === undefined || account.ingestFrom === null) continue;
     const entries = new Map<string, WazuhS3Entry>();
     const groups = new Map<string, WazuhLogGroupsEntry>();

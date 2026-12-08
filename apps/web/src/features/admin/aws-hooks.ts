@@ -6,7 +6,8 @@ import {
   type PrefilledTemplate,
   prefilledReaderTemplate,
 } from '@/features/admin/aws-connect';
-import { useAwsReaderTemplate, useAwsRetrySource } from '@/features/admin/aws-onboarding-api';
+import { useAwsReaderTemplate, useAwsRegions, useAwsRetrySource } from '@/features/admin/aws-onboarding-api';
+import { type AwsExcludedRegions, NO_EXCLUDED_REGIONS } from '@/features/admin/aws-sources';
 import { ApiRequestError } from '@/lib/api-client';
 
 /**
@@ -122,4 +123,19 @@ export function useSourceRetry(accountId: string, available = true): SourceRetry
     secondsLeft: (sourceId) => Math.max(0, Math.ceil(((until.get(sourceId) ?? 0) - now) / 1_000)),
     error: mutation.error && failed !== undefined ? { sourceId: failed, error: mutation.error } : null,
   };
+}
+
+/**
+ * As regiões fora da leitura da conta (a aba "Regiões"), para as listas de fontes dizerem o motivo e não oferecerem o
+ * "Ler" de uma fonte delas. Vazia enquanto a lista não chegou e no nó de antes da aba: a API recusa do mesmo jeito.
+ */
+export function useAwsExcludedRegions(accountId: string): AwsExcludedRegions {
+  const { data } = useAwsRegions(accountId);
+  return useMemo(
+    () =>
+      data == null
+        ? NO_EXCLUDED_REGIONS
+        : new Set(data.regions.filter((region) => !region.read).map((region) => region.region)),
+    [data],
+  );
 }

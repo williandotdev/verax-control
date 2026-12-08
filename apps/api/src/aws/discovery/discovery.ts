@@ -82,6 +82,10 @@ import { ReadOnlyViolation } from './read-only.js';
  * - **O que some:** uma fonte só é dada como sumida quando a leitura que a acharia terminou (`covered`); a região que
  *   falhou não apaga nem muda o que a descoberta anterior viu nela.
  * - **Sondagens:** depois do catálogo, a permissão de cada fonte (`probes.ts`).
+ * - **Regiões fora da leitura** (a aba "Regiões"; `onboarding/region-exclusions.ts`): não são lidas nem sondadas, e
+ *   nenhuma fonte delas sai daqui, nem a que um serviço de outra região aponta para lá (o grupo de logs de uma trilha).
+ *   A trilha de outra região que mora numa delas também não: o status dela seria lido lá. Sem ler essas regiões, a
+ *   descoberta não diz que um serviço está desligado na conta inteira, e o que ela viu nelas antes fica como está.
  */
 
 /** Regiões lidas ao mesmo tempo. */
@@ -107,6 +111,8 @@ export interface DiscoveryTarget {
   legacyBuckets: LogBuckets;
   /** O que o nó tem ligado; sem informar, nada. */
   features?: Readonly<AwsSourceFeatures>;
+  /** As regiões fora da leitura da conta: não são lidas, e nenhuma fonte delas entra no resultado. */
+  excludedRegions?: readonly string[];
 }
 
 export interface DiscoveryResult {
@@ -260,15 +266,20 @@ export async function discoverAccount(
     ...(target.logGroupScope !== undefined && { logGroupScope: target.logGroupScope }),
   };
   const scope = logGroupScopeOf(context);
-  const monitored = [...new Set(target.regions.filter(isAwsRegion))];
+  const excluded = new Set(target.excludedRegions ?? []);
+  const monitored = [...new Set(target.regions.filter(isAwsRegion))].filter(
+    (region) => !excluded.has(region),
+  );
   const home = monitored[0] ?? STS_FALLBACK_REGION;
 
-  // 1. As regiões habilitadas. Recusado, as monitoradas do cadastro.
+  // 1. As regiões habilitadas, sem as fora da leitura. Recusado, as monitoradas do cadastro.
   const enabled = await reads.read('regions', AWS_SOURCE_GLOBAL_REGION, () =>
     enabledRegions(clients.ec2(home)),
   );
-  const listed = [...new Set((enabled ?? monitored).filter(isAwsRegion))].slice(0, MAX_REGIONS);
-  const regions = listed.length > 0 ? listed : [home];
+  const listed = [...new Set((enabled ?? monitored).filter(isAwsRegion))]
+    .filter((region) => !excluded.has(region))
+    .slice(0, MAX_REGIONS);
+  const regions = listed.length > 0 ? listed : excluded.has(home) ? [] : [home];
 
   // 2. Cada região, com as leituras dela isoladas uma da outra. As tags dos grupos só no papel até o modelo 5: no 6, todo
   // grupo é lido, e a tag não muda nada.
@@ -357,7 +368,9 @@ export async function discoverAccount(
   // 4. As trilhas, cada uma uma vez (a multirregional aparece em toda região), com o status lido na região dela.
   const trails = new Map<string, TrailFact>();
   for (const region of facts) {
-    for (const trail of region.trails ?? []) if (!trails.has(trail.arn)) trails.set(trail.arn, trail);
+    for (const trail of region.trails ?? []) {
+      if (!trails.has(trail.arn) && !excluded.has(trail.homeRegion)) trails.set(trail.arn, trail);
+    }
   }
   await mapLimited([...trails.values()], regionConcurrency, async (trail) => {
     trail.logging = await reads.read('cloudtrail', trail.homeRegion, () => trailLogging(clients, trail));
@@ -497,7 +510,8 @@ export async function discoverAccount(
     const exists =
       sources.some((source) => source.kind === kind) ||
       (kind === 'vpc_flow_logs' && facts.some((region) => (region.flowLogs?.flowLogs.length ?? 0) > 0));
-    const allRead = facts.every((region) => readOf[kind](region) !== null);
+    // Com uma região fora da leitura, não dá para dizer que o serviço está desligado na conta inteira.
+    const allRead = excluded.size === 0 && facts.every((region) => readOf[kind](region) !== null);
     if (exists) covered.add(scopeKey(kind, AWS_SOURCE_GLOBAL_REGION));
     else if (allRead) {
       covered.add(scopeKey(kind, AWS_SOURCE_GLOBAL_REGION));
@@ -505,9 +519,12 @@ export async function discoverAccount(
     }
   }
 
+  // A fonte de uma região fora da leitura não entra, nem é sondada: a que um serviço de outra região apontou para lá.
+  const kept = excluded.size === 0 ? sources : sources.filter((source) => !excluded.has(source.region));
+
   // 6. A permissão de cada fonte.
   const cache = new Map<string, ProbeResult>();
-  await mapLimited(sources, regionConcurrency, async (source) => {
+  await mapLimited(kept, regionConcurrency, async (source) => {
     signal.throwIfAborted();
     await probeInto(source, context, clients, {
       signal,
@@ -592,7 +609,7 @@ export async function discoverAccount(
   };
 
   const withSources = new Set(
-    sources
+    kept
       .filter((source) => source.availability !== 'not_enabled' && source.region !== AWS_SOURCE_GLOBAL_REGION)
       .map((source) => source.region),
   );
@@ -608,5 +625,32 @@ export async function discoverAccount(
     .map((region) => region.region)
     .sort();
 
-  return { regions, sources, covered: [...covered].sort(), errors: reads.errors, summary, discoveredRegions };
+  return {
+    regions,
+    sources: kept,
+    covered: [...covered].sort(),
+    errors: reads.errors,
+    summary,
+    discoveredRegions,
+  };
+}
+
+/**
+ * O resultado de uma descoberta sem o que é das regiões fora da leitura: a fonte, o escopo lido (`tipo:região`) e a
+ * região com recurso. É a guarda da gravação: a região tirada enquanto a descoberta rodava não recebe nada dela, nem
+ * perde o que estava gravado (sem o escopo, nada dela é dado como sumido).
+ */
+export function withoutExcludedRegions(
+  result: DiscoveryResult,
+  excluded: ReadonlySet<string>,
+): DiscoveryResult {
+  if (excluded.size === 0) return result;
+  const out = (region: string) => excluded.has(region);
+  return {
+    ...result,
+    regions: result.regions.filter((region) => !out(region)),
+    sources: result.sources.filter((source) => !out(source.region)),
+    covered: result.covered.filter((key) => !out(key.slice(key.indexOf(':') + 1))),
+    discoveredRegions: result.discoveredRegions.filter((region) => !out(region)),
+  };
 }
