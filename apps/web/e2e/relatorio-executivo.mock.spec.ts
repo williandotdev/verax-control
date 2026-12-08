@@ -15,7 +15,7 @@ async function open(page: Page, path: string) {
   await expect(page.getByRole('heading', { level: 1, name: 'Relatório executivo' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Resumo em números' })).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
-  // O botão só habilita com as seções das outras rotas (prazo dos críticos, maturidade e riscos) já respondidas.
+  // O botão só habilita com as seções das outras rotas (correções, prazo dos críticos, maturidade e riscos) já respondidas.
   await expect(page.getByRole('button', { name: 'Exportar PDF' })).toBeEnabled();
 }
 
@@ -94,11 +94,16 @@ test.describe('relatório executivo (modo mock)', () => {
       if (kind === 'mensal') {
         // As seções das outras rotas aparecem na tela sempre que a rota existe (o PDF só leva as que têm dado no
         // período: o prazo dos críticos depende de quando os críticos da demonstração caem nele).
-        for (const name of ['Prazo dos críticos', 'Maturidade e mapa de riscos']) {
+        for (const name of [
+          'Plano de correções',
+          'Riscos aceitos',
+          'Prazo dos críticos',
+          'Maturidade e mapa de riscos',
+        ]) {
           await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
         }
         const labels = (await page.locator('.exec-doc .exec-label').allTextContents()).join(' | ');
-        for (const label of ['Maturidade', 'Mapa de riscos']) {
+        for (const label of ['Plano de correções', 'Riscos aceitos', 'Maturidade', 'Mapa de riscos']) {
           expect(labels).toContain(label);
         }
       }

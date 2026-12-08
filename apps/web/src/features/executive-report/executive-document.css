@@ -466,3 +466,8 @@
   margin-top: 10pt;
   font-size: 14pt;
 }
+
+.exec-table td.exec-wrap {
+  max-width: 5.4in;
+  white-space: normal;
+}
