@@ -70,6 +70,15 @@ O Wazuh fica na 4.14.x e é peça trocável (`docs/ARQUITETURA.md`, "Independên
 A Verax nunca guarda nem faz backup do log bruto do cliente: só alerta, incidente, risco e a evidência mínima que
 explica o alerta. Fonte nova é lida de passagem (ou por consulta agregada na conta do cliente), nunca arquivada.
 
+## Ambiente local
+
+Na máquina de desenvolvimento não se usa Docker para testar (07/12/2026): não suba Postgres, Wazuh nem outro contêiner
+para rodar teste. Localmente rodam o typecheck, o lint e o `test:unit`: `pnpm --filter @verax/api test:unit` (os
+testes da API que não usam banco, sem `TEST_DATABASE_URL`) ou, nos outros pacotes, o `test` de sempre; `pnpm test:unit`
+na raiz roda tudo isso de uma vez. Os testes da API com banco (o grupo `db`) e os do Wazuh ficam para o CI do PR, que
+roda tudo com Postgres de verdade. A separação é sozinha (`apps/api/test/support/test-groups.ts`): teste que chega ao
+banco de teste (`createTestApp`, `createOwnDatabase`, `inject('testDatabaseUrl')`) cai no grupo `db` sem lista à mão.
+
 ## Estrutura do repositório
 
 ```
