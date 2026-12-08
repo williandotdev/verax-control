@@ -283,9 +283,15 @@ describe('agentes do Wazuh nas instâncias do cliente', () => {
 
   describe('lista vinda do manager (tarefa wazuh-agents do worker)', () => {
     const feedAt = new Date(Date.now() - 30_000);
+    // A limpeza dos agentes de outro cliente só alcança os clientes deste arquivo: o banco é dividido com os testes
+    // que rodam ao mesmo tempo (agents-pending, tower-posture-assets), e os agentes deles ficam onde estão.
     const sync = (content: string | null, tenantId: string = tenantA) =>
-      new WazuhAgentsSync(prisma, { file: '/run/wazuh-agents/agents.json', tenantId }, () =>
-        Promise.resolve<AgentsFeedFile | null>(content === null ? null : { content, modifiedAt: feedAt }),
+      new WazuhAgentsSync(
+        prisma,
+        { file: '/run/wazuh-agents/agents.json', tenantId },
+        () =>
+          Promise.resolve<AgentsFeedFile | null>(content === null ? null : { content, modifiedAt: feedAt }),
+        { tenantIds: [tenantA, tenantB] },
       );
 
     it('grava a lista no cliente do nó: atualiza, inclui, tira quem saiu do manager e quem não é do cliente', async () => {
@@ -318,10 +324,8 @@ describe('agentes do Wazuh nas instâncias do cliente', () => {
           { id: agentId(9), name: 'web\u001b[31m', status: 'active' },
         ]),
       ).runOnce();
-      // `removed` conta também os agentes de outros clientes, e o banco de teste é compartilhado por arquivos que rodam
-      // em paralelo (agents-pending, tower-posture-assets): pode passar de 2. Quem sai deste arquivo é conferido abaixo.
-      expect(report).toMatchObject({ status: 'synced', agents: 2, invalid: 2 });
-      expect(report.status === 'synced' ? report.removed : 0).toBeGreaterThanOrEqual(2);
+      // Saem o db-01, que saiu do manager, e o b-01, que é de outro cliente.
+      expect(report).toEqual({ status: 'synced', agents: 2, invalid: 2, removed: 2 });
       const rows = await prisma.wazuhAgent.findMany({
         where: { agentId: { in: [1, 2, 3, 4, 9].map(agentId) } },
         orderBy: { name: 'asc' },

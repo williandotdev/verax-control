@@ -376,19 +376,18 @@ describe('triage-ops', () => {
 
     it('cancelada por uma pessoa com o worker no meio: o lote em curso termina, e nenhum outro começa', async () => {
       const { tenantId, who, id } = await queued('cancelada no meio', 60);
-      const answers: Promise<number>[] = [];
+      const answers: number[] = [];
+      // O lote seguinte espera o cancelamento: sem isso, num runner lento o worker terminava antes do pedido (409).
       const job = triageJob(prisma, [tenantId], {
         batch: 10,
         pauseMs: 30,
-        onBatch: () => {
+        onBatch: async () => {
           if (answers.length > 0) return;
-          answers.push(
-            post(app, who, `/v1/triage-operations/${id}/cancel`).then((response) => response.status),
-          );
+          answers.push((await post(app, who, `/v1/triage-operations/${id}/cancel`)).status);
         },
       });
       const report = await job.runOnce();
-      expect(await Promise.all(answers)).toEqual([200]);
+      expect(answers).toEqual([200]);
       const row = await operation(app, who, id);
       expect(row).toMatchObject({ state: 'canceled', changed: report.changed });
       expect(report.changed).toBeGreaterThanOrEqual(10);
@@ -769,18 +768,17 @@ describe('triage-ops', () => {
       const { tenantId, who, id, ids } = await chained('partes cancelar');
       // Uma passagem que acaba depois da segunda parte.
       let batches = 0;
-      const answers: Promise<number>[] = [];
+      const answers: number[] = [];
+      // A terceira parte espera o cancelamento (sem isso, o worker às vezes acabava a cadeia antes do pedido: 409).
       await triageJob(prisma, [tenantId], {
         batch: 3,
-        onBatch: () => {
+        onBatch: async () => {
           batches += 1;
           if (batches !== 2) return;
-          answers.push(
-            post(app, who, `/v1/triage-operations/${id}/cancel`).then((response) => response.status),
-          );
+          answers.push((await post(app, who, `/v1/triage-operations/${id}/cancel`)).status);
         },
       }).runOnce();
-      expect(await Promise.all(answers)).toEqual([200]);
+      expect(answers).toEqual([200]);
       const canceled = await operation(app, who, id);
       expect(canceled).toMatchObject({
         state: 'canceled',
