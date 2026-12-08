@@ -1,11 +1,10 @@
 import { type ExecutiveReport, FINDING_SEVERITIES } from '@verax/shared';
-import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { VeraxWordmark } from '@/components/brand/logo';
-import { SEVERITY_STYLES } from '@/design/severity';
 import { INCIDENT_STATUS_LABELS } from '@/features/incidents/labels';
 import { formatCount, formatDate, plural } from '@/lib/format';
+import { Cards, type DocumentPage, DurationValue, NumberCard, SeverityCell } from './document-parts';
 import './executive-document.css';
 import { loadDocumentFonts } from './fonts';
 import {
@@ -21,37 +20,23 @@ import {
 
 const MAX_INCIDENT_ROWS = 8;
 
-interface DocumentPage {
-  key: string;
-  tone: 'light' | 'dark';
-  label: string;
-  title: string;
-  subtitle?: string;
-  body: ReactNode;
-}
+/**
+ * A ordem das páginas das outras seções, depois das do período: as correções e os riscos aceitos, o prazo dos críticos,
+ * a maturidade e o mapa de riscos, e os próximos passos no fim, para fechar a reunião.
+ */
+const EXTRA_PAGE_ORDER = [
+  'correcoes',
+  'riscos-aceitos',
+  'prazo-dos-criticos',
+  'maturidade',
+  'mapa-de-riscos',
+  'proximos-passos',
+];
 
-function Cards({ children, columns }: { children: ReactNode; columns: number }) {
-  return <div className={`exec-cards exec-cards--${columns}`}>{children}</div>;
-}
-
-function NumberCard({ label, value, caption }: { label: string; value: ReactNode; caption: string }) {
-  return (
-    <div className="exec-card">
-      <p className="exec-card-label">{label}</p>
-      <p className="exec-number">{value}</p>
-      <p className="exec-caption">{caption}</p>
-    </div>
-  );
-}
-
-function SeverityCell({ severity }: { severity: keyof typeof SEVERITY_STYLES }) {
-  const { icon: Icon, label } = SEVERITY_STYLES[severity];
-  return (
-    <span className="exec-cell">
-      <Icon aria-hidden className={`exec-icon exec-sev--${severity}`} />
-      {label}
-    </span>
-  );
+function pageRank(page: DocumentPage): number {
+  const index = EXTRA_PAGE_ORDER.indexOf(page.key);
+  // Uma seção nova, sem lugar na lista, entra antes dos próximos passos.
+  return index === -1 ? EXTRA_PAGE_ORDER.length - 1.5 : index;
 }
 
 /** As páginas do período, na ordem do playbook; a página sem dado não entra. */
@@ -115,7 +100,7 @@ function documentPages({
           />
           <NumberCard
             label="Tempo até tratar"
-            value={formatMinutes(treat)}
+            value={<DurationValue text={formatMinutes(treat)} />}
             caption={current.cases ? 'Mediana dos casos do período' : 'Média até a primeira triagem'}
           />
         </Cards>
@@ -248,15 +233,21 @@ export function ExecutiveDocument({
   report,
   posture,
   coverage,
+  extraPages = [],
   generatedAt,
 }: {
   report: ExecutiveReport;
   posture: PeriodPosture | null;
   coverage: PeriodCoverage | null;
+  /** As páginas das seções que vêm de outras rotas (correções, riscos aceitos...), depois das do período. */
+  extraPages?: readonly DocumentPage[];
   generatedAt: Date;
 }) {
   useEffect(() => loadDocumentFonts(), []);
-  const pages = documentPages({ report, posture, coverage });
+  const pages = [
+    ...documentPages({ report, posture, coverage }),
+    ...[...extraPages].sort((a, b) => pageRank(a) - pageRank(b)),
+  ];
   const words = KIND_WORDS[report.kind];
   return createPortal(
     <div className="exec-doc" aria-hidden="true" data-testid="documento-executivo">
