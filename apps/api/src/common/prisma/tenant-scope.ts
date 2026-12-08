@@ -92,6 +92,12 @@ export const TENANT_SCOPED_MODELS = [
   // sessão).
   'accessReview',
   'accessReviewItem',
+  // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
+  // escolhido; o cliente lê e comenta pelo dele.
+  'risk',
+  'riskComment',
+  'riskReview',
+  'maturityAssessment',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 

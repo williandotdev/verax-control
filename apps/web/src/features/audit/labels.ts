@@ -113,6 +113,12 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'detection_list.entries_add': 'Incluiu valores numa lista das regras do cliente',
   'detection_list.entry_delete': 'Tirou um valor de uma lista das regras do cliente',
   'detection_coverage.request': 'Pediu à Verax uma sugestão dos casos de uso',
+  // Mapa de riscos e diagnóstico de maturidade (vCISO).
+  'risk.create': 'Registrou risco',
+  'risk.update': 'Alterou risco',
+  'risk.comment': 'Comentou risco',
+  'risk_review.create': 'Registrou a revisão do mapa de riscos',
+  'maturity_assessment.create': 'Registrou avaliação de maturidade',
 };
 
 export function actionLabel(action: string): string {
@@ -145,9 +151,19 @@ export const AUDIT_RESOURCE_LABELS: Readonly<Record<AuditResourceType, string>> 
  */
 export const CASE_AUDIT_AREAS: readonly AuditResourceType[] = ['alert_case', 'triage_operation'];
 
+/** Áreas gravadas na trilha que não entram no filtro (um nó de antes recusaria o valor novo). */
+const OTHER_RESOURCE_LABELS: Readonly<Record<string, string>> = {
+  risk: 'Riscos',
+  maturity_assessment: 'Maturidade',
+};
+
 export function resourceLabel(resourceType: string | null): string | null {
   if (resourceType === null) return null;
-  return (AUDIT_RESOURCE_LABELS as Readonly<Record<string, string>>)[resourceType] ?? resourceType;
+  return (
+    (AUDIT_RESOURCE_LABELS as Readonly<Record<string, string>>)[resourceType] ??
+    OTHER_RESOURCE_LABELS[resourceType] ??
+    resourceType
+  );
 }
 
 export const AUDIT_PERIOD_LABELS: Readonly<Record<AuditPeriod, string>> = {
