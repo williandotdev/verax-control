@@ -1,5 +1,6 @@
 import {
   canReadDetectionRules,
+  canWriteDetectionRules,
   DETECTION_LIST_ENTRIES_LIMIT,
   DETECTION_LISTS_LIMIT,
   DETECTION_OBSERVE_DEFAULT_HOURS,
@@ -260,8 +261,9 @@ type Allowed = { me: Me; tenantId: string; store: DetectionStore };
 
 /**
  * `/v1/detection-rules` e `/v1/detection-lists` na demonstração, com o contrato da API (`detection-rules.controller.ts`):
- * ler é dos administradores (`canReadDetectionRules`), cadastrar só da equipe da Verax (`tenants:write`, com CSRF), sempre
- * no cliente da sessão. O que a Verax cadastra fica em memória até recarregar a página.
+ * ler é dos administradores (`canReadDetectionRules`), cadastrar do administrador do cliente e da equipe da Verax
+ * (`cloud_accounts:write` e `canWriteDetectionRules`, com CSRF), sempre no cliente da sessão. O que se cadastra fica em
+ * memória até recarregar a página.
  */
 export function createDetectionRulesHandlers(
   state: MockState,
@@ -282,6 +284,9 @@ export function createDetectionRulesHandlers(
     if (request.method === 'GET' && !canReadDetectionRules(me.role)) {
       return { error: problem(403, 'Sem permissão') };
     }
+    if (request.method !== 'GET' && !canWriteDetectionRules(me.role)) {
+      return { error: problem(403, 'Sem permissão') };
+    }
     if (request.method !== 'GET' && request.headers.get('X-CSRF-Token') === null) {
       return { error: problem(403, 'CSRF', 'CSRF_INVALID') };
     }
@@ -290,7 +295,7 @@ export function createDetectionRulesHandlers(
     return { me, tenantId, store: storeOf(tenantId) };
   };
   const read = (request: Request) => access('cloud_accounts:read', request);
-  const write = (request: Request) => access('tenants:write', request);
+  const write = (request: Request) => access('cloud_accounts:write', request);
   const body = async (request: Request): Promise<unknown> => request.json().catch(() => undefined);
 
   /** As listas citadas existem no cliente e são do tipo e da finalidade da regra. */

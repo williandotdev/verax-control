@@ -1,6 +1,7 @@
 import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
 import {
   canReadDetectionRules,
+  canWriteDetectionRules,
   DETECTION_LIST_ENTRIES_LIMIT,
   DETECTION_LISTS_LIMIT,
   DETECTION_OBSERVE_DEFAULT_HOURS,
@@ -129,9 +130,10 @@ const observeUntilOf = (hours: number, now: Date): Date | null =>
 
 /**
  * As regras de detecção por cliente e as listas delas, no cliente da sessão. Ler é dos administradores
- * (`canReadDetectionRules`: o limite de uma regra ensinaria a quem ataca como passar por baixo dele); cadastrar, só da
- * equipe da Verax (`tenants:write`, conferido na rota). Toda escrita vai para a trilha do cliente, com o antes e o
- * depois. Os tetos são conferidos sob um lock do cliente: dois pedidos ao mesmo tempo não passam os dois.
+ * (`canReadDetectionRules`: o limite de uma regra ensinaria a quem ataca como passar por baixo dele); cadastrar, mudar e
+ * desligar também (o administrador do cliente implementa uma sugestão; `canWriteDetectionRules`, além do
+ * `cloud_accounts:write` da rota). Toda escrita vai para a trilha do cliente, com o antes e o depois. Os tetos são
+ * conferidos sob um lock do cliente: dois pedidos ao mesmo tempo não passam os dois.
  */
 @Injectable()
 export class DetectionRulesService {
@@ -160,6 +162,7 @@ export class DetectionRulesService {
 
   async createRule(auth: RequestAuth, input: DetectionRuleCreate): Promise<DetectionRule> {
     this.describe('detection_rule.create');
+    assertWriter(auth);
     const now = new Date();
     await this.lockTenant();
     const db = this.prisma.scoped();
@@ -194,6 +197,7 @@ export class DetectionRulesService {
 
   async updateRule(auth: RequestAuth, id: string, input: DetectionRuleUpdate): Promise<DetectionRule> {
     this.describe('detection_rule.update');
+    assertWriter(auth);
     const now = new Date();
     const current = await this.findRule(id);
     const kind = current.kind as DetectionRuleKind;
@@ -226,8 +230,9 @@ export class DetectionRulesService {
     return after;
   }
 
-  async removeRule(id: string): Promise<void> {
+  async removeRule(auth: RequestAuth, id: string): Promise<void> {
     this.describe('detection_rule.delete');
+    assertWriter(auth);
     const current = await this.findRule(id);
     await this.prisma.scoped().detectionRule.delete({ where: { id }, select: { id: true } });
     this.audit.describe({ before: toRule(current, new Date()) });
@@ -247,6 +252,7 @@ export class DetectionRulesService {
 
   async createList(auth: RequestAuth, input: DetectionListCreate): Promise<DetectionList> {
     this.describe('detection_list.create');
+    assertWriter(auth);
     await this.lockTenant();
     const db = this.prisma.scoped();
     if ((await db.detectionList.count()) >= DETECTION_LISTS_LIMIT) {
@@ -274,6 +280,7 @@ export class DetectionRulesService {
 
   async updateList(auth: RequestAuth, id: string, input: DetectionListUpdate): Promise<DetectionList> {
     this.describe('detection_list.update');
+    assertWriter(auth);
     const before = toList(await this.findList(id));
     const row = await this.prisma.scoped().detectionList.update({
       where: { id },
@@ -286,8 +293,9 @@ export class DetectionRulesService {
   }
 
   /** A lista citada por uma regra não sai: a regra deixaria de valer sem ninguém ver. Os valores saem com ela. */
-  async removeList(id: string): Promise<void> {
+  async removeList(auth: RequestAuth, id: string): Promise<void> {
     this.describe('detection_list.delete');
+    assertWriter(auth);
     await this.lockTenant();
     const before = toList(await this.findList(id));
     const rules = await this.prisma.scoped().detectionRule.findMany({
@@ -351,6 +359,7 @@ export class DetectionRulesService {
     input: DetectionListEntriesAdd,
   ): Promise<DetectionListEntriesAddResult> {
     this.describe('detection_list.entries_add');
+    assertWriter(auth);
     const now = new Date();
     await this.lockTenant();
     const list = await this.findList(listId);
@@ -416,6 +425,7 @@ export class DetectionRulesService {
 
   async removeEntry(auth: RequestAuth, listId: string, entryId: string): Promise<void> {
     this.describe('detection_list.entry_delete');
+    assertWriter(auth);
     await this.findList(listId);
     const db = this.prisma.scoped();
     const entry = await db.detectionListEntry.findFirst({
@@ -500,4 +510,9 @@ export class DetectionRulesService {
 /** Ler é dos administradores; a recusa é 403, como a escrita recusada. */
 function assertReader(auth: RequestAuth): void {
   if (!canReadDetectionRules(auth.role)) throw new ForbiddenException();
+}
+
+/** Escrever também (o administrador do cliente e a equipe da Verax): a rota já pede `cloud_accounts:write`. */
+function assertWriter(auth: RequestAuth): void {
+  if (!canWriteDetectionRules(auth.role)) throw new ForbiddenException();
 }
