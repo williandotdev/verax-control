@@ -13,7 +13,6 @@ import {
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router';
 import { useLogout, useSessionExpiredRedirect } from '@/features/auth/session';
 import { api, SessionExpiredError } from '@/lib/api';
-import { cn } from '@/lib/cn';
 import { loginPath } from '@/lib/return-path';
 import { ErrorState, LoadingState } from './states';
 import { ThemeToggle } from './theme-toggle';
@@ -105,21 +104,11 @@ export function Layout() {
             <ThemeToggle />
           </div>
         </div>
-        <nav aria-label="Menu do console" className="max-w-full overflow-x-auto">
-          <ul className="glass inline-flex gap-1 rounded-full p-1">
+        <nav aria-label="Menu do console">
+          <ul className="pill-tabs">
             {NAVIGATION.map(({ to, label, icon: Icon }) => (
               <li key={to}>
-                <NavLink
-                  to={to}
-                  className={({ isActive }) =>
-                    cn(
-                      'inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground',
-                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                      isActive &&
-                        'bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground',
-                    )
-                  }
-                >
+                <NavLink to={to} className="pill-tab">
                   <Icon aria-hidden strokeWidth={1.6} className="size-4" />
                   {label}
                 </NavLink>

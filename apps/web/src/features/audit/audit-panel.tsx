@@ -126,7 +126,7 @@ function StateBlock({ title, state }: { title: string; state: AuditEntryDetail['
           role="region"
           aria-label={`Estado ${title.toLowerCase()} da alteração`}
           tabIndex={0}
-          className="max-h-72 overflow-auto rounded-md border bg-foreground/[0.03] p-3"
+          className="max-h-72 overflow-auto rounded-field border bg-foreground/[0.03] p-3"
         >
           <pre className="text-xs">{JSON.stringify(state, null, 2)}</pre>
         </div>

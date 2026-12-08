@@ -103,7 +103,7 @@ export function RecoveryCodesPanel({
       </p>
       <ul
         aria-label="Códigos de recuperação"
-        className="grid grid-cols-2 gap-1 rounded-md border bg-surface-raised p-3 font-mono text-sm"
+        className="grid grid-cols-2 gap-1 rounded-field border bg-surface-raised p-3 font-mono text-sm"
       >
         {codes.map((code) => (
           <li key={code}>{code}</li>

@@ -38,7 +38,7 @@ import { formatPart, type TacticShare, tacticShares } from './tactic-share';
 
 const ALERTS = { one: 'alerta', many: 'alertas' };
 /** Os gráficos ficam sobre a superfície dos cartões: é contra ela que as cores foram validadas. */
-const CHART_FRAME = 'rounded-md border bg-surface p-3';
+const CHART_FRAME = 'rounded-field border bg-surface p-3';
 /**
  * Status do alerta na pizza: a rampa de tinta, do "a validar" (mais tinta, mais atenção pendente) ao resolvido. Status
  * não é severidade, então não usa as cores dela.
@@ -155,10 +155,10 @@ function MitreEmptyNote({ range }: { range: ReportRange }) {
   const summary = useReport('summary', range, current);
   const total = current && summary.data && !summary.isPlaceholderData ? summary.data.findings.total : null;
   if (total === 0) {
-    return <p className="rounded-md border p-3 text-sm">Nenhum alerta neste período.</p>;
+    return <p className="rounded-field border p-3 text-sm">Nenhum alerta neste período.</p>;
   }
   return (
-    <div className="space-y-1 rounded-md border p-3 text-sm">
+    <div className="space-y-1 rounded-field border p-3 text-sm">
       <p className="font-medium">
         {total === null
           ? 'Nenhum alerta deste período tem tática do MITRE ATT&CK.'

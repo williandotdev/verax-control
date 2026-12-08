@@ -56,7 +56,7 @@ export function OneTimeAccess({
   }
 
   return (
-    <section aria-label={label} className="space-y-3 rounded-lg border border-high/60 bg-high/10 p-3">
+    <section aria-label={label} className="space-y-3 rounded-field border border-high/60 bg-high/10 p-3">
       <p className="flex items-start gap-2 text-sm font-medium">
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-high" />
         Ela aparece só agora: copie e envie ao cliente por um canal seguro. Ao fechar, ela não volta.

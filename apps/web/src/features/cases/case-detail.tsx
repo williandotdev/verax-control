@@ -245,7 +245,7 @@ function Summary({ detail }: { detail: CaseDetail }) {
         )}
       </dl>
       {(detail.analysis?.stillActive ?? 0) > 0 && (
-        <p className="rounded-md border border-medium/70 bg-medium/15 p-2 text-sm">
+        <p className="rounded-field border border-medium/70 bg-medium/15 p-2 text-sm">
           {plural(
             detail.analysis?.stillActive ?? 0,
             'alerta marcado como resolvido continua ativo na origem',
@@ -400,7 +400,7 @@ function Groups({
           : undefined
       }
     >
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-field border">
         {groups.values.map((group) => {
           const pending = sumPending(group.pending);
           return (
@@ -449,7 +449,7 @@ function Previous({ detail }: { detail: CaseDetail }) {
   if (detail.previous.length === 0) return null;
   return (
     <Section title="Casos anteriores" hint="A mesma chave, do mais recente para o mais antigo.">
-      <ul className="divide-y rounded-md border text-sm">
+      <ul className="divide-y rounded-field border text-sm">
         {detail.previous.map((before) => (
           <li key={before.id} className="px-3 py-2">
             <Link
@@ -475,7 +475,7 @@ function Incidents({ detail }: { detail: CaseDetail }) {
   if (detail.incidents.length === 0) return null;
   return (
     <Section title="Incidentes">
-      <ul className="divide-y rounded-md border text-sm">
+      <ul className="divide-y rounded-field border text-sm">
         {detail.incidents.map((incident) => (
           <li key={incident.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
             <SeverityBadge severity={incident.severity} />
@@ -531,7 +531,7 @@ function Operations({ detail }: { detail: CaseDetail }) {
   if (detail.operations.length === 0) return null;
   return (
     <Section title="Operações em massa" hint="As que valem nos alertas deste caso, e as que elas desfizeram.">
-      <ul className="divide-y rounded-md border text-sm">
+      <ul className="divide-y rounded-field border text-sm">
         {detail.operations.map((operation) => {
           return (
             <li key={operation.id} className="space-y-1 px-3 py-2">

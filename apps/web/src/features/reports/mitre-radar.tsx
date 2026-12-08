@@ -142,7 +142,7 @@ export function MitreRadar({
       </div>
       <div className="grid gap-4 @4xl:grid-cols-[minmax(0,41.5rem)_18rem] @6xl:grid-cols-[minmax(0,41.5rem)_26rem]">
         {/* Ao lado de uma lista mais alta, o quadro acompanha a altura dela, com o gráfico no meio. */}
-        <div className="flex min-w-0 items-center rounded-md border bg-surface p-2 sm:p-3">
+        <div className="flex min-w-0 items-center rounded-field border bg-surface p-2 sm:p-3">
           <SpiderChart
             className="mx-auto max-w-[40rem]"
             label={summarize(shares, ranked, basis, tacticHref !== undefined)}
@@ -157,7 +157,7 @@ export function MitreRadar({
           {/* Embaixo do gráfico, em duas colunas quando cabem; ao lado dele, numa só. */}
           <ol
             aria-labelledby={listId}
-            className="grid overflow-hidden rounded-md border bg-surface @2xl:grid-cols-2 @4xl:grid-cols-1"
+            className="grid overflow-hidden rounded-field border bg-surface @2xl:grid-cols-2 @4xl:grid-cols-1"
           >
             {ranked.map((item) => {
               const to = hrefOf(item.tactic);

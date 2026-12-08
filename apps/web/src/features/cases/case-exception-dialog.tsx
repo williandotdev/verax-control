@@ -229,7 +229,7 @@ function BatchForm({
     <div className="space-y-4">
       <div className="space-y-1">
         <p className="text-sm font-medium">{EXCEPTION_FIELD_LABELS[field]} (uma exceção por valor)</p>
-        <ul className="max-h-40 space-y-1 overflow-auto rounded-md border p-2 font-mono text-xs">
+        <ul className="max-h-40 space-y-1 overflow-auto rounded-field border p-2 font-mono text-xs">
           {values.map((value) => (
             <li key={value} className="wrap-anywhere">
               {value}
@@ -394,7 +394,7 @@ function WideForm({ target, onDone }: { target: Target; onDone: (message: ReactN
       <div aria-live="polite" className="text-sm">
         {current && preview.data && (
           <div className="space-y-2">
-            <p className="rounded-md border p-2 font-medium">{previewText(preview.data)}</p>
+            <p className="rounded-field border p-2 font-medium">{previewText(preview.data)}</p>
             <OpenAlertsPreview
               preview={JSON.stringify(openPreview.variables) === key ? openPreview.data : undefined}
             />

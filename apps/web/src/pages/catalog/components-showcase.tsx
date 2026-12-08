@@ -177,7 +177,7 @@ export function ComponentsShowcase() {
           filters={
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               Severidade
-              <select className="h-9 rounded-md border bg-surface-raised px-2 text-sm text-foreground">
+              <select className="h-9 rounded-full border bg-surface-raised px-3 text-sm text-foreground">
                 <option>Todas</option>
                 {SEVERITIES.map((severity) => (
                   <option key={severity}>{severity}</option>

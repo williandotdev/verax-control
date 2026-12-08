@@ -160,7 +160,7 @@ export function AwsOnboardingChecks({
     return onboarding.state !== 'awaiting_authorization';
   };
   const list = (
-    <ul aria-label="Conferências da conexão" className="divide-y rounded-md border text-sm">
+    <ul aria-label="Conferências da conexão" className="divide-y rounded-field border text-sm">
       {onboarding.checks.map((check) => {
         const { text, action } = awsCheckText(check);
         return (

@@ -27,7 +27,7 @@ export function ChartTable({
         role="region"
         aria-label={`Tabela: ${title}`}
         tabIndex={0}
-        className="mt-2 overflow-x-auto rounded-md border"
+        className="mt-2 overflow-x-auto rounded-field border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>

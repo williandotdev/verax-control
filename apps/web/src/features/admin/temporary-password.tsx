@@ -46,7 +46,7 @@ export function TemporaryPasswordNotice({
 
   return (
     <section aria-labelledby={headingId} className="space-y-4">
-      <p role="status" className="rounded-md border border-ok/50 bg-ok/10 p-3 text-sm">
+      <p role="status" className="rounded-field border border-ok/50 bg-ok/10 p-3 text-sm">
         {summary}
       </p>
       <div className="space-y-2">
@@ -54,7 +54,7 @@ export function TemporaryPasswordNotice({
           {title}
         </h3>
         <div className="flex flex-wrap items-center gap-2">
-          <code className="break-all rounded-md border bg-surface-raised px-3 py-2 font-mono text-base tracking-wide">
+          <code className="break-all rounded-field border bg-surface-raised px-3 py-2 font-mono text-base tracking-wide">
             {password.temporaryPassword}
           </code>
           <Button type="button" variant="secondary" size="sm" onClick={copyPassword}>

@@ -145,11 +145,7 @@ function Band({
   const titleId = useId();
   const contentId = useId();
   return (
-    <section
-      aria-labelledby={titleId}
-      data-tour="deteccoes-origens"
-      className="rounded-xl border bg-surface shadow-xs"
-    >
+    <section aria-labelledby={titleId} data-tour="deteccoes-origens" className="glass rounded-panel">
       <header
         className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3"
         style={expanded && headerHeight !== null ? { minHeight: headerHeight } : undefined}
@@ -270,7 +266,7 @@ function WindowPicker({
       role="group"
       aria-label="Período do mapa de origens"
       aria-busy={busy}
-      className="inline-flex rounded-md border p-0.5"
+      className="inline-flex rounded-field border p-0.5"
     >
       {WEB_TRAFFIC_WINDOWS.map((window) => (
         <button

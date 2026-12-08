@@ -127,7 +127,7 @@ export function WafBlockAction({ findingId, ip }: { findingId: string; ip: strin
           )}
           <GuardList preview={data} />
           {data.shared.suspected && (
-            <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
+            <label className="flex items-start gap-2 rounded-field border p-2 text-sm">
               <input
                 type="checkbox"
                 className="mt-1"

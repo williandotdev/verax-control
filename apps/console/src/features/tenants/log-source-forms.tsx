@@ -227,7 +227,7 @@ function CredentialSection({
   const kind = PROVIDER_CREDENTIAL_KINDS[provider];
   if (!overview.credentialKinds.includes(kind)) {
     return (
-      <p role="note" className="rounded-lg border p-3 text-sm text-muted-foreground">
+      <p role="note" className="rounded-field border p-3 text-sm text-muted-foreground">
         {provider === 'aws'
           ? 'No ambiente da Verax, a AWS é lida pelo papel sem chave: não há chave a colar. Depois de cadastrar, mande ao cliente a pilha do CloudFormation.'
           : provider === 'cloudflare'
@@ -240,7 +240,7 @@ function CredentialSection({
   const hintId = `${ids}-dica`;
   return (
     <fieldset
-      className="space-y-3 rounded-xl border bg-surface p-4"
+      className="space-y-3 glass rounded-panel p-5"
       disabled={blocked !== undefined || busy}
       aria-describedby={hintId}
     >
@@ -342,7 +342,7 @@ function splitError(caught: unknown, prefix = ''): { issues: ValidationIssue[]; 
 function FormError({ message }: { message: string | undefined }) {
   if (message === undefined) return null;
   return (
-    <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+    <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
       {message}
     </div>
   );
@@ -365,7 +365,7 @@ function FormShell({
       noValidate
       aria-labelledby={`${ids}-titulo`}
       onSubmit={onSubmit}
-      className="space-y-4 rounded-xl border border-border-strong p-4"
+      className="space-y-4 rounded-panel border border-border-strong p-4"
     >
       <div className="space-y-1">
         <h3 id={`${ids}-titulo`} className="text-base font-semibold">

@@ -89,7 +89,7 @@ export function TourCard({
           onInteractOutside={(event) => event.preventDefault()}
           onKeyDown={onKeyDown}
           className={cn(
-            'fixed top-0 left-0 z-70 flex max-h-[calc(100dvh-2rem)] w-[min(24rem,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto rounded-lg border border-border-strong bg-surface-raised p-4 text-foreground shadow-lg transition-opacity duration-200 focus:outline-none',
+            'fixed top-0 left-0 z-70 flex max-h-[calc(100dvh-2rem)] w-[min(24rem,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto rounded-field border border-border-strong bg-surface-raised p-4 text-foreground shadow-lg transition-opacity duration-200 focus:outline-none',
             placement ? 'opacity-100' : 'opacity-0',
           )}
         >

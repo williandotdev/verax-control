@@ -287,7 +287,7 @@ export function SpiderChart({
           aria-hidden
           data-spider-tip
           className={cn(
-            'pointer-events-none absolute z-10 w-max max-w-60 -translate-x-1/2 rounded-md border bg-surface-raised px-2.5 py-1.5 text-xs shadow-sm',
+            'pointer-events-none absolute z-10 w-max max-w-60 -translate-x-1/2 rounded-full border bg-surface-raised px-3.5 py-1.5 text-xs shadow-sm',
             !tipBelow && '-translate-y-full',
           )}
           style={{
