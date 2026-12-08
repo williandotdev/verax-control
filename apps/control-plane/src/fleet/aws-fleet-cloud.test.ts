@@ -48,7 +48,8 @@ class FakeAws implements AwsApi {
   readonly calls: string[] = [];
   readonly objects = new Map<string, { body: Buffer; metadata: Record<string, string> }>();
   readonly parameters = new Map<string, string>();
-  readonly commands: { comment: string; status: string; at: number; instance: string }[] = [];
+  readonly commands: { comment: string; status: string; at: number; instance: string; output?: string }[] =
+    [];
   functionCode = `var X = 1;\n${headerRulesLine(hostingTemplate())}\n`;
   tagged = [
     { id: 'i-0aaaaaaaaaaaaaaaa', slug: 'meubilhete' },
@@ -94,11 +95,20 @@ class FakeAws implements AwsApi {
           CommandInvocations: this.commands
             .filter((command) => command.instance === input.InstanceId)
             .map((command) => ({
+              CommandId: `c${command.at}`,
               Comment: command.comment,
               Status: command.status,
               RequestedDateTime: command.at,
             })),
         });
+      case 'GetCommandInvocation': {
+        const command = this.commands.find(
+          (item) => `c${item.at}` === input.CommandId && item.instance === input.InstanceId,
+        );
+        return command === undefined
+          ? Promise.reject(new Error('InvocationDoesNotExist'))
+          : Promise.resolve({ Status: command.status, StandardOutputContent: command.output ?? '' });
+      }
       default:
         return Promise.reject(new Error(`inesperado: ${target}`));
     }
@@ -217,6 +227,35 @@ describe('frota na AWS', () => {
     expect(attributes.get('update-state')).toBe('ok');
     expect(attributes.get('update-release')).toBe(RELEASE);
     expect(attributes.get('ready')).toBe(RELEASE);
+  });
+
+  it('mostra o código de erro do instalador quando a atualização falha', async () => {
+    const { aws, cloud } = harness();
+    const target = { platform: 'aws' as const, slug: 'verax', instanceId: 'i-0bbbbbbbbbbbbbbbb' };
+    const release = await cloud.readRelease(RELEASE);
+    const request = { release: RELEASE, packageSha256: release.packageSha256, intent: 'upgrade' as const };
+    await cloud.requestRelease(target, { ...request, installerSha256: 'f'.repeat(64), request: 'R1-1' });
+    const first = aws.commands[0];
+    if (first !== undefined) {
+      first.status = 'Failed';
+      first.output = [
+        'verax-install: Esperando o nó, o Wazuh, o primeiro acesso e o túnel.',
+        'verax-install: ERRO (customer_bootstrap_failed): o primeiro acesso (verax-customer-bootstrap) falhou.',
+      ].join('\n');
+    }
+    let attributes = await cloud.guestAttributes(target);
+    expect(attributes.get('update-state')).toBe('failed');
+    expect(attributes.get('update-error')).toBe('customer_bootstrap_failed');
+
+    // Sem a linha do instalador (o download falhou antes dele), o estado do SSM, como antes.
+    await cloud.requestRelease(target, { ...request, installerSha256: 'f'.repeat(64), request: 'R1-2' });
+    const second = aws.commands[1];
+    if (second !== undefined) {
+      second.status = 'Failed';
+      second.output = 'curl: (22) The requested URL returned error: 404';
+    }
+    attributes = await cloud.guestAttributes(target);
+    expect(attributes.get('update-error')).toBe('failed');
   });
 
   it('recusa voltar de versão, janela e versão sem instalador no nó da AWS', async () => {

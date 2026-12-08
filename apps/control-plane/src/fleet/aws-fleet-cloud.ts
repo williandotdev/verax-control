@@ -89,7 +89,11 @@ const COMMAND_STATES: Readonly<Record<string, string>> = {
 const UPLOAD_CONCURRENCY = 6;
 const HEALTH_TIMEOUT_MS = 10_000;
 
+/** A linha de erro do verax-install.sh (`fail`): `verax-install: ERRO (<código>): <motivo>`. */
+const INSTALLER_ERROR = /verax-install: ERRO \(([a-z][a-z0-9_]{0,39})\):/g;
+
 interface CommandInvocation {
+  commandId: string;
   comment: string;
   status: string;
   requestedAt: number;
@@ -230,7 +234,7 @@ export class AwsFleetCloud implements FleetCloud {
         attributes.set('update-request', request);
         attributes.set('update-release', release);
         attributes.set('update-state', state);
-        if (state === 'failed') attributes.set('update-error', latest.status.toLowerCase().slice(0, 40));
+        if (state === 'failed') attributes.set('update-error', await this.failureCode(target, latest));
       }
     }
     // A versão instalada: a da última atualização que deu certo; sem nenhuma, a do parâmetro (a da instalação).
@@ -238,6 +242,31 @@ export class AwsFleetCloud implements FleetCloud {
     const installed = succeeded?.comment.split(' ')[1] ?? (await this.releaseParameter(target));
     if (installed !== undefined) attributes.set('ready', installed);
     return attributes;
+  }
+
+  /**
+   * O motivo de uma atualização que falhou: o código da última linha de erro do instalador na saída do comando (o
+   * `customer_bootstrap_failed`, o `backup_failed`...). Sem ela (o download ou a conferência do SHA-256 falharam antes,
+   * ou a saída não chegou), o estado do SSM, como antes.
+   */
+  private async failureCode(target: AwsNodeTarget, invocation: CommandInvocation): Promise<string> {
+    const fallback = invocation.status.toLowerCase().slice(0, 40);
+    if (invocation.commandId === '') return fallback;
+    try {
+      const result = asRecord(
+        await this.aws.json('servidores', 'ssm', 'GetCommandInvocation', {
+          CommandId: invocation.commandId,
+          InstanceId: target.instanceId,
+        }),
+      );
+      const output = [result.StandardOutputContent, result.StandardErrorContent]
+        .filter((part): part is string => typeof part === 'string')
+        .join('\n');
+      const codes = [...output.matchAll(INSTALLER_ERROR)].map((match) => match[1]);
+      return codes.at(-1) ?? fallback;
+    } catch {
+      return fallback;
+    }
   }
 
   private async releaseParameter(target: AwsNodeTarget): Promise<string | undefined> {
@@ -270,7 +299,12 @@ export class AwsFleetCloud implements FleetCloud {
       if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,79} node-v[0-9.]{5,16}$/.test(comment)) continue;
       const raw = record.RequestedDateTime;
       const requestedAt = typeof raw === 'number' ? raw : typeof raw === 'string' ? Date.parse(raw) : 0;
-      list.push({ comment, status: typeof record.Status === 'string' ? record.Status : '', requestedAt });
+      list.push({
+        commandId: typeof record.CommandId === 'string' ? record.CommandId : '',
+        comment,
+        status: typeof record.Status === 'string' ? record.Status : '',
+        requestedAt,
+      });
     }
     return list.sort((a, b) => b.requestedAt - a.requestedAt);
   }

@@ -1003,8 +1003,12 @@ wait_node() {
   if [[ $node_profile == standard ]]; then
     wait_unit verax-wazuh.service "$wazuh_timeout" || fail wazuh_start_failed 'o verax-wazuh não subiu.'
   fi
-  wait_unit verax-customer-bootstrap.service "$customer_timeout" ||
-    fail customer_bootstrap_failed 'o primeiro acesso (verax-customer-bootstrap) falhou.'
+  # O primeiro acesso só existe no nó de cliente (CUSTOMER_MODE=true). No nó da Verax a unidade fica desligada e pode
+  # guardar um `failed` de uma instalação antiga, que não diz nada sobre esta versão.
+  if [[ $(conf_value "$etc_dir/node.conf" CUSTOMER_MODE) == true ]]; then
+    wait_unit verax-customer-bootstrap.service "$customer_timeout" ||
+      fail customer_bootstrap_failed 'o primeiro acesso (verax-customer-bootstrap) falhou.'
+  fi
   wait_tunnel || fail tunnel_unreachable 'o túnel do Cloudflare não conectou (a VM alcança o Cloudflare nas portas 443 e 7844?).'
 }
 

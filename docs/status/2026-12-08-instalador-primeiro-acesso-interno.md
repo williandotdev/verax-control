@@ -1,0 +1,29 @@
+# O instalador só espera o primeiro acesso no nó de cliente (08/12/2026)
+
+- **Por quê:** a rodada da node-v1.9.0 parou no nó da Verax com `node_failed:failed`.
+  - O nó da Verax (`CUSTOMER_MODE=false`) guardava a unidade `verax-customer-bootstrap` desligada, mas em `failed`, desde a reinstalação de 03/12.
+  - O `wait_node` do `verax-install.sh` esperava essa unidade em todo nó, e o `failed` antigo derrubava a atualização.
+  - O "Retomar" passou só porque era a mesma versão: o instalador não chama o `wait_node` nesse caso. A próxima versão pararia de novo.
+  - O console mostrava só `failed` (o estado do SSM), sem o código do instalador.
+- **O que mudou:**
+  - `verax-install.sh`: o `wait_node` só espera o primeiro acesso com `CUSTOMER_MODE=true` no `node.conf`.
+  - `install.sh`: no nó que não é de cliente, além de desligar a unidade, tira o `failed` antigo (`systemctl reset-failed`).
+  - Plano de controle (`aws-fleet-cloud.ts`): numa atualização que falhou, lê a saída do comando (`GetCommandInvocation`, que o papel da frota já tem) e usa o código da última linha `verax-install: ERRO (<código>)`. Sem essa linha, segue o estado do SSM, como antes.
+  - Console: o texto do `node_failed:` deixa de dizer que o host recusou o pedido antes de mexer no nó, o que não vale para o nó na AWS.
+- **Arquivos:**
+  - `infra/node/bin/verax-install.sh`;
+  - `infra/node/bin/install.sh`;
+  - `infra/node/tests/aws-install-test.sh`;
+  - `apps/control-plane/src/fleet/aws-fleet-cloud.ts` e o teste dele;
+  - `apps/console/src/features/fleet/labels.ts`.
+- **Dependências novas:** nenhuma.
+- **Migration:** nenhuma.
+- **IAM:** nenhuma mudança (o `ssm:GetCommandInvocation` já está em `infra/aws/envs/nodes/fleet.tf`).
+- **`node.conf`:** nenhuma mudança.
+- **Testes:**
+  - Locais: os da frota no plano de controle (28 de 28), com o caso novo do código do instalador; tipos e lint do plano de controle e do console.
+  - No CI (precisam de `jq`): os dois cenários novos do `aws-install-test.sh`.
+    - O nó da Verax com o primeiro acesso antigo em `failed` atualiza.
+    - O nó de cliente com o primeiro acesso em `failed` continua recusado (`customer_bootstrap_failed`).
+- **Definição de pronto:** critérios de aceite ✔ · testes ✔ · lint ✔ · tipos ✔ · dependências n/a · regras de segurança ✔.
+- **Revisão:** mudança em `infra/`, que passa pela revisão do responsável antes de mesclar.

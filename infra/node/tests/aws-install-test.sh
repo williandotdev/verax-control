@@ -590,6 +590,24 @@ common_checks
 grep -qx 'PLAN_MAX_USERS=20' "$root/etc/verax/node.conf" || fail "a reinstalação não releu o SSM"
 ! grep -q 'Senha temporária' "$root/out" || fail "falou de senha que não existe"
 
+# O nó da Verax (CUSTOMER_MODE=false) com a unidade do primeiro acesso desligada, mas ainda em `failed` de quando foi
+# instalado como nó de cliente: a atualização não espera nem olha essa unidade.
+scenario='--atualizar no nó da Verax com um primeiro acesso antigo em failed: atualiza'
+new_root
+install_aws || fail "a instalação falhou: $(cat "$root/out")"
+sed -i 's/^NODE_RELEASE=.*/NODE_RELEASE=node-v1.2.2/' "$root/etc/verax/images.env"
+sed -i 's/^CUSTOMER_MODE=.*/CUSTOMER_MODE=false/' "$root/etc/verax/node.conf"
+echo failed >"$root/units/verax-customer-bootstrap.service"
+run_installer --atualizar || fail "o --atualizar falhou: $(cat "$root/out")"
+common_checks
+grep -q "Atualizado de node-v1.2.2 para $tag" "$root/out" || fail "sem a mensagem: $(cat "$root/out")"
+
+scenario='--atualizar no nó de cliente com o primeiro acesso em failed: recusado'
+sed -i 's/^NODE_RELEASE=.*/NODE_RELEASE=node-v1.2.2/' "$root/etc/verax/images.env"
+sed -i 's/^CUSTOMER_MODE=.*/CUSTOMER_MODE=true/' "$root/etc/verax/node.conf"
+if run_installer --atualizar; then fail "atualizou com o primeiro acesso em failed"; fi
+grep -q 'ERRO (customer_bootstrap_failed)' "$root/out" || fail "sem o motivo: $(cat "$root/out")"
+
 scenario='a máquina já é outro nó (VM própria ou GCP): recusado, nada de rede'
 for conf in 'NODE_PLATFORM=vm\nPLAN=profissional\n' 'VERAX_GCP_PROJECT=projeto-do-no\nPLAN=interno\n'; do
   new_root
