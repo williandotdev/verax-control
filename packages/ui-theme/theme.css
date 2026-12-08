@@ -304,6 +304,33 @@
     color: var(--primary-foreground);
     font-weight: 500;
   }
+
+  /*
+   * Quadro de tabela, o mesmo no painel e no console (pedido do responsável de 08/12/2026: a tabela não cresce com o
+   * conteúdo). A altura máxima acompanha a janela, com um mínimo para ler no celular: a página nunca vira uma rolagem
+   * sem fim, e a tabela rola por dentro, nos dois sentidos. O cabeçalho fica fixo no topo do quadro, com fundo sólido
+   * (a superfície com o mesmo tom do cabeçalho de sempre) e o fio de baixo. Uma classe de utilitário do Tailwind no
+   * mesmo elemento (`max-h-*`) ganha desta, que está na camada de componentes. Na impressão, a tabela volta a crescer.
+   */
+  .table-frame {
+    max-height: max(18rem, calc(100dvh - 14rem));
+    overflow: auto;
+  }
+
+  .table-frame > table > thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: color-mix(in srgb, var(--foreground) 3%, var(--surface));
+    box-shadow: 0 1px 0 var(--border);
+  }
+
+  @media print {
+    .table-frame {
+      max-height: none;
+      overflow: visible;
+    }
+  }
 }
 
 @layer base {

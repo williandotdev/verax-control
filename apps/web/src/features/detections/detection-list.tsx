@@ -138,7 +138,6 @@ export function Frame<T>({
     body = <EmptyState title={page.emptyTitle} description={page.emptyDescription} />;
   else
     body = (
-      // Rola por dentro quando não cabe: o foco pelo teclado deixa ler as colunas da direita sem mouse.
       <div
         ref={region}
         data-tour="deteccoes-lista"

@@ -13,6 +13,11 @@ import { errorKind } from '../common/logger/error-kind.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { InventoryCredentials } from '../inventory/inventory-job.js';
+import {
+  excludedRegionsOf,
+  readRegions,
+  REGION_EXCLUSIONS_SELECT,
+} from '../aws/onboarding/region-exclusions.js';
 import { inventoryRegions } from '../inventory/inventory.js';
 import { COLLECTING_TENANT } from '../tenants/tenant-status.js';
 import {
@@ -84,6 +89,7 @@ const ACCOUNT_SELECT = {
   awsDiscoveredRegions: true,
   connection: true,
   connectionError: true,
+  ...REGION_EXCLUSIONS_SELECT,
 } as const satisfies Prisma.CloudAccountSelect;
 type AccountRow = Prisma.CloudAccountGetPayload<{ select: typeof ACCOUNT_SELECT }>;
 
@@ -260,7 +266,10 @@ export class WafBlocksSync {
     ownership: AbortController,
   ): Promise<string | null> {
     const startedAt = this.now();
-    const regions = inventoryRegions([...row.regions, ...row.awsDiscoveredRegions]);
+    // A região fora da leitura (a aba "Regiões") não é lida: nem as Web ACLs regionais, nem a entrada no papel.
+    const regions = inventoryRegions(
+      readRegions([...row.regions, ...row.awsDiscoveredRegions], excludedRegionsOf(row)),
+    );
     const home = regions[0] ?? STS_FALLBACK_REGION;
     let clients: DiscoveryRunClients | null = null;
     try {

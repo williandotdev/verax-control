@@ -42,7 +42,6 @@ export function MitreCoverage() {
           </p>
         </Card>
       ) : (
-        // Rola por dentro no celular: o foco pelo teclado deixa ler as colunas da direita sem mouse.
         <div
           role="region"
           aria-label="Tabela: cobertura de detecção por tática"

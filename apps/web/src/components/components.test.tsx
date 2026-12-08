@@ -7,6 +7,7 @@ import { BrandLockup, VeraxSymbol, VeraxWordmark } from './brand/logo';
 import { StatTile } from './charts/stat-tile';
 import { CatalogPage } from '@/pages/catalog/catalog-page';
 import { DataTable } from './data-table';
+import { useClientPage } from '@/lib/use-client-page';
 import { DecisionCard } from './security/decision-card';
 import { COLLECTION_STATE_STYLES } from '@/design/collection';
 import { scoreSeverity } from '@/design/score';
@@ -172,6 +173,78 @@ describe('DataTable', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Sem permissão para acessar isto.');
     await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('a tabela fica num quadro que rola por dentro, com nome e foco pelo teclado', () => {
+    render(
+      <DataTable
+        caption="Itens"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        page={1}
+        pageSize={10}
+        total={10}
+        onPageChange={vi.fn()}
+      />,
+    );
+    const frame = screen.getByRole('region', { name: 'Tabela: Itens' });
+    expect(frame).toHaveClass('table-frame');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    expect(within(frame).getByRole('table', { name: 'Itens' })).toBeInTheDocument();
+  });
+
+  it('o tamanho da página só aparece com quem o troca, e cada troca avisa', async () => {
+    const props = {
+      caption: 'Itens',
+      columns,
+      rows,
+      rowKey: (row: { id: string }) => row.id,
+      page: 1,
+      pageSize: 10,
+      total: 35,
+      onPageChange: vi.fn(),
+    };
+    const { rerender } = render(<DataTable {...props} />);
+    expect(screen.queryByLabelText('Por página')).toBeNull();
+    const onPageSizeChange = vi.fn();
+    rerender(<DataTable {...props} onPageSizeChange={onPageSizeChange} />);
+    const size = screen.getByLabelText('Por página');
+    expect(
+      within(size)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['10', '25', '50', '100']);
+    await userEvent.selectOptions(size, '50');
+    expect(onPageSizeChange).toHaveBeenCalledWith(50);
+  });
+});
+
+describe('useClientPage', () => {
+  const columns = [{ key: 'name', header: 'Nome', cell: (row: { id: string }) => row.id }];
+  const all = Array.from({ length: 30 }, (_, i) => ({ id: `Item ${i + 1}` }));
+
+  function Paged({ rows, resetKey }: { rows: { id: string }[]; resetKey?: string }) {
+    const paged = useClientPage(rows, { pageSize: 10, resetKey });
+    return <DataTable caption="Itens" columns={columns} rowKey={(row) => row.id} {...paged} />;
+  }
+
+  it('corta a página no navegador, troca de tamanho e volta ao começo com a chave', async () => {
+    const { rerender } = render(<Paged rows={all} resetKey="a" />);
+    expect(screen.getByText('1–10 de 30')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
+    expect(screen.getByText('21–30 de 30')).toBeInTheDocument();
+    expect(screen.getByText('Item 21')).toBeInTheDocument();
+    // A lista encolheu: a página fica dentro do total.
+    rerender(<Paged rows={all.slice(0, 15)} resetKey="a" />);
+    expect(screen.getByText('11–15 de 15')).toBeInTheDocument();
+    // Outra chave (outro filtro): a primeira página.
+    rerender(<Paged rows={all} resetKey="b" />);
+    expect(screen.getByText('1–10 de 30')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Por página'), '25');
+    expect(screen.getByText('1–25 de 30')).toBeInTheDocument();
+    expect(screen.getByText('Página 1 de 2')).toBeInTheDocument();
   });
 });
 
