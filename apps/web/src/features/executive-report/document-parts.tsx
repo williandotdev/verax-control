@@ -38,6 +38,36 @@ export function NumberCard({ label, value, caption }: { label: string; value: Re
   );
 }
 
+/** Um gráfico do PDF num cartão: o título em mono, a legenda (com mais de uma série) e o desenho. */
+export function ChartCard({
+  title,
+  legend,
+  children,
+}: {
+  title: string;
+  legend?: readonly { tone: string; label: string }[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="exec-card exec-chart-card">
+      <div className="exec-chart-head">
+        <p className="exec-strip-title">{title}</p>
+        {legend && legend.length > 1 && (
+          <ul className="exec-legend">
+            {legend.map((item) => (
+              <li key={item.label}>
+                <span className={`exec-swatch exec-swatch--${item.tone}`} />
+                {item.label}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function SeverityCell({ severity }: { severity: keyof typeof SEVERITY_STYLES }) {
   const { icon: Icon, label } = SEVERITY_STYLES[severity];
   return (

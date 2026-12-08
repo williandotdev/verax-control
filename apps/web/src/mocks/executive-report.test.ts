@@ -1,6 +1,12 @@
-import { executiveReportSchema, lastClosedPeriodStart, MITRE_TACTICS } from '@verax/shared';
+import {
+  executiveReportSchema,
+  incidentsReport,
+  lastClosedPeriodStart,
+  MITRE_TACTICS,
+  summaryReport,
+} from '@verax/shared';
 import { describe, expect, it } from 'vitest';
-import { DEMO_TACTICS, demoExecutiveReport } from './executive-report';
+import { DEMO_TACTICS, demoExecutiveInputs, demoExecutiveReport } from './executive-report';
 
 const NOW = new Date('2026-12-08T12:00:00.000Z');
 
@@ -25,6 +31,24 @@ describe('relatório executivo da demonstração', () => {
     const current = demoExecutiveReport('week', '2026-12-07', NOW, 'Cliente');
     expect(current.inProgress).toBe(true);
     expect(current.current.to).toBe(NOW.toISOString());
+  });
+
+  it('o resumo e a resposta a incidentes pedidos com a janela do relatório saem dos mesmos dados (08/12/2026)', () => {
+    for (const [kind, start] of [
+      ['month', lastClosedPeriodStart('month', NOW)],
+      ['week', '2026-12-07'],
+    ] as const) {
+      const report = demoExecutiveReport(kind, start, NOW, 'Cliente');
+      const { from, to } = report.current;
+      const inputs = demoExecutiveInputs(from, to);
+      expect(inputs).not.toBeNull();
+      const window = { period: 'custom' as const, from, to };
+      const summary = summaryReport(inputs?.findings ?? [], inputs?.incidents ?? [], window);
+      expect(summary.findings.total).toBe(report.current.findings.total);
+      expect(incidentsReport(inputs?.incidents ?? [], window).items).toEqual(report.incidents);
+    }
+    // Outra janela (a da tela Detecções) não é a de um período do relatório.
+    expect(demoExecutiveInputs('2026-11-10T12:00:00.000Z', '2026-12-08T12:00:00.000Z')).toBeNull();
   });
 
   it('as táticas da demonstração existem no ATT&CK', () => {

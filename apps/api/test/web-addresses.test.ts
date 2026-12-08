@@ -240,6 +240,14 @@ describe('conta por endereço do ALB', () => {
     expect(executive.proxyRequests).toBe(50);
     expect(executive.partial).toBe(false);
     expect(executive.top.some((item) => item.address === '203.0.113.77')).toBe(false);
+    // As rotas do período (08/12/2026): as mais pedidas, da maior para a menor; sem nenhuma barrada pelo WAF, a lista das
+    // barradas vem vazia.
+    expect(summary.routes.length).toBeGreaterThan(0);
+    const requests = summary.routes.map((item) => item.requests);
+    expect(requests).toEqual([...requests].sort((x, y) => y - x));
+    expect(summary.blockedRoutes).toEqual([]);
+    expect(executive.routes).toEqual(summary.routes);
+    expect(executive.blockedRoutes).toEqual([]);
   });
 
   it('o corte deixa os maiores por requisições, os suspeitos e a CDN; o expurgo tira o que passou de 35 dias', async () => {

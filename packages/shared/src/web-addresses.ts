@@ -417,6 +417,10 @@ export interface WebAlbPeriodSummary {
   /** Os fora do padrão, da maior nota para a menor (até 10). */
   outliers: WebAddress[];
   throughProxy: WebAddressCounts | null;
+  /** As 10 rotas mais pedidas (mascaradas), da maior para a menor. */
+  routes: WebReportRoute[];
+  /** As 10 rotas com mais requisições barradas pelo WAF (só as com alguma). */
+  blockedRoutes: WebReportRoute[];
 }
 
 // --- A análise ---

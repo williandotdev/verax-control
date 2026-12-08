@@ -1,8 +1,10 @@
 import {
+  EXECUTIVE_PERIOD_KINDS,
   type ExecutivePeriodKind,
   type ExecutiveReport,
   executiveReport,
   executiveWindow,
+  isPeriodStart,
   type FindingSeverity,
   type IncidentStatus,
   incidentsReport,
@@ -11,6 +13,7 @@ import {
   type ReportFinding,
   type ReportIncident,
   type ReportWindow,
+  saoPauloDate,
   summaryReport,
 } from '@verax/shared';
 
@@ -190,4 +193,24 @@ export function demoExecutiveReport(
     incidents: incidentsReport(current.incidents, window),
     mitre: mitreReport(current.findings, current.incidents, window),
   });
+}
+
+/**
+ * Os alertas e incidentes fictícios do período do relatório executivo que tem exatamente a janela `from`–`to`: o resumo e
+ * a resposta a incidentes que o relatório pede com o intervalo dele (08/12/2026) saem dos mesmos dados dos números do
+ * relatório, como na API. Outra janela (a tela Detecções): null.
+ */
+export function demoExecutiveInputs(
+  from: string,
+  to: string,
+): { findings: ReportFinding[]; incidents: ReportIncident[] } | null {
+  const start = saoPauloDate(new Date(from));
+  for (const kind of EXECUTIVE_PERIOD_KINDS) {
+    if (!isPeriodStart(kind, start)) continue;
+    // A janela inteira do período; no corrente, o relatório pediu até o "agora" dele, e a mesma ponta vem aqui.
+    const full = executiveWindow(kind, start, new Date(Date.parse(to) + 400 * 24 * 60 * MINUTE));
+    if (full.from !== from || to > full.to) continue;
+    return periodInputs(kind, start, { period: 'custom', from, to });
+  }
+  return null;
 }

@@ -33,7 +33,7 @@ function mitreCompactLine(report: MitreReport): string {
 /**
  * O MITRE ATT&CK, a terceira faixa da tela Detecções (pedido do responsável de 08/12/2026: 1 Mapa, 2 Radar, 3 MITRE; antes,
  * uma aba ao lado de "Lista"): as 14 táticas no período da lista, com o clique numa tática filtrando a lista, e a cobertura
- * das regras. Recolhível, como as outras duas; a escolha fica neste navegador, por pessoa (no celular, começa recolhida).
+ * das regras. Recolhível, como as outras duas; a escolha fica neste navegador, por pessoa (sem escolha, começa recolhida abaixo de 1280 px).
  */
 export function MitreBand({ expanded, onExpandedChange, range, waiting, tacticHref }: MitreBandProps) {
   // O mesmo pedido da análise aberta (a mesma chave): recolhida, ele dá a linha do resumo.

@@ -714,8 +714,12 @@ export function demoExecutiveAlbSummary(
       top: [],
       outliers: [],
       throughProxy: null,
+      routes: [],
+      blockedRoutes: [],
     };
   }
+  // As rotas da mesma janela dos relatórios do ALB: as mais pedidas e as mais barradas pelo WAF.
+  const { routes } = demoAlbReport(window, undefined, to);
   return {
     ...period,
     totals: data.totals,
@@ -725,6 +729,11 @@ export function demoExecutiveAlbSummary(
       .sort((a, b) => b.analysis.score - a.analysis.score || b.requests - a.requests)
       .slice(0, 10),
     throughProxy: data.throughProxy,
+    routes: routes.slice(0, 10),
+    blockedRoutes: routes
+      .filter((item) => item.blocked > 0)
+      .sort((a, b) => b.blocked - a.blocked || b.requests - a.requests)
+      .slice(0, 10),
   };
 }
 

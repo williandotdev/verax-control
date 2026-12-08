@@ -1,18 +1,36 @@
 import type { ExecutiveAlb } from '@verax/shared';
 import { StatTile } from '@/components/charts/stat-tile';
-import { formatCount } from '@/lib/format';
-import { ALB_PARTIAL_NOTE, hasAlbTraffic } from './alb-summary';
+import { formatCount, plural } from '@/lib/format';
+import { BarList, type BarSeries } from './bar-list';
+import { ALB_PARTIAL_NOTE, albAddressRows, albRouteRows, hasAlbTraffic, sortedOutliers } from './alb-summary';
 import { ReportSection } from './report-section';
 
-/** O load balancer na tela: os totais, os principais endereços e os fora do padrão com o motivo. */
+/** As requisições de cada barra, com a parte barrada pelo WAF em destaque. */
+const REQUEST_SERIES: readonly BarSeries[] = [
+  { key: 'allowed', label: 'Liberadas', tone: 'soft' },
+  { key: 'blocked', label: 'Barradas pelo WAF', tone: 'strong' },
+];
+const BLOCKED_SERIES: readonly BarSeries[] = [{ key: 'blocked', label: 'Barradas pelo WAF', tone: 'strong' }];
+
+/** O endereço em mono e o país, quando há. */
+function AddressLabel({ address, country }: { address: string; country: string }) {
+  return (
+    <>
+      <span className="font-mono">{address}</span>
+      {country !== 'ZZ' && <span className="text-muted-foreground"> · {country}</span>}
+    </>
+  );
+}
+
+/**
+ * O load balancer na tela (08/12/2026, em gráficos): os totais e os top 10 em barras: os endereços com mais requisições,
+ * os fora do padrão (com o motivo) e, no nó que já as manda, as rotas mais pedidas e as mais barradas pelo WAF.
+ */
 export function AlbSection({ alb }: { alb: ExecutiveAlb | null }) {
   if (alb === null) return null;
+  const outliers = sortedOutliers(alb);
   return (
-    <ReportSection
-      id="executivo-load-balancer"
-      title="Load balancer"
-      description="O tráfego do ALB no período: os endereços que mais acessaram e os fora do padrão, com o motivo."
-    >
+    <ReportSection id="executivo-load-balancer" title="Load balancer">
       {alb.partial && <p className="text-sm text-muted-foreground">{ALB_PARTIAL_NOTE}</p>}
       {hasAlbTraffic(alb) ? (
         <>
@@ -26,59 +44,71 @@ export function AlbSection({ alb }: { alb: ExecutiveAlb | null }) {
             <StatTile label="Endereços" value={formatCount(alb.totals.addresses)} />
             <StatTile label="Fora do padrão" value={formatCount(alb.totals.outliers)} />
           </div>
-          {alb.outliers.length > 0 && (
-            <ul className="space-y-1 text-sm" aria-label="Endereços fora do padrão">
-              {alb.outliers.map((row) => (
-                <li key={row.address} className="border-t py-2">
-                  <p>
-                    <span className="font-mono break-all">{row.address}</span>{' '}
-                    <span className="text-muted-foreground">
-                      {row.country === 'ZZ' ? '' : `${row.country}, `}
-                      {formatCount(row.requests)} requisições, nota {row.score}
-                    </span>
-                  </p>
-                  <p className="text-xs text-muted-foreground">{row.reasons.join('; ')}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[28rem] text-sm">
-              <caption className="mb-2 text-left text-sm font-medium text-muted-foreground">
-                Os que mais acessaram
-              </caption>
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th scope="col" className="py-1 pr-3 font-medium">
-                    Endereço
-                  </th>
-                  <th scope="col" className="py-1 pr-3 font-medium">
-                    País
-                  </th>
-                  <th scope="col" className="py-1 pr-3 text-right font-medium">
-                    Requisições
-                  </th>
-                  <th scope="col" className="py-1 text-right font-medium">
-                    Barradas
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {alb.top.map((row) => (
-                  <tr key={row.address} className="border-t">
-                    <td className="py-1.5 pr-3 font-mono">
-                      {row.address}
-                      {row.outlier && (
-                        <span className="ml-2 font-sans text-xs text-muted-foreground">fora do padrão</span>
-                      )}
-                    </td>
-                    <td className="py-1.5 pr-3">{row.country === 'ZZ' ? '—' : row.country}</td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">{formatCount(row.requests)}</td>
-                    <td className="py-1.5 text-right tabular-nums">{formatCount(row.blocked)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
+            <BarList
+              title={
+                alb.top.length === 1
+                  ? 'O endereço com mais requisições'
+                  : `Os ${alb.top.length} endereços com mais requisições`
+              }
+              series={REQUEST_SERIES}
+              rows={albAddressRows(alb.top).map((row, index) => ({
+                ...row,
+                label: <AddressLabel address={row.address} country={row.country} />,
+                detail: alb.top[index]?.outlier ? 'Fora do padrão' : undefined,
+              }))}
+            />
+            <BarList
+              title={
+                outliers.length === 1
+                  ? 'O endereço fora do padrão'
+                  : outliers.length > 1
+                    ? `Os ${outliers.length} fora do padrão`
+                    : 'Fora do padrão'
+              }
+              series={REQUEST_SERIES}
+              empty="Nenhum endereço fora do padrão no período."
+              rows={albAddressRows(outliers).map((row, index) => ({
+                ...row,
+                label: <AddressLabel address={row.address} country={row.country} />,
+                detail: outliers[index]?.reasons[0],
+              }))}
+            />
+            {alb.routes && (
+              <BarList
+                title={
+                  alb.routes.length === 1
+                    ? 'A rota mais pedida'
+                    : `As ${alb.routes.length} rotas mais pedidas`
+                }
+                series={REQUEST_SERIES}
+                empty="Nenhuma rota no período."
+                rows={albRouteRows(alb.routes).map((row) => ({
+                  ...row,
+                  label: <span className="font-mono">{row.name}</span>,
+                }))}
+              />
+            )}
+            {alb.blockedRoutes && (
+              <BarList
+                title={
+                  alb.blockedRoutes.length === 1
+                    ? 'A rota mais barrada pelo WAF'
+                    : alb.blockedRoutes.length > 1
+                      ? `As ${alb.blockedRoutes.length} rotas mais barradas pelo WAF`
+                      : 'Rotas barradas pelo WAF'
+                }
+                series={BLOCKED_SERIES}
+                empty="Nenhuma requisição barrada pelo WAF no período."
+                rows={alb.blockedRoutes.map((route) => ({
+                  key: route.path,
+                  name: route.path,
+                  label: <span className="font-mono">{route.path}</span>,
+                  values: [route.blocked],
+                  detail: `De ${plural(route.requests, 'requisição', 'requisições')}`,
+                }))}
+              />
+            )}
           </div>
         </>
       ) : (
