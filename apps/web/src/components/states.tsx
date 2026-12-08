@@ -19,7 +19,7 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center',
+        'flex flex-col items-center gap-2 rounded-panel border border-dashed border-border-strong/70 p-8 text-center',
         className,
       )}
     >
@@ -48,7 +48,7 @@ export function LoadingState({
         {label}…
       </span>
       {Array.from({ length: rows }, (_, index) => (
-        <div key={index} aria-hidden className="h-9 animate-pulse rounded-md bg-foreground/5" />
+        <div key={index} aria-hidden className="h-9 animate-pulse rounded-field bg-foreground/5" />
       ))}
     </div>
   );
@@ -69,7 +69,7 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        'flex flex-col items-start gap-2 rounded-lg border border-critical/40 bg-critical/5 p-4',
+        'flex flex-col items-start gap-2 rounded-panel border border-critical/40 bg-critical/5 p-4',
         className,
       )}
     >

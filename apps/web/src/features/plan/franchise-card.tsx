@@ -68,7 +68,7 @@ export function FranchiseCard({ franchise }: { franchise: FranchiseUsage }) {
         <p id={meterId} className="text-sm font-medium text-muted-foreground">
           Volume do ciclo
         </p>
-        <p className="text-2xl font-semibold">
+        <p className="text-metric">
           {formatGb(usedBytes)} de {formatGb(budgetBytes)}
         </p>
         <CycleMeter

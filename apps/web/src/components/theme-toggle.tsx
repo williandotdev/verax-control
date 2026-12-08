@@ -12,7 +12,12 @@ const OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
 export function ThemeToggle() {
   const [preference, setPreference] = useTheme();
   return (
-    <div data-tour="tema" role="radiogroup" aria-label="Tema" className="inline-flex rounded-md border p-0.5">
+    <div
+      data-tour="tema"
+      role="radiogroup"
+      aria-label="Tema"
+      className="inline-flex rounded-full border border-border bg-surface-raised/60 p-0.5"
+    >
       {OPTIONS.map(({ value, label, icon: Icon }) => (
         <button
           key={value}
@@ -23,8 +28,8 @@ export function ThemeToggle() {
           title={label}
           onClick={() => setPreference(value)}
           className={cn(
-            'inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground',
-            preference === value && 'bg-foreground/10 text-foreground',
+            'inline-flex size-7 items-center justify-center rounded-full text-muted-foreground hover:text-foreground',
+            preference === value && 'bg-primary text-primary-foreground hover:text-primary-foreground',
           )}
         >
           <Icon aria-hidden className="size-4" />

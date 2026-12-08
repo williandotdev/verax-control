@@ -178,7 +178,7 @@ export function PieChart({
             <div
               ref={tipRef}
               aria-hidden
-              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md border bg-surface-raised px-2.5 py-1.5 text-xs whitespace-nowrap shadow-sm"
+              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-xl border bg-surface-raised px-2.5 py-1.5 text-xs whitespace-nowrap shadow-float"
               style={{ left: anchor(current)[0], top: anchor(current)[1] - 10 }}
             >
               <strong className="block font-semibold">{countOf(current.slice.value, unit)}</strong>

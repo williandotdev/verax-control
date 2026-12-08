@@ -71,7 +71,7 @@ function NewDraft({ config }: { config: LegalKindConfig }) {
             Textos legais
           </Link>
         </p>
-        <h1 className="text-2xl font-semibold">Novo rascunho: {config.title}</h1>
+        <h1 className="text-page">Novo rascunho: {config.title}</h1>
       </header>
 
       {overview.isPending && <LoadingState label="Carregando as versões" />}
@@ -90,7 +90,7 @@ function NewDraft({ config }: { config: LegalKindConfig }) {
             </label>
             <input
               id="campo-version"
-              className="h-9 rounded-md border border-border-strong bg-surface-raised px-3 font-mono text-sm aria-invalid:border-critical"
+              className="h-9 rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm aria-invalid:border-critical"
               value={versionValue}
               autoComplete="off"
               spellCheck={false}
@@ -113,7 +113,7 @@ function NewDraft({ config }: { config: LegalKindConfig }) {
             </label>
             <select
               id={`${ids}-origem`}
-              className="h-9 rounded-md border border-border-strong bg-surface-raised px-2 text-sm"
+              className="h-9 rounded-field border border-border-strong bg-surface-raised px-2 text-sm"
               value={source}
               onChange={(event) => setChosenSource(event.target.value)}
             >
