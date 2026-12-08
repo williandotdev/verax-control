@@ -91,13 +91,9 @@ export function AwsAccountTabs({
       }}
     >
       <Tabs.Root value={tab} onValueChange={(value) => isAwsAccountTab(value) && onTabChange(value)}>
-        <Tabs.List aria-label="Partes do detalhe da conta" className="flex flex-wrap gap-x-1 border-b">
+        <Tabs.List aria-label="Partes do detalhe da conta" className="pill-tabs">
           {items.map((item) => (
-            <Tabs.Trigger
-              key={item.value}
-              value={item.value}
-              className="-mb-px inline-flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:border-foreground data-[state=active]:font-medium data-[state=active]:text-foreground"
-            >
+            <Tabs.Trigger key={item.value} value={item.value} className="pill-tab max-md:min-h-11">
               {item.count === undefined ? item.label : `${item.label} (${item.count})`}
             </Tabs.Trigger>
           ))}

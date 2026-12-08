@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { findingWafEvidenceSchema } from './waf-insights.js';
 
 /**
  * A evidência de um achado que não tem evento bruto guardado (os ataques web pelos logs de acesso do ALB):
@@ -96,9 +97,19 @@ export const findingWebEvidenceSchema = z.strictObject({
 });
 export type FindingWebEvidence = z.infer<typeof findingWebEvidenceSchema>;
 
+/**
+ * A evidência de um achado, pela versão: 1, a dos ataques web pelos logs do ALB; 2, a das consultas agregadas do log do WAF
+ * (`waf-insights.ts`). O painel de antes, que só conhece a 1, mostra o erro só nesta chamada, no achado do WAF.
+ */
+export const findingAnyEvidenceSchema = z.discriminatedUnion('version', [
+  findingWebEvidenceSchema,
+  findingWafEvidenceSchema,
+]);
+export type FindingAnyEvidence = z.infer<typeof findingAnyEvidenceSchema>;
+
 export const findingEvidenceSchema = z.strictObject({
   /** Null: o achado não tem evidência própria (ele tem, ou teve, o evento bruto). */
-  evidence: findingWebEvidenceSchema.nullable(),
+  evidence: findingAnyEvidenceSchema.nullable(),
   /** Quando as amostras e os ponteiros saíram (`RAW_EVENT_RETENTION_DAYS`); null enquanto ficam, ou sem evidência. */
   samplesPurgedAt: instant.nullable(),
 });

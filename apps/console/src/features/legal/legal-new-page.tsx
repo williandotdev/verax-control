@@ -81,7 +81,7 @@ function NewDraft({ config }: { config: LegalKindConfig }) {
 
       {versions !== undefined && (
         <section
-          className="grid max-w-3xl gap-4 rounded-xl border bg-surface p-4 sm:grid-cols-2"
+          className="grid max-w-3xl gap-4 glass rounded-panel p-5 sm:grid-cols-2"
           aria-label="Versão e ponto de partida"
         >
           <div className="flex flex-col gap-1">

@@ -170,6 +170,8 @@ model Tenant {
   webTrafficSlots          WebTrafficSlot[]
   webTrafficHours          WebTrafficHour[]
   webSuspectOrigins        WebSuspectOrigin[]
+  /// O log do WAF lido de passagem: o que as consultas agregadas varreram na conta do cliente, por dia (fora do plano).
+  analyzedUsageDays        AnalyzedUsageDay[]
   /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
   baselineTracks           TenantBaselineTrack[]
   baselineValues           TenantBaseline[]
@@ -705,6 +707,8 @@ model AwsSource {
   webTrafficSlots   WebTrafficSlot[]
   webTrafficHours   WebTrafficHour[]
   webSuspectOrigins WebSuspectOrigin[]
+  /// O log do WAF lido de passagem: o volume varrido por dia.
+  analyzedUsageDays AnalyzedUsageDay[]
 
   @@unique([cloudAccountId, kind, region, resourceId])
   /// Alvo das chaves compostas do que é por fonte (`Web*`): a linha é sempre do mesmo cliente da fonte.
@@ -2324,6 +2328,30 @@ model WebSuspectOrigin {
   @@id([tenantId, sourceId, hourStart, country, origin])
   /// A lista (o cliente, a janela e o país), o corte por hora e o expurgo.
   @@index([tenantId, hourStart])
+}
+
+/// O log do WAF lido de passagem (`src/waf-insights`): o que as consultas agregadas do CloudWatch Logs Insights varreram, na
+/// conta do cliente, por fonte e dia do calendário de Brasília. É o volume "analisado": não conta no plano (não entra no
+/// `IngestUsage` nem no `IngestUsageDay`), e o custo das consultas é da AWS, na conta do cliente. Só contagens; só o
+/// sistema grava; sai com a fonte, o cliente, ou depois de 400 dias.
+model AnalyzedUsageDay {
+  tenantId     String    @db.Uuid
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId     String    @db.Uuid
+  source       AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// O dia no calendário de Brasília (a virada é às 03:00 UTC).
+  day          DateTime  @db.Date
+  /// Bytes varridos (`bytesScanned` das consultas), eventos analisados (`recordsScanned`) e consultas feitas.
+  bytesScanned BigInt
+  records      BigInt
+  queries      Int
+  /// Janelas de 5 minutos analisadas e as puladas pelo teto do dia.
+  windows      Int
+  skipped      Int       @default(0)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@id([tenantId, sourceId, day])
+  @@index([tenantId, day])
 }
 
 // ---------------------------------------------------------------------------------------------------

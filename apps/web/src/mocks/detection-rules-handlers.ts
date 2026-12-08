@@ -17,6 +17,7 @@ import {
   detectionRuleSchema,
   type DetectionRuleSpec,
   detectionRuleUpdateSchema,
+  detectionListFits,
   detectionSpecLists,
   isDetectionEntryExpiryValid,
   isDetectionRuleObserving,
@@ -294,9 +295,7 @@ export function createDetectionRulesHandlers(
   /** As listas citadas existem no cliente e são do tipo e da finalidade da regra. */
   const listsValid = (store: DetectionStore, kind: DetectionRule['kind'], spec: DetectionRuleSpec) =>
     detectionSpecLists(kind, spec).every((wanted) =>
-      store.lists.some(
-        (list) => list.id === wanted.id && list.kind === wanted.kind && list.purpose === wanted.purpose,
-      ),
+      store.lists.some((list) => list.id === wanted.id && detectionListFits(wanted, list)),
     );
   const LIST_INVALID = () =>
     problem(

@@ -1,0 +1,18 @@
+{
+  "id": "SC-0035",
+  "title": "Ataque distribuído por proxies com troca de impressão TLS",
+  "goal": "Detectar, pelo log do WAF lido de passagem, a mesma impressão JA4 espalhada em muitos endereços (quase um por requisição, o padrão de proxies residenciais) ou trocando de User-Agent, e a impressão JA4 nova para o cliente (fora da linha de base de 7 dias) numa rota de autenticação ou sensível.",
+  "logSources": ["waf"],
+  "rules": ["990702", "990703"],
+  "providerDetection": false,
+  "mitre": {
+    "tactics": ["Command and Control", "Credential Access"],
+    "techniques": ["T1090.002", "T1110"]
+  },
+  "severity": "high",
+  "expectedResponse": "Tratar como uma campanha só, mesmo com endereços diferentes: ver as rotas atingidas, se houve login com sucesso ou leitura de dados sensíveis, e bloquear a impressão JA4 no WAF (regra de JA4), já que bloquear endereço por endereço não alcança quem troca de proxy a cada requisição.",
+  "owner": "Equipe SOC da Verax",
+  "state": "em_teste",
+  "quietExpected": true,
+  "evidence": []
+}

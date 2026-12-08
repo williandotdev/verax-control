@@ -256,7 +256,7 @@ export function LineChart<K extends string>({
             ref={tipRef}
             aria-hidden
             className={cn(
-              'pointer-events-none absolute z-10 rounded-md border bg-surface-raised px-2.5 py-2 text-xs whitespace-nowrap shadow-sm',
+              'pointer-events-none absolute z-10 rounded-full border bg-surface-raised px-3.5 py-2 text-xs whitespace-nowrap shadow-sm',
               flip && '-translate-x-full',
             )}
             style={{ left: x(active) + (flip ? -10 : 10), top: TOP }}

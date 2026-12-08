@@ -273,7 +273,7 @@ export function DetectionRadar({
         </p>
         {cases && radar.total > 0 && <CasesSentence cases={cases} total={radar.total} links={links} />}
         {capped && (
-          <p className="rounded-md border bg-foreground/[0.03] p-2 text-sm text-muted-foreground">
+          <p className="rounded-field border bg-foreground/[0.03] p-2 text-sm text-muted-foreground">
             O radar mostra as {capped.shown} mais recentes de {plural(capped.total, 'detecção', 'detecções')}.{' '}
             <Link className="text-foreground underline underline-offset-2" to={links.all}>
               Ver todas na lista
@@ -286,7 +286,7 @@ export function DetectionRadar({
         {!cases && radar.detections.length > 0 && !compact && (
           <>
             <h3 className="text-sm font-medium text-muted-foreground">Mais recentes</h3>
-            <ul className="divide-y rounded-md border">
+            <ul className="divide-y rounded-field border">
               {radar.detections.slice(0, RECENT_COUNT).map((detection) => (
                 <li key={detection.id}>
                   <DetectionLink detection={detection} now={now} links={links} />
@@ -578,7 +578,7 @@ function RadarScope({
           ref={tipRef}
           aria-hidden
           data-radar-tip
-          className="pointer-events-none absolute z-10 w-max max-w-64 -translate-x-1/2 -translate-y-full rounded-md border bg-surface-raised px-2.5 py-1.5 text-xs shadow-sm"
+          className="pointer-events-none absolute z-10 w-max max-w-64 -translate-x-1/2 -translate-y-full rounded-full border bg-surface-raised px-3.5 py-1.5 text-xs shadow-sm"
           style={{
             left: `${(current.x / RADAR_SIZE) * 100}%`,
             top: `calc(${(current.y / RADAR_SIZE) * 100}% - 12px)`,
@@ -1043,7 +1043,7 @@ function TableFrame({
         role="region"
         aria-label={`Tabela: ${title}`}
         tabIndex={0}
-        className="mt-2 overflow-x-auto rounded-md border"
+        className="mt-2 overflow-x-auto rounded-field border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>

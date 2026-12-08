@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import {
   AWS_MAX_AUTHORIZED_LOG_GROUPS,
   AWS_MAX_AUTHORIZED_S3_SOURCES,
+  AWS_WAF_LOG_GROUP_PREFIX,
   AWS_WAZUH_SOURCE_KINDS,
+  isAwsWafLogGroup,
   type AwsSourceDetails,
   awsSourceCollector,
   type AwsSourceFeatures,
@@ -31,7 +33,9 @@ import { sourceDetails } from './onboarding/onboarding-view.js';
  * do WAF, os de aplicação, do ECS e da API, os VPC Flow Logs) sai do Wazuh categoria a categoria, quando o leitor dela
  * existe (`AWS_PASSTHROUGH_LOG_GROUP_CATEGORIES`), e daí o Wazuh nunca o recebe (um documento por evento é pesado demais
  * para o manager). Até lá, o grupo pesado que o cliente pôs na leitura continua aqui, como antes do modelo 6: tirá-lo
- * sem outro leitor deixaria a detecção dele sem ninguém.
+ * sem outro leitor deixaria a detecção dele sem ninguém. O log do WAF (`aws-waf-logs-*`) já tem o leitor dele, a tarefa
+ * `waf-insights` (consultas agregadas do Logs Insights): sai daqui pelo nome, também na linha gravada antes das
+ * categorias, e a saúde dele é a que a tarefa grava.
  *
  * - **As linhas dos buckets do cadastro anterior** (`origin = legacy`, o espelho de `cloudtrailBucket` e dos outros
  *   dois; `onboarding/legacy-sources.ts`) entram sempre, como entravam: a conexão de agora não conta, e um erro
@@ -192,6 +196,9 @@ const AUTHORIZED = {
   method: { in: WAZUH_METHODS },
   // A linha de um tipo do worker não chega nem a ser lida (e a conta que só tem delas não entra na busca).
   kind: { in: [...WAZUH_KINDS] },
+  // O log do WAF no CloudWatch Logs é do worker (consultas agregadas, `waf-insights/`): o Wazuh nunca o lê, para nenhuma
+  // linha dele virar documento no nó nem contar no plano.
+  NOT: { kind: 'cloudwatch_log_group', resourceId: { startsWith: AWS_WAF_LOG_GROUP_PREFIX } },
 };
 
 /** O que a lista e a saúde da coleta leem de uma fonte. */
@@ -624,10 +631,11 @@ const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * A fonte é da coleta do Wazuh: só os tipos dele (a busca já os filtra; aqui, o plano não depende dela) e, no grupo de
  * logs, só o que o leitor de passagem não lê; a linha do cadastro anterior, sempre; a descoberta, enquanto o estado é da
- * coleta.
+ * coleta. O grupo do log do WAF nunca é: quem o lê é a tarefa `waf-insights`, pelo nome do grupo, com ou sem a categoria
+ * gravada e qualquer que seja a lista de categorias informada em `features`.
  */
 function collected(row: WazuhSourceRow, features: Readonly<AwsSourceFeatures> | undefined): boolean {
-  if (!WAZUH_KINDS.includes(row.kind)) return false;
+  if (!WAZUH_KINDS.includes(row.kind) || isAwsWafLogGroup(row)) return false;
   if (row.origin === 'legacy') return true;
   // O grupo de logs lido de passagem é do worker, nunca do Wazuh.
   if (awsSourceCollector(row.kind as AwsSourceKind, sourceDetails(row.details), features) !== 'wazuh') {

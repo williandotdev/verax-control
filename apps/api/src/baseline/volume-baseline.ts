@@ -1,3 +1,4 @@
+import type { WebEvidence } from '../weblogs/evidence.js';
 import type { FindingDraft } from '../alerts/finding-draft.js';
 import type { SeveritySignal } from '../alerts/severity-adjust.js';
 import type { PrismaService } from '../common/prisma/prisma.service.js';
@@ -41,7 +42,7 @@ const MIN_WINDOW_MS = 5 * 60 * 1000;
 export type VolumeCounter = 'flagged' | 'clientErrors';
 
 const VOLUME_RULES: Readonly<
-  Record<string, { counter: VolumeCounter; count: keyof NonNullable<FindingDraft['evidence']>['counters'] }>
+  Record<string, { counter: VolumeCounter; count: keyof WebEvidence['counters'] }>
 > = {
   '990404': { counter: 'clientErrors', count: 'requests' },
   '990405': { counter: 'flagged', count: 'failures' },
@@ -60,7 +61,7 @@ export interface VolumeQuestion {
 
 /** O alerta de volume que pode ser comparado com o histórico; null nos outros. */
 export function volumeQuestion(draft: FindingDraft): VolumeQuestion | null {
-  if (draft.logSource !== 'alb' || draft.evidence === undefined) return null;
+  if (draft.logSource !== 'alb' || draft.evidence === undefined || draft.evidence.version !== 1) return null;
   const rule = VOLUME_RULES[draft.ruleId];
   if (rule === undefined || draft.resource === null || !draft.resource.startsWith('alb:')) return null;
   const from = Date.parse(draft.evidence.windowFrom);

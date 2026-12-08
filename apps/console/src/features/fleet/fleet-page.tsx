@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Explainer } from '@/components/ui/explainer';
 import { formatDateTime } from '@/lib/format';
 import {
   EXCLUSION_LABELS,
@@ -33,15 +34,18 @@ export function FleetPage() {
     <div className="space-y-4">
       <header className="max-w-3xl space-y-1">
         <h1 className="text-page">Versões</h1>
-        <p className="text-sm text-muted-foreground">
-          Cada nó aplica a versão pedida no próprio host, com backup antes, em ondas: a Verax primeiro, depois
-          a Demonstração (o build de demonstração da versão) e os clientes. O painel de cada destino é
-          publicado só depois do nó dele, na mesma versão.
-        </p>
+        <p className="text-sm text-muted-foreground">A versão de cada nó e as rodadas de atualização.</p>
+        <Explainer about="Versões">
+          <p>
+            Cada nó aplica a versão pedida no próprio host, com backup antes, em ondas: a Verax primeiro,
+            depois a Demonstração (o build de demonstração da versão) e os clientes. O painel de cada destino
+            é publicado só depois do nó dele, na mesma versão.
+          </p>
+        </Explainer>
       </header>
 
       {active !== undefined && (
-        <p role="status" className="rounded-lg border border-border-strong p-3 text-sm">
+        <p role="status" className="rounded-field border border-border-strong p-3 text-sm">
           Rodada em andamento: <span className="font-mono">{active.release}</span>,{' '}
           {ROLLOUT_STATE_LABELS[active.state].toLowerCase()}.{' '}
           <Link to={`/versoes/rodadas/${active.id}`} className="text-primary underline underline-offset-2">
