@@ -28,7 +28,7 @@ export function FindingAssessmentSection({ finding }: { finding: FindingDetail }
   if (!data || (data.reasons.length === 0 && data.closeReason === null)) return null;
   const changed = data.baseSeverity !== data.severity;
   return (
-    <section aria-label="Severidade e desfecho" className="space-y-2 rounded-md border p-3 text-sm">
+    <section aria-label="Severidade e desfecho" className="space-y-2 glass rounded-field p-3.5 text-sm">
       {data.reasons.length > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-2">

@@ -62,7 +62,7 @@ export function IpReputationFacts({ reputation }: { reputation: IpReputation }) 
         </dd>
       </dl>
       {reputation.sharedIpPossible && (
-        <p className="flex items-start gap-2 rounded-md border bg-foreground/[0.03] p-2 text-sm">
+        <p className="flex items-start gap-2 glass rounded-field p-2.5 text-sm">
           <Users aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <span>
             <span className="font-medium">Possível IP compartilhado (CGNAT).</span> O mesmo endereço pode ser

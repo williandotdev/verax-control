@@ -469,9 +469,9 @@ function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined
   return (
     <dl aria-label="Resumo dos casos de uso" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {items.map((item) => (
-        <div key={item.label} className="rounded-xl border bg-surface p-3">
+        <div key={item.label} className="glass rounded-panel p-4">
           <dt className="text-xs text-muted-foreground">{item.label}</dt>
-          <dd className="text-2xl font-semibold tabular-nums">{item.value}</dd>
+          <dd className="text-metric tabular-nums">{item.value}</dd>
         </div>
       ))}
     </dl>
@@ -580,7 +580,7 @@ function Suggestions({
           description="Nada a implementar agora com o que o ambiente já conhece."
         />
       ) : (
-        <ul className="divide-y divide-border rounded-md border border-border">
+        <ul className="divide-y divide-border rounded-field border border-border">
           {suggestions.map((suggestion) => {
             const text = suggestionText(suggestion, coverage.scenarios);
             return (
@@ -1143,7 +1143,7 @@ function ListDetail({
           </Button>
         </form>
       )}
-      <ul className="divide-y divide-border rounded-md border border-border">
+      <ul className="divide-y divide-border rounded-field border border-border">
         {(entries.data?.items ?? []).map((entry) => (
           <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 p-2">
             <span className="font-mono text-xs">

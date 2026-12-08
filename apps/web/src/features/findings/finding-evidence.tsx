@@ -144,7 +144,7 @@ function Counters({ evidence }: { evidence: FindingWebEvidence }) {
 /** Uma amostra por linha, sem tabela: no painel estreito, a resposta e os bytes ficariam escondidos. */
 function Samples({ samples }: { samples: FindingWebEvidence['samples'] }) {
   return (
-    <ul aria-label="Amostras das requisições" className="divide-y rounded-md border text-xs">
+    <ul aria-label="Amostras das requisições" className="divide-y rounded-field border text-xs">
       {samples.map((sample, index) => (
         <li key={`${sample.at}|${index}`} className="space-y-0.5 px-3 py-1.5">
           <p className="font-mono break-all">
@@ -276,7 +276,7 @@ export function EvidenceView({
       )}
 
       {expired ? (
-        <p role="note" className="rounded-md border bg-foreground/[0.03] p-3 text-sm">
+        <p role="note" className="glass rounded-field p-3.5 text-sm">
           As amostras e as indicações dos arquivos expiraram em {formatMinute(samplesPurgedAt)}: elas ficam{' '}
           {RAW_EVENT_RETENTION_DAYS} dias. As contagens acima continuam, pelo histórico do plano. As linhas
           originais seguem no seu S3, pela sua retenção.
@@ -294,7 +294,7 @@ export function EvidenceView({
                 O Verax não guarda a linha do log. Abra no seu S3 o arquivo abaixo, no bucket do log deste
                 balanceador (o nome do bucket está em Contas cloud), e procure pelo minuto.
               </p>
-              <ul className="divide-y rounded-md border">
+              <ul className="divide-y rounded-field border">
                 {evidence.pointers.map((pointer) => (
                   <Pointer key={`${pointer.objectKey}|${pointer.minute}`} {...pointer} />
                 ))}
@@ -432,7 +432,7 @@ export function WafEvidenceView({
       )}
 
       {expired ? (
-        <p role="note" className="rounded-md border bg-foreground/[0.03] p-3 text-sm">
+        <p role="note" className="glass rounded-field p-3.5 text-sm">
           As amostras expiraram em {formatMinute(samplesPurgedAt)}: elas ficam {RAW_EVENT_RETENTION_DAYS}{' '}
           dias. As contagens acima continuam. As linhas originais seguem no grupo {evidence.logGroup} do seu
           CloudWatch Logs, pela sua retenção.
@@ -440,7 +440,7 @@ export function WafEvidenceView({
       ) : (
         evidence.samples.length > 0 && (
           <Block title="Amostras, mascaradas">
-            <ul aria-label="Amostras das requisições" className="divide-y rounded-md border text-xs">
+            <ul aria-label="Amostras das requisições" className="divide-y rounded-field border text-xs">
               {evidence.samples.map((sample, index) => (
                 <li key={`${sample.at}|${index}`} className="space-y-0.5 px-3 py-1.5">
                   <p className="font-mono break-all">{sample.path}</p>
@@ -477,7 +477,7 @@ export function FindingEvidenceSection({ finding }: { finding: Pick<FindingDetai
   const query = useFindingEvidence(finding.id);
   if (query.data === null) return null;
   return (
-    <section aria-labelledby={id} className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby={id} className="space-y-3 glass rounded-field p-3.5">
       <h3 id={id} className="text-sm font-semibold">
         Evidência
       </h3>
