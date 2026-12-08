@@ -126,7 +126,7 @@ export function AssetsPage() {
         <p
           key={item.accountId}
           role="alert"
-          className={cn('flex items-start gap-2 rounded-md border p-3 text-sm', surface)}
+          className={cn('flex items-start gap-2 rounded-field border p-3 text-sm', surface)}
         >
           <CriticalIcon aria-hidden className={cn('mt-0.5 size-4 shrink-0', tone)} />
           <span>
@@ -161,24 +161,16 @@ export function AssetsPage() {
       </div>
 
       <Tabs.Root value={kind} onValueChange={(value) => update({ aba: value === 'users' ? null : value })}>
-        <Tabs.List
-          data-tour="ativos-abas"
-          aria-label="Tipo de ativo"
-          className="flex flex-wrap gap-1 border-b"
-        >
+        <Tabs.List data-tour="ativos-abas" aria-label="Tipo de ativo" className="pill-tabs">
           {ASSET_KINDS.map((value) => {
             const count = summary.data.counts[value];
             return (
-              <Tabs.Trigger
-                key={value}
-                value={value}
-                className="-mb-px flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:font-medium data-[state=active]:text-foreground"
-              >
+              <Tabs.Trigger key={value} value={value} className="pill-tab max-md:min-h-11">
                 {ASSET_KIND_LABELS[value]} <span className="tabular-nums">{count.total}</span>
                 {count.atRisk > 0 && (
                   <>
                     {' '}
-                    <span className="rounded-full border border-high/60 bg-high/10 px-1.5 text-xs text-foreground">
+                    <span className="rounded-full border border-high/60 bg-high/10 px-1.5 text-xs text-current">
                       {count.atRisk} com risco
                     </span>
                   </>
@@ -463,7 +455,7 @@ function PartialCollection({ accounts }: { accounts: InventorySummary['accounts'
   return (
     <section
       aria-labelledby="ativos-coleta-parcial"
-      className={cn('space-y-2 rounded-md border p-3 text-sm', surface)}
+      className={cn('space-y-2 rounded-field border p-3 text-sm', surface)}
     >
       {/* R-10: numa linha, que a coleta foi parcial e onde está o que foi lido; a lista e o motivo, a um clique. */}
       <div className="flex items-start gap-2">
@@ -516,10 +508,12 @@ function AssetsShell({ children, updatedAt }: { children: ReactNode; updatedAt?:
       <header className="space-y-1">
         <h1 className="text-page">Ativos e identidades</h1>
         <p className="text-sm text-muted-foreground">
-          O que existe em cada conta AWS do cliente, lido pelo papel somente leitura uma vez por dia, com o
-          risco de cada item.
-          {updatedAt && ` Inventário atualizado ${formatRelative(updatedAt)}.`}
+          O que existe em cada conta AWS, com o risco de cada item.
+          {updatedAt && ` Atualizado ${formatRelative(updatedAt)}.`}
         </p>
+        <Explainer about="Ativos e identidades">
+          <p>O inventário é lido pelo papel somente leitura de cada conta, uma vez por dia.</p>
+        </Explainer>
       </header>
       {children}
     </section>

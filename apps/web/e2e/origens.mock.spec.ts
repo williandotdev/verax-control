@@ -269,8 +269,10 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     expect(focused[5]).toMatch(/^Brasil: /);
     // Na lista ao lado do mapa, o número de suspeitas de cada país que tem alguma abre quem as mandou.
     const table = focused.findIndex((text) => /^Ver em tabela/.test(text));
-    expect(table).toBeGreaterThan(6);
-    for (const text of focused.slice(6, table)) expect(text).toMatch(/: ver quem mandou, de /);
+    expect(table).toBeGreaterThan(7);
+    for (const text of focused.slice(6, table - 1)) expect(text).toMatch(/: ver quem mandou, de /);
+    // Depois da lista e logo antes da tabela, a explicação fechada de como ler o mapa.
+    expect(focused[table - 1]).toMatch(/^Como ler o mapa/);
     expect(focused[table + 1]).toMatch(/^Recolher/);
   });
 

@@ -186,7 +186,8 @@ function statusText(statuses: readonly { status: string; count: number }[]): str
 
 function webSignals(draft: FindingDraft): SeveritySignal[] {
   const evidence = draft.evidence;
-  if (evidence === undefined) return [];
+  // Só a evidência do ALB (versão 1) tem as respostas da aplicação; a do log do WAF não.
+  if (evidence === undefined || evidence.version !== 1) return [];
   const signals: SeveritySignal[] = [];
   const { counters, statuses } = evidence;
   const ok = statuses.find((entry) => entry.status === '2xx')?.count ?? 0;

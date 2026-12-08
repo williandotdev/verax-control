@@ -217,7 +217,13 @@ export function CloudAccountsPage() {
   return (
     <AdminShell
       title="Contas cloud"
-      description="Contas AWS, projetos da GCP e contas do Cloudflare monitorados. O Verax Control só lê: na AWS, por um papel de leitura sem chave; o token do Cloudflare fica cifrado no cofre do nó, nunca no cadastro."
+      description="Contas AWS, projetos da GCP e contas do Cloudflare monitorados."
+      details={
+        <p>
+          O Verax Control só lê: na AWS, por um papel de leitura sem chave; o token do Cloudflare fica cifrado
+          no cofre do nó, nunca no cadastro.
+        </p>
+      }
       action={
         cloudflareOauth && canConnect ? (
           <div className="flex flex-wrap items-start gap-2">
@@ -440,7 +446,7 @@ function CreateAccount() {
   if (create.data) {
     return (
       <div className="space-y-4">
-        <p role="status" className="rounded-md border border-ok/50 bg-ok/10 p-3 text-sm">
+        <p role="status" className="rounded-field border border-ok/50 bg-ok/10 p-3 text-sm">
           {ACCOUNT_NOUNS[create.data.provider].noun} {create.data.accountId}{' '}
           {ACCOUNT_NOUNS[create.data.provider].registered}.{' '}
           {create.data.provider === 'aws'
@@ -614,7 +620,7 @@ function AccountDetail({
   return (
     <div className="space-y-5">
       {managed && (
-        <div className="space-y-1 rounded-md border p-3 text-sm">
+        <div className="space-y-1 rounded-field border p-3 text-sm">
           <ManagedBadge />
           <p className="text-muted-foreground">
             A Verax cadastrou esta conta: peça à Verax para alterar a fonte ou o monitoramento. A credencial,
@@ -846,7 +852,7 @@ const SINK_TOPIC_PLACEHOLDER = 'projects/PROJETO-DO-NO/topics/TOPICO-DO-NO';
 function GcpSteps({ account, canWrite }: { account: CloudAccount; canWrite: boolean }) {
   const command = gcpSinkCommand(account.accountId, account.sinkTopic ?? SINK_TOPIC_PLACEHOLDER);
   return (
-    <section aria-labelledby="conector-passos" className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby="conector-passos" className="space-y-3 rounded-field border p-3">
       <h3 id="conector-passos" className="text-sm font-semibold">
         Leitura do projeto {account.accountId}
       </h3>
@@ -957,7 +963,7 @@ function SinkIdentityForm({ account }: { account: CloudAccount }) {
  */
 function CloudflareSteps({ account, canWrite }: { account: CloudAccount; canWrite: boolean }) {
   return (
-    <section aria-labelledby="conector-passos" className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby="conector-passos" className="space-y-3 rounded-field border p-3">
       <h3 id="conector-passos" className="text-sm font-semibold">
         Leitura da conta {account.accountId}
       </h3>
@@ -1098,7 +1104,7 @@ function CloudflareTokenForm({
 function GcpKeySteps({ account, canWrite }: { account: CloudAccount; canWrite: boolean }) {
   const subscription = gcpReaderSubscription(account.accountId);
   return (
-    <section aria-labelledby="conector-passos" className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby="conector-passos" className="space-y-3 rounded-field border p-3">
       <h3 id="conector-passos" className="text-sm font-semibold">
         Leitura do projeto {account.accountId}
       </h3>

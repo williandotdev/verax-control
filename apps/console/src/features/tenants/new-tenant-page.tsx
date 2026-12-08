@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { useCurrentVersion } from '@/features/versions/queries';
 import { DraftForm } from '@/form/draft-form';
 import { ErrorSummary } from '@/form/error-summary';
@@ -207,13 +208,20 @@ export function NewTenantPage() {
         </p>
         <h1 className="text-page">Novo cliente (contrato direto)</h1>
         <p className="text-sm text-muted-foreground">
-          Para um contrato negociado direto com a Verax, sem checkout e sem cobrança pela Stripe (a cobrança é
-          a do contrato). Você escolhe onde o ambiente roda: na infraestrutura da Verax, ele sobe pelos mesmos
-          passos de uma compra no site; na do cliente, nada é criado aqui, e o detalhe mostra a versão e o
-          guia para enviar a ele. A cotação abaixo é a referência da tabela vigente, calculada como na
-          infraestrutura da Verax nos dois casos; os valores do contrato vêm preenchidos com ela e podem ser
-          mudados numa negociação por fora.
+          Contrato negociado direto com a Verax, sem checkout e sem cobrança pela Stripe.
         </p>
+        <Explainer about="Novo cliente">
+          <p>
+            A cobrança é a do contrato. Você escolhe onde o ambiente roda: na infraestrutura da Verax, ele
+            sobe pelos mesmos passos de uma compra no site; na do cliente, nada é criado aqui, e o detalhe
+            mostra a versão e o guia para enviar a ele.
+          </p>
+          <p>
+            A cotação abaixo é a referência da tabela vigente, calculada como na infraestrutura da Verax nos
+            dois casos; os valores do contrato vêm preenchidos com ela e podem ser mudados numa negociação por
+            fora.
+          </p>
+        </Explainer>
       </header>
 
       {table.list.isError && <ErrorState error={table.list.error} />}
@@ -297,7 +305,7 @@ export function NewTenantPage() {
       {previewError !== undefined && <ErrorState error={previewError} />}
       <div aria-live="polite" className="space-y-3">
         {currentPreview?.contactUs === true && (
-          <section className="rounded-xl border bg-surface p-4">
+          <section className="glass rounded-panel p-5">
             <h2 className="text-base font-semibold">Acima do que a tabela vende</h2>
             <p className="text-sm">
               {CONTACT_REASON_LABELS[currentPreview.reason]} (tabela {currentPreview.priceTableVersion}). O
@@ -308,7 +316,7 @@ export function NewTenantPage() {
         {currentPreview?.contactUs === false && (
           <QuoteSummary quote={currentPreview.quote} priceTableVersion={currentPreview.priceTableVersion}>
             {currentPreview.problems.length > 0 && (
-              <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+              <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
                 <p className="font-medium">
                   {customer
                     ? 'Esta configuração ainda não pode ser instalada na infraestrutura do cliente:'
@@ -339,10 +347,7 @@ export function NewTenantPage() {
         currentPreview?.contactUs === false &&
         hosting !== undefined &&
         contracted !== undefined && (
-          <section
-            aria-labelledby="confirmar-cadastro"
-            className="space-y-3 rounded-xl border bg-surface p-4"
-          >
+          <section aria-labelledby="confirmar-cadastro" className="space-y-3 glass rounded-panel p-5">
             <h2 id="confirmar-cadastro" className="text-base font-semibold">
               Confirmar o cadastro
             </h2>

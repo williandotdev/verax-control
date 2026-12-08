@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { formatCompact, formatHour, formatShare, useElementWidth } from '@/components/charts/chart-utils';
 import { Button } from '@/components/ui/button';
+import { Explainer } from '@/components/ui/explainer';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { cn } from '@/lib/cn';
 import { formatCount, formatList, plural } from '@/lib/format';
@@ -249,7 +250,7 @@ function Headline({ summary, windowHours }: { summary: TrafficSummary; windowHou
 function Notice({ children }: { children: ReactNode }) {
   const { icon: Icon, tone, surface } = SEVERITY_STYLES.medium;
   return (
-    <p role="status" className={cn('flex items-start gap-2 rounded-md border p-2 text-sm', surface)}>
+    <p role="status" className={cn('flex items-start gap-2 rounded-field border p-2 text-sm', surface)}>
       <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', tone)} />
       <span className="min-w-0">{children}</span>
     </p>
@@ -494,7 +495,7 @@ function MapFrame({
           )}
         </svg>
         {empty !== null && (
-          <p className="absolute top-1/2 left-1/2 w-max max-w-[85%] -translate-1/2 rounded-md border bg-surface-raised px-3 py-2 text-center text-sm">
+          <p className="absolute top-1/2 left-1/2 w-max max-w-[85%] -translate-1/2 rounded-field border bg-surface-raised px-3 py-2 text-center text-sm">
             {empty}
           </p>
         )}
@@ -677,7 +678,7 @@ function MapTip({
       ref={ref}
       aria-hidden
       data-map-tip
-      className="pointer-events-none absolute z-10 w-max max-w-60 rounded-md border bg-surface-raised px-2.5 py-1.5 text-xs shadow-sm"
+      className="pointer-events-none absolute z-10 w-max max-w-60 rounded-full border bg-surface-raised px-3.5 py-1.5 text-xs shadow-sm"
     >
       {children}
     </div>
@@ -908,35 +909,38 @@ function Notes({
   const limits = flaggedLimits(traffic.windowHours);
   return (
     <div className="space-y-1 text-xs text-muted-foreground @4xl:col-start-1">
-      <p>
-        O país é o do endereço que fez a requisição: VPN, proxy e nuvem podem esconder a origem real. O
-        percentual é sobre todas as requisições da janela.
-      </p>
-      <p>
-        {traffic.countries.some((item) => item.loginFailures !== undefined) ||
-        traffic.unknown.loginFailures !== undefined
-          ? 'Suspeita é a requisição com sinal de ataque: sondagem de caminho sensível ou ferramenta de ataque. Falha de login conta à parte.'
-          : 'Suspeita é a requisição com sinal de sondagem, de ferramenta de ataque ou de falha de login.'}{' '}
-        Sondagem acontece o tempo todo, de todo lugar: o país só é marcado com {formatCount(limits.min)} ou
-        mais suspeitas na janela, ou com {formatCount(limits.minWithShare)} ou mais que sejam pelo menos{' '}
-        {formatShare(FLAGGED_MIN_SHARE)} das requisições dele.
-        {pickable &&
-          traffic.countries.length > 0 &&
-          ' Clique num país, ou no número de suspeitas, para ver quem as mandou.'}
-      </p>
-      {(traffic.unverified ?? 0) > 0 && (
+      {/* Linha "vidro" (07/12/2026): a explicação do mapa fica a um clique; à vista, só o que é do momento. */}
+      <Explainer label="Como ler o mapa" about="Mapa de origens">
         <p>
-          Da origem desconhecida, {requests(traffic.unverified ?? 0)}{' '}
-          {traffic.unverified === 1 ? 'veio' : 'vieram'} de endereço público que pode ser do visitante ou de
-          uma CDN.
+          O país é o do endereço que fez a requisição: VPN, proxy e nuvem podem esconder a origem real. O
+          percentual é sobre todas as requisições da janela.
         </p>
-      )}
-      {summary.throughProxy.requests > 0 && (
         <p>
-          Por CDN ou proxy, o log traz o endereço da CDN, e não o país de quem acessou: essas requisições
-          ficam fora do mapa.
+          {traffic.countries.some((item) => item.loginFailures !== undefined) ||
+          traffic.unknown.loginFailures !== undefined
+            ? 'Suspeita é a requisição com sinal de ataque: sondagem de caminho sensível ou ferramenta de ataque. Falha de login conta à parte.'
+            : 'Suspeita é a requisição com sinal de sondagem, de ferramenta de ataque ou de falha de login.'}{' '}
+          Sondagem acontece o tempo todo, de todo lugar: o país só é marcado com {formatCount(limits.min)} ou
+          mais suspeitas na janela, ou com {formatCount(limits.minWithShare)} ou mais que sejam pelo menos{' '}
+          {formatShare(FLAGGED_MIN_SHARE)} das requisições dele.
+          {pickable &&
+            traffic.countries.length > 0 &&
+            ' Clique num país, ou no número de suspeitas, para ver quem as mandou.'}
         </p>
-      )}
+        {(traffic.unverified ?? 0) > 0 && (
+          <p>
+            Da origem desconhecida, {requests(traffic.unverified ?? 0)}{' '}
+            {traffic.unverified === 1 ? 'veio' : 'vieram'} de endereço público que pode ser do visitante ou de
+            uma CDN.
+          </p>
+        )}
+        {summary.throughProxy.requests > 0 && (
+          <p>
+            Por CDN ou proxy, o log traz o endereço da CDN, e não o país de quem acessou: essas requisições
+            ficam fora do mapa.
+          </p>
+        )}
+      </Explainer>
       {capped !== null && (
         <p>
           A marca de atividade fica só nos {MAX_PULSING} países com mais requisições {recent.sentence}, de{' '}
@@ -1011,7 +1015,7 @@ const OriginTable = memo(function OriginTable({
         tabIndex={0}
         // `relative`: o texto só para leitor de tela (absoluto) do número clicável fica dentro da rolagem da tabela, e
         // não alarga a página no celular.
-        className="relative mt-2 max-h-96 overflow-auto rounded-md border"
+        className="relative mt-2 max-h-96 overflow-auto rounded-field border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>

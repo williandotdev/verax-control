@@ -17,7 +17,7 @@ export function WorldMapShowcase() {
       <label className="flex w-fit max-w-full flex-col gap-1 text-xs text-muted-foreground">
         Estado do mapa
         <select
-          className="h-9 max-w-full rounded-md border bg-surface-raised px-2 text-sm text-foreground"
+          className="h-9 max-w-full rounded-full border bg-surface-raised px-3 text-sm text-foreground"
           value={key}
           onChange={(event) => setKey(event.target.value)}
         >

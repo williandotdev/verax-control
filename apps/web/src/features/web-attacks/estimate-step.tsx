@@ -139,7 +139,7 @@ export function EstimateStep({
     });
 
   return (
-    <div className="space-y-1.5 rounded-md border border-dashed p-2 text-xs">
+    <div className="space-y-1.5 rounded-field border border-dashed p-2 text-xs">
       <div role="status" className="space-y-0.5">
         {current.kind === 'never' && (
           <p>

@@ -42,7 +42,7 @@ export function Modal({
       }}
     >
       <Dialog.Portal>
-        <div aria-hidden className="pointer-events-auto fixed inset-0 z-50 bg-foreground/30" />
+        <div aria-hidden className="overlay pointer-events-auto fixed inset-0 z-50" />
         <Dialog.Content
           data-sheet=""
           onOpenAutoFocus={() => {
@@ -55,7 +55,7 @@ export function Modal({
             opener.current = null;
           }}
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border bg-surface shadow-lg focus:outline-none',
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-panel border bg-surface shadow-float focus:outline-none',
             wide ? 'max-w-2xl' : 'max-w-lg',
           )}
         >

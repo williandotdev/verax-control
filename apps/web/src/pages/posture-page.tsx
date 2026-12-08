@@ -324,7 +324,7 @@ function PartialScan({ accounts }: { accounts: PostureAccount[] }) {
   return (
     <section
       aria-labelledby="postura-varredura-parcial"
-      className={cn('space-y-2 rounded-md border p-3 text-sm', surface)}
+      className={cn('space-y-2 rounded-field border p-3 text-sm', surface)}
     >
       {/* R-10: numa linha, que a leitura foi parcial e que o não lido não conta como aprovado (a regra da nota); a lista e
           o motivo, a um clique. */}
@@ -384,7 +384,7 @@ function CatalogSection({ checks, scope }: { checks: PostureCheckSummary[]; scop
         role="region"
         aria-label="Tabela: checagens do catálogo"
         tabIndex={0}
-        className="overflow-x-auto rounded-lg border"
+        className="overflow-x-auto rounded-field border"
       >
         <table className="w-full text-sm">
           <caption className="sr-only">Checagens do catálogo na última varredura</caption>
@@ -449,7 +449,7 @@ function CheckDetail({ check }: { check: PostureCheck }) {
       <section aria-label="Como corrigir" className="space-y-1">
         <h3 className="text-sm font-semibold">Como corrigir</h3>
         {check.remediation ? (
-          <div className="space-y-2 rounded-md border bg-foreground/[0.03] p-3 text-sm">
+          <div className="space-y-2 rounded-field border bg-foreground/[0.03] p-3 text-sm">
             {check.remediation.split('\n').map((line, index) =>
               // Linha de comando da AWS em fonte monoespaçada, para copiar sem erro.
               line.startsWith('aws ') ? (

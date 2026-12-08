@@ -141,7 +141,7 @@ function TrustedForm({
       onSubmit={submit}
       noValidate
       aria-label={trusted === null ? 'Incluir fonte confiável' : `Alterar a fonte confiável ${trusted.cidr}`}
-      className="space-y-3 rounded-md border border-border-strong p-3"
+      className="space-y-3 rounded-field border border-border-strong p-3"
     >
       <div className="grid gap-3 sm:grid-cols-2">
         {trusted === null ? (
@@ -289,7 +289,7 @@ export function TrustedPanel({
         {expired > 0 && ` (${plural(expired, 'vencida', 'vencidas')})`}.
       </p>
       {items.length > 0 && (
-        <ul aria-label="Fontes confiáveis" className="divide-y rounded-md border">
+        <ul aria-label="Fontes confiáveis" className="divide-y rounded-field border">
           {items.map((trusted) => (
             <li key={trusted.id} className="space-y-1.5 px-3 py-2">
               {editing === trusted.id ? (

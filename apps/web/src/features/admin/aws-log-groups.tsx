@@ -179,7 +179,7 @@ export function AwsLogGroupList({
         {pickedCount > 0 && ` ${plural(pickedCount, 'marcado', 'marcados')} para autorizar.`}
       </p>
       {visible.length > 0 && (
-        <ul aria-label="Grupos do CloudWatch Logs" className="divide-y rounded-md border text-sm">
+        <ul aria-label="Grupos do CloudWatch Logs" className="divide-y rounded-field border text-sm">
           {visible.map((source) => {
             const selectable = isAuthorizableSource(source);
             const fieldId = `aws-grupo-${source.id}`;

@@ -26,7 +26,7 @@ export function CloudflareOauthSteps({
   const connection = useCloudflareConnection(account.id, true);
   const inactive = account.status !== 'active';
   return (
-    <section aria-labelledby="conector-passos" className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby="conector-passos" className="space-y-3 rounded-field border p-3">
       <h3 id="conector-passos" className="text-sm font-semibold">
         Leitura da conta {account.accountId}
       </h3>

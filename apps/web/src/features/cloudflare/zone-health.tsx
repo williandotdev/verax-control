@@ -29,7 +29,7 @@ export function CloudflareZoneHealth({
   if (zones.error && isNotFound(zones.error)) return null;
   if (quiet && !zones.isSuccess) return null;
   return (
-    <section aria-labelledby="zonas-saude" className="space-y-3 rounded-md border p-3">
+    <section aria-labelledby="zonas-saude" className="space-y-3 rounded-field border p-3">
       <h3 id="zonas-saude" className="text-sm font-semibold">
         Zonas e auditoria
       </h3>
@@ -73,7 +73,7 @@ function ZoneDetails({
         <MonitorAll account={account} canEdit={canEdit} />
       )}
       {overLimit.length > 0 && (
-        <p className="rounded-md border border-medium/70 bg-medium/15 p-2">
+        <p className="rounded-field border border-medium/70 bg-medium/15 p-2">
           O Verax lê os eventos de segurança de até {data.limit} zonas por conta.{' '}
           {plural(overLimit.length, 'Ficou de fora', 'Ficaram de fora')}:{' '}
           {formatList(overLimit.map((zone) => zone.name))}. A auditoria da conta continua sendo lida inteira.
@@ -84,7 +84,7 @@ function ZoneDetails({
           Nenhuma zona lida ainda. As zonas aparecem aqui depois da primeira leitura da conta.
         </p>
       ) : (
-        <ul aria-label="Zonas da conta" className="divide-y rounded-md border">
+        <ul aria-label="Zonas da conta" className="divide-y rounded-field border">
           {data.zones.map((zone) => (
             <ZoneRow key={zone.zoneId} zone={zone} />
           ))}

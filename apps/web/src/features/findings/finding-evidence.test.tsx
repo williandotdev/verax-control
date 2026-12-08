@@ -6,6 +6,8 @@ import {
   findingDetailSchema,
   type FindingEvidence,
   findingEvidenceSchema,
+  type FindingWafEvidence,
+  findingWafEvidenceSchema,
   type FindingWebEvidence,
   findingWebEvidenceSchema,
 } from '@verax/shared';
@@ -307,5 +309,94 @@ describe('quando não há evidência', () => {
     open({ evidence: evidence(), samplesPurgedAt: null });
     await region();
     expect(screen.queryByText('Evento do alerta')).not.toBeInTheDocument();
+  });
+});
+
+describe('a evidência de um alerta do log do WAF lido de passagem', () => {
+  const wafFinding = () =>
+    finding({
+      source: 'waf',
+      ruleId: '990702',
+      title: 'Mesma impressão TLS (JA4) espalhada em muitos endereços ou User-Agents',
+      resource: 'waf-logs:aws-waf-logs-loja-api',
+      actor: { user: null, type: null, accessKeyId: null, ip: null },
+      mitreTactics: ['Command and Control'],
+      mitreTechniques: ['T1090.002'],
+    });
+  const wafEvidence = (overrides: Partial<FindingWafEvidence> = {}): FindingWafEvidence =>
+    findingWafEvidenceSchema.parse({
+      version: 2,
+      ruleId: '990702',
+      windowFrom: '2026-11-24T11:55:00.000Z',
+      windowTo: AT,
+      firstSeenAt: '2026-11-24T11:56:00.000Z',
+      lastSeenAt: '2026-11-24T11:59:00.000Z',
+      logGroup: 'aws-waf-logs-loja-api',
+      ja4: 't12i0909h1_76e208dd3e22_ed8a5a6b3e4f',
+      client: null,
+      route: '/api/v2/carteira/{num}/saldo',
+      routeKind: 'sensitive',
+      managedRule: null,
+      counters: {
+        requests: 60,
+        allowed: 60,
+        clients: 58,
+        userAgents: 40,
+        countries: 6,
+        identifiers: 0,
+        routes: 1,
+      },
+      probeFamilies: [],
+      routes: [{ path: '/api/v2/carteira/{num}/saldo', action: 'allow', requests: 60, clients: 58 }],
+      userAgents: { families: ['python', 'familia_nova'], sample: 'python-httpx/0.27.0 <b>x</b>' },
+      baseline: { ja4SeenHours: null, learning: false },
+      samples: [{ at: AT, client: null, path: '/api/v2/carteira/{num}/saldo', action: 'allow' }],
+      pointers: [{ logGroup: 'aws-waf-logs-loja-api', minute: AT }],
+      scannedBytes: 2_000_000_000,
+      truncated: false,
+      notes: ['one_client_per_request', 'nota_nova'],
+      ...overrides,
+    });
+
+  it('a impressão, a rota, as contagens, o grupo do log na conta do cliente e o custo da consulta', async () => {
+    const { container } = open({ evidence: wafEvidence(), samplesPurgedAt: null }, wafFinding());
+    const inside = await region();
+    await within(inside).findByText('Contagens da janela');
+    expect(value(inside, 'Impressão TLS (JA4)')).toBe('t12i0909h1_76e208dd3e22_ed8a5a6b3e4f');
+    expect(value(inside, 'Rota')).toBe(
+      '/api/v2/carteira/{num}/saldorota sensível (saldo, pagamento, extrato)',
+    );
+    expect(value(inside, 'Histórico da impressão')).toBe('nunca vista neste ambiente');
+    expect(value(inside, 'Endereços')).toBe('58');
+    expect(value(inside, 'User-Agents diferentes')).toBe('40');
+    expect(value(inside, 'Grupo do log')).toBe('aws-waf-logs-loja-api');
+    expect(inside).toHaveTextContent('Quase um endereço por requisição');
+    expect(inside).toHaveTextContent('Observação do servidor: nota_nova.');
+    expect(inside).toHaveTextContent('Nenhuma linha do log saiu da sua conta.');
+    expect(inside).toHaveTextContent('varreu 2 GB na sua conta da AWS');
+    expect(within(inside).getByRole('list', { name: 'Famílias de User-Agent' })).toHaveTextContent(
+      'Pythonfamilia_nova',
+    );
+    // O texto que veio da internet fica como texto.
+    expect(inside).toHaveTextContent('python-httpx/0.27.0 <b>x</b>');
+    expect(container.querySelector('b')).toBeNull();
+    // Sem evento bruto: a evidência fica no lugar dele.
+    expect(screen.queryByText('Evento do alerta')).not.toBeInTheDocument();
+  });
+
+  it('com as amostras expiradas, diz onde estão as linhas originais', async () => {
+    open(
+      { evidence: wafEvidence({ samples: [], pointers: [] }), samplesPurgedAt: '2026-12-24T12:00:00.000Z' },
+      wafFinding(),
+    );
+    const inside = await region();
+    await within(inside).findByText('Contagens da janela');
+    expect(inside).toHaveTextContent('seguem no grupo aws-waf-logs-loja-api do seu CloudWatch Logs');
+  });
+
+  it('o alerta do WAF lido pelo Wazuh continua com o evento bruto e sem a seção da evidência', async () => {
+    open({ evidence: null, samplesPurgedAt: null }, finding({ source: 'waf', ruleId: '100510' }));
+    expect(await screen.findByText('Evento do alerta')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Evidência' })).not.toBeInTheDocument();
   });
 });

@@ -122,8 +122,8 @@ function Message({
         role={tone}
         className={
           tone === 'alert'
-            ? 'rounded-md border border-critical/40 bg-critical/5 px-3 py-2 text-sm focus:outline-none'
-            : 'rounded-md border px-3 py-2 text-sm focus:outline-none'
+            ? 'rounded-field border border-critical/40 bg-critical/5 px-3 py-2 text-sm focus:outline-none'
+            : 'rounded-field border px-3 py-2 text-sm focus:outline-none'
         }
       >
         {children}
@@ -323,7 +323,7 @@ function AccountOption({
   const usable = isUsable(account);
   const descriptionId = `conta-${account.accountId}-situacao`;
   return (
-    <label className="flex items-start gap-2 rounded-md border p-2">
+    <label className="flex items-start gap-2 rounded-field border p-2">
       <input
         type="checkbox"
         className="mt-1"

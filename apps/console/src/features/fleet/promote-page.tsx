@@ -65,7 +65,7 @@ export function PromotePage() {
       {plan.data !== undefined && (
         <>
           {plan.data.activeRolloutId !== undefined && (
-            <p role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+            <p role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
               Já existe uma rodada em andamento.{' '}
               <Link
                 to={`/versoes/rodadas/${plan.data.activeRolloutId}`}

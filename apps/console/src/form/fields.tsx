@@ -235,7 +235,7 @@ export function RadioField({
       .filter(Boolean)
       .join(' ') || undefined;
   return (
-    <fieldset className="space-y-3 rounded-xl border bg-surface p-4" aria-describedby={describedBy}>
+    <fieldset className="space-y-3 glass rounded-panel p-5" aria-describedby={describedBy}>
       <legend className="px-1 text-base font-semibold">{label}</legend>
       {hint !== undefined && (
         <p id={hintId} className="-mt-2 text-sm text-muted-foreground">
@@ -250,7 +250,7 @@ export function RadioField({
             <div
               key={option.value}
               className={cn(
-                'flex items-start gap-3 rounded-lg border border-border-strong bg-surface-raised p-3',
+                'flex items-start gap-3 rounded-field border border-border-strong bg-surface-raised p-3',
                 value === option.value && 'border-primary ring-1 ring-primary',
               )}
             >
@@ -350,7 +350,7 @@ export function Section({
   actions?: ReactNode;
 }) {
   return (
-    <fieldset className="space-y-4 rounded-xl border bg-surface p-4">
+    <fieldset className="space-y-4 glass rounded-panel p-5">
       <legend className="px-1 text-base font-semibold">{title}</legend>
       {description !== undefined && <p className="-mt-2 text-sm text-muted-foreground">{description}</p>}
       {path !== undefined && <SectionIssues path={path} />}
@@ -401,7 +401,7 @@ export function ListEditor({
       )}
       {list.items.length === 0 && <p className="text-sm text-muted-foreground">Nenhum item.</p>}
       {list.items.map((_, index) => (
-        <div key={index} className="rounded-lg border p-3">
+        <div key={index} className="rounded-field border p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-sm font-medium">
               {itemLabel} {index + 1}

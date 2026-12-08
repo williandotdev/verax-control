@@ -24,6 +24,7 @@ import {
   type DetectionRuleSpec,
   type DetectionRuleUpdate,
   detectionRuleSchema,
+  detectionListFits,
   detectionSpecLists,
   isDetectionEntryExpiryValid,
   isDetectionRuleObserving,
@@ -455,12 +456,12 @@ export class DetectionRulesService {
         select: { id: true, kind: true, purpose: true },
       });
       const ok = needed.every((need) =>
-        found.some((list) => list.id === need.id && list.kind === need.kind && list.purpose === need.purpose),
+        found.some((list) => list.id === need.id && detectionListFits(need, list)),
       );
       if (!ok) {
         throw refusal(
           HttpStatus.BAD_REQUEST,
-          'A regra cita uma lista que não existe ou que não é do tipo certo (endereços, com a finalidade da regra).',
+          'A regra cita uma lista que não existe ou que não é do tipo certo (endereços, ou impressões JA4 numa regra de IOCs, com a finalidade da regra).',
           'DETECTION_LIST_INVALID',
         );
       }

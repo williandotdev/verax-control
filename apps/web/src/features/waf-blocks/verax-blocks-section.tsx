@@ -34,7 +34,7 @@ const REASON_LABELS: Readonly<Record<NonNullable<WafVeraxBlock['removalReason']>
 function Setup({ settings }: { settings: WafBlockSettings }) {
   const update = useUpdateWafBlockSettings();
   return (
-    <div className="space-y-3 rounded-md border p-3 text-sm">
+    <div className="space-y-3 rounded-field border p-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Como ligar o bloqueio com aprovação</h3>
         {settings.canChange && settings.nodeEnabled && (
@@ -155,7 +155,7 @@ export function VeraxBlocksSection() {
           {open ? 'Nenhum IP na lista da Verax.' : 'Nenhum bloqueio da Verax saiu da lista ainda.'}
         </p>
       ) : (
-        <ul className="divide-y rounded-md border text-sm" aria-label="Bloqueios da Verax">
+        <ul className="divide-y rounded-field border text-sm" aria-label="Bloqueios da Verax">
           {items.map((block) => (
             <li key={block.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
               <span className="min-w-0">

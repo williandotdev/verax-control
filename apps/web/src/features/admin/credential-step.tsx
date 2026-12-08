@@ -122,7 +122,7 @@ function CredentialCard({
   };
 
   return (
-    <div role="group" aria-labelledby={titleId} className="space-y-3 rounded-md border p-3">
+    <div role="group" aria-labelledby={titleId} className="space-y-3 rounded-field border p-3">
       <p id={titleId} ref={title} tabIndex={-1} className="font-semibold">
         {texts.title}
       </p>
@@ -142,13 +142,13 @@ function CredentialCard({
         <dd>{formatRelative(status.verifiedAt)}</dd>
       </dl>
       {status.status === 'expiring' && days !== null && (
-        <p className="rounded-md border border-medium/70 bg-medium/15 p-2">
+        <p className="rounded-field border border-medium/70 bg-medium/15 p-2">
           O token vence em {plural(days, 'dia', 'dias')}. Crie outro no Cloudflare e cole aqui antes disso, ou
           a coleta para.
         </p>
       )}
       {status.status === 'expired' && (
-        <p className="rounded-md border border-critical/50 bg-critical/10 p-2">
+        <p className="rounded-field border border-critical/50 bg-critical/10 p-2">
           O token venceu e a coleta parou. Crie outro no Cloudflare e cole aqui.
         </p>
       )}

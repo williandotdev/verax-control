@@ -70,7 +70,7 @@ export function PublishPanel({
 
   const refusal = error instanceof ApiError && error.report !== undefined ? error.report : undefined;
   return (
-    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 rounded-xl border bg-surface p-4">
+    <section aria-labelledby={`${ids}-titulo`} className="space-y-3 glass rounded-panel p-5">
       <h2 id={`${ids}-titulo`} className="text-base font-semibold">
         Publicar
       </h2>
@@ -82,7 +82,7 @@ export function PublishPanel({
         </Button>
       )}
       {canPublish && open && (
-        <div className="space-y-3 rounded-lg border p-3">
+        <div className="space-y-3 rounded-field border p-3">
           {config.scheduledPublish && (
             <div className="flex max-w-sm flex-col gap-1">
               <label htmlFor={`${ids}-vigencia`} className="text-sm font-medium">

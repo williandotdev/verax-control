@@ -81,7 +81,7 @@ function CodeBlock({ label, text, clip }: { label: string; text: string; clip: C
       <pre
         aria-label={label}
         tabIndex={0}
-        className="max-h-64 overflow-auto rounded-md border bg-surface-raised p-3 font-mono text-xs whitespace-pre"
+        className="max-h-64 overflow-auto rounded-field border bg-surface-raised p-3 font-mono text-xs whitespace-pre"
       >
         {text}
       </pre>
@@ -126,7 +126,7 @@ function ExternalAnchor({ href, children }: { href: string; children: ReactNode 
 
 function Block({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section aria-label={label} className="space-y-3 rounded-lg border p-3">
+    <section aria-label={label} className="space-y-3 rounded-field border p-3">
       <h4 className="text-sm font-semibold">{label}</h4>
       {children}
     </section>
@@ -137,7 +137,7 @@ function Warning({ children }: { children: ReactNode }) {
   return (
     <div
       role="note"
-      className="flex items-start gap-2 rounded-lg border border-high/60 bg-high/10 p-3 text-sm"
+      className="flex items-start gap-2 rounded-field border border-high/60 bg-high/10 p-3 text-sm"
     >
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-high" />
       <div className="space-y-1">{children}</div>

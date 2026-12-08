@@ -303,7 +303,7 @@ export function TenantActionButtons({
         </div>
       )}
       {error !== undefined && (
-        <div role="alert" className="rounded-lg border border-critical/40 bg-critical/5 p-3 text-sm">
+        <div role="alert" className="rounded-field border border-critical/40 bg-critical/5 p-3 text-sm">
           {actionError(error)}
         </div>
       )}

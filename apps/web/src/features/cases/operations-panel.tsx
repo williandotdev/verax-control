@@ -66,7 +66,7 @@ export function OperationsPanel() {
   const active = moving.filter(isActive);
   const [last] = operations;
   return (
-    <section aria-labelledby={titleId} className="rounded-xl border bg-surface shadow-xs">
+    <section aria-labelledby={titleId} className="glass rounded-panel">
       <header className="flex items-center justify-between gap-3 py-1 pr-1 pl-4">
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h2 id={titleId} className="text-sm font-semibold">
@@ -132,7 +132,7 @@ export function OperationsPanel() {
             ) : shown.data.items.length === 0 ? (
               <EmptyState title="Nenhuma operação desta pessoa" />
             ) : (
-              <ul className="divide-y rounded-md border">
+              <ul className="divide-y rounded-field border">
                 {shown.data.items.map((operation) => (
                   <OperationRow key={operation.id} operation={operation} />
                 ))}
