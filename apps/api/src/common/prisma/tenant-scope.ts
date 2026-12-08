@@ -90,6 +90,12 @@ export const TENANT_SCOPED_MODELS = [
   'tenantBaseline',
   // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'analyzedUsageDay',
+  // Mapa de riscos e diagnóstico de maturidade (vCISO): a equipe da Verax grava pelo escopo da sessão, com o cliente
+  // escolhido; o cliente lê e comenta pelo dele.
+  'risk',
+  'riskComment',
+  'riskReview',
+  'maturityAssessment',
 ] as const;
 export type TenantScopedModel = (typeof TENANT_SCOPED_MODELS)[number];
 
