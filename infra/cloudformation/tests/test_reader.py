@@ -8,8 +8,9 @@ conta. O papel só lê, só desse IP, e nunca altera logs nem o próprio acesso.
 
 Modelo 2: a descoberta e a postura valem sempre, e as autorizações do cliente (parâmetros true/false) somam, cada uma,
 só as declarações dela: os logs que a AWS grava no S3 em AWSLogs/<conta>/, os achados de segurança, os grupos do
-CloudWatch Logs com a etiqueta verax-control = leitura e, do modelo 4, a saúde da operação. As etiquetas do papel dizem a
-versão do modelo e o que foi autorizado. Toda ação liberada está numa lista exata de leitura.
+CloudWatch Logs (do modelo 6, todos os da conta, sem etiqueta; até o 5, só os com a etiqueta verax-control = leitura) e,
+do modelo 4, a saúde da operação. As etiquetas do papel dizem a versão do modelo e o que foi autorizado. Toda ação
+liberada está numa lista exata de leitura.
 
 Além das conferências no texto do template, um avaliador mínimo de políticas do IAM monta a pilha com parâmetros
 fictícios e decide cada chamada com as duas políticas juntas (negação explícita, permissão e limite de permissões) e
@@ -102,11 +103,19 @@ CAPABILITIES = {
             "securityhub:GetFindings",
         },
     },
-    "ReadTaggedLogGroups": {
+    # Modelo 6: todos os grupos do CloudWatch Logs desta conta, sem etiqueta (os eventos e o Logs Insights).
+    "ReadLogGroups": {
         "condition": "ReadsLogGroups",
         "tag": "log-groups",
-        "sids": {"LerGruposDeLogEtiquetados"},
-        "actions": {"logs:DescribeLogStreams", "logs:FilterLogEvents", "logs:GetLogEvents"},
+        "sids": {"LerGruposDeLog", "PararConsulta"},
+        "actions": {
+            "logs:DescribeLogStreams",
+            "logs:FilterLogEvents",
+            "logs:GetLogEvents",
+            "logs:GetQueryResults",
+            "logs:StartQuery",
+            "logs:StopQuery",
+        },
     },
     # Modelo 4: só metadados de operação (nenhum conteúdo de log nem dado), para a saúde da operação.
     "ReadRuntimeHealth": {
@@ -135,9 +144,10 @@ ALL_OFF = dict.fromkeys(CAPABILITIES, "false")
 # As declarações que existem com qualquer combinação: a descoberta e a postura (no modelo 4, a conferência da trilha e do
 # export do GuardDuty, a antiga ValidarFontes, entrou na DescobrirFontes).
 ALWAYS_SIDS = {"AutoInspecao", "PosturaEAtivos", "DescobrirFontes"}
-# A etiqueta dos grupos do CloudWatch Logs que o cliente autoriza (a mesma do painel, AWS_LOG_GROUP_TAG).
+# A etiqueta que, até o modelo 5, liberava a leitura de um grupo do CloudWatch Logs (AWS_LOG_GROUP_TAG, no painel). Do
+# modelo 6, ela não muda nada: os testes a usam para mostrar isso.
 LOG_GROUP_TAG = ("verax-control", "leitura")
-TEMPLATE_VERSION = "5"
+TEMPLATE_VERSION = "6"
 # O que o IAM aceita no valor de uma etiqueta (API_Tag): letras, números, espaço e _ . : / = + - @. Vírgula, não.
 IAM_TAG_VALUE = re.compile(r"[\w .:/=+\-@]{0,256}")
 
@@ -263,7 +273,10 @@ ALLOWED_ACTIONS = frozenset(
         "logs:DescribeLogStreams",
         "logs:FilterLogEvents",
         "logs:GetLogEvents",
+        "logs:GetQueryResults",
         "logs:ListTagsForResource",
+        "logs:StartQuery",
+        "logs:StopQuery",
         "rds:DescribeDBClusters",
         "rds:DescribeDBInstances",
         "rds:DescribeEvents",
@@ -308,7 +321,10 @@ ALB_LOGS_TAG = {
 }
 ALB = f"arn:aws:elasticloadbalancing:sa-east-1:{ACCOUNT}:loadbalancer/app/loja/0123456789abcdef"
 # Verbos que nunca aparecem numa ação liberada, nem com o nome certo na lista acima (segunda trava).
+# A consulta do Logs Insights (modelo 6) começa com Start e Stop, e é leitura (nível Read na referência de autorização
+# da AWS): só ela escapa, pelo nome exato.
 WRITE_VERB = re.compile(
+    r"^(?!logs:(StartQuery|StopQuery)$).*"
     r":(Accept|Add|Apply|Archive|Associate|Attach|Cancel|Create|Delete|Detach|Disable|Disassociate|Enable|Import|"
     r"Invite|Modify|Pass|Put|Remove|Reset|Restore|Run|Send|Set|Start|Stop|Tag|Untag|Update|Upload|Batch(?!Get))"
 )
@@ -390,10 +406,8 @@ OUTSIDE_BOUNDARY = {
     "s3:GetObjectAcl",
     "kms:CreateGrant",
     "kms:Encrypt",
-    # Leituras de conteúdo que o modelo 2 não dá: a consulta do Logs Insights (que leria qualquer grupo), versões
-    # antigas de objeto, o log dos bancos e os dados deles.
-    "logs:StartQuery",
-    "logs:GetQueryResults",
+    # Leituras de conteúdo que nenhum modelo dá: o registro inteiro de um evento e o Live Tail (a consulta do Logs
+    # Insights entrou no modelo 6, com a leitura dos grupos), versões antigas de objeto, o log dos bancos e os dados deles.
     "logs:GetLogRecord",
     "logs:StartLiveTail",
     "s3:GetObjectVersion",
@@ -420,7 +434,7 @@ OUTSIDE_BOUNDARY = {
 CONTENT_ACTIONS = {"s3:GetObject", "s3:ListBucket", "kms:Decrypt"}
 CAPABILITY_ONLY_ACTIONS = (
     CAPABILITIES["ReadSecurityFindings"]["actions"]
-    | CAPABILITIES["ReadTaggedLogGroups"]["actions"]
+    | CAPABILITIES["ReadLogGroups"]["actions"]
     | CAPABILITIES["ReadRuntimeHealth"]["actions"]
 )
 ANY_RESOURCE = (
@@ -473,15 +487,19 @@ EXPECTED_CAPABILITY_STATEMENTS = {
         "Resource": "*",
         "Action": sorted(CAPABILITIES["ReadSecurityFindings"]["actions"]),
     },
-    "LerGruposDeLogEtiquetados": {
-        "Sid": "LerGruposDeLogEtiquetados",
+    "LerGruposDeLog": {
+        "Sid": "LerGruposDeLog",
         "Effect": "Allow",
-        "Action": sorted(CAPABILITIES["ReadTaggedLogGroups"]["actions"]),
-        "Resource": [
-            {"Fn::Sub": "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*"},
-            {"Fn::Sub": "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*"},
-        ],
-        "Condition": {"StringEquals": {f"aws:ResourceTag/{LOG_GROUP_TAG[0]}": LOG_GROUP_TAG[1]}},
+        "Action": sorted(CAPABILITIES["ReadLogGroups"]["actions"] - {"logs:StopQuery"}),
+        # O * do fim cobre o grupo com e sem o :* e os streams dele.
+        "Resource": {"Fn::Sub": "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*"},
+    },
+    # A AWS só aceita o "*" no StopQuery (ele não tem tipo de recurso).
+    "PararConsulta": {
+        "Sid": "PararConsulta",
+        "Effect": "Allow",
+        "Action": "logs:StopQuery",
+        "Resource": "*",
     },
     "LerSaudeDaOperacao": {
         "Sid": "LerSaudeDaOperacao",
@@ -1697,9 +1715,10 @@ class ReaderTemplateTest(unittest.TestCase):
         for action in sorted(CAPABILITIES["ReadSecurityFindings"]["actions"]):
             with self.subTest(action=action):
                 self.assertFalse(stack.allows(action))
-        for action in sorted(CAPABILITIES["ReadTaggedLogGroups"]["actions"]):
+        for action in sorted(CAPABILITIES["ReadLogGroups"]["actions"]):
             with self.subTest(action=action):
                 self.assertFalse(stack.reads_log_group(action, log_group(), tag=LOG_GROUP_TAG[1]))
+                self.assertFalse(stack.allows(action))
         self.assertEqual(
             {s["Sid"] for s in stack.policy_document("ReaderPolicy")["Statement"]},
             ALWAYS_SIDS,
@@ -1809,16 +1828,15 @@ class ReaderTemplateTest(unittest.TestCase):
             {"StringEquals": {"s3:delimiter": "/", "s3:prefix": ["", "AWSLogs", "AWSLogs/"]}},
         )
         self.assertEqual(
-            by_sid["LerGruposDeLogEtiquetados"]["Resource"],
-            [f"arn:aws:logs:*:{ACCOUNT}:log-group:*", f"arn:aws:logs:*:{ACCOUNT}:log-group:*:*"],
+            by_sid["LerGruposDeLog"]["Resource"],
+            f"arn:aws:logs:*:{ACCOUNT}:log-group:*",
         )
-        self.assertEqual(
-            by_sid["LerGruposDeLogEtiquetados"]["Condition"],
-            {"StringEquals": {"aws:ResourceTag/verax-control": "leitura"}},
-        )
+        # Modelo 6: sem a condição da etiqueta.
+        self.assertNotIn("Condition", by_sid["LerGruposDeLog"])
+        self.assertEqual(by_sid["PararConsulta"]["Resource"], "*")
 
     def test_service_logs_read_only_this_account_under_awslogs(self):
-        stack = self.node_only(ReadSecurityFindings="false", ReadTaggedLogGroups="false")
+        stack = self.node_only(ReadSecurityFindings="false", ReadLogGroups="false")
         bucket = "arn:aws:s3:::um-bucket-que-ninguem-informou"
         for key in (
             f"AWSLogs/{ACCOUNT}/CloudTrail/sa-east-1/2026/11/04/{ACCOUNT}_CloudTrail_sa-east-1_x.json.gz",
@@ -1875,7 +1893,7 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertFalse(off.allows("kms:Decrypt", KMS_KEY, kms_ViaService="s3.us-east-1.amazonaws.com"))
 
     def test_service_logs_list_only_the_account_folders_and_the_first_level(self):
-        stack = self.node_only(ReadSecurityFindings="false", ReadTaggedLogGroups="false")
+        stack = self.node_only(ReadSecurityFindings="false", ReadLogGroups="false")
         bucket = "um-bucket-que-ninguem-informou"
         # O que o Wazuh pede com a conta e a região configuradas: o prefixo exato, com ou sem separador.
         for prefix in (
@@ -1927,38 +1945,44 @@ class ReaderTemplateTest(unittest.TestCase):
         for action in ("s3:GetBucketLocation", "s3:GetEncryptionConfiguration"):
             self.assertTrue(off.allows(action, f"arn:aws:s3:::{bucket}"))
 
-    def test_log_groups_are_read_only_with_the_customer_tag(self):
+    def test_log_groups_of_this_account_are_read_without_any_tag(self):
         stack = self.node_only(ReadAwsServiceLogs="false", ReadSecurityFindings="false")
         group = log_group()
         stream = f"{group}:log-stream:2026/11/04/[$LATEST]0123456789abcdef"
-        # As duas formas que a AWS usa para o grupo (com e sem o :* do fim) e o stream dele.
+        # As duas formas que a AWS usa para o grupo (com e sem o :* do fim) e o stream dele; o Logs Insights, no grupo.
         calls = (
             ("logs:DescribeLogStreams", group),
             ("logs:DescribeLogStreams", f"{group}:*"),
             ("logs:FilterLogEvents", group),
             ("logs:FilterLogEvents", f"{group}:*"),
             ("logs:GetLogEvents", stream),
+            ("logs:StartQuery", group),
+            ("logs:StartQuery", f"{group}:*"),
+            ("logs:GetQueryResults", group),
         )
         for action, arn in calls:
             with self.subTest(action=action, arn=arn):
-                self.assertTrue(stack.reads_log_group(action, arn, tag="leitura"))
-                # Sem a etiqueta, com outro valor ou com outra chave: nada.
-                self.assertFalse(stack.reads_log_group(action, arn))
-                for value in ("", "Leitura", "leitura ", "sim", "*"):
-                    self.assertFalse(stack.reads_log_group(action, arn, tag=value))
-                self.assertFalse(stack.allows(action, arn, **{"aws_ResourceTag/verax": "leitura"}))
-                # Um grupo de outra conta, mesmo com a etiqueta.
+                # Modelo 6: com ou sem a etiqueta do modelo 5, e com qualquer valor dela.
+                self.assertTrue(stack.reads_log_group(action, arn))
+                for value in ("leitura", "", "nao", "*"):
+                    self.assertTrue(stack.reads_log_group(action, arn, tag=value))
+                # Um grupo de outra conta: nunca.
                 other = arn.replace(ACCOUNT, "222222222222")
+                self.assertFalse(stack.reads_log_group(action, other))
                 self.assertFalse(stack.reads_log_group(action, other, tag="leitura"))
-        # Em qualquer região da conta.
-        self.assertTrue(stack.reads_log_group("logs:FilterLogEvents", log_group(region="us-east-1"), tag="leitura"))
-        # Os nomes e as etiquetas de todos os grupos vêm da descoberta, com ou sem etiqueta: só metadados.
+                # Nem do IP de outro lugar.
+                self.assertFalse(stack.allows(action, arn, source_ip=OTHER_IP))
+        # Em qualquer região da conta, e o grupo do log do WAF (aws-waf-logs-*) também.
+        self.assertTrue(stack.reads_log_group("logs:FilterLogEvents", log_group(region="us-east-1")))
+        self.assertTrue(stack.reads_log_group("logs:FilterLogEvents", log_group(name="aws-waf-logs-loja")))
+        # O StopQuery não tem tipo de recurso na AWS: só o "*".
+        self.assertTrue(stack.allows("logs:StopQuery"))
+        # Os nomes e as etiquetas de todos os grupos vêm da descoberta: só metadados.
         for action in ("logs:DescribeLogGroups", "logs:ListTagsForResource"):
             self.assertTrue(stack.allows(action, group))
-        # Outras leituras de conteúdo de log não existem, nem num grupo etiquetado e com uma política de administrador.
+        # Outras leituras de conteúdo de log e as escritas não existem, nem com uma política de administrador. O dado
+        # mascarado pela proteção de dados continua mascarado (logs:Unmask negado).
         for action in (
-            "logs:StartQuery",
-            "logs:GetQueryResults",
             "logs:GetLogRecord",
             "logs:StartLiveTail",
             "logs:Unmask",
@@ -1966,20 +1990,21 @@ class ReaderTemplateTest(unittest.TestCase):
             "logs:PutSubscriptionFilter",
         ):
             with self.subTest(action=action):
-                self.assertFalse(stack.reads_log_group(action, group, tag="leitura", extra=[ADMIN]))
-        # O papel não se autoriza: etiquetar um grupo é negado, com qualquer política anexada.
+                self.assertFalse(stack.reads_log_group(action, group, extra=[ADMIN]))
+        # O papel não etiqueta nada: etiquetar um grupo é negado, com qualquer política anexada.
         for action in ("logs:TagResource", "logs:TagLogGroup", "logs:UntagResource"):
             with self.subTest(action=action):
                 self.assertFalse(stack.allows(action, group, extra=[ADMIN]))
-        # Desligada, nem com a etiqueta.
-        off = self.node_only(ReadTaggedLogGroups="false")
+        # Desligada, nada, nem com a etiqueta.
+        off = self.node_only(ReadLogGroups="false")
         for action, arn in calls:
             with self.subTest(off=action, arn=arn):
                 self.assertFalse(off.reads_log_group(action, arn, tag="leitura"))
+        self.assertFalse(off.allows("logs:StopQuery"))
         self.assertTrue(off.allows("logs:DescribeLogGroups"))
 
     def test_runtime_health_reads_only_operational_metadata(self):
-        stack = self.node_only(ReadAwsServiceLogs="false", ReadSecurityFindings="false", ReadTaggedLogGroups="false")
+        stack = self.node_only(ReadAwsServiceLogs="false", ReadSecurityFindings="false", ReadLogGroups="false")
         for action in sorted(CAPABILITIES["ReadRuntimeHealth"]["actions"]):
             with self.subTest(action=action):
                 self.assertTrue(stack.allows(action))
@@ -2018,7 +2043,7 @@ class ReaderTemplateTest(unittest.TestCase):
         self.assertTrue(off.allows("elasticloadbalancing:DescribeLoadBalancers"))
 
     def test_security_findings_are_read_and_never_changed(self):
-        stack = self.node_only(ReadAwsServiceLogs="false", ReadTaggedLogGroups="false")
+        stack = self.node_only(ReadAwsServiceLogs="false", ReadLogGroups="false")
         for action in sorted(CAPABILITIES["ReadSecurityFindings"]["actions"]):
             with self.subTest(action=action):
                 self.assertTrue(stack.allows(action))
@@ -2106,10 +2131,8 @@ class ReaderTemplateTest(unittest.TestCase):
         for action in sorted(ALLOWED_ACTIONS):
             with self.subTest(action=action):
                 context = {"kms_ViaService": "s3.sa-east-1.amazonaws.com"}
-                if action.startswith("logs:"):
-                    context[f"aws_ResourceTag/{LOG_GROUP_TAG[0]}"] = LOG_GROUP_TAG[1]
-                resource = log_group() if action in CAPABILITIES["ReadTaggedLogGroups"]["actions"] else None
-                resource = resource or resource_for(action)
+                in_group = action in CAPABILITIES["ReadLogGroups"]["actions"] - {"logs:StopQuery"}
+                resource = log_group() if in_group else resource_for(action)
                 self.assertTrue(stack.allows(action, resource, **context))
                 self.assertFalse(stack.allows(action, resource, source_ip=OTHER_IP, **context))
         # As leituras do S3 que a autorização dos logs da AWS dá, também só do IP do nó.
@@ -2677,13 +2700,13 @@ class ReaderTemplateTest(unittest.TestCase):
         for parameter in CAPABILITIES:
             with self.subTest(parameter=parameter):
                 self.assertIn(f"`{parameter}`", section)
-        # A nota honesta do primeiro nível dos buckets, a etiqueta dos grupos de log e como revogar.
+        # A nota honesta do primeiro nível dos buckets, os grupos de log da conta inteira (sem etiqueta e sem comando na
+        # AWS: quem tira um grupo da leitura é o painel), o custo do Logs Insights e como revogar.
         self.assertIn("primeiro nível", section)
         self.assertIn("AWSLogs/<conta>/", section)
-        tag = f"{LOG_GROUP_TAG[0]}={LOG_GROUP_TAG[1]}"
-        self.assertIn(f"aws logs tag-resource --resource-arn <arn do log group> --tags {tag}", section)
-        untag = f"aws logs untag-resource --resource-arn <arn do log group> --tag-keys {LOG_GROUP_TAG[0]}"
-        self.assertIn(untag, section)
+        self.assertIn("Remover da leitura", section)
+        self.assertIn("logs:Unmask", section)
+        self.assertNotIn("aws logs tag-resource", section)
         self.assertIn("### Como revogar", section)
         # Toda ação liberada aparece no README, pelo nome: o cliente lê a lista inteira antes de criar a pilha.
         reader_part = text.split("## Conector com papel e ExternalId (obsoleto)", 1)[0]
@@ -3064,28 +3087,29 @@ class MutationTest(unittest.TestCase):
         self.assertTrue(Stack(template, **NODE).allows("kms:Decrypt", KMS_KEY))
 
     def test_log_group_statement_loosened(self):
-        group = log_group()
-        self.assertFalse(Stack(self.template, **NODE).reads_log_group("logs:FilterLogEvents", group))
-        # Sem a condição da etiqueta: todo grupo de log da conta.
+        other = log_group(account="222222222222")
+        self.assertFalse(Stack(self.template, **NODE).reads_log_group("logs:FilterLogEvents", other))
+        # Grupos de qualquer conta.
         template = self.mutated()
-        *_, statement = self.reader_item(template, "LerGruposDeLogEtiquetados")
-        del statement["Condition"]
-        self.assertTrue(problems_read_only(template))
-        self.assertTrue(Stack(template, **NODE).reads_log_group("logs:FilterLogEvents", group))
-        # Qualquer valor na etiqueta.
-        template = self.mutated()
-        *_, statement = self.reader_item(template, "LerGruposDeLogEtiquetados")
-        statement["Condition"] = {"StringLike": {"aws:ResourceTag/verax-control": "*"}}
-        self.assertTrue(problems_read_only(template))
-        self.assertTrue(Stack(template, **NODE).reads_log_group("logs:FilterLogEvents", group, tag="nao"))
-        # Grupos de qualquer conta, ou uma leitura a mais (a consulta do Logs Insights).
-        template = self.mutated()
-        *_, statement = self.reader_item(template, "LerGruposDeLogEtiquetados")
+        *_, statement = self.reader_item(template, "LerGruposDeLog")
         statement["Resource"] = "*"
         self.assertTrue(problems_read_only(template))
+        self.assertTrue(Stack(template, **NODE).reads_log_group("logs:FilterLogEvents", other))
+        # Uma leitura a mais (o registro inteiro do evento, o Live Tail) ou o que tira a máscara do dado.
+        for action in ("logs:GetLogRecord", "logs:StartLiveTail", "logs:Unmask"):
+            with self.subTest(action=action):
+                template = self.mutated()
+                *_, statement = self.reader_item(template, "LerGruposDeLog")
+                statement["Action"].append(action)
+                self.assertTrue(problems_read_only(template))
+        # O StopQuery com outra ação ao lado no "*", ou uma condição que estreite (a etiqueta do modelo 5 de volta).
         template = self.mutated()
-        *_, statement = self.reader_item(template, "LerGruposDeLogEtiquetados")
-        statement["Action"].append("logs:StartQuery")
+        *_, statement = self.reader_item(template, "PararConsulta")
+        statement["Action"] = ["logs:StopQuery", "logs:FilterLogEvents"]
+        self.assertTrue(problems_read_only(template))
+        template = self.mutated()
+        *_, statement = self.reader_item(template, "LerGruposDeLog")
+        statement["Condition"] = {"StringEquals": {"aws:ResourceTag/verax-control": "leitura"}}
         self.assertTrue(problems_read_only(template))
 
     def test_runtime_statement_with_more_than_metadata(self):
@@ -3146,15 +3170,13 @@ class MutationTest(unittest.TestCase):
                 "s3:GetObject", f"arn:aws:s3:::um-bucket/AWSLogs/{ACCOUNT}/CloudTrail/x.json.gz"
             ),
             "ReadSecurityFindings": lambda stack: stack.allows("guardduty:GetFindings"),
-            "ReadTaggedLogGroups": lambda stack: stack.reads_log_group(
-                "logs:FilterLogEvents", log_group(), tag=LOG_GROUP_TAG[1]
-            ),
+            "ReadLogGroups": lambda stack: stack.reads_log_group("logs:FilterLogEvents", log_group()),
             "ReadRuntimeHealth": lambda stack: stack.allows("ecs:DescribeServices"),
         }
         sids = {
             "ReadAwsServiceLogs": "LerLogsDaAwsDestaConta",
             "ReadSecurityFindings": "LerAchadosDeSeguranca",
-            "ReadTaggedLogGroups": "LerGruposDeLogEtiquetados",
+            "ReadLogGroups": "LerGruposDeLog",
             "ReadRuntimeHealth": "LerSaudeDaOperacao",
         }
         for parameter, probe in probes.items():

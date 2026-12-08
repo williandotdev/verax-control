@@ -1,5 +1,6 @@
 import {
   AWS_ONBOARDING_CHECK_IDS,
+  AWS_READER_TEMPLATE_VERSION,
   AWS_SOURCE_AVAILABILITIES,
   AWS_SOURCE_KINDS,
   AWS_SOURCE_PERMISSION_CODES,
@@ -87,7 +88,7 @@ describe('contas da demonstração', () => {
     expect(alfa.state).toBe('permission_error');
     expect(alfa.credentialMode).toBe('role');
     expect(alfa.template).toMatchObject({
-      version: 5,
+      version: AWS_READER_TEMPLATE_VERSION,
       outdated: false,
       capabilities: ['discovery', 'service-logs', 'findings', 'runtime'],
     });
@@ -268,12 +269,12 @@ describe('contas da demonstração', () => {
     start();
     const { id } = await create('135792468024');
     const discovered = await connectAndDiscover(id);
+    // Lido por padrão, como todo o resto que o papel lê.
     const hub = discovered.sources.find(
-      (source) => source.kind === 'security_hub' && source.state === 'available',
+      (source) => source.kind === 'security_hub' && source.state === 'authorized',
     );
     if (!hub) throw new Error('a descoberta da demonstração não achou o Security Hub');
-    await write(id, 'sources/authorize', { sourceIds: [hub.id] });
-    pass(DEMO_AWS_COLLECTOR_MS.api);
+    pass(DEMO_AWS_COLLECTOR_MS.collecting);
     const collecting = await view(id);
     expect(collecting.state).toBe('collecting');
     expect(collecting.sources.find((source) => source.id === hub.id)).toMatchObject({
@@ -303,7 +304,12 @@ describe('contas da demonstração', () => {
     expect(new Set(sources.map((source) => source.kind))).toEqual(new Set(AWS_SOURCE_KINDS));
     expect(new Set(sources.map((source) => source.availability))).toEqual(new Set(AWS_SOURCE_AVAILABILITIES));
     const details = new Set(sources.map((source) => source.permissionDetail));
-    for (const code of AWS_SOURCE_PERMISSION_CODES) expect(details.has(code), code).toBe(true);
+    // Menos a etiqueta que falta: só uma pilha do modelo 5 a pede, e a demonstração acha sempre o papel no modelo atual,
+    // que lê a conta inteira (a Beta, a do modelo anterior, nem tem a autorização dos grupos).
+    for (const code of AWS_SOURCE_PERMISSION_CODES.filter((item) => item !== 'tag_missing')) {
+      expect(details.has(code), code).toBe(true);
+    }
+    expect(details.has('tag_missing')).toBe(false);
     // E a ação do IAM negada, que não é um dos códigos.
     expect(details.has('access-analyzer:ListFindings')).toBe(true);
   });
@@ -328,7 +334,7 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
     pass(DEMO_AWS_CONNECT_DELAY_MS);
     const authenticated = await view(id);
     expect(authenticated.state).toBe('authenticated');
-    expect(authenticated.template).toMatchObject({ version: 5, outdated: false });
+    expect(authenticated.template).toMatchObject({ version: AWS_READER_TEMPLATE_VERSION, outdated: false });
     expect(authenticated.connect.waitingUntil).toBeNull();
 
     pass(DEMO_AWS_DISCOVERY_REQUEST_MS);
@@ -337,7 +343,8 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
     expect(await view(id)).toMatchObject({ state: 'discovering', discovery: { run: { status: 'running' } } });
     pass(DEMO_AWS_DISCOVERY_RUN_MS);
     const discovered = await view(id);
-    expect(discovered.state).toBe('awaiting_sources');
+    // A descoberta já põe na leitura o que o papel lê (decisão de 04/12/2026): a conta passa a configurar.
+    expect(discovered.state).toBe('configuring');
     expect(discovered.discovery.run).toMatchObject({ status: 'succeeded', errors: [] });
     expect(discovered.infrastructure).not.toBeNull();
     // As regiões com recurso entram nas monitoradas da conta.
@@ -347,19 +354,24 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
     ]);
 
     const trail = discovered.sources.find(
-      (source) => source.kind === 'cloudtrail' && source.state === 'available',
+      (source) => source.kind === 'cloudtrail' && source.state === 'authorized',
     );
     const guardduty = discovered.sources.find((source) => source.kind === 'guardduty');
     if (!trail || !guardduty)
       throw new Error('a descoberta da demonstração não achou a trilha ou o GuardDuty');
-    const authorized = await write(id, 'sources/authorize', { sourceIds: [trail.id, guardduty.id] });
-    expect(authorized.state).toBe('configuring');
-    expect(authorized.sources.find((source) => source.id === trail.id)).toMatchObject({
+    // Lida por padrão: sem quem autorizou, a partir do dia da descoberta.
+    expect(trail).toMatchObject({
       state: 'authorized',
       stateCode: 'awaiting_collector',
       collectFrom: '2026-11-23',
-      authorization: { authorizedBy: 'demo-admin_cliente', revokedAt: null },
+      authorization: { authorizedBy: null, revokedAt: null },
     });
+    // O grupo de métricas nasce fora, com o motivo.
+    expect(
+      discovered.sources.find(
+        (source) => source.kind === 'cloudwatch_log_group' && source.notes.includes('not_security_events'),
+      ),
+    ).toMatchObject({ state: 'available', authorization: { authorizedAt: null } });
 
     pass(DEMO_AWS_COLLECTOR_MS.configuring);
     const configuring = await view(id);
@@ -394,7 +406,7 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
       eventsLast24h: 12_480,
     });
 
-    // Retirar a autorização da trilha: sobra o GuardDuty, coletando; a trilha volta a poder ser autorizada.
+    // "Remover da leitura" a trilha: as outras seguem coletando; "Voltar a ler" a devolve, pelo usuário.
     const revoked = await write(id, `sources/${trail.id}/revoke`);
     expect(revoked.state).toBe('collecting');
     expect(revoked.sources.find((source) => source.id === trail.id)).toMatchObject({
@@ -404,7 +416,12 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
     await expect(write(id, `sources/${trail.id}/revoke`)).rejects.toEqual(
       refusal('SOURCE_NOT_AUTHORIZED', 409),
     );
-    expect((await write(id, 'sources/authorize', { sourceIds: [trail.id] })).state).toBe('partial');
+    const again = await write(id, 'sources/authorize', { sourceIds: [trail.id] });
+    expect(again.state).toBe('partial');
+    expect(again.sources.find((source) => source.id === trail.id)).toMatchObject({
+      authorization: { authorizedBy: 'demo-admin_cliente', revokedAt: null },
+    });
+    // A descoberta seguinte não muda a escolha: a trilha segue como o usuário a deixou.
   });
 
   it('o tempo esgotado, o erro de permissão e a falha de ingestão têm a conta de demonstração deles', async () => {
@@ -460,9 +477,11 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
       const { id } = await create(accountId);
       const discovered = await connectAndDiscover(id);
       const source = discovered.sources.find(
-        (candidate) => candidate.kind === kind && candidate.state === 'available',
+        (candidate) => candidate.kind === kind && candidate.state === 'authorized',
       );
       if (!source) throw new Error(`a descoberta da demonstração não achou a fonte ${kind}`);
+      // Lida por padrão; o cliente a tira e a devolve pela tela ("Voltar a ler"): é ela que para no erro do cenário.
+      await write(id, `sources/${source.id}/revoke`);
       await write(id, 'sources/authorize', { sourceIds: [source.id] });
       pass(DEMO_AWS_COLLECTOR_MS.collecting);
       const failed = await view(id);
@@ -478,19 +497,10 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
     start();
     const seen = new Set((await view(ALFA)).sources.map((source) => source.state));
     const { id } = await create(DEMO_AWS_SCENARIO_ACCOUNTS.permissionError);
+    // A descoberta já põe na leitura o que o papel lê: uma para no erro do cenário, e as de bucket passam por
+    // "configurando" e "ainda sem eventos" (a de achados vai direto para a coleta).
     const discovered = await connectAndDiscover(id);
     for (const source of discovered.sources) seen.add(source.state);
-    const available = discovered.sources.filter(
-      // O balanceador pede a estimativa antes: o caminho dele está em `web-logs.test.ts`.
-      (source) => source.state === 'available' && !source.sensitive && source.kind !== 'elb_logs',
-    );
-    // Duas fontes lidas de bucket e uma de achados: uma para no erro do cenário, e a outra de bucket passa por
-    // "configurando" e "ainda sem eventos" (a de achados vai direto para a coleta).
-    const buckets = available.filter((source) => source.method !== 'api').slice(0, 2);
-    const findings = available.find((source) => source.method === 'api');
-    if (buckets.length < 2 || !findings) throw new Error('a descoberta da demonstração não achou as fontes');
-    await write(id, 'sources/authorize', { sourceIds: [...buckets, findings].map((source) => source.id) });
-    for (const source of (await view(id)).sources) seen.add(source.state);
     for (const step of [
       DEMO_AWS_COLLECTOR_MS.configuring,
       DEMO_AWS_COLLECTOR_MS.waitingEvents - DEMO_AWS_COLLECTOR_MS.configuring,
@@ -500,10 +510,7 @@ describe('uma conta nova, do "Conectar com AWS" até coletar', () => {
       for (const source of (await view(id)).sources) seen.add(source.state);
     }
     const other = await create(DEMO_AWS_SCENARIO_ACCOUNTS.ingestionFailure);
-    const again = await connectAndDiscover(other.id);
-    const first = again.sources.find((source) => source.state === 'available' && !source.sensitive);
-    if (!first) throw new Error('nenhuma fonte disponível');
-    await write(other.id, 'sources/authorize', { sourceIds: [first.id] });
+    await connectAndDiscover(other.id);
     pass(DEMO_AWS_COLLECTOR_MS.collecting);
     for (const source of (await view(other.id)).sources) seen.add(source.state);
     expect(seen).toEqual(new Set(AWS_SOURCE_STATES));
@@ -520,7 +527,9 @@ describe('recusas, como as da API', () => {
       if (!source) throw new Error('fonte da demonstração não encontrada');
       return source;
     };
-    const trail = by((source) => source.kind === 'cloudtrail' && source.state === 'available');
+    // A trilha, lida por padrão, tirada da leitura; o grupo de métricas, que nasceu fora.
+    const trail = by((source) => source.kind === 'cloudtrail' && source.state === 'authorized');
+    await write(id, `sources/${trail.id}/revoke`);
     const authorize = (sourceIds: string[], sensitiveSourceIds?: string[]) =>
       write(id, 'sources/authorize', { sourceIds, ...(sensitiveSourceIds && { sensitiveSourceIds }) });
 
@@ -538,7 +547,7 @@ describe('recusas, como as da API', () => {
     await expect(authorize([trail.id, group.id])).rejects.toEqual(
       refusal('SENSITIVE_CONFIRMATION_REQUIRED', 400),
     );
-    expect((await view(id)).sources.find((source) => source.id === trail.id)?.state).toBe('available');
+    expect((await view(id)).sources.find((source) => source.id === trail.id)?.state).toBe('revoked');
     const both = await authorize([trail.id, group.id], [group.id]);
     expect(both.sources.find((source) => source.id === group.id)?.state).toBe('authorized');
     await expect(authorize(['018f2c1e-0000-7000-8000-00f5ffffffff'])).rejects.toMatchObject({ status: 404 });
@@ -583,23 +592,23 @@ describe('recusas, como as da API', () => {
     await expect(write(HOMOLOGACAO, 'discovery')).rejects.toEqual(refusal('ACCOUNT_NOT_CONNECTED', 409));
   });
 
-  it('"verificar de novo" numa fonte: o pedido fica pendente e o grupo etiquetado passa a poder ser autorizado', async () => {
+  it('"verificar de novo" numa fonte: o pedido fica pendente, e a fonte conferida entra na leitura por padrão', async () => {
     start();
     const { id } = await create('135792468024');
     const discovered = await connectAndDiscover(id);
-    const untagged = discovered.sources.find((source) => source.permissionDetail === 'tag_missing');
-    if (!untagged) throw new Error('nenhum grupo sem etiqueta na demonstração');
-    const requested = await write(id, `sources/${untagged.id}/retry`);
-    expect(requested.sources.find((source) => source.id === untagged.id)?.probeRequestedAt).not.toBeNull();
+    const unchecked = discovered.sources.find((source) => source.permissionDetail === 'probe_failed');
+    if (!unchecked) throw new Error('nenhuma fonte por conferir na demonstração');
+    const requested = await write(id, `sources/${unchecked.id}/retry`);
+    expect(requested.sources.find((source) => source.id === unchecked.id)?.probeRequestedAt).not.toBeNull();
     pass(DEMO_AWS_PROBE_DELAY_MS);
-    expect((await view(id)).sources.find((source) => source.id === untagged.id)).toMatchObject({
-      state: 'available',
+    expect((await view(id)).sources.find((source) => source.id === unchecked.id)).toMatchObject({
+      state: 'authorized',
       permission: 'granted',
       permissionDetail: null,
       probeRequestedAt: null,
-      details: { tagged: true },
+      authorization: { authorizedBy: null, revokedAt: null },
     });
-    await expect(write(HOMOLOGACAO, `sources/${untagged.id}/retry`)).rejects.toMatchObject({ status: 404 });
+    await expect(write(HOMOLOGACAO, `sources/${unchecked.id}/retry`)).rejects.toMatchObject({ status: 404 });
   });
 
   it('"verificar de novo" na mesma fonte: um pedido a cada 30 s; o que ainda espera resposta não é recusado', async () => {
@@ -607,7 +616,7 @@ describe('recusas, como as da API', () => {
     const { id } = await create('135792468024');
     const discovered = await connectAndDiscover(id);
     const denied = discovered.sources.find((source) => source.permissionDetail === 'kms_denied');
-    const untagged = discovered.sources.find((source) => source.permissionDetail === 'tag_missing');
+    const untagged = discovered.sources.find((source) => source.permissionDetail === 'probe_failed');
     if (!denied || !untagged) throw new Error('fontes da demonstração não encontradas');
     const retry = (sourceId: string) => write(id, `sources/${sourceId}/retry`);
     const requestedAt = (await retry(denied.id)).sources.find(
@@ -656,7 +665,7 @@ describe('recusas, como as da API', () => {
     pass(DEMO_AWS_CHECK_DELAY_MS);
     // A demonstração acha a pilha no modelo atual: as autorizações mudaram, e a descoberta roda de novo.
     const verified = await view(BETA);
-    expect(verified.template).toMatchObject({ version: 5, outdated: false });
+    expect(verified.template).toMatchObject({ version: AWS_READER_TEMPLATE_VERSION, outdated: false });
     expect(verified.template.capabilities).toHaveLength(5);
     pass(DEMO_AWS_DISCOVERY_REQUEST_MS);
     expect((await view(BETA)).discovery.run?.status).toBe('pending');
@@ -680,7 +689,10 @@ describe('a escolha das autorizações, as conferências com as fontes e a desco
     pass(DEMO_AWS_CONNECT_DELAY_MS);
     const connected = await view(account.id);
     // A pilha "criada" tem a descoberta e só o que foi escolhido: nunca as três por conta própria.
-    expect(connected.template).toMatchObject({ version: 5, capabilities: ['discovery', 'service-logs'] });
+    expect(connected.template).toMatchObject({
+      version: AWS_READER_TEMPLATE_VERSION,
+      capabilities: ['discovery', 'service-logs'],
+    });
     expect(connected.connect.capabilities).toEqual(['service-logs']);
     // Fora do contrato: 400, como na API.
     for (const body of [

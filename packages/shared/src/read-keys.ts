@@ -1,5 +1,4 @@
 import {
-  AWS_LOG_GROUP_TAG,
   AWS_READER_CAPABILITIES,
   AWS_READER_ROLE_PATH,
   AWS_READER_ROLE_TAGS,
@@ -114,12 +113,20 @@ export const AWS_READER_FINDINGS_ACTIONS = [
   'securityhub:GetEnabledStandards',
   'securityhub:GetFindings',
 ] as const;
-/** Os eventos dos grupos de log etiquetados (`LerGruposDeLogEtiquetados`, `ReadTaggedLogGroups`). */
+/**
+ * Os grupos do CloudWatch Logs da conta (`ReadLogGroups`, modelo 6: todos, sem etiqueta): os streams, os eventos e a
+ * consulta do Logs Insights (`LerGruposDeLog`), e o `logs:StopQuery`, que a AWS só aceita em `*` (`PararConsulta`).
+ */
 export const AWS_READER_LOG_GROUP_ACTIONS = [
   'logs:DescribeLogStreams',
   'logs:FilterLogEvents',
   'logs:GetLogEvents',
+  'logs:GetQueryResults',
+  'logs:StartQuery',
+  'logs:StopQuery',
 ] as const;
+/** A ação do Logs Insights sem tipo de recurso no IAM: vai sozinha, em `*`. */
+const AWS_READER_STOP_QUERY_ACTION = 'logs:StopQuery';
 /**
  * A saúde da operação (`LerSaudeDaOperacao`, `ReadRuntimeHealth`, modelo 4): só metadados, em toda a conta (parte destas
  * ações só aceita o `*`). Nunca o `ecs:DescribeTaskDefinition`, que traz as variáveis de ambiente.
@@ -368,14 +375,16 @@ export function awsReaderUserPolicy(values: AwsReaderUserValues): IamPolicy {
     });
   }
   if (grants(values, 'log-groups')) {
-    const groups = `arn:aws:logs:*:${values.accountId}:log-group:*`;
-    statements.push({
-      Sid: 'LerGruposDeLogEtiquetados',
-      Effect: 'Allow',
-      Action: [...AWS_READER_LOG_GROUP_ACTIONS],
-      Resource: [groups, `${groups}:*`],
-      Condition: { StringEquals: { [`aws:ResourceTag/${AWS_LOG_GROUP_TAG.key}`]: AWS_LOG_GROUP_TAG.value } },
-    });
+    // Todo grupo desta conta (o * do fim cobre o grupo com :* e os streams), e o StopQuery, que só aceita o *.
+    statements.push(
+      {
+        Sid: 'LerGruposDeLog',
+        Effect: 'Allow',
+        Action: AWS_READER_LOG_GROUP_ACTIONS.filter((action) => action !== AWS_READER_STOP_QUERY_ACTION),
+        Resource: `arn:aws:logs:*:${values.accountId}:log-group:*`,
+      },
+      { Sid: 'PararConsulta', Effect: 'Allow', Action: AWS_READER_STOP_QUERY_ACTION, Resource: '*' },
+    );
   }
   if (grants(values, 'runtime')) {
     statements.push({

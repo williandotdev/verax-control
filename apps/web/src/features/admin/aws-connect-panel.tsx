@@ -243,7 +243,10 @@ export function AwsConnectPanel({
           Depois de conectar, o Verax encontra sozinho as fontes de log da conta: você não digita bucket,
           região nem nome de grupo.
         </li>
-        <li>Nada é coletado até você escolher e autorizar cada fonte, aqui nesta tela.</li>
+        <li>
+          O Verax passa a ler o que encontrar e conseguir ler, a partir do dia da conexão, sem histórico. Você
+          tira qualquer fonte da leitura aqui nesta tela, sem comando na AWS.
+        </li>
         <li>
           Só o servidor do Verax entra no papel, com uma credencial que vale no máximo 1 hora e só a partir do
           endereço dele.

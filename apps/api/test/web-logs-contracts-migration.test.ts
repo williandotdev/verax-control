@@ -16,6 +16,8 @@ const MIGRATION = '20261201120000_web_logs_contracts';
 const FLOW_NOTE = '20261124140000_aws_source_note_flow_logs';
 const CHECK = 'AwsSource_discovery_check';
 const NOTE = 'aws_cost_alb_logs';
+/** As notas que migrations posteriores acrescentaram ao CHECK (a da cópia da trilha, do modelo 6): o banco de antes não as tem. */
+const LATER_NOTES: readonly string[] = ['covered_by_trail'];
 
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
@@ -258,7 +260,7 @@ describe(`migration ${MIGRATION}`, () => {
       }
       a = await seed(client, 'Cliente Demo A');
       // Uma linha por nota de antes, para o CHECK novo passar por todas.
-      for (const note of AWS_SOURCE_NOTES.filter((value) => value !== NOTE)) {
+      for (const note of AWS_SOURCE_NOTES.filter((value) => value !== NOTE && !LATER_NOTES.includes(value))) {
         await insert(client, 'AwsSource', sourceRow({ ...a, sourceId: randomUUID() }, { notes: [note] }));
       }
       before = await sources();

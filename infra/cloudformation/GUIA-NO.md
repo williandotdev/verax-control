@@ -7,17 +7,17 @@ dados monitorados pelo papel `VeraxControlReadOnly` do conector (`README.md`), c
 
 ## O que é criado
 
-| Recurso                                                     | Para quê                                                                                                      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| VPC `10.250.0.0/24` com uma sub-rede e saída para internet  | Rede só do nó, sem ligação com as redes existentes da conta.                                                  |
-| Grupo de segurança **sem nenhuma regra de entrada**         | Saída só para HTTPS (443) e para o túnel do Cloudflare (7844, TCP e UDP).                                     |
-| VM Amazon Linux 2023 (`t3a.xlarge`, 4 vCPU e 16 GB)         | Docker com o Verax Control. Sem chave SSH: acesso só pelo Session Manager. IMDSv2 obrigatório.                |
-| Disco de dados cifrado (200 GiB, gp3)                       | Alertas, banco e snapshots. Sobrevive à troca da VM e vira snapshot se o stack for apagado.                   |
-| Snapshots diários do disco de dados (7 dias)                | Recuperação do disco inteiro.                                                                                 |
-| Bucket privado do nó                                        | Backup do banco, snapshots do indexer, relatórios do Prowler e flow logs da VPC. Fica se o stack for apagado. |
-| Papel `verax-control-node` (ou `verax-control-node-<nome>`) | Papel da VM. Veja abaixo o que ele pode e o que ele nunca faz.                                                |
-| Documento e associação do State Manager                     | Instalam e atualizam a versão do Verax Control, conferida pelo SHA-256.                                       |
-| Alarmes, tópico de e-mail e orçamento                       | Falha do hardware (recuperação automática), VM travada (reinício), disco acima de 80% e custo.                |
+| Recurso                                                     | Para quê                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| VPC `10.250.0.0/24` com uma sub-rede e saída para internet  | Rede só do nó, sem ligação com as redes existentes da conta.                                            |
+| Grupo de segurança **sem nenhuma regra de entrada**         | Saída só para HTTPS (443) e para o túnel do Cloudflare (7844, TCP e UDP).                               |
+| VM Amazon Linux 2023 (`t3a.xlarge`, 4 vCPU e 16 GB)         | Docker com o Verax Control. Sem chave SSH: acesso só pelo Session Manager. IMDSv2 obrigatório.          |
+| Disco de dados cifrado (200 GiB, gp3)                       | Alertas e banco. Sobrevive à troca da VM e vira snapshot se o stack for apagado.                        |
+| Snapshots diários do disco de dados (7 dias)                | Recuperação do disco inteiro.                                                                           |
+| Bucket privado do nó                                        | Backup do banco, relatórios do Prowler e flow logs da VPC (nada do Wazuh). Fica se o stack for apagado. |
+| Papel `verax-control-node` (ou `verax-control-node-<nome>`) | Papel da VM. Veja abaixo o que ele pode e o que ele nunca faz.                                          |
+| Documento e associação do State Manager                     | Instalam e atualizam a versão do Verax Control, conferida pelo SHA-256.                                 |
+| Alarmes, tópico de e-mail e orçamento                       | Falha do hardware (recuperação automática), VM travada (reinício), disco acima de 80% e custo.          |
 
 O template só cria recursos novos, com a etiqueta `verax-control-node`. Ele não altera nenhuma rede, papel, bucket,
 trilha ou log que já exista na conta.
@@ -28,7 +28,8 @@ trilha ou log que já exista na conta.
 
 - assumir o papel `VeraxControlReadOnly` de um conector (a confiança do conector ainda exige este papel exato e o
   `ExternalId` daquela conta);
-- ler e gravar no bucket do próprio nó, só nas pastas `db/`, `indexer-snapshots/` e `prowler/`;
+- ler e gravar no bucket do próprio nó, só nas pastas `db/` e `prowler/` (nunca cópia do Wazuh: a Verax não guarda log
+  bruto do cliente);
 - ler os parâmetros do próprio nó (`/verax-control-node/...`), como o token do túnel;
 - publicar métricas no namespace `VeraxControl/Node`;
 - o básico do Session Manager e do State Manager (política AWS `AmazonSSMManagedInstanceCore`).
@@ -57,8 +58,8 @@ resumo, e sempre só leitura:
   `AWSLogs/<conta>/`. O papel também vê os nomes do primeiro nível de cada bucket, mas só lê conteúdo nessa pasta.
 - **Achados de segurança (`ReadSecurityFindings`):** os achados do GuardDuty, do Security Hub, do Inspector e do IAM
   Access Analyzer. O papel não ativa nem altera nenhum deles.
-- **Grupos do CloudWatch Logs (`ReadTaggedLogGroups`):** só os grupos que você etiquetar:
-  `aws logs tag-resource --resource-arn <arn do log group> --tags verax-control=leitura`.
+- **Grupos do CloudWatch Logs (`ReadLogGroups`):** todos os grupos desta conta, sem etiqueta (modelo 6). O que fica
+  fora da leitura você escolhe no painel, com "Remover da leitura", sem comando na AWS.
 
 Para conectar, o botão **Conectar com AWS** do painel baixa o `verax-control-reader.yaml` já preenchido com os valores
 do nó e abre o console do CloudFormation: você envia o arquivo, revisa e confirma. Para revogar, ponha a autorização

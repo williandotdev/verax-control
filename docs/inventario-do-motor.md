@@ -128,6 +128,7 @@ contagem e do achado de base.
 | `src/alerts/agent-alert-sync.ts:192`               | `parseAgentAlert`                                                                                                                                                     |
 | `src/alerts/cloudwatch-alert-sync.ts:263` e `:325` | `parseCloudWatchAlert`                                                                                                                                                |
 | `src/alerts/raw-alert.ts:17`                       | Tira `full_log` e `previous_output` do alerta mostrado no detalhe                                                                                                     |
+| `src/alerts/alert-event.ts`                        | O evento do alerta enxuto e mascarado gravado no achado (`Finding.alertEvent`): `timestamp`, `rule`, `agent`, `decoder`, `location` e `data`                          |
 | `src/findings/indexer-raw-events.ts:14-15`         | O alerta antigo, pelo `rawEventId`, no indexer                                                                                                                        |
 | `src/alerts/alert-owner.ts:8-28`                   | O dono pelo bucket que o módulo leu                                                                                                                                   |
 | `src/alerts/cloudwatch-ownership.ts`               | A prova do dono pela configuração aplicada no manager                                                                                                                 |
@@ -152,18 +153,20 @@ ordem de migração; "Onde fica o adaptador" na ARQUITETURA).
 | Onde                                                                                   | O que lê                                                                                                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/shared/src/findings.ts:189`                                                  | `FindingDetail.rawEvent`: o alerta do Wazuh lido no indexer (sem `full_log` nem `previous_output`), inteiro, no contrato da API |
-| `src/findings/findings.service.ts:478`                                                 | Preenche o `rawEvent` do detalhe (pelo `findings/indexer-raw-events.ts`)                                                        |
+| `src/findings/findings.service.ts:480`                                                 | Preenche o `rawEvent` do detalhe com o `alertEvent`; só o achado antigo cai no `findings/indexer-raw-events.ts`                 |
 | `apps/web/src/features/findings/finding-explanation.tsx:25-30` e `:39`                 | `rawAws`: o `data.aws` do alerta, de onde sai a alteração (`extractFindingChange`) quando a API não a tem gravada               |
-| `apps/web/src/features/findings/finding-detail.tsx:155-167`                            | "Evento bruto": o alerta do Wazuh inteiro, em JSON                                                                              |
+| `apps/web/src/features/findings/finding-detail.tsx:155-171`                            | "Evento do alerta": o evento enxuto do Wazuh, em JSON, e quantos campos ficaram de fora (`_excerpt.omitted`)                    |
 | `apps/web/src/mocks/findings-fixtures.ts:649` e `apps/web/src/mocks/finding-change.ts` | O modo de demonstração monta o evento bruto no formato do Wazuh                                                                 |
 
 O `extractFindingChange` (`packages/shared/src/finding-change.ts:909`) lê o registro do CloudTrail no formato da AWS (o
 que o módulo copia em `data.aws`), e não campo do motor: serve ao adaptador e ao coletor sem mudar.
 
-Destino: o `rawEvent` passa a ser a evidência mínima do evento (`evidence`). O documento do motor fica só para os achados
-antigos, lido pelo `engine.alertRef` enquanto o indexer o guarda, e o painel só o mostra como JSON, sem ler campo dele. A
-alteração sai só da API (o adaptador já a extrai, `src/alerts/wazuh-alert.ts:319`), e o `rawAws` do painel sai quando
-todo nó tiver a rota da alteração (passo 1 da ordem de migração).
+Destino: o `rawEvent` passa a ser a evidência mínima do evento (`evidence`). Desde 07/12/2026 (sem cópia de log bruto) o
+detalhe já mostra o `Finding.alertEvent`, o evento enxuto gravado na chegada, mas ainda no formato do Wazuh. O documento
+do motor fica só para os achados antigos, lido pelo `engine.alertRef` enquanto o indexer o guarda (7 dias), e o painel
+só o mostra como JSON, sem ler campo dele. A alteração sai só da API (o adaptador já a extrai,
+`src/alerts/wazuh-alert.ts:319`), e o `rawAws` do painel sai quando todo nó tiver a rota da alteração (passo 1 da ordem
+de migração).
 
 ### 2.3 Nó e scripts
 
@@ -176,7 +179,6 @@ todo nó tiver a rota da alteração (passo 1 da ordem de migração).
 | `infra/wazuh/config/indexer/ism-retention.json:19`                             | A retenção dos índices de alertas                                         |
 | `scripts/configure-indexer.sh:27` e `:50`                                      | O modelo de 1 shard e a retenção nos índices de alertas                   |
 | `scripts/init-security.sh:10-11`                                               | Os papéis `verax_api_read` e `wazuh_filebeat`                             |
-| `scripts/restore-snapshot.sh:7` e `:27`                                        | O padrão de índice restaurado                                             |
 | `scripts/render-manager-config.py:559`, `:583`, `:612` e `:637`                | `<bucket>`, `<service type="cloudwatchlogs">` e `<wodle name="aws-s3">`   |
 | `scripts/render-manager-config.py:780-788`                                     | As regras locais copiadas para `etc/rules`                                |
 | `scripts/export-aws-progress.py:43-45`                                         | Os marcadores do módulo em `/var/ossec/wodles/aws`                        |

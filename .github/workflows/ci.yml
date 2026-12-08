@@ -20,6 +20,46 @@ env:
   CHECKPOINT_DISABLE: '1'
 
 jobs:
+  # PR só de documentação (docs/** e *.md fora de detections/; regra e motivo em scripts/ci-mudancas.sh): os jobs
+  # pesados ficam pulados pelo `if` do job, e job pulado assim conta como sucesso no check obrigatório ("A job that is
+  # skipped will report its status as Success. It will not prevent a pull request from merging, even if it is a
+  # required check": docs.github.com, "Using conditions to control job execution"). O lint roda sempre (o Prettier
+  # confere o Markdown). Push na main e workflow_call (deploy.yml) rodam tudo. Se esta detecção falhar, a saída fica
+  # vazia e os jobs pesados rodam: o `if` deles só pula com `pesados == 'false'`.
+  mudancas:
+    name: Mudanças do PR (só documentação?)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pesados: ${{ steps.classificar.outputs.pesados }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No PR, o checkout é o merge de teste do GitHub: com os dois pais, o diff contra o primeiro (a base) é o que
+          # o PR muda nela.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classificador (shellcheck e cenários)
+        run: |
+          shellcheck -x -S style scripts/ci-mudancas.sh scripts/test-ci-mudancas.sh
+          bash scripts/test-ci-mudancas.sh
+      - name: Classificar
+        id: classificar
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ $EVENT_NAME != pull_request ]]; then
+            echo "Evento $EVENT_NAME: roda tudo."
+            echo 'pesados=true' >>"$GITHUB_OUTPUT"
+          elif ! git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+            echo 'O checkout não é o merge de teste do PR: roda tudo.'
+            echo 'pesados=true' >>"$GITHUB_OUTPUT"
+          else
+            # --no-renames: um arquivo de código movido para docs/ aparece também como removido do lugar antigo.
+            git diff -z --no-renames --name-only 'HEAD^1' HEAD >"$RUNNER_TEMP/mudancas"
+            bash scripts/ci-mudancas.sh <"$RUNNER_TEMP/mudancas" >>"$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: Lint, formatação e tipos
     runs-on: ubuntu-24.04
@@ -40,6 +80,8 @@ jobs:
 
   test:
     name: Testes
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -83,6 +125,8 @@ jobs:
 
   build:
     name: Build
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -102,6 +146,8 @@ jobs:
 
   api-image:
     name: Imagem da API (build, Trivy e teste como em produção)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -140,6 +186,8 @@ jobs:
 
   control-plane-image:
     name: Imagem do plano de controle (build, Trivy e raiz só leitura)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
     # O executor Terraform (CP-07) baixa o provider no build e roda os testes do envs/tenant e do envs/cell-tenant dentro
     # da imagem.
@@ -186,11 +234,21 @@ jobs:
       - name: 'Executor Terraform: como no Cloud Run Job (sem rede, raiz só leitura, provider do espelho, testes do envs/tenant e do envs/cell-tenant)'
         run: bash scripts/test-terraform-executor-image.sh verax-terraform-executor:teste
 
-  e2e:
-    name: Testes de navegador
+  # Testes de navegador em 4 partes em paralelo. O check obrigatório "Testes de navegador" é o job `e2e`, abaixo, que
+  # espera as quatro.
+  e2e-parte:
+    name: Testes de navegador (parte ${{ matrix.parte }} de 4)
+    needs: mudancas
+    if: ${{ !cancelled() && needs.mudancas.outputs.pesados != 'false' }}
     runs-on: ubuntu-24.04
-    # 301 testes em 2 workers já levavam ~29 min; 45 dá folga até dividir o job em dois (mock e real).
-    timeout-minutes: 45
+    # O job único levava ~24 min (picos de 35, com 363 testes em 2 workers); cada parte leva ~8 a 9 min. 20 dá folga
+    # para as novas tentativas do Playwright sem deixar uma parte travada segurar o PR por muito tempo.
+    timeout-minutes: 20
+    strategy:
+      # Uma parte que falha não cancela as outras: o relatório de cada uma sai inteiro.
+      fail-fast: false
+      matrix:
+        parte: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
@@ -208,6 +266,7 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_URL: postgresql://verax:ci-ephemeral-db@localhost:5432/verax_test
+      PARTE: ${{ matrix.parte }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,22 +277,37 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      # Só a parte 2 precisa do build (a API compilada do test:e2e:fullstack). As outras servem o painel pelo Vite, que
+      # lê o @verax/shared do código-fonte (vite.config.ts), e o console e o build único compilam no próprio teste.
+      - name: Build (para a API real da parte 2)
+        if: matrix.parte == 2
+        run: pnpm build
+      # Só o chromium-headless-shell: os testes rodam sem janela, e o Chrome completo não seria usado. As dependências
+      # do sistema (apt, ~40 s) não vão para cache, e o download do navegador (~7 s) não compensa um.
       - name: Instalar o Chromium do Playwright
-        run: pnpm --filter @verax/web exec playwright install --with-deps chromium
-      # Catálogo e estrutura (servidor de desenvolvimento e modo mock), com axe.
-      - run: pnpm --filter @verax/web test:e2e
-      # Build único: o mesmo dist servido em dois sites de cliente, cada um com a própria API e a própria CSP.
-      - run: pnpm --filter @verax/web test:e2e:sites
+        run: pnpm --filter @verax/web exec playwright install --with-deps --only-shell chromium
+      # Catálogo e estrutura (servidor de desenvolvimento e modo mock), com axe: a parte N de 4 dos testes, na ordem do
+      # Playwright (blocos com o mesmo número de testes).
+      - name: Catálogo e modo mock (esta parte)
+        run: pnpm --filter @verax/web test:e2e --shard="$PARTE/4"
+      # As três suítes pequenas (~1,5 min juntas) vão uma para cada parte que fica mais curta no shard.
       # Painel compilado, com a CSP de produção, contra a API real e o PostgreSQL de teste.
-      - run: pnpm --filter @verax/web test:e2e:fullstack
+      - name: API real (test:e2e:fullstack)
+        if: matrix.parte == 2
+        run: pnpm --filter @verax/web test:e2e:fullstack
+      # Build único: o mesmo dist servido em dois sites de cliente, cada um com a própria API e a própria CSP.
+      - name: Build único em dois sites (test:e2e:sites)
+        if: matrix.parte == 3
+        run: pnpm --filter @verax/web test:e2e:sites
       # Console do responsável (cp-admin): o build com a CSP do cp-admin, a API do console simulada, axe nos dois temas.
-      - run: pnpm --filter @verax/console test:e2e
+      - name: Console do responsável
+        if: matrix.parte == 4
+        run: pnpm --filter @verax/console test:e2e
       - name: Guardar relatórios e traces em caso de falha
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-relatorios
+          name: playwright-relatorios-parte-${{ matrix.parte }}
           path: |
             apps/web/playwright-report
             apps/web/playwright-report-fullstack
@@ -241,3 +315,41 @@ jobs:
             apps/console/playwright-report
             apps/console/test-results
           retention-days: 7
+
+  # O check obrigatório "Testes de navegador" (o nome não muda: o ruleset da main o exige). Passa só com as 4 partes
+  # aprovadas, ou com elas puladas num PR só de documentação. `always()` faz este job rodar também quando uma parte
+  # falha ou é cancelada, ou a execução é cancelada: aí ele falha, em vez de ficar pulado (pulado contaria como sucesso).
+  e2e:
+    name: Testes de navegador
+    needs: [mudancas, e2e-parte]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Resultado das 4 partes
+        env:
+          MUDANCAS: ${{ needs.mudancas.result }}
+          PESADOS: ${{ needs.mudancas.outputs.pesados }}
+          PARTES: ${{ needs.e2e-parte.result }}
+        run: |
+          echo "Detecção das mudanças: $MUDANCAS (pesados=${PESADOS:-vazio}). Partes: $PARTES."
+          if [[ $MUDANCAS != success ]]; then
+            echo "::error::O job \"Mudanças do PR\" terminou como $MUDANCAS: ele precisa passar (a classificação e os cenários dela)."
+            exit 1
+          fi
+          case $PARTES in
+            success)
+              echo 'As 4 partes passaram.'
+              ;;
+            skipped)
+              if [[ $PESADOS != false ]]; then
+                echo '::error::As partes ficaram puladas sem o PR ser só de documentação.'
+                exit 1
+              fi
+              echo 'PR só de documentação: as partes ficaram puladas de propósito e rodam no push na main.'
+              ;;
+            *)
+              echo "::error::Uma ou mais partes terminaram como $PARTES."
+              exit 1
+              ;;
+          esac

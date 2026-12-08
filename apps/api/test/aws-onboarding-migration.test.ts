@@ -55,6 +55,8 @@ const WEB_LOGS = '20261130120000_web_logs';
 /** E a dos contratos deles, com mais uma nota no CHECK da descoberta (`web-logs-contracts-migration.test.ts`). */
 const WEB_CONTRACTS = '20261201120000_web_logs_contracts';
 const WEB_CONTRACTS_NOTE = 'aws_cost_alb_logs';
+/** A nota que a migration da cópia da trilha acrescenta ao CHECK (`TRAIL_COPY_NOTE`). */
+const TRAIL_COPY_NOTE_VALUE = 'covered_by_trail';
 /** O índice dos avisos de um caso. */
 const CASE_NOTICE_INDEX = '20261202120000_notification_case_index';
 /** E a das chaves de acesso nas amostras do caso. */
@@ -84,8 +86,12 @@ const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
 const WEB_SUSPECT_ORIGINS = '20261209100000_web_suspect_origins';
 /** O ponto de retomada da leitura pelo Wazuh do nó: uma coluna `DATE` que aceita nulo, nada mais. */
 const AWS_SOURCE_RESUME_FROM = '20261209120000_aws_source_resume_from';
+/** O evento do alerta guardado com o achado (sem cópia de log bruto): uma coluna que aceita nulo e um CHECK `NOT VALID`. */
+const FINDING_ALERT_EVENT = '20261209120000_finding_alert_event';
+/** A nota da cópia da trilha no CloudWatch Logs: o CHECK da descoberta sai e volta igual, com a nota a mais. */
+const TRAIL_COPY_NOTE = '20261209170000_aws_source_note_covered_by_trail';
 /** A rota declarada `sensitive`: troca o CHECK de `WebRoute` pelo mesmo, com o tipo a mais. */
-const WEB_ROUTE_SENSITIVE = '20261209130000_web_route_sensitive';
+const WEB_ROUTE_SENSITIVE = '20261209180000_web_route_sensitive';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -158,6 +164,8 @@ describe(`migration ${MIGRATION}`, () => {
       SESSION_CONSOLE_MFA,
       WEB_SUSPECT_ORIGINS,
       AWS_SOURCE_RESUME_FROM,
+      FINDING_ALERT_EVENT,
+      TRAIL_COPY_NOTE,
       WEB_ROUTE_SENSITIVE,
     ]);
     const additive = [
@@ -234,6 +242,29 @@ describe(`migration ${MIGRATION}`, () => {
       ),
     ]);
     expect(AWS_SOURCE_NOTES).toContain('flow_logs_read_together');
+  });
+
+  it('a da nota da cópia da trilha só troca o CHECK da descoberta pelo mesmo, com a nota a mais, numa transação', () => {
+    const statements = (name: string) =>
+      sqlOf(name)
+        .split('\n')
+        .filter((line) => line.trim().length > 0 && !line.startsWith('--'));
+    const opening = 'ALTER TABLE "AwsSource" ADD CONSTRAINT "AwsSource_discovery_check" CHECK (';
+    // O CHECK como a última migration que o tocou (a dos contratos dos ataques web) o deixou.
+    const previous = statements(WEB_CONTRACTS);
+    const from = previous.indexOf(opening);
+    const check = previous.slice(from, previous.indexOf(');', from) + 1);
+    expect(check.length).toBeGreaterThan(5);
+    // Uma constraint sai e a mesma volta: nenhuma tabela, coluna ou linha é tocada.
+    expect(statements(TRAIL_COPY_NOTE)).toEqual([
+      'BEGIN;',
+      'ALTER TABLE "AwsSource" DROP CONSTRAINT "AwsSource_discovery_check";',
+      ...check.flatMap((line) =>
+        line.endsWith("'aws_cost_alb_logs'") ? [`${line},`, "    'covered_by_trail'"] : [line],
+      ),
+      'COMMIT;',
+    ]);
+    expect(AWS_SOURCE_NOTES).toContain('covered_by_trail');
   });
 
   it('a do modelo 4 só troca os dois CHECKs da conta pelos mesmos, com a autorização runtime a mais', () => {
@@ -813,7 +844,10 @@ describe(`migration ${MIGRATION}`, () => {
       await client.query(sqlOf(FLOW_NOTE));
       expect((await sources()).rows).toEqual(before.rows);
       expect(listedAfter(await constraint(client, 'AwsSource_discovery_check'), 'notes <@').sort()).toEqual(
-        AWS_SOURCE_NOTES.filter((value) => value !== WEB_CONTRACTS_NOTE).sort(),
+        // As notas que migrations posteriores acrescentaram ainda não estão aqui.
+        AWS_SOURCE_NOTES.filter(
+          (value) => value !== WEB_CONTRACTS_NOTE && value !== TRAIL_COPY_NOTE_VALUE,
+        ).sort(),
       );
       // Depois, a nota nova cabe, e uma que não existe segue recusada.
       await note('flow_logs_read_together');

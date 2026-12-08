@@ -530,7 +530,8 @@ describe(`migration ${MIGRATION}`, () => {
 
     it('as colunas que a imagem anterior conhece são as do model de hoje, menos as novas', () => {
       // Menos as colunas de migrations posteriores (a da exceção ampla, `scoped-exceptions-migration.test.ts`, a da
-      // alteração do evento, `20261205120000_finding_change`, e a do desfecho, `20261207130000_finding_outcome`).
+      // alteração do evento, `20261205120000_finding_change`, a do desfecho, `20261207130000_finding_outcome`, e a do
+      // evento do alerta guardado com o achado, `20261209120000_finding_alert_event`).
       const later = new Set([
         'scopedExceptionId',
         'change',
@@ -538,6 +539,7 @@ describe(`migration ${MIGRATION}`, () => {
         'baseSeverity',
         'severityReasons',
         'closeReason',
+        'alertEvent',
       ]);
       const today = Object.keys(Prisma.FindingScalarFieldEnum)
         .filter((name) => !later.has(name))

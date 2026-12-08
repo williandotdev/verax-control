@@ -19,8 +19,8 @@ import {
  *
  * - Barato: as regras de IOC de cada cliente (com o índice de redes das listas) ficam na memória e são relidas a cada
  *   minuto; o achado sem endereço, de outra fonte ou de uma regra por cliente nem chega a consultar nada.
- * - O achado novo acompanha o alerta: a mesma conta, a mesma fonte de log, o evento bruto dele (`rawEventId`) e o endereço;
- *   o recurso é a regra do cliente (`detection:<id>`), e o evento leva o nome dela e a regra do alerta. É um por regra,
+ * - O achado novo acompanha o alerta: a mesma conta, a mesma fonte de log, o evento dele (o `alertEvent` enxuto e
+ *   mascarado e o `rawEventId`) e o endereço; o recurso é a regra do cliente (`detection:<id>`), e o evento leva o nome dela e a regra do alerta. É um por regra,
  *   endereço e fonte de log, com a versão na hora cheia do alerta: a rajada de alertas do mesmo endereço é um achado em
  *   aberto, e a releitura do alerta cai na mesma chave.
  * - A exceção do cliente para a 990602 vale como em qualquer achado (a ampla, pelo `FindingStore`).
@@ -165,6 +165,9 @@ export function companionOf(draft: FindingDraft, rule: CompiledIoc, ip: string):
     source: draft.source,
     sourceEventId: key,
     ...(draft.rawEventId !== undefined && { rawEventId: draft.rawEventId }),
+    // O evento do alerta, enxuto e mascarado (`alerts/alert-event.ts`): o detalhe do achado novo mostra o mesmo evento sem
+    // o indexer, que só o tem por 7 dias.
+    ...(draft.alertEvent !== undefined && { alertEvent: draft.alertEvent }),
     occurredAt: draft.occurredAt,
     severity: severityOfLevel(rule.level),
     ruleId: IOC_FINDING_RULE,

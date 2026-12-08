@@ -12,7 +12,7 @@ Metadata:
       - Label: { default: Quem entra no papel (o nó do Verax Control; os valores vêm do painel) }
         Parameters: [NodeRoleArn, ExternalId, NodeEgressIps, NodeServiceAccountId, Audience]
       - Label: { default: 'O que o Verax Control pode ler (true autoriza; false não dá a permissão)' }
-        Parameters: [ReadAwsServiceLogs, ReadSecurityFindings, ReadTaggedLogGroups, ReadRuntimeHealth]
+        Parameters: [ReadAwsServiceLogs, ReadSecurityFindings, ReadLogGroups, ReadRuntimeHealth]
       - Label: { default: 'Opcional: buckets adicionais, fora do padrão AWSLogs' }
         Parameters: [LogBucketArns, LogKmsKeyArns, LogObjectPrefix]
       - Label: { default: 'Opcional: criar a trilha e o export do GuardDuty (o padrão é não)' }
@@ -27,7 +27,7 @@ Metadata:
       Audience: { default: 'Só nó no Google: audience do token do nó (já preenchido)' }
       ReadAwsServiceLogs: { default: Ler os logs que a AWS grava no S3 para esta conta }
       ReadSecurityFindings: { default: Ler os achados de segurança }
-      ReadTaggedLogGroups: { default: Ler os grupos do CloudWatch Logs que você etiquetar }
+      ReadLogGroups: { default: Ler os grupos do CloudWatch Logs desta conta }
       ReadRuntimeHealth:
         { default: 'Ler a saúde da operação (métricas, ECS, ElastiCache e destinos dos ALB)' }
       LogBucketArns: { default: 'Buckets adicionais, fora do padrão AWSLogs' }
@@ -94,11 +94,11 @@ Parameters:
       Analyzer. O papel não ativa nenhum desses serviços e não altera nem arquiva achados. false não dá essa permissão.
     AllowedValues: ['true', 'false']
     Default: 'true'
-  ReadTaggedLogGroups:
+  ReadLogGroups:
     Type: String
     Description: >-
-      true deixa o papel ler o conteúdo dos grupos do CloudWatch Logs que tiverem a etiqueta verax-control com o valor
-      leitura, e de nenhum outro. Quem põe e tira a etiqueta é você, grupo a grupo. false não dá essa permissão.
+      true deixa o papel ler todos os grupos do CloudWatch Logs desta conta, sem etiqueta (os eventos e o Logs Insights,
+      cobrado por GB lido). O que fica fora você escolhe no painel. false não dá essa permissão.
     AllowedValues: ['true', 'false']
     Default: 'true'
   ReadRuntimeHealth:
@@ -211,7 +211,7 @@ Conditions:
   HasAwsNode: !Not [!Equals [!Ref NodeRoleArn, '']]
   ReadsServiceLogs: !Equals [!Ref ReadAwsServiceLogs, 'true']
   ReadsFindings: !Equals [!Ref ReadSecurityFindings, 'true']
-  ReadsLogGroups: !Equals [!Ref ReadTaggedLogGroups, 'true']
+  ReadsLogGroups: !Equals [!Ref ReadLogGroups, 'true']
   ReadsRuntimeHealth: !Equals [!Ref ReadRuntimeHealth, 'true']
   HasLogBuckets: !Not [!Equals [!Join ['', !Ref LogBucketArns], '']]
   # As chaves só sem os logs da AWS: com eles, o Decrypt pelo S3 já cobre a chave de todo objeto que o papel lê.
@@ -372,20 +372,28 @@ Resources:
                 - securityhub:GetFindings
             - !Ref AWS::NoValue
 
-          # --- Grupos do CloudWatch Logs etiquetados (ReadTaggedLogGroups) ---
+          # --- Grupos do CloudWatch Logs desta conta (ReadLogGroups), sem etiqueta ---
 
-          # Só os grupos com a etiqueta verax-control = leitura, que você põe e tira. O grupo e os streams.
+          # O * cobre o grupo com :* e o stream (log-group:<nome>:log-stream:<id>). O logs:Unmask segue negado.
           - !If
             - ReadsLogGroups
-            - Sid: LerGruposDeLogEtiquetados
+            - Sid: LerGruposDeLog
               Effect: Allow
-              Action: [logs:DescribeLogStreams, logs:FilterLogEvents, logs:GetLogEvents]
-              Resource:
-                - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
-                - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*:*'
-              Condition:
-                StringEquals:
-                  aws:ResourceTag/verax-control: leitura
+              Action:
+                - logs:DescribeLogStreams
+                - logs:FilterLogEvents
+                - logs:GetLogEvents
+                - logs:GetQueryResults
+                - logs:StartQuery
+              Resource: !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*'
+            - !Ref AWS::NoValue
+          # O StopQuery não tem recurso no IAM: só o '*'.
+          - !If
+            - ReadsLogGroups
+            - Sid: PararConsulta
+              Effect: Allow
+              Action: logs:StopQuery
+              Resource: '*'
             - !Ref AWS::NoValue
 
           # --- Saúde da operação (ReadRuntimeHealth) ---
@@ -685,7 +693,7 @@ Resources:
       # O nó as lê (iam:GetRole); sem elas, é o modelo 1. Separadas por espaço: o IAM recusa vírgula no valor.
       Tags:
         - Key: verax-control:template
-          Value: '5'
+          Value: '6'
         - Key: verax-control:capabilities
           Value: !Join
             - ''

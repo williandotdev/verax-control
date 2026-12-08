@@ -111,12 +111,12 @@ variable "password_version" {
 }
 
 variable "alert_retention_days" {
-  description = "Dias de retenção dos alertas no indexer (pendência 6: 90)."
+  description = "Dias dos alertas no indexer: só a fila de passagem da sincronização (a Verax não guarda log bruto, 04/12/2026)."
   type        = number
-  default     = 90
+  default     = 7
   validation {
-    condition     = var.alert_retention_days >= 1 && var.alert_retention_days <= 9999 && floor(var.alert_retention_days) == var.alert_retention_days
-    error_message = "Use um número inteiro de dias entre 1 e 9999."
+    condition     = var.alert_retention_days >= 1 && var.alert_retention_days <= 7 && floor(var.alert_retention_days) == var.alert_retention_days
+    error_message = "Use um número inteiro de dias entre 1 e 7 (o mesmo teto do scripts/configure-indexer.sh)."
   }
 }
 
@@ -166,20 +166,14 @@ locals {
     indexer_heap    = var.indexer_heap
     extra_sans      = "DNS:${local.indexer_hostname}"
     publish_address = length(var.indexer_client_security_groups) > 0 ? "0.0.0.0" : "127.0.0.1"
-    backup_bucket   = module.backup_bucket.id
     retention_days  = var.alert_retention_days
   })
 }
 
 # --- Bundle ---
 
-# Espelho diário do repositório de snapshots do indexer (T4.9). Sem expiração própria: o indexer mantém 14 dias de
-# snapshots e o sync apaga o que saiu de lá; versões antigas ficam 30 dias.
-module "backup_bucket" {
-  source      = "../private-bucket"
-  name        = "${var.name}-wazuh-backup-${data.aws_caller_identity.current.account_id}"
-  kms_key_arn = var.data_kms_key_arn
-}
+# Sem bucket de backup do Wazuh (04/12/2026): a Verax não guarda nem faz backup do log bruto do cliente, e os snapshots
+# do indexer, que iam para ele, deixaram de existir (scripts/configure-indexer.sh).
 
 module "bundle_bucket" {
   source      = "../private-bucket"
@@ -418,24 +412,8 @@ data "aws_iam_policy_document" "wazuh" {
     resources = ["${module.bundle_bucket.arn}/${local.bundle_prefix}/*"]
   }
 
-  # Espelho do repositório de snapshots (T4.9): sync com --delete e restauração. O versionamento do bucket guarda o
-  # que for apagado por 30 dias.
-  statement {
-    sid       = "ListarBackup"
-    actions   = ["s3:ListBucket"]
-    resources = [module.backup_bucket.arn]
-    condition {
-      test     = "StringLike"
-      variable = "s3:prefix"
-      values   = ["indexer-snapshots/*"]
-    }
-  }
-
-  statement {
-    sid       = "GravarELerBackup"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${module.backup_bucket.arn}/indexer-snapshots/*"]
-  }
+  # Sem espelho dos snapshots do indexer no S3 (04/12/2026): a Verax não guarda nem faz backup do log bruto do cliente,
+  # e o indexer é só a fila de passagem da sincronização. A instância não grava nada no bucket de backup.
 
   # Agente do CloudWatch: uso dos discos para o alarme da T8.6, só no namespace do Wazuh.
   statement {
@@ -476,7 +454,7 @@ resource "aws_cloudwatch_log_group" "containers" {
 # --- Instância e discos ---
 
 resource "aws_ebs_volume" "data" {
-  #checkov:skip=CKV2_AWS_9:O backup do Wazuh é por snapshot do indexer em S3 (T4.9).
+  #checkov:skip=CKV2_AWS_9:O Wazuh não tem backup: a Verax não guarda cópia de log bruto (04/12/2026); o achado fica no banco.
   availability_zone = data.aws_subnet.this.availability_zone
   size              = var.data_volume_size_gb
   type              = "gp3"
@@ -593,11 +571,6 @@ output "instance_id" {
 
 output "security_group_id" {
   value = aws_security_group.wazuh.id
-}
-
-output "backup_bucket" {
-  description = "Espelho do repositório de snapshots do indexer (restauração: README do bundle)."
-  value       = module.backup_bucket.id
 }
 
 output "indexer_endpoint" {
