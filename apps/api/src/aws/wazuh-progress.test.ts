@@ -188,6 +188,7 @@ describe('sinal progress: os marcadores do módulo do Wazuh (onboarding self-ser
       marker: {
         ingestedAt: new Date('2026-11-23T11:58:02Z'),
         eventAt: new Date('2026-11-23T11:55:00Z'),
+        newestEventAt: new Date('2026-11-23T11:55:00Z'),
         lastKey: trailKey('sa-east-1', '20261123T1155Z'),
         region: 'sa-east-1',
       },
@@ -206,6 +207,32 @@ describe('sinal progress: os marcadores do módulo do Wazuh (onboarding self-ser
       flowLogId: null,
     };
     expect(findWazuhMarker(progress, anyAccount)).toMatchObject({ known: true, marker: { region: null } });
+  });
+
+  it('o horário mais avançado da fonte é o de todas as regiões dela, e não só o da lida por último', () => {
+    // O módulo acabou de ler uma região quieta (um objeto de dois dias atrás): o evento "mais recente" volta no tempo,
+    // e o mais avançado da fonte fica onde estava.
+    const progress = parsed({
+      s3: {
+        entries: [
+          s3(),
+          s3({
+            region: 'us-east-1',
+            processedAt: '2026-11-23T11:59:00Z',
+            lastKey: trailKey('us-east-1', '20261121T0810Z'),
+          }),
+          // De outra conta, mais novo: não conta.
+          s3({ accountId: OTHER, lastKey: trailKey('sa-east-1', '20261123T1157Z', OTHER) }),
+        ],
+      },
+    });
+    expect(findWazuhMarker(progress, trailRef)).toMatchObject({
+      marker: {
+        region: 'us-east-1',
+        eventAt: new Date('2026-11-21T08:10:00Z'),
+        newestEventAt: new Date('2026-11-23T11:55:00Z'),
+      },
+    });
   });
 
   it('os flow logs: só a linha do flow log da fonte', () => {
@@ -252,7 +279,13 @@ describe('sinal progress: os marcadores do módulo do Wazuh (onboarding self-ser
     });
     expect(findWazuhMarker(progress, ref('/aws/lambda/cobranca'))).toEqual({
       known: true,
-      marker: { ingestedAt: null, eventAt: new Date(1793527200000), lastKey: null, region: 'sa-east-1' },
+      marker: {
+        ingestedAt: null,
+        eventAt: new Date(1793527200000),
+        newestEventAt: new Date(1793527200000),
+        lastKey: null,
+        region: 'sa-east-1',
+      },
     });
     expect(findWazuhMarker(progress, ref('/aws/lambda/quieto'))).toMatchObject({ marker: { eventAt: null } });
     expect(findWazuhMarker(progress, ref('/aws/lambda/outro'))).toEqual({ known: true, marker: null });

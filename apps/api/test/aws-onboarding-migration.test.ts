@@ -80,6 +80,8 @@ const WAF_BLOCKING = '20261208110000_waf_blocking';
 const TENANT_BASELINE = '20261208120000_tenant_baseline';
 // A marca da sessão do console no nó de um cliente (Admin master em qualquer cliente): uma coluna com padrão.
 const SESSION_CONSOLE_MFA = '20261209100000_session_console_mfa';
+/** O ponto de retomada da leitura pelo Wazuh do nó: uma coluna `DATE` que aceita nulo, nada mais. */
+const AWS_SOURCE_RESUME_FROM = '20261209120000_aws_source_resume_from';
 const migrationsDir = fileURLToPath(new URL('../prisma/migrations', import.meta.url));
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
@@ -150,6 +152,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCKING,
       TENANT_BASELINE,
       SESSION_CONSOLE_MFA,
+      AWS_SOURCE_RESUME_FROM,
     ]);
     const additive = [
       MIGRATION,
@@ -170,6 +173,7 @@ describe(`migration ${MIGRATION}`, () => {
       WAF_BLOCKING,
       TENANT_BASELINE,
       SESSION_CONSOLE_MFA,
+      AWS_SOURCE_RESUME_FROM,
     ];
     for (const name of additive) {
       const sql = sqlOf(name);

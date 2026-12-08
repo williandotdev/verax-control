@@ -69,6 +69,7 @@ function sourceRow(overrides: Partial<WazuhSourceRow>): WazuhSourceRow {
     origin: 'discovered',
     authorizedAt: new Date('2026-11-20T15:00:00.000Z'),
     collectFrom: new Date('2026-11-20T00:00:00.000Z'),
+    resumeFrom: null,
     state: 'authorized',
     stateCode: 'awaiting_collector',
     stateSince: new Date('2026-11-20T15:00:00.000Z'),
@@ -389,7 +390,11 @@ describe("AWS sem chave no Wazuh do nó: o template, o gerador, o host e o worke
   });
 
   it('o host e o gerador falam pelas mesmas variáveis, e o CLI do Compose existe', () => {
-    for (const name of ['VERAX_NODE_EGRESS_IPS', 'VERAX_MANAGER_CONFIG_ROLLBACK']) {
+    for (const name of [
+      'VERAX_NODE_EGRESS_IPS',
+      'VERAX_NODE_PREVIOUS_EGRESS_IPS',
+      'VERAX_MANAGER_CONFIG_ROLLBACK',
+    ]) {
       expect(renderer).toContain(`"${name}"`);
       expect(apply).toContain(`${name}=`);
     }
