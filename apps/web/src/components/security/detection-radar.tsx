@@ -578,7 +578,7 @@ function RadarScope({
           ref={tipRef}
           aria-hidden
           data-radar-tip
-          className="pointer-events-none absolute z-10 w-max max-w-64 -translate-x-1/2 -translate-y-full rounded-full border bg-surface-raised px-3.5 py-1.5 text-xs shadow-sm"
+          className="pointer-events-none absolute z-10 w-max max-w-64 -translate-x-1/2 -translate-y-full rounded-field border bg-surface-raised px-3 py-2 text-xs shadow-sm"
           style={{
             left: `${(current.x / RADAR_SIZE) * 100}%`,
             top: `calc(${(current.y / RADAR_SIZE) * 100}% - 12px)`,

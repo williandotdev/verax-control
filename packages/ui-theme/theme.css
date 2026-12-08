@@ -229,7 +229,7 @@
 }
 
 /* Cartão de vidro (sem desfoque: atrás dele só passa o degradê liso do fundo). O canto vem à parte (`rounded-panel` no
-   cartão, `rounded-full` na pílula). */
+   cartão, `rounded-full` na pílula de uma linha, `rounded-field` na dica de várias linhas: a pílula corta os cantos). */
 @utility glass {
   background-color: var(--glass);
   border-width: 1px;
