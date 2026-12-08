@@ -13,6 +13,7 @@ import {
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { ErrorState, LoadingState } from '@/components/states';
+import { TableFrame } from '@/components/table-frame';
 import { Button } from '@/components/ui/button';
 import { logSourcesApi } from '@/lib/api';
 import type {
@@ -323,7 +324,10 @@ function SourcesTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <TableFrame
+      label="Tabela: Fontes cadastradas pelo console"
+      className="rounded-none border-0 bg-transparent"
+    >
       <table className="w-full text-sm">
         <caption className="sr-only">Fontes de log cadastradas pelo console</caption>
         <thead className="text-left text-xs text-muted-foreground">
@@ -391,7 +395,7 @@ function SourcesTable({
           })}
         </tbody>
       </table>
-    </div>
+    </TableFrame>
   );
 }
 

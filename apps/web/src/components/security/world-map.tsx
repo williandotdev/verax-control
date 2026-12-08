@@ -14,6 +14,7 @@ import {
   useState,
 } from 'react';
 import { formatHour, formatShare, useElementWidth } from '@/components/charts/chart-utils';
+import { TableFrame } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
 import { Explainer } from '@/components/ui/explainer';
 import { SEVERITY_STYLES } from '@/design/severity';
@@ -910,17 +911,11 @@ const OriginTable = memo(function OriginTable({
         {summary.countries.length > 0 && ` (${plural(summary.countries.length, 'país', 'países')})`}
         <span className="sr-only">: {title}</span>
       </summary>
-      <div
-        role="region"
-        aria-label={`Tabela: ${title}`}
-        tabIndex={0}
-        // `relative`: o texto só para leitor de tela (absoluto) do número clicável fica dentro da rolagem da tabela, e
-        // não alarga a página no celular.
-        className="relative mt-2 max-h-96 overflow-auto rounded-field border"
-      >
+      {/* O quadro de tabela, mais baixo (o mapa fica em cima): rola por dentro, com o cabeçalho fixo. */}
+      <TableFrame label={`Tabela: ${title}`} className="mt-2 max-h-96 rounded-field border">
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>
-          <thead className="sticky top-0 bg-surface-raised text-xs text-muted-foreground">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2 text-left font-medium">
                 Origem
@@ -978,7 +973,7 @@ const OriginTable = memo(function OriginTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableFrame>
     </details>
   );
 });

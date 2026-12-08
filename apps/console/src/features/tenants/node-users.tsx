@@ -1,6 +1,7 @@
 import { CircleCheck, CircleX, Clock, Hourglass } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useState } from 'react';
 import { ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { Button } from '@/components/ui/button';
 import { ApiError, tenantsApi } from '@/lib/api';
 import type { NodeUserCreated, NodeUserStatus, NodeUserView, TenantRole } from '@/lib/api-types';
@@ -285,46 +286,52 @@ function UsersTable({ users }: { users: readonly NodeUserView[] }) {
     return <p className="text-sm text-muted-foreground">Nenhum usuário pedido pela Verax ainda.</p>;
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <caption className="sr-only">Usuários pedidos pela Verax, do mais novo ao mais antigo</caption>
-        <thead className="text-left text-xs text-muted-foreground">
-          <tr>
-            <th scope="col" className="py-1 pr-3 font-medium">
-              Pessoa
-            </th>
-            <th scope="col" className="py-1 pr-3 font-medium">
-              Papel
-            </th>
-            <th scope="col" className="py-1 pr-3 font-medium">
-              Situação
-            </th>
-            <th scope="col" className="py-1 font-medium">
-              Pedido
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user) => (
-            <tr key={user.requestId} className="border-t align-top">
-              <td className="py-2 pr-3">
-                <p>{user.name}</p>
-                <p className="font-mono text-xs break-all text-muted-foreground">{user.email}</p>
-              </td>
-              <td className="py-2 pr-3">{ROLE_LABELS[user.role]}</td>
-              <td className="py-2 pr-3">
-                <NodeUserStatusBadge status={user.status} />
-                <p className="mt-1 text-xs text-muted-foreground">{statusDetail(user)}</p>
-              </td>
-              <td className="py-2 text-xs text-muted-foreground">
-                <p className="tabular-nums">{formatDateTime(user.createdAt)}</p>
-                <p className="break-all">{user.createdBy.replace(/^owner:/, '')}</p>
-              </td>
+    <PagedTable
+      label="Tabela: Usuários pedidos pela Verax"
+      rows={users}
+      className="rounded-none border-0 bg-transparent"
+    >
+      {(rows) => (
+        <table className="w-full text-sm">
+          <caption className="sr-only">Usuários pedidos pela Verax, do mais novo ao mais antigo</caption>
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="py-1 pr-3 font-medium">
+                Pessoa
+              </th>
+              <th scope="col" className="py-1 pr-3 font-medium">
+                Papel
+              </th>
+              <th scope="col" className="py-1 pr-3 font-medium">
+                Situação
+              </th>
+              <th scope="col" className="py-1 font-medium">
+                Pedido
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((user) => (
+              <tr key={user.requestId} className="border-t align-top">
+                <td className="py-2 pr-3">
+                  <p>{user.name}</p>
+                  <p className="font-mono text-xs break-all text-muted-foreground">{user.email}</p>
+                </td>
+                <td className="py-2 pr-3">{ROLE_LABELS[user.role]}</td>
+                <td className="py-2 pr-3">
+                  <NodeUserStatusBadge status={user.status} />
+                  <p className="mt-1 text-xs text-muted-foreground">{statusDetail(user)}</p>
+                </td>
+                <td className="py-2 text-xs text-muted-foreground">
+                  <p className="tabular-nums">{formatDateTime(user.createdAt)}</p>
+                  <p className="break-all">{user.createdBy.replace(/^owner:/, '')}</p>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </PagedTable>
   );
 }
 

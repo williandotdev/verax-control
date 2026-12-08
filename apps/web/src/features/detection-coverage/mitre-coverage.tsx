@@ -1,4 +1,5 @@
 import { isTacticCovered, MITRE_TACTICS } from '@verax/shared';
+import { TableFrame } from '@/components/data-table';
 import { Card } from '@/components/ui/card';
 import { ErrorState, LoadingState } from '@/components/states';
 import { TACTIC_LABELS } from '@/features/reports/labels';
@@ -41,15 +42,10 @@ export function MitreCoverage() {
           </p>
         </Card>
       ) : (
-        <div
-          role="region"
-          aria-label="Tabela: cobertura de detecção por tática"
-          tabIndex={0}
-          className="overflow-x-auto rounded-field border border-border focus-visible:outline-2 focus-visible:outline-ring"
-        >
+        <TableFrame label="Tabela: cobertura de detecção por tática" className="rounded-field border">
           <table className="w-full text-sm">
             <caption className="sr-only">Cobertura de detecção por tática do MITRE ATT&CK</caption>
-            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+            <thead className="text-left text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">
                   Tática
@@ -102,7 +98,7 @@ export function MitreCoverage() {
             de {MITRE_TACTICS.length}, por um caso de uso ativo ou uma regra exclusiva ligada. Um caso de uso
             entra em todas as táticas das técnicas dele.
           </p>
-        </div>
+        </TableFrame>
       )}
     </section>
   );

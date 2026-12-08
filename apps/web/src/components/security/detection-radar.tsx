@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { Link, type To, useNavigate } from 'react-router';
 import { formatHour, useKeepInside } from '@/components/charts/chart-utils';
+import { TableFrame as ScrollFrame } from '@/components/data-table';
 import { SEVERITY_MARKS, SEVERITY_STYLES } from '@/design/severity';
 import { FINDING_SOURCE_LABELS, FINDING_STATUS_LABELS } from '@/features/findings/labels';
 import { cn } from '@/lib/cn';
@@ -966,15 +967,10 @@ function TableFrame({
         />
         Ver em tabela ({count})<span className="sr-only">: {title}</span>
       </summary>
-      <div
-        role="region"
-        aria-label={`Tabela: ${title}`}
-        tabIndex={0}
-        className="mt-2 overflow-x-auto rounded-field border"
-      >
+      <ScrollFrame label={`Tabela: ${title}`} className="mt-2 rounded-field border">
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>
-          <thead className="bg-foreground/[0.03] text-xs text-muted-foreground">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               {columns.map(({ header, nowrap }) => (
                 <th
@@ -989,7 +985,7 @@ function TableFrame({
           </thead>
           <tbody>{children}</tbody>
         </table>
-      </div>
+      </ScrollFrame>
     </details>
   );
 }

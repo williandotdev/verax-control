@@ -23,6 +23,7 @@ import {
 import { useMe } from '@/features/session/session';
 import { cn } from '@/lib/cn';
 import { formatRelative, formatTimestamp } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 25;
 
@@ -449,7 +450,8 @@ function ScriptBlock({ display, copy, label }: { display: string; copy: string; 
 function AgentList({ action }: { action: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
-  const agents = useAgents({ page, pageSize: PAGE_SIZE }, true);
+  const pageSize = pageSizeFrom(params, PAGE_SIZE);
+  const agents = useAgents({ page, pageSize }, true);
   const syncedAt = agents.data?.syncedAt ?? null;
   const stale = syncedAt !== null && agentListIsStale(syncedAt);
 
@@ -539,12 +541,20 @@ function AgentList({ action }: { action: ReactNode }) {
         rows={agents.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={PAGE_SIZE}
+        pageSize={pageSize}
         total={agents.data?.total ?? 0}
         onPageChange={(next) =>
           setParams((previous) => {
             const params = new URLSearchParams(previous);
             params.set('pagina', String(next));
+            return params;
+          })
+        }
+        onPageSizeChange={(size) =>
+          setParams((previous) => {
+            const params = new URLSearchParams(previous);
+            params.set(PAGE_SIZE_PARAM, String(size));
+            params.delete('pagina');
             return params;
           })
         }

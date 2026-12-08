@@ -1,9 +1,11 @@
 import { ChevronRight } from 'lucide-react';
+import { TableFrame } from '@/components/data-table';
 
 /**
  * A tabela de um gráfico, atrás de "Ver tabela": os mesmos números, sem depender da cor nem do mouse, para leitor de
  * tela, teclado e quem quer o valor exato. A primeira coluna nomeia a linha; as outras são números, alinhados à
- * direita. No celular a tabela rola dentro do próprio quadro, que recebe foco para rolar pelo teclado.
+ * direita. A tabela fica no quadro de tabela (altura que encaixa na janela, rolagem por dentro e cabeçalho fixo), que
+ * recebe foco para rolar pelo teclado.
  */
 export function ChartTable({
   title,
@@ -23,15 +25,10 @@ export function ChartTable({
         />
         Ver tabela<span className="sr-only">: {title}</span>
       </summary>
-      <div
-        role="region"
-        aria-label={`Tabela: ${title}`}
-        tabIndex={0}
-        className="mt-2 overflow-x-auto rounded-field border"
-      >
+      <TableFrame label={`Tabela: ${title}`} className="mt-2 rounded-field border">
         <table className="w-full text-sm">
           <caption className="sr-only">{title}</caption>
-          <thead className="bg-foreground/[0.03] text-xs text-muted-foreground">
+          <thead className="text-xs text-muted-foreground">
             <tr>
               {headers.map((header, index) => (
                 <th
@@ -64,7 +61,7 @@ export function ChartTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableFrame>
     </details>
   );
 }

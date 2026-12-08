@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/format';
@@ -114,89 +115,95 @@ export function RolloutPage() {
             </CardDescription>
           </div>
         </CardHeader>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <caption className="sr-only">Nós da rodada, na ordem das ondas</caption>
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr>
-                <th scope="col" className={TH}>
-                  Nó
-                </th>
-                <th scope="col" className={TH}>
-                  Onda
-                </th>
-                <th scope="col" className={TH}>
-                  Situação
-                </th>
-                <th scope="col" className={TH}>
-                  Antes
-                </th>
-                <th scope="col" className={TH}>
-                  Painel
-                </th>
-                <th scope="col" className={TH}>
-                  <span className="sr-only">Ações</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {nodes.map((node) => (
-                <tr key={node.key} className="border-t align-top">
-                  <th scope="row" className={`${TD} text-left font-medium`}>
-                    {node.label}
-                    <span className="block font-mono text-xs font-normal text-muted-foreground">
-                      {node.instance}
-                    </span>
+        <PagedTable
+          label="Tabela: Nós da rodada"
+          rows={nodes}
+          className="rounded-none border-0 bg-transparent"
+        >
+          {(rows) => (
+            <table className="w-full text-sm">
+              <caption className="sr-only">Nós da rodada, na ordem das ondas</caption>
+              <thead className="text-left text-xs text-muted-foreground">
+                <tr>
+                  <th scope="col" className={TH}>
+                    Nó
                   </th>
-                  <td className={TD}>{WAVE_LABELS[node.wave] ?? node.wave}</td>
-                  <td className={TD}>
-                    {NODE_STATE_LABELS[node.state]}
-                    {node.operation?.kind === 'revert' && (
-                      <span className="block text-xs">voltando para {node.operation.release}</span>
-                    )}
-                    {progressOf(node) !== '' && (
-                      <span className="block text-xs text-muted-foreground">{progressOf(node)}</span>
-                    )}
-                    {node.errorCode !== undefined && (
-                      <span className="block font-mono text-xs text-critical-text">{node.errorCode}</span>
-                    )}
-                  </td>
-                  <td className={`${TD} font-mono text-xs`}>{node.fromVersion ?? '—'}</td>
-                  <td className={TD}>{node.panels.length === 0 ? '—' : node.panels.join(', ')}</td>
-                  <td className={`${TD} text-right`}>
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {(node.state === 'pending' || node.state === 'failed') &&
-                        !IN_FLIGHT.has(node.state) && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy}
-                            aria-label={`Pular ${node.label}`}
-                            onClick={() => actOnNode.mutate({ key: node.key, action: 'skip' })}
-                          >
-                            Pular
-                          </Button>
-                        )}
-                      {(node.state === 'done' || node.state === 'failed') &&
-                        node.fromVersion?.startsWith('node-v') === true &&
-                        node.operation?.kind !== 'revert' && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy}
-                            aria-label={`Voltar ${node.label} para ${node.fromVersion}`}
-                            onClick={() => actOnNode.mutate({ key: node.key, action: 'rollback' })}
-                          >
-                            Voltar para {node.fromVersion}
-                          </Button>
-                        )}
-                    </div>
-                  </td>
+                  <th scope="col" className={TH}>
+                    Onda
+                  </th>
+                  <th scope="col" className={TH}>
+                    Situação
+                  </th>
+                  <th scope="col" className={TH}>
+                    Antes
+                  </th>
+                  <th scope="col" className={TH}>
+                    Painel
+                  </th>
+                  <th scope="col" className={TH}>
+                    <span className="sr-only">Ações</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((node) => (
+                  <tr key={node.key} className="border-t align-top">
+                    <th scope="row" className={`${TD} text-left font-medium`}>
+                      {node.label}
+                      <span className="block font-mono text-xs font-normal text-muted-foreground">
+                        {node.instance}
+                      </span>
+                    </th>
+                    <td className={TD}>{WAVE_LABELS[node.wave] ?? node.wave}</td>
+                    <td className={TD}>
+                      {NODE_STATE_LABELS[node.state]}
+                      {node.operation?.kind === 'revert' && (
+                        <span className="block text-xs">voltando para {node.operation.release}</span>
+                      )}
+                      {progressOf(node) !== '' && (
+                        <span className="block text-xs text-muted-foreground">{progressOf(node)}</span>
+                      )}
+                      {node.errorCode !== undefined && (
+                        <span className="block font-mono text-xs text-critical-text">{node.errorCode}</span>
+                      )}
+                    </td>
+                    <td className={`${TD} font-mono text-xs`}>{node.fromVersion ?? '—'}</td>
+                    <td className={TD}>{node.panels.length === 0 ? '—' : node.panels.join(', ')}</td>
+                    <td className={`${TD} text-right`}>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {(node.state === 'pending' || node.state === 'failed') &&
+                          !IN_FLIGHT.has(node.state) && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              aria-label={`Pular ${node.label}`}
+                              onClick={() => actOnNode.mutate({ key: node.key, action: 'skip' })}
+                            >
+                              Pular
+                            </Button>
+                          )}
+                        {(node.state === 'done' || node.state === 'failed') &&
+                          node.fromVersion?.startsWith('node-v') === true &&
+                          node.operation?.kind !== 'revert' && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              aria-label={`Voltar ${node.label} para ${node.fromVersion}`}
+                              onClick={() => actOnNode.mutate({ key: node.key, action: 'rollback' })}
+                            >
+                              Voltar para {node.fromVersion}
+                            </Button>
+                          )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </PagedTable>
       </Card>
     </div>
   );

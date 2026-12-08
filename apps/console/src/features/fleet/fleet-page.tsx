@@ -1,6 +1,7 @@
 import { Rocket } from 'lucide-react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
+import { PagedTable } from '@/components/table-frame';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Explainer } from '@/components/ui/explainer';
@@ -73,50 +74,56 @@ export function FleetPage() {
           />
         )}
         {releases.data !== undefined && releases.data.releases.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Versões promovidas, da mais nova para a mais antiga</caption>
-              <thead className="text-left text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" className={TH}>
-                    Versão
-                  </th>
-                  <th scope="col" className={TH}>
-                    Commit
-                  </th>
-                  <th scope="col" className={TH}>
-                    Situação
-                  </th>
-                  <th scope="col" className={TH}>
-                    <span className="sr-only">Ação</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {releases.data.releases.map((entry) => (
-                  <tr key={entry.release} className="border-t">
-                    <th scope="row" className={`${TD} text-left font-mono font-medium`}>
-                      {entry.release}
+          <PagedTable
+            label="Tabela: Versões promovidas"
+            rows={releases.data.releases}
+            className="rounded-none border-0 bg-transparent"
+          >
+            {(rows) => (
+              <table className="w-full text-sm">
+                <caption className="sr-only">Versões promovidas, da mais nova para a mais antiga</caption>
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className={TH}>
+                      Versão
                     </th>
-                    <td className={`${TD} font-mono text-xs`}>{entry.commit?.slice(0, 12) ?? '—'}</td>
-                    <td className={TD}>{RELEASE_STATUS_LABELS[entry.status]}</td>
-                    <td className={`${TD} text-right`}>
-                      {entry.status === 'ok' && active === undefined && (
-                        <Link
-                          to={`/versoes/promover/${encodeURIComponent(entry.release)}`}
-                          className={buttonVariants({ size: 'sm' })}
-                          aria-label={`Promover ${entry.release} para a frota`}
-                        >
-                          <Rocket aria-hidden />
-                          Promover para a frota
-                        </Link>
-                      )}
-                    </td>
+                    <th scope="col" className={TH}>
+                      Commit
+                    </th>
+                    <th scope="col" className={TH}>
+                      Situação
+                    </th>
+                    <th scope="col" className={TH}>
+                      <span className="sr-only">Ação</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((entry) => (
+                    <tr key={entry.release} className="border-t">
+                      <th scope="row" className={`${TD} text-left font-mono font-medium`}>
+                        {entry.release}
+                      </th>
+                      <td className={`${TD} font-mono text-xs`}>{entry.commit?.slice(0, 12) ?? '—'}</td>
+                      <td className={TD}>{RELEASE_STATUS_LABELS[entry.status]}</td>
+                      <td className={`${TD} text-right`}>
+                        {entry.status === 'ok' && active === undefined && (
+                          <Link
+                            to={`/versoes/promover/${encodeURIComponent(entry.release)}`}
+                            className={buttonVariants({ size: 'sm' })}
+                            aria-label={`Promover ${entry.release} para a frota`}
+                          >
+                            <Rocket aria-hidden />
+                            Promover para a frota
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </PagedTable>
         )}
       </Card>
 
@@ -138,66 +145,74 @@ export function FleetPage() {
           />
         )}
         {inventory.data !== undefined && inventory.data.nodes.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Nós da frota e a versão de cada um e dos sites do painel</caption>
-              <thead className="text-left text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" className={TH}>
-                    Nó
-                  </th>
-                  <th scope="col" className={TH}>
-                    Onda
-                  </th>
-                  <th scope="col" className={TH}>
-                    Versão do nó
-                  </th>
-                  <th scope="col" className={TH}>
-                    Painel
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {inventory.data.nodes.map((node) => (
-                  <tr key={node.key} className="border-t align-top">
-                    <th scope="row" className={`${TD} text-left font-medium`}>
-                      {node.label}
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        {NODE_KIND_LABELS[node.kind]}
-                      </span>
+          <PagedTable
+            label="Tabela: Nós da frota"
+            rows={inventory.data.nodes}
+            className="rounded-none border-0 bg-transparent"
+          >
+            {(rows) => (
+              <table className="w-full text-sm">
+                <caption className="sr-only">
+                  Nós da frota e a versão de cada um e dos sites do painel
+                </caption>
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className={TH}>
+                      Nó
                     </th>
-                    <td className={TD}>{WAVE_LABELS[node.wave] ?? node.wave}</td>
-                    <td className={TD}>
-                      {node.error === 'unreachable' ? (
-                        <span className="text-critical-text">Sem resposta da VM</span>
-                      ) : (
-                        <>
-                          <span className="font-mono">{node.version ?? 'desconhecida'}</span>
-                          {node.updateState !== undefined && (
-                            <span className="block text-xs text-muted-foreground">
-                              Última atualização: {hostStateLabel(node.updateState)}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </td>
-                    <td className={TD}>
-                      <ul className="space-y-0.5">
-                        {node.panels.map((panel) => (
-                          <li key={panel.slug}>
-                            <span className="font-mono">{panel.slug}</span>:{' '}
-                            {panel.error === 'unreachable'
-                              ? 'sem resposta'
-                              : (panel.release ?? 'fora da frota')}
-                          </li>
-                        ))}
-                      </ul>
-                    </td>
+                    <th scope="col" className={TH}>
+                      Onda
+                    </th>
+                    <th scope="col" className={TH}>
+                      Versão do nó
+                    </th>
+                    <th scope="col" className={TH}>
+                      Painel
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((node) => (
+                    <tr key={node.key} className="border-t align-top">
+                      <th scope="row" className={`${TD} text-left font-medium`}>
+                        {node.label}
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {NODE_KIND_LABELS[node.kind]}
+                        </span>
+                      </th>
+                      <td className={TD}>{WAVE_LABELS[node.wave] ?? node.wave}</td>
+                      <td className={TD}>
+                        {node.error === 'unreachable' ? (
+                          <span className="text-critical-text">Sem resposta da VM</span>
+                        ) : (
+                          <>
+                            <span className="font-mono">{node.version ?? 'desconhecida'}</span>
+                            {node.updateState !== undefined && (
+                              <span className="block text-xs text-muted-foreground">
+                                Última atualização: {hostStateLabel(node.updateState)}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </td>
+                      <td className={TD}>
+                        <ul className="space-y-0.5">
+                          {node.panels.map((panel) => (
+                            <li key={panel.slug}>
+                              <span className="font-mono">{panel.slug}</span>:{' '}
+                              {panel.error === 'unreachable'
+                                ? 'sem resposta'
+                                : (panel.release ?? 'fora da frota')}
+                            </li>
+                          ))}
+                        </ul>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </PagedTable>
         )}
         {inventory.data !== undefined && inventory.data.excluded.length > 0 && (
           <div className="mt-3 space-y-1 text-sm">
@@ -228,47 +243,53 @@ export function FleetPage() {
           <EmptyState title="Nenhuma rodada ainda" description="Promova uma versão da lista acima." />
         )}
         {rollouts.data !== undefined && rollouts.data.rollouts.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Rodadas da frota, da mais recente para a mais antiga</caption>
-              <thead className="text-left text-xs text-muted-foreground">
-                <tr>
-                  <th scope="col" className={TH}>
-                    Versão
-                  </th>
-                  <th scope="col" className={TH}>
-                    Situação
-                  </th>
-                  <th scope="col" className={TH}>
-                    Nós
-                  </th>
-                  <th scope="col" className={TH}>
-                    Começou em
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rollouts.data.rollouts.map((rollout) => (
-                  <tr key={rollout.id} className="border-t">
-                    <th scope="row" className={`${TD} text-left font-medium`}>
-                      <Link
-                        to={`/versoes/rodadas/${rollout.id}`}
-                        className="font-mono text-primary underline-offset-2 hover:underline"
-                      >
-                        {rollout.release}
-                      </Link>
+          <PagedTable
+            label="Tabela: Rodadas da frota"
+            rows={rollouts.data.rollouts}
+            className="rounded-none border-0 bg-transparent"
+          >
+            {(rows) => (
+              <table className="w-full text-sm">
+                <caption className="sr-only">Rodadas da frota, da mais recente para a mais antiga</caption>
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th scope="col" className={TH}>
+                      Versão
                     </th>
-                    <td className={TD}>{ROLLOUT_STATE_LABELS[rollout.state]}</td>
-                    <td className={`${TD} tabular-nums`}>
-                      {rollout.totals.done} de {rollout.totals.nodes} atualizados
-                      {rollout.totals.failed > 0 && `, ${rollout.totals.failed} com falha`}
-                    </td>
-                    <td className={`${TD} tabular-nums`}>{formatDateTime(rollout.createdAt)}</td>
+                    <th scope="col" className={TH}>
+                      Situação
+                    </th>
+                    <th scope="col" className={TH}>
+                      Nós
+                    </th>
+                    <th scope="col" className={TH}>
+                      Começou em
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((rollout) => (
+                    <tr key={rollout.id} className="border-t">
+                      <th scope="row" className={`${TD} text-left font-medium`}>
+                        <Link
+                          to={`/versoes/rodadas/${rollout.id}`}
+                          className="font-mono text-primary underline-offset-2 hover:underline"
+                        >
+                          {rollout.release}
+                        </Link>
+                      </th>
+                      <td className={TD}>{ROLLOUT_STATE_LABELS[rollout.state]}</td>
+                      <td className={`${TD} tabular-nums`}>
+                        {rollout.totals.done} de {rollout.totals.nodes} atualizados
+                        {rollout.totals.failed > 0 && `, ${rollout.totals.failed} com falha`}
+                      </td>
+                      <td className={`${TD} tabular-nums`}>{formatDateTime(rollout.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </PagedTable>
         )}
       </Card>
     </div>

@@ -36,3 +36,15 @@ export function useClientPage<T>(
     onPageSizeChange: (size) => setState({ key: resetKey, page: 1, pageSize: size }),
   };
 }
+
+/** O parâmetro da URL com o tamanho da página escolhido nas listas paginadas na API. */
+export const PAGE_SIZE_PARAM = 'por_pagina';
+
+/**
+ * O tamanho da página guardado na URL (`por_pagina`), para um link levar à mesma visão. Fora dos tamanhos oferecidos,
+ * o padrão da tela: a API recusaria um tamanho acima do máximo dela.
+ */
+export function pageSizeFrom(params: URLSearchParams, fallback: number): number {
+  const value = Number(params.get(PAGE_SIZE_PARAM));
+  return (PAGE_SIZE_OPTIONS as readonly number[]).includes(value) ? value : fallback;
+}

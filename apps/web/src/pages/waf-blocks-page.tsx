@@ -13,6 +13,7 @@ import { WAF_KIND_LABELS, WAF_ORIGIN_LABELS, WAF_READ_STATE_LABELS } from '@/fea
 import { useWafBlocks, useWafOverview } from '@/features/waf-blocks/waf-blocks-api';
 import { ApiRequestError } from '@/lib/api-client';
 import { formatRelative, formatTimestamp } from '@/lib/format';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 const PAGE_SIZE = 25;
 /** O que a API aceita na busca: o começo de um endereço ou de uma impressão digital. */
@@ -79,7 +80,7 @@ export function WafBlocksPage() {
     q: SEARCH.test(searchParam) ? searchParam : undefined,
     listId,
     page,
-    pageSize: PAGE_SIZE,
+    pageSize: pageSizeFrom(params, PAGE_SIZE),
   };
   const entries = useWafBlocks(query);
   const overview = useWafOverview();
@@ -209,9 +210,10 @@ export function WafBlocksPage() {
         rows={listUnsupported ? [] : entries.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={PAGE_SIZE}
+        pageSize={query.pageSize}
         total={listUnsupported ? 0 : (entries.data?.total ?? 0)}
         onPageChange={(next) => update({ pagina: String(next) }, { keepPage: true })}
+        onPageSizeChange={(size) => update({ [PAGE_SIZE_PARAM]: String(size) })}
         loading={entries.isPending}
         error={listUnsupported ? null : entries.error}
         onRetry={() => void entries.refetch()}

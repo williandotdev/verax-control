@@ -6,8 +6,8 @@ import {
   type IncidentGuidance,
 } from '@verax/shared';
 import { ChevronRight } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { Pagination } from '@/components/data-table';
+import { type ReactNode, useId, useState } from 'react';
+import { Pagination, TableFrame } from '@/components/data-table';
 import { SeverityBadge } from '@/components/security/severity-badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { type RowSelect, SelectCell, SelectHeader } from '@/features/cases/select-cells';
@@ -126,11 +126,6 @@ export function Frame<T>({
   header: ReactNode;
   children: (rows: T[]) => ReactNode;
 }) {
-  // A tabela que rola por dentro começa do topo na página seguinte.
-  const region = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (region.current) region.current.scrollTop = 0;
-  }, [page.page]);
   let body: ReactNode;
   if (page.error) body = <ErrorState error={page.error} onRetry={page.onRetry} />;
   else if (!page.rows) body = <LoadingState rows={5} label="Carregando as detecções" />;
@@ -138,20 +133,19 @@ export function Frame<T>({
     body = <EmptyState title={page.emptyTitle} description={page.emptyDescription} />;
   else
     body = (
-      <div
-        ref={region}
+      // O quadro de tabela do painel (altura que encaixa na janela, rolagem por dentro e cabeçalho fixo); a página
+      // seguinte começa do topo. Ao lado do radar, a altura vem do quadro da esquerda, e não da janela.
+      <TableFrame
+        label={label}
+        scrollKey={page.page}
         data-tour="deteccoes-lista"
-        role="region"
-        aria-label={label}
-        tabIndex={0}
-        // `relative`: os textos só para leitor de tela (posição absoluta) ficam presos à área que rola, e não alargam a página.
-        className={cn(
-          'relative overflow-x-auto rounded-field border focus-visible:outline-2 focus-visible:outline-ring',
-          // A altura vem do quadro ao lado, e não das linhas; num quadro baixo, há um mínimo para ler.
-          'in-data-[fill=true]:h-0 in-data-[fill=true]:min-h-96 in-data-[fill=true]:shrink-0 in-data-[fill=true]:grow in-data-[fill=true]:basis-0',
-          'in-data-[fill=true]:overflow-y-auto in-data-[fill=true]:rounded-none in-data-[fill=true]:border-0',
-        )}
         aria-busy={page.loading}
+        className={cn(
+          'rounded-field border',
+          // A altura vem do quadro ao lado, e não das linhas; num quadro baixo, há um mínimo para ler.
+          'in-data-[fill=true]:h-0 in-data-[fill=true]:max-h-none in-data-[fill=true]:min-h-96 in-data-[fill=true]:shrink-0 in-data-[fill=true]:grow in-data-[fill=true]:basis-0',
+          'in-data-[fill=true]:rounded-none in-data-[fill=true]:border-0',
+        )}
       >
         <table
           data-compact={page.compact === true}
@@ -163,12 +157,12 @@ export function Frame<T>({
           )}
         >
           <caption className="sr-only">{caption}</caption>
-          <thead className="bg-foreground/[0.03] text-xs text-muted-foreground in-data-[fill=true]:sticky in-data-[fill=true]:top-0 in-data-[fill=true]:z-10 in-data-[fill=true]:bg-surface">
+          <thead className="text-xs text-muted-foreground">
             <tr>{header}</tr>
           </thead>
           <tbody className="tabular-nums">{children(page.rows)}</tbody>
         </table>
-      </div>
+      </TableFrame>
     );
   return (
     <div
