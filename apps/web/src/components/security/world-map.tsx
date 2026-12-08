@@ -678,7 +678,7 @@ function MapTip({
       ref={ref}
       aria-hidden
       data-map-tip
-      className="pointer-events-none absolute z-10 w-max max-w-60 rounded-full border bg-surface-raised px-3.5 py-1.5 text-xs shadow-sm"
+      className="pointer-events-none absolute z-10 w-max max-w-72 rounded-field border bg-surface-raised px-3 py-2 text-xs shadow-sm"
     >
       {children}
     </div>
