@@ -15,6 +15,9 @@ export const TENANT_SCOPED_MODELS = [
   'finding',
   'findingComment',
   'incident',
+  // O histórico do incidente (comentários e eventos): a pessoa grava pelo escopo da sessão; a triagem em massa, pelo do
+  // cliente da operação.
+  'incidentEvent',
   'postureScan',
   'postureFailure',
   'inventorySnapshot',

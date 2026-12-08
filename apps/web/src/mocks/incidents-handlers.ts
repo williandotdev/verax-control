@@ -1,6 +1,7 @@
 import {
   addBusinessHours,
   type Author,
+  buildIncidentHistory,
   compareDetections,
   criticalGuidanceSummaryQuerySchema,
   GUIDANCE_PERMISSION,
@@ -22,8 +23,12 @@ import {
   incidentSchema,
   type IncidentStatus,
   incidentAttachSchema,
+  type IncidentChange,
+  incidentCommentCreateSchema,
   incidentCreateSchema,
+  type IncidentEvent,
   incidentUpdateSchema,
+  RESOLUTION_NOTE_REQUIRED_CODE,
   guidanceDueAt,
   incidentGuidanceCreateSchema,
   type IncidentGuidanceItem,
@@ -56,6 +61,28 @@ export interface IncidentState {
   createdBy: Author | null;
   /** O prazo de orientação do incidente que ficou crítico (`incident-guidance.ts`). */
   guidance?: IncidentGuidanceState | null;
+  /** Quando foi confirmado; sem ele, o último alerta (os incidentes fictícios de antes do histórico). */
+  createdAt?: string;
+  /** Quando foi resolvido; sem ele, o resolvido de antes usa o último alerta. */
+  resolvedAt?: string | null;
+  /** O histórico gravado (`incident-history.ts`), do mais antigo ao mais recente. */
+  events?: IncidentEvent[];
+}
+
+let eventCount = 0;
+/** Um evento do histórico da demonstração, com id próprio. */
+function demoEvent(change: Partial<IncidentEvent> & Pick<IncidentEvent, 'kind' | 'at'>): IncidentEvent {
+  eventCount += 1;
+  return {
+    id: `018f2c1e-0000-7000-8000-${(0xe00000 + eventCount).toString(16).padStart(12, '0')}`,
+    actor: null,
+    changes: [],
+    note: null,
+    findingCount: null,
+    bulk: false,
+    derived: false,
+    ...change,
+  };
 }
 
 const MINUTE = 60_000;
@@ -86,12 +113,14 @@ export function initialIncidents(now: Date = new Date()): Map<string, IncidentSt
   const ago = (minutes: number) => new Date(now.getTime() - minutes * MINUTE);
   const late = clockFrom(ago(DEMO_GUIDANCE_MINUTES_AGO.atrasado - 10));
   const metStart = ago(DEMO_GUIDANCE_MINUTES_AGO.cumprido - 5);
+  const metDone = addBusinessHours(metStart, 1.5);
   const met: IncidentGuidanceState = {
     ...clockFrom(metStart),
-    doneAt: addBusinessHours(metStart, 1.5).toISOString(),
+    doneAt: metDone.toISOString(),
     note: 'Apaguem a chave do usuário ops-temporario, recriem o detector do GuardDuty e revisem quem tem guardduty:DeleteDetector.',
     by: VERAX ?? null,
   };
+  const metResolved = new Date(metDone.getTime() + 3 * 60 * MINUTE).toISOString();
   return new Map<string, IncidentState>([
     [
       DEMO_INCIDENTS.chaveComprometida,
@@ -100,6 +129,27 @@ export function initialIncidents(now: Date = new Date()): Map<string, IncidentSt
         assignee: VERAX ?? null,
         createdBy: VERAX ?? null,
         guidance: clockFrom(ago(20)),
+        createdAt: ago(20).toISOString(),
+        events: [
+          demoEvent({
+            kind: 'created',
+            at: ago(20).toISOString(),
+            actor: VERAX ?? null,
+            changes: [{ field: 'assignee', from: null, to: VERAX?.name ?? null }],
+          }),
+          demoEvent({
+            kind: 'status',
+            at: ago(15).toISOString(),
+            actor: VERAX ?? null,
+            changes: [{ field: 'status', from: 'open', to: 'investigating' }],
+          }),
+          demoEvent({
+            kind: 'comment',
+            at: ago(8).toISOString(),
+            actor: VERAX ?? null,
+            note: 'Chave desativada no IAM. Aguardando o cliente confirmar quem usa o ops-temporario antes de apagar.',
+          }),
+        ],
       },
     ],
     [
@@ -108,7 +158,23 @@ export function initialIncidents(now: Date = new Date()): Map<string, IncidentSt
     ],
     [
       DEMO_INCIDENTS.guardDutyOrientado,
-      { status: 'resolved', assignee: VERAX ?? null, createdBy: ANA ?? null, guidance: met },
+      {
+        status: 'resolved',
+        assignee: VERAX ?? null,
+        createdBy: ANA ?? null,
+        guidance: met,
+        createdAt: metStart.toISOString(),
+        resolvedAt: metResolved,
+        events: [
+          demoEvent({
+            kind: 'resolved',
+            at: metResolved,
+            actor: VERAX ?? null,
+            changes: [{ field: 'status', from: 'investigating', to: 'resolved' }],
+            note: 'Detector do GuardDuty recriado, chave do ops-temporario apagada e guardduty:DeleteDetector restrito ao papel de segurança.',
+          }),
+        ],
+      },
     ],
     [
       DEMO_INCIDENTS.forcaBrutaSsh,
@@ -260,6 +326,18 @@ export function createIncidentHandlers(
   };
   const resolvedRefusal = () =>
     problem(409, 'Incidente resolvido não muda de alertas. Reabra o incidente antes.', 'INCIDENT_RESOLVED');
+  /** Quem fez, como a demonstração mostra a pessoa da sessão. */
+  const actorOf = (me: { userId: string; email: string }): Author => ({ id: me.userId, name: me.email });
+  /** Grava um evento no histórico do incidente, agora. */
+  const record = (
+    id: string,
+    change: Partial<IncidentEvent> & Pick<IncidentEvent, 'kind'>,
+  ): IncidentEvent => {
+    const event = demoEvent({ at: new Date().toISOString(), ...change });
+    const current = incidents.get(id);
+    if (current) current.events = [...(current.events ?? []), event];
+    return event;
+  };
 
   return [
     http.post(url('/v1/incidents'), async ({ request }) => {
@@ -277,9 +355,16 @@ export function createIncidentHandlers(
       incidents.set(id, {
         status: 'open',
         assignee,
-        createdBy: { id: scope.me.userId, name: scope.me.email },
+        createdBy: actorOf(scope.me),
+        createdAt: new Date().toISOString(),
       });
       for (const finding of free.rows) finding.incidentId = id;
+      record(id, {
+        kind: 'created',
+        actor: actorOf(scope.me),
+        findingCount: free.rows.length,
+        changes: assignee ? [{ field: 'assignee', from: null, to: assignee.name }] : [],
+      });
       startClock(id);
       const after = scoped();
       if ('error' in after) return after.error;
@@ -303,6 +388,7 @@ export function createIncidentHandlers(
       const free = freeFindings(scope.me.scopeTenantId ?? '', body.data.findingIds);
       if ('error' in free) return free.error;
       for (const finding of free.rows) finding.incidentId = id;
+      record(id, { kind: 'findings_added', actor: actorOf(scope.me), findingCount: free.rows.length });
       startClock(id);
       return detailOf(id);
     }),
@@ -408,6 +494,7 @@ export function createIncidentHandlers(
         );
       }
       finding.incidentId = null;
+      record(id, { kind: 'findings_removed', actor: actorOf(scope.me), findingCount: 1 });
       return detailOf(id);
     }),
 
@@ -493,6 +580,58 @@ export function createIncidentHandlers(
       });
     }),
 
+    // O histórico do incidente: os eventos gravados na demonstração e o que vem do próprio incidente.
+    http.get(url('/v1/incidents/:id/history'), ({ params }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const id = String(params['id']);
+      const summary = scope.list.find((candidate) => candidate.id === id);
+      const current = incidents.get(id);
+      if (!summary || !current) return problem(404, 'Incidente não encontrado');
+      const guidance = current.guidance;
+      return HttpResponse.json(
+        buildIncidentHistory(
+          {
+            id,
+            status: current.status,
+            createdAt: current.createdAt ?? summary.lastSeenAt,
+            createdBy: current.createdBy,
+            resolvedAt: current.status === 'resolved' ? (current.resolvedAt ?? summary.lastSeenAt) : null,
+            guidance:
+              guidance?.doneAt && guidance.note
+                ? { at: guidance.doneAt, note: guidance.note, by: guidance.by }
+                : null,
+          },
+          current.events ?? [],
+          false,
+        ),
+      );
+    }),
+
+    // Comentar: quem opera, no incidente aberto ou em análise.
+    http.post(url('/v1/incidents/:id/comments'), async ({ params, request }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const denied = writeDenied(request);
+      if (denied) return denied;
+      const id = String(params['id']);
+      const current = incidents.get(id);
+      if (!current || !scope.list.some((candidate) => candidate.id === id)) {
+        return problem(404, 'Incidente não encontrado');
+      }
+      const body = incidentCommentCreateSchema.safeParse(await request.json());
+      if (!body.success) return problem(400, 'Dados inválidos');
+      if (current.status === 'resolved') {
+        return problem(
+          409,
+          'Incidente resolvido não recebe comentário. Reabra o incidente antes.',
+          'INCIDENT_RESOLVED',
+        );
+      }
+      const event = record(id, { kind: 'comment', actor: actorOf(scope.me), note: body.data.body });
+      return HttpResponse.json(event, { status: 201 });
+    }),
+
     http.get(url('/v1/incidents/:id'), ({ params }) => {
       const scope = scoped();
       if ('error' in scope) return scope.error;
@@ -512,11 +651,45 @@ export function createIncidentHandlers(
       }
       const body = incidentUpdateSchema.safeParse(await request.json());
       if (!body.success) return problem(400, 'Dados inválidos');
-      if (body.data.status) current.status = body.data.status;
-      if (body.data.assigneeId !== undefined) {
-        const assignee = DEMO_ASSIGNEES.find((candidate) => candidate.id === body.data.assigneeId);
-        if (body.data.assigneeId !== null && !assignee) return problem(400, 'Responsável inválido');
-        current.assignee = assignee ?? null;
+      const before = { status: current.status, assignee: current.assignee };
+      const assignee =
+        body.data.assigneeId === undefined
+          ? before.assignee
+          : (DEMO_ASSIGNEES.find((candidate) => candidate.id === body.data.assigneeId) ?? null);
+      if (body.data.assigneeId && !assignee) return problem(400, 'Responsável inválido');
+      const status = body.data.status ?? before.status;
+      const resolving = status === 'resolved' && before.status !== 'resolved';
+      const note = body.data.note ?? '';
+      if (resolving && note === '') {
+        return problem(
+          400,
+          'Para concluir o incidente, escreva a observação: o que foi feito e por que ele pode ser encerrado.',
+          RESOLUTION_NOTE_REQUIRED_CODE,
+        );
+      }
+      current.status = status;
+      current.assignee = assignee;
+      if (resolving) current.resolvedAt = new Date().toISOString();
+      else if (status !== 'resolved') current.resolvedAt = null;
+      const changes: IncidentChange[] = [
+        ...(before.status !== status ? [{ field: 'status' as const, from: before.status, to: status }] : []),
+        ...(before.assignee?.id !== assignee?.id
+          ? [{ field: 'assignee' as const, from: before.assignee?.name ?? null, to: assignee?.name ?? null }]
+          : []),
+      ];
+      if (changes.length > 0) {
+        record(id, {
+          kind: resolving
+            ? 'resolved'
+            : before.status === 'resolved' && status !== 'resolved'
+              ? 'reopened'
+              : before.status !== status
+                ? 'status'
+                : 'assigned',
+          actor: actorOf(scope.me),
+          changes,
+          note: resolving ? note : null,
+        });
       }
       const after = scoped();
       if ('error' in after) return after.error;

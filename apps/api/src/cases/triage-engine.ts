@@ -2,6 +2,7 @@ import { TRIAGE_UNDO_HOURS, type TriageStop } from '@verax/shared';
 import type { AuditService } from '../common/audit/audit.service.js';
 import { scopeToTenant } from '../common/prisma/tenant-scope.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { recordBulkFindings, recordIncidentEvent } from '../incidents/incident-events.js';
 import {
   addToIncidentSummary,
   removeFromIncidentSummary,
@@ -118,6 +119,15 @@ async function forwardBatch(
       changed = added.length;
       if (changed > 0) {
         const data = await addToIncidentSummary(tx, tenantId, incidentId, added);
+        // No histórico do incidente: um evento por operação, com os lotes somados.
+        await recordBulkFindings(tx, {
+          tenantId,
+          incidentId,
+          operationId: operation.id,
+          actorId: operation.createdById,
+          kind: 'findings_added',
+          count: changed,
+        });
         // Ao anexar, a severidade pode subir; o conjunto vai dos piores para os outros, então sobe uma vez só. Ao promover,
         // o incidente já nasceu com os piores, e o aviso dele é o da abertura.
         if (operation.action === 'attach') {
@@ -176,7 +186,17 @@ async function undoBatch(
     const reverting = await revertible(tx, undone, ids);
     if (reverting.length > 0) {
       changed = await revert(tx, operation, undone.id, reverting, now);
-      if (incidentId !== null) await removeFromIncidentSummary(tx, tenantId, incidentId, changed);
+      if (incidentId !== null) {
+        await removeFromIncidentSummary(tx, tenantId, incidentId, changed);
+        await recordBulkFindings(tx, {
+          tenantId,
+          incidentId,
+          operationId: operation.id,
+          actorId: operation.createdById,
+          kind: 'findings_removed',
+          count: changed,
+        });
+      }
       await reopenCases(tx, tenantId, reverting);
     }
   }
@@ -372,8 +392,17 @@ async function closeUndone(
   await unpointCases(tx, tenantId, incidentId);
   const { anchorId } = undone.run;
   if (anchorId === null || (await hasOtherAlerts(tx, tenantId, incidentId, [anchorId]))) return false;
+  const previous = await lockIncident(tx, tenantId, incidentId);
   const resolved = await resolveIncident(tx, tenantId, incidentId, now);
   if (resolved) {
+    // No histórico: concluído pelo desfazer, sem observação (o CHECK só aceita assim com a operação gravada).
+    await recordIncidentEvent(scopeToTenant(tx, tenantId), tx, {
+      incidentId,
+      kind: 'resolved',
+      actorId: operation.createdById,
+      changes: [{ field: 'status', from: previous?.status ?? null, to: 'resolved' }],
+      triageOpId: operation.id,
+    });
     await audit.write(tx, {
       actor: { type: 'system', tenantId },
       action: 'incident.update',

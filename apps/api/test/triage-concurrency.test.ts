@@ -651,9 +651,12 @@ describe('triagem em massa com escritas ao mesmo tempo', () => {
         resolve: async () => {
           const row = await prisma.incident.findFirst({ where: { tenantId }, select: { id: true } });
           if (row)
-            await patch(app, who, `/v1/incidents/${row.id}`, {
-              status: chance(0.5) ? 'resolved' : 'open',
-            }).expect(200);
+            await patch(
+              app,
+              who,
+              `/v1/incidents/${row.id}`,
+              chance(0.5) ? { status: 'resolved', note: 'Contido.' } : { status: 'open' },
+            ).expect(200);
         },
         undo: async () => {
           const id = pick(made);

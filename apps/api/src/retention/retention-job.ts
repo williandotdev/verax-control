@@ -263,11 +263,17 @@ function touchedSince(cutoff: Date): Prisma.FindingWhereInput {
 }
 
 /**
- * Incidente que sai: sem atividade antes do corte (último achado e última mudança) e nenhum achado dele com atividade
- * a partir do corte. Um incidente que fica guarda a linha do tempo inteira, inclusive os achados antigos.
+ * Incidente que sai: sem atividade antes do corte (último achado, última mudança e último evento do histórico, como um
+ * comentário) e nenhum achado dele com atividade a partir do corte. Um incidente que fica guarda a linha do tempo
+ * inteira, inclusive os achados antigos; o que sai leva o histórico em cascata.
  */
 function incidentExpired(cutoff: Date): Prisma.IncidentWhereInput {
-  return { lastSeenAt: { lt: cutoff }, updatedAt: { lt: cutoff }, findings: { none: touchedSince(cutoff) } };
+  return {
+    lastSeenAt: { lt: cutoff },
+    updatedAt: { lt: cutoff },
+    findings: { none: touchedSince(cutoff) },
+    events: { none: { createdAt: { gte: cutoff } } },
+  };
 }
 
 /**

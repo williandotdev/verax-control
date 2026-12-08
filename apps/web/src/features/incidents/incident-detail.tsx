@@ -6,6 +6,11 @@ import { Timeline } from '@/components/security/timeline';
 import { SelectField } from '@/components/ui/select-field';
 import { FINDING_SOURCE_LABELS, findingOriginId } from '@/features/findings/labels';
 import { GuidanceSection } from '@/features/incidents/guidance';
+import {
+  IncidentHistorySection,
+  ResolutionSummary,
+  ResolveDialog,
+} from '@/features/incidents/incident-history';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
 import { selectionSearch } from '@/features/detections/url-state';
 import {
@@ -32,9 +37,10 @@ const NO_ASSIGNEE = '';
 
 /**
  * Detalhe do incidente (T7.9), na janela do detalhe da tela Detecções (`detail-modal.tsx`): severidade, status e nota, o
- * resumo em português com o primeiro passo, o tratamento (status e responsável), a linha do tempo dos alertas (cada um abre
- * na mesma janela; para quem opera, "Editar alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE.
- * Numa coluna só, a mesma no celular, onde a janela ocupa a tela.
+ * resumo em português com o primeiro passo, o tratamento (status e responsável; concluir pede a observação), o histórico
+ * com os comentários (08/12/2026), a linha do tempo dos alertas (cada um abre na mesma janela; para quem opera, "Editar
+ * alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE. Numa coluna só, a mesma no celular, onde
+ * a janela ocupa a tela.
  */
 export function IncidentDetailView({
   incident,
@@ -95,6 +101,8 @@ export function IncidentDetailView({
       <GuidanceSection incidentId={incident.id} canGuide={canGuide} />
 
       <StatusAndAssignee incident={incident} canWrite={canWrite} />
+
+      <IncidentHistorySection incident={incident} canWrite={canWrite} />
 
       {me && (
         <OriginRemediations
@@ -208,6 +216,8 @@ export function IncidentDetailView({
 function StatusAndAssignee({ incident, canWrite }: { incident: IncidentDetail; canWrite: boolean }) {
   const assignees = useIncidentAssignees(canWrite);
   const update = useUpdateIncident(incident.id);
+  // Concluir (resolvido) abre a janela da observação; os outros status mudam na hora.
+  const [resolving, setResolving] = useState(false);
 
   return (
     <section
@@ -222,12 +232,26 @@ function StatusAndAssignee({ incident, canWrite }: { incident: IncidentDetail; c
           <SelectField
             label="Status"
             value={incident.status}
-            onChange={(value) => update.mutate({ status: value as IncidentStatus })}
+            onChange={(value) => {
+              if (value === 'resolved') setResolving(true);
+              else update.mutate({ status: value as IncidentStatus });
+            }}
             options={INCIDENT_STATUSES.map((value) => ({
               value,
               label: INCIDENT_STATUS_LABELS[value].label,
             }))}
           />
+          {incident.status !== 'resolved' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-sm:min-h-11"
+              onClick={() => setResolving(true)}
+            >
+              Concluir incidente
+            </Button>
+          )}
+          <ResolveDialog incident={incident} open={resolving} onOpenChange={setResolving} />
           <SelectField
             label="Responsável"
             value={incident.assignee?.id ?? NO_ASSIGNEE}
@@ -250,18 +274,22 @@ function StatusAndAssignee({ incident, canWrite }: { incident: IncidentDetail; c
               {errorMessage(update.error)}
             </p>
           )}
+          {incident.status === 'resolved' && <ResolutionSummary incidentId={incident.id} />}
         </div>
       ) : (
-        <dl className="space-y-1 text-sm">
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted-foreground">Status</dt>
-            <dd>{INCIDENT_STATUS_LABELS[incident.status].label}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-muted-foreground">Responsável</dt>
-            <dd>{incident.assignee?.name ?? 'Ninguém'}</dd>
-          </div>
-        </dl>
+        <>
+          <dl className="space-y-1 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">Status</dt>
+              <dd>{INCIDENT_STATUS_LABELS[incident.status].label}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">Responsável</dt>
+              <dd>{incident.assignee?.name ?? 'Ninguém'}</dd>
+            </div>
+          </dl>
+          {incident.status === 'resolved' && <ResolutionSummary incidentId={incident.id} />}
+        </>
       )}
     </section>
   );

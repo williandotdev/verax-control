@@ -543,7 +543,9 @@ describe('casos: contagens, chaves por cliente e escopo', () => {
       expect(await counters(caseId)).toMatchObject({ incidentCount: 3, newCount: 1 });
       await write('delete', `/v1/incidents/${incidentId}/findings/${c}`).expect(200);
       expect(await counters(caseId)).toMatchObject({ incidentCount: 2, newCount: 2 });
-      await write('patch', `/v1/incidents/${incidentId}`, { status: 'resolved' }).expect(200);
+      await write('patch', `/v1/incidents/${incidentId}`, { status: 'resolved', note: 'Contido.' }).expect(
+        200,
+      );
       await write('patch', `/v1/findings/${e}/status`, closeBody('legitimate')).expect(200);
       expect(await counters(caseId)).toEqual({
         ...ZERO,

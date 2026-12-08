@@ -8,6 +8,8 @@ import {
   type IncidentCreate,
   type IncidentDetail,
   incidentDetailSchema,
+  incidentEventSchema,
+  incidentHistorySchema,
   incidentSchema,
   type IncidentUpdate,
   MAX_PAGE_SIZE,
@@ -34,7 +36,7 @@ export function useIncidentAssignees(enabled: boolean) {
   });
 }
 
-/** Status e responsável (T5.7); a API audita. O detalhe devolvido entra na tela na hora. */
+/** Status e responsável (T5.7); a API audita. O detalhe devolvido entra na tela na hora. Concluir pede a observação. */
 export function useUpdateIncident(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -42,10 +44,35 @@ export function useUpdateIncident(id: string) {
       api.patch(`/v1/incidents/${encodeURIComponent(id)}`, update, incidentDetailSchema),
     onSuccess: (detail) => {
       queryClient.setQueryData(['incident', id], detail);
+      void queryClient.invalidateQueries({ queryKey: ['incident-history', id] });
       void queryClient.invalidateQueries({ queryKey: ['incidents'] });
       void queryClient.invalidateQueries({ queryKey: ['detections'] });
       // O resumo da tela Detecções conta os incidentes abertos e os sem responsável.
       void queryClient.invalidateQueries({ queryKey: ['tower'] });
+    },
+  });
+}
+
+/**
+ * O histórico do incidente (rota própria, 08/12/2026): o que aconteceu nele, com os comentários e a conclusão. Num nó de
+ * antes a rota não existe (404): a tela avisa no lugar do histórico, sem nova tentativa.
+ */
+export function useIncidentHistory(id: string) {
+  return useQuery({
+    queryKey: ['incident-history', id],
+    queryFn: () => api.get(`/v1/incidents/${encodeURIComponent(id)}/history`, incidentHistorySchema),
+    retry: false,
+  });
+}
+
+/** Comenta o incidente aberto ou em análise; a API audita. O histórico recarrega com o comentário. */
+export function useAddIncidentComment(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) =>
+      api.post(`/v1/incidents/${encodeURIComponent(id)}/comments`, { body }, incidentEventSchema),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['incident-history', id] });
     },
   });
 }
@@ -76,8 +103,9 @@ export function useRegisterGuidance(id: string) {
     mutationFn: (note: string): Promise<IncidentGuidanceItem> =>
       api.post(`/v1/incidents/${encodeURIComponent(id)}/guidance`, { note }, incidentGuidanceItemSchema),
     onSuccess: () => {
-      // Os prazos da lista e do detalhe, e a fila da Verax.
+      // Os prazos da lista e do detalhe, a fila da Verax e o histórico (a orientação entra nele).
       void queryClient.invalidateQueries({ queryKey: ['incidents'] });
+      void queryClient.invalidateQueries({ queryKey: ['incident-history', id] });
     },
   });
 }
@@ -87,7 +115,15 @@ function useRefreshAfterMembership() {
   const queryClient = useQueryClient();
   return (detail: IncidentDetail) => {
     queryClient.setQueryData(['incident', detail.id], detail);
-    for (const key of ['incidents', 'detections', 'findings', 'finding', 'related-findings', 'tower']) {
+    for (const key of [
+      'incidents',
+      'incident-history',
+      'detections',
+      'findings',
+      'finding',
+      'related-findings',
+      'tower',
+    ]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
     invalidateCases(queryClient);

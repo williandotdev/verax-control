@@ -375,7 +375,10 @@ describe('triagem em massa: incidentes', () => {
       const opened = await operate(app, who, promote({ caseIds: [base.caseId] }, 1));
       const incidentId = opened.incidentId as string;
       const resolve = (status: string) =>
-        patch(app, who, `/v1/incidents/${incidentId}`, { status }).expect(200);
+        patch(app, who, `/v1/incidents/${incidentId}`, {
+          status,
+          ...(status === 'resolved' && { note: 'Contido.' }),
+        }).expect(200);
       await resolve('resolved');
       const refused = await post(
         app,
@@ -564,7 +567,10 @@ describe('triagem em massa: incidentes', () => {
       const { tenantId, who } = await customer('já resolvido');
       const { caseId } = await caseWith(prisma, tenantId, [{}, {}]);
       const made = await operate(app, who, promote({ caseIds: [caseId] }, 2));
-      await patch(app, who, `/v1/incidents/${made.incidentId}`, { status: 'resolved' }).expect(200);
+      await patch(app, who, `/v1/incidents/${made.incidentId}`, {
+        status: 'resolved',
+        note: 'Contido.',
+      }).expect(200);
       const refused = await post(app, who, `/v1/triage-operations/${made.id}/undo`, {
         requestId: randomUUID(),
       });
@@ -584,7 +590,10 @@ describe('triagem em massa: incidentes', () => {
       await drain(prisma, [tenantId]);
       const undone = await undo(app, who, made.id, 202);
       await triageJob(prisma, [tenantId], { batch: 10, workMs: 0 }).runOnce();
-      await patch(app, who, `/v1/incidents/${made.incidentId}`, { status: 'resolved' }).expect(200);
+      await patch(app, who, `/v1/incidents/${made.incidentId}`, {
+        status: 'resolved',
+        note: 'Contido.',
+      }).expect(200);
       await drain(prisma, [tenantId]);
       const stopped = await operation(app, who, undone.id);
       expect(stopped).toMatchObject({ state: 'partial', stop: 'incident_resolved' });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type Incident,
+  INCIDENT_NOTE_MAX,
   incidentAttachSchema,
   incidentCreateSchema,
   incidentListQuerySchema,
@@ -76,5 +77,28 @@ describe('incidentes', () => {
     expect(incidentUpdateSchema.safeParse({}).success).toBe(false);
     expect(incidentUpdateSchema.safeParse({ assigneeId: null }).success).toBe(true);
     expect(incidentUpdateSchema.safeParse({ status: 'resolved', assigneeId: 'u1' }).success).toBe(true);
+  });
+
+  it('a observação da conclusão: só com o status resolvido, aparada, com quebra de linha e até 2000 caracteres', () => {
+    expect(
+      incidentUpdateSchema.parse({ status: 'resolved', note: '  Chave apagada.\nMFA ligado.  ' }),
+    ).toEqual({
+      status: 'resolved',
+      note: 'Chave apagada.\nMFA ligado.',
+    });
+    // Vazia passa no schema: quem recusa a conclusão sem observação é a API, com o código próprio.
+    expect(incidentUpdateSchema.parse({ status: 'resolved', note: '   ' })).toEqual({
+      status: 'resolved',
+      note: '',
+    });
+    expect(incidentUpdateSchema.safeParse({ status: 'open', note: 'x' }).success).toBe(false);
+    expect(incidentUpdateSchema.safeParse({ note: 'x' }).success).toBe(false);
+    expect(incidentUpdateSchema.safeParse({ status: 'resolved', note: 'a\u0000b' }).success).toBe(false);
+    expect(
+      incidentUpdateSchema.safeParse({ status: 'resolved', note: 'x'.repeat(INCIDENT_NOTE_MAX) }).success,
+    ).toBe(true);
+    expect(
+      incidentUpdateSchema.safeParse({ status: 'resolved', note: 'x'.repeat(INCIDENT_NOTE_MAX + 1) }).success,
+    ).toBe(false);
   });
 });

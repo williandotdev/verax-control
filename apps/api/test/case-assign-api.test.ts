@@ -86,7 +86,7 @@ describe('case-assign com a API em uso', () => {
         statuses.push((await write('post', `${path}/findings`, { findingIds: [third] })).status);
         await muteNotices(prisma, [tenantId]);
         statuses.push((await write('delete', `${path}/findings/${second as string}`)).status);
-        statuses.push((await write('patch', path, { status: 'resolved' })).status);
+        statuses.push((await write('patch', path, { status: 'resolved', note: 'Contido.' })).status);
       }
       return statuses;
     };

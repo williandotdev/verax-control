@@ -481,7 +481,12 @@ describe('Detecções: o detalhe e a triagem', () => {
     expect(within(dialog).getByText(/Primeiro passo:/)).toBeInTheDocument();
     expect(within(dialog).getByRole('heading', { name: /Linha do tempo \(3 alertas\)/ })).toBeInTheDocument();
     expect(within(dialog).getByText(/confirmado por Equipe Verax/)).toBeInTheDocument();
+    // Resolver pede a observação, numa janela por cima do detalhe.
     await userEvent.selectOptions(within(dialog).getByLabelText('Status'), 'resolved');
+    const resolve = await screen.findByRole('dialog', { name: 'Concluir incidente' });
+    await userEvent.type(within(resolve).getByLabelText('Observação (obrigatória)'), 'Chave apagada.');
+    await userEvent.click(within(resolve).getByRole('button', { name: 'Concluir incidente' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Concluir incidente' })).toBeNull());
     // A lista atrás da janela (escondida do leitor de tela enquanto ela está aberta) já mostra o status novo.
     await waitFor(() => {
       const table = screen.getByRole('table', { name: /^Incidentes do cliente/, hidden: true });
@@ -1393,5 +1398,105 @@ describe('Detecções: análise e exportação', () => {
     });
     await list();
     expect(screen.queryByRole('tab', { name: 'MITRE ATT&CK' })).toBeNull();
+  });
+});
+
+describe('Incidente: histórico, comentários e a observação ao concluir', () => {
+  const detail = () => screen.findByRole('dialog', { name: /Atividade suspeita com a chave/ }, SLOW);
+  const events = async (dialog: HTMLElement) =>
+    within(dialog).findByRole('list', { name: 'Eventos do incidente' }, SLOW);
+  const kinds = (list: HTMLElement) =>
+    Array.from(list.querySelectorAll('[data-event]')).map((item) => item.getAttribute('data-event'));
+
+  it('o histórico mostra o que aconteceu, com quem e quando; o comentário novo entra no fim', async () => {
+    renderAt(`/?incidente=${INCIDENT}`);
+    const dialog = await detail();
+    const list = await events(dialog);
+    expect(kinds(list)).toEqual(['created', 'status', 'comment']);
+    expect(list).toHaveTextContent(/Equipe Verax/);
+    expect(list).toHaveTextContent('Status: Aberto → Em análise');
+    // Comentar: o botão só liga com texto.
+    const field = within(dialog).getByLabelText('Novo comentário');
+    const send = within(dialog).getByRole('button', { name: 'Comentar' });
+    expect(send).toBeDisabled();
+    await userEvent.type(field, '   ');
+    expect(send).toBeDisabled();
+    await userEvent.type(field, 'Origem: chave vazada num repositório de teste.');
+    await userEvent.click(send);
+    await waitFor(() => expect(kinds(list)).toEqual(['created', 'status', 'comment', 'comment']));
+    expect(within(list).getByText('Origem: chave vazada num repositório de teste.')).toBeInTheDocument();
+    expect(list).toHaveTextContent(/analista\.cliente@demo\.verax\.local/);
+    expect(field).toHaveValue('');
+  });
+
+  it('concluir pede a observação: sem ela, o botão fica desligado; com ela, vai para o histórico e o tratamento', async () => {
+    renderAt(`/?incidente=${INCIDENT}`);
+    const dialog = await detail();
+    const list = await events(dialog);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Concluir incidente' }));
+    const resolve = await screen.findByRole('dialog', { name: 'Concluir incidente' });
+    const confirm = within(resolve).getByRole('button', { name: 'Concluir incidente' });
+    const note = within(resolve).getByLabelText('Observação (obrigatória)');
+    expect(note).toBeRequired();
+    expect(confirm).toBeDisabled();
+    await userEvent.type(note, '   ');
+    expect(confirm).toBeDisabled();
+    await userEvent.type(note, 'Chave apagada e acesso do deploy-bot revisto.');
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Concluir incidente' })).toBeNull());
+    // No histórico, a conclusão com a observação; no tratamento, quem concluiu e a mesma observação.
+    await waitFor(() => expect(kinds(list).at(-1)).toBe('resolved'));
+    expect(within(dialog).getAllByText('Chave apagada e acesso do deploy-bot revisto.')).toHaveLength(2);
+    expect(
+      within(dialog).getByText(/^Concluído em .+ por analista\.cliente@demo\.verax\.local$/),
+    ).toBeInTheDocument();
+    // Resolvido não recebe comentário: o formulário dá lugar ao aviso.
+    expect(within(dialog).queryByLabelText('Novo comentário')).toBeNull();
+    expect(within(dialog).getByText('Para comentar, reabra o incidente.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Concluir incidente' })).toBeNull();
+  });
+
+  it('o incidente resolvido mostra a observação da conclusão', async () => {
+    renderAt(`/?incidente=${DEMO_INCIDENTS.guardDutyOrientado}`);
+    const dialog = await screen.findByRole('dialog', {}, SLOW);
+    const list = await events(dialog);
+    // Confirmado antes do histórico (derivado), orientado pela Verax e concluído com a observação.
+    expect(kinds(list)).toEqual(['created', 'guidance', 'resolved']);
+    expect(within(dialog).getAllByText(/^Detector do GuardDuty recriado/)).toHaveLength(2);
+    expect(within(dialog).getByText(/^Concluído em .+ por Equipe Verax$/)).toBeInTheDocument();
+    // O texto da orientação fica só no bloco do prazo; o histórico marca quando e quem.
+    expect(within(dialog).getByText(/^Apaguem a chave do usuário ops-temporario/)).toBeInTheDocument();
+    expect(within(list).getByText('Orientação da Verax registrada')).toBeInTheDocument();
+  });
+
+  it('quem só lê vê o histórico, sem comentar nem concluir', async () => {
+    renderAt(`/?incidente=${INCIDENT}`, { me: demoMe('leitura') });
+    const dialog = await detail();
+    expect(kinds(await events(dialog))).toEqual(['created', 'status', 'comment']);
+    expect(within(dialog).queryByLabelText('Novo comentário')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Concluir incidente' })).toBeNull();
+  });
+
+  it('num servidor de antes (sem o histórico), a seção avisa e concluir espera a atualização', async () => {
+    renderAt(`/?incidente=${INCIDENT}`);
+    server.use(
+      http.get(`${API_URL}/v1/incidents/:id/history`, () =>
+        HttpResponse.json({ statusCode: 404, message: 'Cannot GET' }, { status: 404 }),
+      ),
+    );
+    const dialog = await detail();
+    expect(
+      await within(dialog).findByText(
+        'O histórico e os comentários chegam com a atualização do servidor deste cliente.',
+        undefined,
+        SLOW,
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Novo comentário')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Concluir incidente' }));
+    const resolve = await screen.findByRole('dialog', { name: 'Concluir incidente' });
+    await userEvent.type(within(resolve).getByLabelText('Observação (obrigatória)'), 'Contido.');
+    expect(within(resolve).getByRole('button', { name: 'Concluir incidente' })).toBeDisabled();
   });
 });
