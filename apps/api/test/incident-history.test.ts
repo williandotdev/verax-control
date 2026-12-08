@@ -13,10 +13,18 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
 import type { FindingSeverity } from '../src/generated/prisma/client.js';
 import { createSignedInUser, createTenant, withCsrf } from './support/auth-helpers.js';
-import { insertIncident } from './support/cases.js';
+import { cleanCases, insertIncident } from './support/cases.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
 import type { TestSession } from './support/tenant-isolation.js';
-import { caseWith, operate, type Operator, operatorFor, statusRequest, undo } from './support/triage.js';
+import {
+  caseWith,
+  operate,
+  type Operator,
+  operatorFor,
+  read,
+  statusRequest,
+  undo,
+} from './support/triage.js';
 
 const MINUTE = 60_000;
 
@@ -374,12 +382,21 @@ describe('histórico e comentários do incidente', () => {
   });
 
   describe('triagem em massa', () => {
+    // A triagem em massa só existe com os casos ligados: uma instância própria, como em `triage-incidents.test.ts`.
+    let casesApp: NestExpressApplication;
     let tenantId: string;
     let who: Operator;
 
     beforeAll(async () => {
-      tenantId = await createTenant(app, 'Cliente Demo (histórico: triagem em massa)');
-      who = await operatorFor(app, tenantId, 'analista_cliente');
+      casesApp = await createApp({ casesMode: 'on' });
+      await casesApp.listen(0, '127.0.0.1');
+      tenantId = await createTenant(casesApp, 'Cliente Demo (histórico: triagem em massa)');
+      who = await operatorFor(casesApp, tenantId, 'analista_cliente');
+    }, 60_000);
+
+    afterAll(async () => {
+      await cleanCases(prisma, [tenantId]);
+      await casesApp.close();
     });
 
     const bulk = (
@@ -397,14 +414,19 @@ describe('histórico e comentários do incidente', () => {
 
     it('um evento por operação: os anexados, os tirados pelo desfazer e o encerramento sem observação', async () => {
       const base = await caseWith(prisma, tenantId, [{}]);
-      const promoted = await operate(app, who, bulk('promote', { caseIds: [base.caseId] }, 1));
+      const promoted = await operate(casesApp, who, bulk('promote', { caseIds: [base.caseId] }, 1));
       const incidentId = promoted.incidentId as string;
       const other = await caseWith(prisma, tenantId, [{}, {}, {}]);
-      const attached = await operate(app, who, bulk('attach', { caseIds: [other.caseId] }, 3, incidentId));
-      await undo(app, who, attached.id);
-      await undo(app, who, promoted.id);
+      const attached = await operate(
+        casesApp,
+        who,
+        bulk('attach', { caseIds: [other.caseId] }, 3, incidentId),
+      );
+      await undo(casesApp, who, attached.id);
+      await undo(casesApp, who, promoted.id);
 
-      const history = await historyOf(who, incidentId);
+      const response = await read(casesApp, who, `/v1/incidents/${incidentId}/history`).expect(200);
+      const history = incidentHistorySchema.parse(response.body);
       const name = await nameOf(who.userId);
       expect(
         history.items.map(({ kind, actor, findingCount, bulk: isBulk, note }) => [
