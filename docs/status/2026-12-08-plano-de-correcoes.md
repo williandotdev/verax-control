@@ -12,7 +12,7 @@
   ou revoga risco; o `analista_cliente` muda o status das dele (menos cancelar); `leitura` só vê. Sem permissão nova
   no `/v1/me`: as rotas pedem `posture:read` e o service confere o papel (403 auditado como recusa).
 - **Migration:** `20261208021500_remediation_plan`, só acrescenta (4 tipos, 3 tabelas, índices, chaves e CHECKs), numa
-  transação. Incluída na lista do `aws-onboarding-migration.test.ts`.
+  transação. O `aws-onboarding-migration.test.ts` a acha pela pasta (#288).
 - **Dependências novas:** nenhuma.
 - **Testes:** `packages/shared/src/remediation.test.ts` e `apps/api/src/remediation/remediation-rules.test.ts` (sem
   banco, locais), `apps/api/test/remediation.test.ts` (banco, no CI: isolamento entre clientes, papéis, auditoria,

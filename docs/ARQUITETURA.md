@@ -2963,6 +2963,13 @@ O painel tem a tela **Correções** (grupo "Gestão" do menu), com a visão "Lis
 as minhas) e a "12 meses" (um cartão por mês, e as abertas de meses anteriores no topo), o detalhe com o histórico e os
 riscos aceitos. O modo `dev:mock` tem o plano da Alfa com atrasadas, feitas no mês e um risco aceito.
 
+No detalhe do achado da postura e no do incidente, a seção **Correções** lista as ações daquela origem e dá à Verax o
+"Criar correção", já com a origem ligada. No achado da postura, o `admin_cliente` aceita o risco (justificativa e
+validade) ou revoga o aceite. `GET /v1/risk-acceptances/posture` devolve, na última varredura de cada conta, quantos
+achados reprovaram e quantos estão aceitos, e o aceite de cada achado aceito pela chave. O cartão da conta mostra
+"N pendentes e M riscos aceitos", e a linha do achado aceito mostra "Aceito até …". A nota da postura não muda: o
+aceite não corrige o recurso.
+
 ## SOC da própria Verax (fontes da GCP)
 
 A base do nó da Verax na GCP está em `infra/gcp/envs/verax`, pelo módulo `infra/gcp/modules/node`, com o passo a

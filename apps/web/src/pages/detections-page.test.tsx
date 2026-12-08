@@ -482,7 +482,8 @@ describe('Detecções: o detalhe e a triagem', () => {
       expect(row).toHaveTextContent('Resolvido');
     });
     // Um alerta da linha do tempo abre na mesma janela.
-    await userEvent.click(within(dialog).getAllByRole('link')[0] as HTMLElement);
+    const timeline = within(dialog).getByRole('region', { name: /Linha do tempo/ });
+    await userEvent.click(within(timeline).getAllByRole('link')[0] as HTMLElement);
     await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(search(router).get('alerta')).toBeNull());
