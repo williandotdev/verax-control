@@ -26,7 +26,7 @@ import {
   incidentSummaryData,
   protectedItemsOf,
 } from './incident-summary.js';
-import { resummarizeIncident } from './incident-summary-store.js';
+import { guidanceClockData, resummarizeIncident } from './incident-summary-store.js';
 
 /** A linha do tempo do detalhe mostra até 500 achados, o limite do contrato: os mais recentes. */
 const MAX_TIMELINE = 500;
@@ -206,6 +206,8 @@ export class IncidentsService {
       // O cliente vem do escopo; quem confirmou, da sessão.
       data: {
         ...data,
+        // Confirmado já crítico: o relógio da orientação começa agora (`incident-guidance.ts`).
+        ...(data.severity === 'critical' && guidanceClockData(new Date())),
         assigneeId: input.assigneeId ?? null,
         createdById: auth.userId,
       } as Prisma.IncidentUncheckedCreateInput,

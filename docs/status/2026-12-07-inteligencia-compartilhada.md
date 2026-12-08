@@ -41,7 +41,7 @@
   `apps/api/src/shared-intel/` (novo), `control-plane-sync/`, `detection-rules/` (`compile.ts`, `ioc-findings.ts`,
   `tenant-rules.ts`), `alerts/finding-store.ts`, `cases/case-key.ts`, `weblogs/` (`detections.ts`, `collect/`),
   `worker.ts`, `app.module.ts`, migration `20261209120000_shared_intel`; `apps/web` (o quadro, o hook e o mock);
-  `detections/catalog/SC-0033.json`; docs.
+  `detections/catalog/SC-0034.json`; docs.
 - **Dependências novas:** nenhuma (Ed25519 do `node:crypto`).
 - **Testes:** ver o corpo do PR (o que rodou aqui e o que fica para o CI).
 - **Limites:** o nó na AWS não sincroniza com o plano de controle (sem a identidade dele lá), então não manda nem recebe

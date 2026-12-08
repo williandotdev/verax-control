@@ -26,6 +26,7 @@ import {
   engineNoteText,
   estimateErrorText,
   NEVER_SILENCED_RULES,
+  NOT_COUNTED_RULES,
   severityOfLevel,
   SILENCED_RULES,
   WEB_LOGS_ERROR_TEXTS,
@@ -40,13 +41,29 @@ import {
 } from './web-logs-labels';
 
 /** O catálogo do motor (`apps/api/src/weblogs/`), copiado: o teste lembra de escrever o texto quando ele crescer. */
-const RULES = ['990400', '990401', '990402', '990403', '990404', '990405', '990406', '990407'];
+const RULES = [
+  '990400',
+  '990401',
+  '990402',
+  '990403',
+  '990404',
+  '990405',
+  '990406',
+  '990407',
+  '990408',
+  '990409',
+  '990410',
+  '990411',
+  '990412',
+];
 const ENGINE_NOTES = [
   'behind_proxy',
   'proxy_ranges_stale',
   'proxy_ranges_unavailable',
   'trusted_rejected',
   'truncated',
+  'api_truncated',
+  'api_baseline_full',
 ];
 const EVIDENCE_NOTES = [
   'counts_are_floor',
@@ -59,6 +76,11 @@ const EVIDENCE_NOTES = [
   'client_not_direct',
   'bytes_include_headers',
   'password_reset',
+  'above_baseline',
+  'new_agent',
+  'new_country',
+  'write_success',
+  'protected_route',
 ];
 const ESTIMATE_ERRORS = [
   'account_not_connected',
@@ -107,8 +129,11 @@ describe('textos dos ataques web', () => {
 
   it('o que a fonte confiável cala e o que nunca cala: cada regra de um lado só, e o resumo do dia em nenhum', () => {
     expect([...SILENCED_RULES]).toEqual(['990401', '990402', '990404', '990405']);
-    expect([...NEVER_SILENCED_RULES]).toEqual(['990403', '990406', '990407']);
-    expect([...SILENCED_RULES, ...NEVER_SILENCED_RULES, '990400'].sort()).toEqual(RULES);
+    expect([...NEVER_SILENCED_RULES]).toEqual(['990403', '990406', '990407', '990408']);
+    expect([...NOT_COUNTED_RULES]).toEqual(['990409', '990410', '990411', '990412']);
+    expect([...SILENCED_RULES, ...NEVER_SILENCED_RULES, ...NOT_COUNTED_RULES, '990400'].sort()).toEqual(
+      RULES,
+    );
   });
 
   it('todo valor da configuração tem o rótulo', () => {

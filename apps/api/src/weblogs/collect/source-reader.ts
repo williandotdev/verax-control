@@ -498,6 +498,8 @@ export class SourceReader {
     }
     if (mode === 'alert') await this.persist(result);
     else this.counts.observed += memory.observation.record(result.drafts);
+    // As de abuso de API de rota que ainda aprende o normal: só a observação, em qualquer modo.
+    this.counts.observed += memory.observation.record(result.learning);
     await this.persistDetections(result.detections);
     const settled = this.unsettled;
     this.unsettled = [];

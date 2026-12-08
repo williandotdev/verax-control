@@ -185,6 +185,11 @@ model Tenant {
   wafBlockSettings         WafBlockSettings?
   wafBlockers              WafBlocker[]
   wafBlocks                WafBlock[]
+  /// Mapa de riscos e diagnóstico de maturidade (vCISO): os riscos, os comentários, as revisões e as avaliações.
+  risks                    Risk[]
+  riskComments             RiskComment[]
+  riskReviews              RiskReview[]
+  maturityAssessments      MaturityAssessment[]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -225,11 +230,18 @@ model User {
   assignedIncidents          Incident[]              @relation("IncidentAssignee")
   /// Incidentes que a pessoa confirmou (promoveu a partir de alertas).
   createdIncidents           Incident[]              @relation("IncidentCreator")
+  /// Incidentes críticos em que a pessoa (equipe da Verax) registrou a orientação ao cliente.
+  guidedIncidents            Incident[]              @relation("IncidentGuidanceBy")
   /// Preferência de aviso por e-mail (fase 2, PR-17'); sem linha, vale o padrão.
   notificationPreference     NotificationPreference?
   noticeDigests              NotificationDigest[]
   /// Operações de triagem em massa que a pessoa pediu.
   triageOperations           TriageOperation[]
+  /// Mapa de riscos e diagnóstico de maturidade: o que a pessoa registrou, comentou, revisou e avaliou.
+  risksCreated               Risk[]                  @relation("RiskAuthor")
+  riskComments               RiskComment[]
+  riskReviews                RiskReview[]
+  maturityAssessments        MaturityAssessment[]
 
   @@index([tenantId])
 }
@@ -1306,6 +1318,16 @@ model Incident {
   createdBy       User?           @relation("IncidentCreator", fields: [createdById], references: [id], onDelete: SetNull)
   /// Quando foi resolvido (relatório de tempo até a resolução); limpo se reaberto.
   resolvedAt      DateTime?       @db.Timestamptz(3)
+  /// Prazo de orientação do incidente crítico (08/12/2026, `packages/shared/src/incident-guidance.ts`): quando ficou
+  /// crítico pela primeira vez (o relógio começa) e o prazo de 4 horas úteis, gravado. Nulos no que nunca ficou crítico
+  /// desde então; não voltam a nulo se a severidade baixar.
+  criticalSince   DateTime?       @db.Timestamptz(3)
+  guidanceDueAt   DateTime?       @db.Timestamptz(3)
+  /// A orientação da Verax ao cliente (o relógio para): quando, o texto que o cliente vê e quem registrou.
+  guidanceAt      DateTime?       @db.Timestamptz(3)
+  guidanceNote    String?         @db.VarChar(1000)
+  guidanceById    String?
+  guidanceBy      User?           @relation("IncidentGuidanceBy", fields: [guidanceById], references: [id], onDelete: SetNull)
   createdAt       DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime        @updatedAt @db.Timestamptz(3)
   findings        Finding[]
@@ -1317,6 +1339,10 @@ model Incident {
   /// Expurgo diário: incidentes sem atividade antes do corte.
   @@index([tenantId, lastSeenAt])
   @@index([createdById])
+  /// A fila "aguardando orientação" (pelo prazo) e o resumo do período (pelo começo do relógio).
+  @@index([tenantId, guidanceDueAt])
+  @@index([tenantId, criticalSince])
+  @@index([guidanceById])
 }
 
 /// Uma varredura de postura (T5.8) de uma conta: a nota e as contagens. As checagens reprovadas ficam em
@@ -2572,4 +2598,85 @@ model WafBlock {
   @@index([tenantId, state])
   @@index([cloudAccountId, state])
   @@index([tenantId, entry])
+}
+
+/// Um risco do mapa de riscos do cliente (playbook do vCISO). A equipe da Verax registra e edita; o cliente vê e comenta.
+/// O nível sai de probabilidade × impacto (1 a 5 cada), calculado na leitura (`riskLevel` no contrato). Os valores de
+/// texto são os do contrato (`RISK_CATEGORIES`, `RISK_TREATMENTS`, `RISK_STATUSES`), conferidos pelos CHECKs da migration.
+model Risk {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  tenantId    String        @db.Uuid
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  title       String        @db.VarChar(120)
+  description String        @default("") @db.VarChar(1000)
+  category    String        @db.VarChar(24)
+  probability Int           @db.SmallInt
+  impact      Int           @db.SmallInt
+  /// Quem responde pelo risco no cliente (nome ou função), como a Verax escreveu.
+  owner       String        @db.VarChar(120)
+  treatment   String        @db.VarChar(16)
+  status      String        @default("open") @db.VarChar(16)
+  /// `manual` ou `posture` (a sugestão confirmada de um achado da postura, com a checagem em `sourceRef`).
+  sourceKind  String        @default("manual") @db.VarChar(16)
+  sourceRef   String?       @db.VarChar(160)
+  createdById String
+  createdBy   User          @relation("RiskAuthor", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(3)
+  comments    RiskComment[]
+
+  @@unique([id, tenantId])
+  /// A mesma checagem da postura vira um risco só (o manual tem `sourceRef` nulo e não conflita).
+  @@unique([tenantId, sourceKind, sourceRef])
+  @@index([tenantId, status])
+}
+
+/// Um comentário num risco: do cliente (que vê o mapa) ou da equipe da Verax.
+model RiskComment {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @db.Uuid
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  riskId    String   @db.Uuid
+  risk      Risk     @relation(fields: [riskId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  body      String   @db.VarChar(1000)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([tenantId, riskId, createdAt])
+}
+
+/// Uma revisão trimestral do mapa de riscos: quem revisou, quando, a observação e o que mudou desde a anterior. O retrato
+/// (`snapshot`) guarda os campos de cada risco na revisão, para a seguinte calcular o que mudou (`riskReviewChanges`).
+model RiskReview {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @db.Uuid
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reviewedById String
+  reviewedBy   User     @relation(fields: [reviewedById], references: [id], onDelete: Restrict)
+  reviewedAt   DateTime @default(now()) @db.Timestamptz(3)
+  note         String?  @db.VarChar(1000)
+  riskCount    Int
+  changes      Json     @default("[]")
+  snapshot     Json     @default("[]")
+
+  @@index([tenantId, reviewedAt])
+}
+
+/// Uma avaliação de maturidade pelas seis funções do NIST CSF 2.0 (o diagnóstico inicial e as reavaliações). Só as
+/// respostas são gravadas (o nível de cada pergunta, conferido pelo contrato); a nota por função sai delas na leitura.
+model MaturityAssessment {
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  tenantId             String   @db.Uuid
+  tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// `initial` (a primeira do cliente) ou `reassessment`.
+  kind                 String   @db.VarChar(16)
+  questionnaireVersion Int
+  answers              Json
+  summary              String?  @db.VarChar(1000)
+  assessedById         String
+  assessedBy           User     @relation(fields: [assessedById], references: [id], onDelete: Restrict)
+  assessedAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([tenantId, assessedAt])
 }
