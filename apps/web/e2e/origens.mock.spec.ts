@@ -242,12 +242,7 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     const headings = await page
       .locator('main :is(h1, h2, h3)')
       .evaluateAll((elements) => elements.map((element) => `${element.tagName} ${element.textContent}`));
-    expect(headings.slice(0, 4)).toEqual([
-      'H1 Detecções',
-      'H2 Origem das requisições',
-      'H3 Principais origens',
-      'H2 Situação agora',
-    ]);
+    expect(headings.slice(0, 3)).toEqual(['H1 Detecções', 'H2 Origem das requisições', 'H2 Situação agora']);
     await page.getByRole('button', { name: 'Exportar CSV' }).focus();
     const focused: string[] = [];
     for (let step = 0; step < 24; step += 1) {
@@ -267,11 +262,11 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
     expect(focused[3]).toMatch(/^Recolher/);
     expect(focused[4]).toMatch(/^Pausar/);
     expect(focused[5]).toMatch(/^Brasil: /);
-    // Na lista ao lado do mapa, o número de suspeitas de cada país que tem alguma abre quem as mandou.
+    // Sem a lista ao lado do mapa (08/12/2026): do mapa, o Tab segue para a explicação fechada e para a tabela.
     const table = focused.findIndex((text) => /^Ver em tabela/.test(text));
-    expect(table).toBeGreaterThan(7);
-    for (const text of focused.slice(6, table - 1)) expect(text).toMatch(/: ver quem mandou, de /);
-    // Depois da lista e logo antes da tabela, a explicação fechada de como ler o mapa.
+    expect(table).toBeGreaterThan(5);
+    for (const text of focused.slice(6, table)) expect(text).not.toMatch(/: ver quem mandou, de /);
+    // Logo antes da tabela, a explicação fechada de como ler o mapa.
     expect(focused[table - 1]).toMatch(/^Como ler o mapa/);
     expect(focused[table + 1]).toMatch(/^Recolher/);
   });
@@ -286,6 +281,10 @@ test.describe('mapa de origens na tela Detecções (modo mock)', () => {
       await open(page);
       await expect(map(page)).toBeVisible();
       await settled(page);
+      // O número de suspeitas na tabela abre quem as mandou (a lista ao lado do mapa saiu em 08/12/2026).
+      await band(page)
+        .getByText(/^Ver em tabela/)
+        .click();
       const suspects = band(page).locator('[data-suspects]').first();
       const code = await suspects.getAttribute('data-suspects');
       await suspects.click();

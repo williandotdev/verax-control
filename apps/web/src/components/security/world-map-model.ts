@@ -83,8 +83,6 @@ export const PULSE_PERIOD_MS = 2_400;
 export const PULSE_SLOTS = 12;
 /** Quantos pontos pulsam ao mesmo tempo, no máximo. */
 export const MAX_PULSING = 60;
-/** Quantos países a lista "Principais origens" mostra. */
-export const TOP_COUNT = 10;
 /** Abaixo desta largura, a dica fica embaixo do mapa, e não solta sobre ele. */
 export const COMPACT_WIDTH = 560;
 /** Raio da área de toque de um ponto sem vizinho: 24 px de lado. */
@@ -232,7 +230,7 @@ export const hasPoint = (code: string, points: MapPoints): boolean => Object.has
 
 /**
  * Os pontos, na ordem dos países (do maior volume ao menor): desenhados nessa ordem, o menor fica por cima. País sem lugar
- * no mapa fica de fora (está na lista e na tabela).
+ * no mapa fica de fora (está na tabela).
  */
 export function worldDots(
   countries: readonly CountryTraffic[],

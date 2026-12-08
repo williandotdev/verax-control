@@ -366,7 +366,7 @@ test.describe('toque', () => {
     await expect(card.locator('[data-map-tip]')).toHaveCount(0);
     expect((await card.boundingBox())?.height).toBe(before?.height);
     // Tocar fora fecha.
-    await card.getByRole('heading', { name: 'Principais origens' }).tap();
+    await card.getByText(/^Atualizado às/).tap();
     await expect(readout).toContainText('Toque num ponto');
   });
 });

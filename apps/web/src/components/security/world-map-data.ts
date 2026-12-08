@@ -12,7 +12,7 @@
 export const WORLD_MAP_WIDTH = 2000;
 export const WORLD_MAP_HEIGHT = 820;
 
-/** Códigos que a API produz e que não têm ponto: aparecem só na lista e na tabela. */
+/** Códigos que a API produz e que não têm ponto: aparecem só na tabela. */
 export const CODES_WITHOUT_POINT: readonly string[] = [
   // Antártida: fica fora do recorte do mapa.
   'AQ',

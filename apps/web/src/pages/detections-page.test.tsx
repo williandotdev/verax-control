@@ -804,12 +804,8 @@ describe('Detecções: as explicações saem da frente (R-03)', () => {
     expect(details).toHaveAttribute('open');
 
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' }, SLOW);
-    expect(
-      within(radar)
-        .getByText(/^Centro: agora\./)
-        .closest('details'),
-    ).not.toHaveAttribute('open');
-    expect(within(radar).getByText('Como ler o radar')).toBeInTheDocument();
+    // O radar não tem mais o "Como ler o radar": os anéis têm rótulo no desenho.
+    expect(within(radar).queryByText('Como ler o radar')).toBeNull();
 
     expect(
       await screen.findByText(
@@ -823,16 +819,15 @@ describe('Detecções: as explicações saem da frente (R-03)', () => {
 });
 
 describe('Detecções: o resumo da situação', () => {
-  it('a manchete em destaque, a coleta numa gaveta, a postura e o radar', async () => {
+  it('sem manchete à vista: a frase só para o leitor de tela, a coleta numa gaveta, a postura e o radar', async () => {
     renderAt('/');
     const strip = await screen.findByRole('region', { name: 'Situação agora' });
     const status = await within(strip).findByRole('status', { name: /^Situação: / });
-    // R-01: a frase completa para o leitor de tela; à vista, a manchete, e o resto nos botões logo abaixo.
+    // A frase completa só para o leitor de tela (08/12/2026); à vista, os botões e o radar.
     expect(status).toHaveAccessibleName(
       /^Situação: 1 incidente crítico aberto, 2 incidentes altos abertos, nota de postura 69, abaixo de 70 e coleta parada \(GCP\)\./,
     );
-    expect(status).toHaveTextContent(/^1 incidente crítico aberto e 2 incidentes altos abertos$/);
-    expect(status).toHaveAttribute('data-headline-severity', 'critical');
+    expect(status).toHaveClass('sr-only');
     // O bloco das decisões pendentes saiu (03/12/2026): a manchete, a coleta e a postura, e só então o radar.
     expect(within(strip).queryByRole('region', { name: 'Decisões pendentes' })).toBeNull();
     const order = [
@@ -872,7 +867,7 @@ describe('Detecções: o resumo da situação', () => {
       server.use(http.get(`${API_URL}/v1/tower`, () => HttpResponse.json({ ...summary, light })));
       const strip = await screen.findByRole('region', { name: 'Situação agora' });
       expect(await within(strip).findByRole('status', { name: /^Situação: / })).toHaveTextContent(
-        /^24\.321 alertas altos ou críticos para validar\. Coleta ativa em 2 de 2 fontes/,
+        /^Situação: 24\.321 alertas altos ou críticos para validar\. Coleta ativa em 2 de 2 fontes/,
       );
       expect(strip).not.toHaveTextContent(/calmo/i);
 

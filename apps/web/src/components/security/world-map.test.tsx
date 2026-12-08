@@ -488,7 +488,7 @@ describe('mouse e toque', () => {
 
     await user.pointer({ keys: '[TouchA]', target: map(), coords: at('RU') });
     expect(tip(container)).toHaveTextContent('Rússia');
-    await user.pointer({ keys: '[TouchA]', target: screen.getByText('Principais origens') });
+    await user.pointer({ keys: '[TouchA]', target: screen.getByText(/^Atualizado às/) });
     expect(tip(container)).toBeNull();
   });
 
@@ -511,42 +511,14 @@ describe('mouse e toque', () => {
     expect(tip(container)).toHaveTextContent('Estados Unidos');
     expect(container.querySelector('[aria-live="polite"]')).toHaveTextContent('');
   });
-
-  it('passar o mouse numa origem da lista mostra onde ela está no mapa', async () => {
-    const user = userEvent.setup();
-    const { container } = renderMap();
-    const row = container.querySelector('[data-origin="RU"]') as HTMLElement;
-    await user.hover(row);
-    expect(tip(container)).toHaveTextContent('Rússia');
-    await user.unhover(row);
-    expect(tip(container)).toBeNull();
-  });
 });
 
-describe('lista, fora do mapa e tabela', () => {
-  it('as principais origens, com o volume, o percentual do total e a marca de suspeita', () => {
+describe('fora do mapa e tabela', () => {
+  it('sem a lista "Principais origens" ao lado: os países ficam no "Ver em tabela"', () => {
     renderMap();
-    const list = screen.getByRole('region', { name: 'Principais origens' });
-    const rows = within(list).getAllByRole('listitem');
-    expect(rows.map((row) => row.textContent)).toEqual([
-      'Brasil600 60%',
-      'Estados Unidos250 25%',
-      'Rússia (com muitas requisições suspeitas)100 10%',
-    ]);
-    const bars = rows.map((row) => row.querySelector<HTMLElement>('[style]')?.style.width);
-    expect(bars[0]).toBe('100%');
-    expect(bars[1]).toMatch(/^41\.6/);
-    expect(within(list).queryByText(/^e mais/)).not.toBeInTheDocument();
-  });
-
-  it('mostra dez e diz quantos ficaram só na tabela', () => {
-    const many = Object.keys(COUNTRY_POINTS)
-      .slice(0, 30)
-      .map((code, index) => country(code, 1_000_000 - index));
-    renderMap(traffic({ countries: many }));
-    const list = screen.getByRole('region', { name: 'Principais origens' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(10);
-    expect(within(list).getByText('e mais 20 países, na tabela')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Principais origens' })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-origin]')).toBeNull();
+    expect(screen.getByText(/^Ver em tabela/)).toBeInTheDocument();
   });
 
   it('uma linha diz tudo o que não está no mapa, com o percentual', () => {
@@ -572,7 +544,7 @@ describe('lista, fora do mapa e tabela', () => {
       />,
     );
     expect(container.querySelector('[data-off-map]')).toHaveTextContent(
-      /^Sem ponto no mapa \(só na lista e na tabela\): Gibraltar e Antártida\.$/,
+      /^Sem ponto no mapa \(só na tabela\): Gibraltar e Antártida\.$/,
     );
     expect(within(map()).getAllByRole('img')).toHaveLength(1);
     expect(map()).toHaveAccessibleName(/1 país no mapa/);
@@ -614,7 +586,7 @@ describe('lista, fora do mapa e tabela', () => {
       expect(within(table).getByRole('row', { name: /^Brasil/ })).toHaveTextContent('12');
     });
 
-    it('sem quem abre a lista, nada é botão; com ela, o ponto (clique e Enter), a lista e a tabela abrem o país', async () => {
+    it('sem quem abre a lista, nada é botão; com ela, o ponto (clique e Enter) e a tabela abrem o país', async () => {
       const user = userEvent.setup();
       mockMapBox();
       const { unmount } = renderMap(withFailures);
@@ -627,16 +599,6 @@ describe('lista, fora do mapa e tabela', () => {
         <WorldMap traffic={withFailures} userId="pessoa-a" onPickCountry={(code) => picked.push(code)} />,
       );
       expect(map()).toHaveAccessibleName(/e Enter para ver quem mandou as suspeitas\.$/);
-      // Na lista ao lado do mapa: só quem tem suspeita ou falha de login.
-      expect(
-        [...document.querySelectorAll<HTMLElement>('[data-suspects]')].map(
-          (item) => item.dataset['suspects'],
-        ),
-      ).toEqual(['BR', 'RU']);
-      await user.click(screen.getByRole('button', { name: '45 suspeitas: ver quem mandou, de Rússia' }));
-      await user.click(
-        screen.getByRole('button', { name: '0 suspeitas · 12 falhas de login: ver quem mandou, de Brasil' }),
-      );
       // O clique do mouse no ponto.
       await user.pointer({ keys: '[MouseLeft]', target: map(), coords: at('RU') });
       // Enter no ponto com o foco.
@@ -646,7 +608,7 @@ describe('lista, fora do mapa e tabela', () => {
       await user.click(screen.getByText(/^Ver em tabela/));
       await user.click(screen.getByRole('button', { name: '45: ver quem mandou, de Rússia' }));
       await user.click(screen.getByRole('button', { name: '1: ver quem mandou, de Origem desconhecida' }));
-      expect(picked).toEqual(['RU', 'BR', 'RU', 'US', 'RU', 'ZZ']);
+      expect(picked).toEqual(['RU', 'US', 'RU', 'ZZ']);
     });
   });
 
@@ -743,11 +705,9 @@ describe('estados', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('números enormes: por extenso no resumo e na tabela, compactos na lista', () => {
+  it('números enormes: por extenso no resumo', () => {
     renderMap(traffic({ countries: [country('BR', 98_765_432_109)] }));
     expect(screen.getByText('98.765.432.159 requisições')).toBeInTheDocument();
-    const list = screen.getByRole('region', { name: 'Principais origens' });
-    expect(within(list).getByRole('listitem')).toHaveTextContent('Brasil98,8 bi 99%');
   });
 
   it('sem nada suspeito, diz isso', () => {
