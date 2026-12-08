@@ -4,8 +4,10 @@ import { type Cidr, cidrContains, parseCidr, parseIp } from './ip.js';
 /**
  * Fontes confiáveis declaradas pelo cliente (monitor, escritório, parceiro, pentest, proxy), como entrada pura.
  *
- * - Calam só 990401, 990402, 990404 e 990405 (e o 990411, depois), **antes** de virarem achado e com contador à vista.
- *   Nunca o 990403, o 990406 nem o 990407: o acesso que deu certo e o ataque distribuído aparecem sempre.
+ * - Calam só 990401, 990402, 990404 e 990405, **antes** de virarem achado e com contador à vista. Nunca o 990403, o
+ *   990406, o 990407 nem o 990408: o acesso que deu certo e o ataque distribuído aparecem sempre.
+ * - Nas regras por rota (990409 a 990412), o tráfego da fonte confiável nem entra na conta (`api-watch.ts`): a integração
+ *   conhecida por script não vira "cliente novo".
  * - Só faixa CIDR isenta alguém; o User-Agent, nunca.
  * - Pisos: nada mais largo que /16 (IPv4) ou /32 (IPv6). No IPv6, nada mais estreito que /64: a contagem é por /64, e uma
  *   isenção menor que a chave calaria o /64 inteiro de quem divide a rede.
@@ -65,6 +67,11 @@ export class TrustedSources {
     this.active = active;
     this.proxies = proxies;
     this.rejected = rejected;
+  }
+
+  /** Nenhuma fonte confiável em vigor (a de proxy não conta: ela só muda a classe do endereço). */
+  get empty(): boolean {
+    return this.active.length === 0;
   }
 
   /** A fonte confiável do endereço, ou null. */

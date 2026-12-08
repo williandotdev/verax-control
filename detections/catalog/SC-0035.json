@@ -1,16 +1,16 @@
 {
   "id": "SC-0035",
-  "title": "Enumeração de identificadores numa rota da API",
-  "goal": "Detectar, pelo log do WAF lido de passagem, muitos identificadores diferentes pedidos e liberados na mesma rota com parâmetro (quase um por requisição), por impressão JA4: o padrão de quem percorre os registros de outras pessoas (autorização por objeto quebrada).",
+  "title": "Ataque distribuído por proxies com troca de impressão TLS",
+  "goal": "Detectar, pelo log do WAF lido de passagem, a mesma impressão JA4 espalhada em muitos endereços (quase um por requisição, o padrão de proxies residenciais) ou trocando de User-Agent, e a impressão JA4 nova para o cliente (fora da linha de base de 7 dias) numa rota de autenticação ou sensível.",
   "logSources": ["waf"],
-  "rules": ["990704"],
+  "rules": ["990702", "990703"],
   "providerDetection": false,
   "mitre": {
-    "tactics": ["Collection"],
-    "techniques": ["T1119"]
+    "tactics": ["Command and Control", "Credential Access"],
+    "techniques": ["T1090.002", "T1110"]
   },
-  "severity": "critical",
-  "expectedResponse": "Conferir na aplicação se a rota devolve dado de outro usuário sem autorização. Bloquear a impressão JA4 e os endereços, corrigir a autorização por objeto e avaliar se houve vazamento de dado pessoal.",
+  "severity": "high",
+  "expectedResponse": "Tratar como uma campanha só, mesmo com endereços diferentes: ver as rotas atingidas, se houve login com sucesso ou leitura de dados sensíveis, e bloquear a impressão JA4 no WAF (regra de JA4), já que bloquear endereço por endereço não alcança quem troca de proxy a cada requisição.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
   "quietExpected": true,

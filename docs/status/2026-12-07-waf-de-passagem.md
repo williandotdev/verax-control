@@ -39,8 +39,8 @@
     com o teste próprio de que só troca o CHECK da linha de base pelo mesmo, com o `waf_ja4`. Testes ajustados:
     `wazuh-sources.test.ts` (o grupo do WAF fora da lista e da saúde do Wazuh com qualquer lista de categorias),
     `packages/shared/src/aws-onboarding.test.ts`, `test/aws-onboarding.test.ts` e `test/aws-discovery.test.ts`. Os
-    cenários novos deste PR passaram de SC-0029 a SC-0032 para SC-0033 a SC-0036: os números anteriores ficaram com os
-    do #285 (as regras de CloudTrail do consenso de mercado).
+    cenários novos deste PR passaram de SC-0029 a SC-0032 para SC-0034 a SC-0037: os números anteriores ficaram com os
+    do #285 (as regras de CloudTrail do consenso de mercado) e o SC-0033 com o do #278 (abuso de API pelo log do ALB).
 - **Arquivos:** `apps/api/src/waf-insights/` (novo: consultas, cliente com trava, linhas, regras, detecções, evidência,
   achado, linha de base, volume analisado, tarefa e testes), `apps/api/src/worker.ts`, `apps/api/src/aws/wazuh-sources.ts`,
   `apps/api/src/alerts/` (`finding-draft.ts`, `finding-evidence.ts`, `severity-adjust.ts`), `apps/api/src/baseline/`,
@@ -50,7 +50,7 @@
   (novo), `finding-evidence.ts`, `detection-rules.ts`, `index.ts`; `apps/web/src/features/findings/` (`finding-evidence.tsx`,
   `waf-evidence-labels.ts` novo, `finding-detail.tsx`), `apps/web/src/features/plan/plan-api.ts`,
   `apps/web/src/pages/admin/plan-page.tsx`, `apps/web/src/pages/admin/detection-rules-page.tsx` e os mocks;
-  `detections/catalog/` (SC-0033 a SC-0036 novos, SC-0028); `apps/api/test/waf-insights.test.ts` (novo) e
+  `detections/catalog/` (SC-0034 a SC-0037 novos, SC-0028); `apps/api/test/waf-insights.test.ts` (novo) e
   `test/detection-coverage/repository-rules.ts`; `docs/ARQUITETURA.md`.
 - **Migration:** `20261209150000_waf_insights`, só acrescenta (a tabela `AnalyzedUsageDay` e o tipo `waf_ja4` no CHECK).
   **Dependências novas:** nenhuma (o `@aws-sdk/client-cloudwatch-logs` já estava). **Infra e IAM:** nenhuma mudança aqui.

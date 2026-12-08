@@ -381,7 +381,7 @@ describe('a evidência de um alerta do log do WAF lido de passagem', () => {
     expect(inside).toHaveTextContent('python-httpx/0.27.0 <b>x</b>');
     expect(container.querySelector('b')).toBeNull();
     // Sem evento bruto: a evidência fica no lugar dele.
-    expect(screen.queryByText('Evento bruto')).not.toBeInTheDocument();
+    expect(screen.queryByText('Evento do alerta')).not.toBeInTheDocument();
   });
 
   it('com as amostras expiradas, diz onde estão as linhas originais', async () => {
@@ -396,7 +396,7 @@ describe('a evidência de um alerta do log do WAF lido de passagem', () => {
 
   it('o alerta do WAF lido pelo Wazuh continua com o evento bruto e sem a seção da evidência', async () => {
     open({ evidence: null, samplesPurgedAt: null }, finding({ source: 'waf', ruleId: '100510' }));
-    expect(await screen.findByText('Evento bruto')).toBeInTheDocument();
+    expect(await screen.findByText('Evento do alerta')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Evidência' })).not.toBeInTheDocument();
   });
 });

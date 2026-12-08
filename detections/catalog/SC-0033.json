@@ -1,18 +1,18 @@
 {
   "id": "SC-0033",
-  "title": "Automação e sondagem que passam pelo WAF",
-  "goal": "Detectar, pelo log do WAF lido de passagem (consultas agregadas na conta do cliente), clientes de script ou ferramenta (python, curl, Go, Node.js, okhttp e outros) com requisições liberadas em rotas da aplicação, e a sondagem de caminhos sensíveis ou de administração que o WAF deixou chegar à aplicação.",
-  "logSources": ["waf"],
-  "rules": ["990700", "990701"],
+  "title": "Abuso de API: automação com credencial, coleta em série e rotas sensíveis",
+  "goal": "Detectar o abuso de uma API pelo log do balanceador, somando todos os endereços (o atacante que usa um IP por requisição): cliente de script que a rota nunca atendeu recebendo sucesso numa rota que exige credencial, leitura em série de muitos identificadores por muitos endereços acima do normal da rota, e acesso fora do padrão às rotas que o cliente declarou como sensíveis (dinheiro e gestão).",
+  "logSources": ["alb"],
+  "rules": ["990409", "990411", "990412"],
   "providerDetection": false,
   "mitre": {
-    "tactics": ["Reconnaissance"],
-    "techniques": ["T1595", "T1595.003"]
+    "tactics": ["Initial Access", "Collection"],
+    "techniques": ["T1078", "T1119", "T1213"]
   },
   "severity": "high",
-  "expectedResponse": "Conferir no CloudWatch Logs Insights do cliente o que a aplicação recebeu nas rotas citadas. Se o cliente de script não é uma integração conhecida, bloquear a impressão JA4 ou os endereços no WAF e revisar por que a regra deixou passar.",
+  "expectedResponse": "Confirmar com o cliente se o cliente de script, o país ou o volume são de uma integração conhecida; se forem, declarar a fonte confiável. Se não forem, tratar a credencial usada como comprometida: revogar a sessão ou o token, revisar o que foi lido ou escrito na rota (amostras e ponteiros da evidência) e limitar a rota no WAF.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
-  "quietExpected": true,
+  "quietExpected": false,
   "evidence": []
 }

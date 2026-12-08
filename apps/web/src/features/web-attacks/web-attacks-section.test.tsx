@@ -483,7 +483,10 @@ describe('ataques web: as fontes confiáveis', () => {
     const form = screen.getByRole('form', { name: 'Incluir fonte confiável' });
     expect(within(form).getByLabelText('Faixa de endereços')).toHaveFocus();
     expect(form).toHaveTextContent(
-      'Nunca cala: caminho sensível respondido com conteúdo, falhas de login seguidas de sucesso (possível acesso indevido) e força bruta distribuída numa rota de login.',
+      'Nunca cala: caminho sensível respondido com conteúdo, falhas de login seguidas de sucesso (possível acesso indevido), força bruta distribuída numa rota de login e força bruta lenta numa rota de login, somando todos os endereços.',
+    );
+    expect(form).toHaveTextContent(
+      'Nas regras por rota, o tráfego desta fonte nem entra na conta: cliente de script com sucesso numa rota que exige credencial,',
     );
     const expires = within(form).getByLabelText('Vale até');
     expect(expires).toHaveAttribute('max', dateInput(new Date(Date.now() + 364 * 24 * HOUR)));

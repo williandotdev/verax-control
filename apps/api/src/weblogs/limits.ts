@@ -48,6 +48,10 @@ export interface WebLimits {
   maxDayClients: number;
   /** Células das regras por cliente (uma regra e uma chave num slot), somados todos os slots (`detections.ts`). */
   maxDetectionCells: number;
+  /** Rotas do abuso de API por slot, além das sensíveis declaradas (`api-watch.ts`). */
+  maxApiRoutes: number;
+  /** Posições de hash (4 bytes) do abuso de API, somados todos os slots: identificadores e clientes distintos. */
+  maxApiHashCells: number;
 }
 
 export const DEFAULT_LIMITS: WebLimits = {
@@ -69,6 +73,8 @@ export const DEFAULT_LIMITS: WebLimits = {
   maxDayClients: 2_000,
   // Cerca de 250 bytes por célula, com as amostras.
   maxDetectionCells: 20_000,
+  maxApiRoutes: 128,
+  maxApiHashCells: 262_144,
 };
 
 /** Os tetos divididos entre as fontes do nó (só os que somam memória de verdade). */
@@ -86,5 +92,6 @@ export function divideLimits(limits: WebLimits, sources: number): WebLimits {
     maxEvictedCells: share(limits.maxEvictedCells, 16_384),
     maxDetails: share(limits.maxDetails, 200),
     maxDetectionCells: share(limits.maxDetectionCells, 1_000),
+    maxApiHashCells: share(limits.maxApiHashCells, 16_384),
   };
 }
