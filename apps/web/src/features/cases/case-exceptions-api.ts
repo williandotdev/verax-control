@@ -62,12 +62,14 @@ export function useCreateScoped() {
   });
 }
 
-/** As exceções amplas do cliente. Só com os casos ligados; um nó de antes responde 404, e a seção some. */
-export const useScopedList = (page: number, enabled: boolean) =>
+/**
+ * As exceções amplas do cliente, uma página (o tamanho à escolha, até 100: a rota aceita desde que nasceu). Só com os casos
+ * ligados; um nó de antes responde 404, e a seção some.
+ */
+export const useScopedList = ({ page, pageSize }: { page: number; pageSize: number }, enabled: boolean) =>
   useQuery({
-    queryKey: ['scoped-exceptions', page],
-    queryFn: () =>
-      api.get(`/v1/scoped-exceptions?page=${page}&pageSize=${SCOPED_PAGE_SIZE}`, scopedPageSchema),
+    queryKey: ['scoped-exceptions', page, pageSize],
+    queryFn: () => api.get(`/v1/scoped-exceptions?page=${page}&pageSize=${pageSize}`, scopedPageSchema),
     enabled,
     retry: false,
     placeholderData: keepPreviousData,

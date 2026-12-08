@@ -32,8 +32,9 @@ function stateOf(row: ScopedException): string {
  */
 export function ScopedExceptionsSection({ scope, role }: { scope: string | null; role: Role | null }) {
   const { mode } = useCaseMode(scope);
-  const [page, setPage] = useState(1);
-  const list = useScopedList(page, mode === 'on');
+  // A página e o tamanho ficam na tela (a URL é da lista de exceções, logo acima), como os riscos aceitos em Correções.
+  const [paging, setPaging] = useState({ page: 1, pageSize: SCOPED_PAGE_SIZE });
+  const list = useScopedList(paging, mode === 'on');
   const revoke = useRevokeScoped();
   const canRevoke = role !== null && canWriteScopedExceptions(role);
   if (mode !== 'on') return null;
@@ -118,10 +119,11 @@ export function ScopedExceptionsSection({ scope, role }: { scope: string | null;
         columns={columns}
         rows={list.data?.items}
         rowKey={(row) => row.id}
-        page={page}
-        pageSize={SCOPED_PAGE_SIZE}
+        page={paging.page}
+        pageSize={paging.pageSize}
         total={list.data?.total ?? 0}
-        onPageChange={setPage}
+        onPageChange={(page) => setPaging((current) => ({ ...current, page }))}
+        onPageSizeChange={(pageSize) => setPaging({ page: 1, pageSize })}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}

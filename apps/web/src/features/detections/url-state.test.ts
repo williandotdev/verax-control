@@ -43,6 +43,7 @@ describe('estado da tela Detecções na URL', () => {
       },
       sort: 'recent',
       page: 1,
+      pageSize: 20,
       selection: null,
     });
   });
@@ -132,6 +133,20 @@ describe('estado da tela Detecções na URL', () => {
       selectionSearch(new URLSearchParams(`alerta=${FINDING}`), { kind: 'incident', id: INCIDENT }),
     ).toBe(`?incidente=${INCIDENT}`);
     expect(selectionSearch(new URLSearchParams(`alerta=${FINDING}`), null)).toBe('');
+  });
+
+  it('o tamanho da página (`por_pagina`): um dos oferecidos, ou o padrão; fica ao mudar a visão, os filtros e a página', () => {
+    expect(read('por_pagina=100').pageSize).toBe(100);
+    expect(read('por_pagina=10&pagina=4').page).toBe(4);
+    // Fora dos oferecidos (ou acima do máximo das rotas), o padrão: nada que a API recuse.
+    for (const value of ['7', '20', '101', '500', 'x']) expect(read(`por_pagina=${value}`).pageSize).toBe(20);
+    const params = new URLSearchParams('por_pagina=50&pagina=3&severidade=high');
+    expect(withChanges(params, { view: 'incidentes' }).get('por_pagina')).toBe('50');
+    expect(withChanges(params, { severity: null }).get('por_pagina')).toBe('50');
+    // Trocar o tamanho volta à primeira página.
+    expect(withChanges(params, { pageSize: '25' }).toString()).toBe('por_pagina=25&severidade=high');
+    // "Limpar filtros" não conta o tamanho como filtro.
+    expect(activeFilterCount(new URLSearchParams('por_pagina=50'))).toBe(0);
   });
 
   it('conta os filtros em uso (o intervalo conta uma vez)', () => {

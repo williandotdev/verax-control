@@ -48,3 +48,20 @@ export function pageSizeFrom(params: URLSearchParams, fallback: number): number 
   const value = Number(params.get(PAGE_SIZE_PARAM));
   return (PAGE_SIZE_OPTIONS as readonly number[]).includes(value) ? value : fallback;
 }
+
+/**
+ * A URL com outra página (`pagina`) ou outro tamanho de página (`por_pagina`), sem perder o resto do endereço (o
+ * tamanho escolhido continua ao passar de página). Trocar o tamanho volta à primeira página.
+ */
+export function withPaging(
+  previous: URLSearchParams,
+  change: { page: number } | { pageSize: number },
+): URLSearchParams {
+  const next = new URLSearchParams(previous);
+  if ('page' in change) next.set('pagina', String(change.page));
+  else {
+    next.set(PAGE_SIZE_PARAM, String(change.pageSize));
+    next.delete('pagina');
+  }
+  return next;
+}

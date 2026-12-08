@@ -23,6 +23,7 @@ import { fieldErrors } from '@/features/admin/forms';
 import { PROTECTED_TYPE_LABELS } from '@/features/admin/labels';
 import { useMe } from '@/features/session/session';
 import { formatRelative } from '@/lib/format';
+import { pageSizeFrom, withPaging } from '@/lib/use-client-page';
 
 const NEW = 'novo';
 const TYPE_OPTIONS = PROTECTED_RESOURCE_TYPES.map((type) => ({
@@ -37,7 +38,8 @@ export function ProtectedResourcesPage() {
   const canWrite = me?.permissions.includes('protected_resources:write') === true;
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
-  const list = useProtectedList(page, scope !== null);
+  const pageSize = pageSizeFrom(params, ADMIN_PAGE_SIZE);
+  const list = useProtectedList({ page, pageSize }, scope !== null);
   const open = params.get('item');
   const setOpen = (value: string | null) =>
     setParams((previous) => {
@@ -86,9 +88,10 @@ export function ProtectedResourcesPage() {
         rows={list.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={ADMIN_PAGE_SIZE}
+        pageSize={pageSize}
         total={list.data?.total ?? 0}
-        onPageChange={(next) => setParams({ pagina: String(next) })}
+        onPageChange={(next) => setParams((previous) => withPaging(previous, { page: next }))}
+        onPageSizeChange={(size) => setParams((previous) => withPaging(previous, { pageSize: size }))}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}

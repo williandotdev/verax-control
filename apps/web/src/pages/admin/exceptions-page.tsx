@@ -31,6 +31,7 @@ import {
 import { OpenAlertsPreview, OpenAlertsResult } from '@/features/exception-open-alerts/open-alerts-view';
 import { useMe } from '@/features/session/session';
 import { formatRelative, plural } from '@/lib/format';
+import { pageSizeFrom, withPaging } from '@/lib/use-client-page';
 import { ScopedExceptionsSection } from './scoped-exceptions-section';
 
 const NEW = 'nova';
@@ -56,7 +57,8 @@ export function ExceptionsPage() {
   const canWrite = me?.permissions.includes('alert_exceptions:write') === true;
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
-  const list = useExceptionList(page, scope !== null);
+  const pageSize = pageSizeFrom(params, ADMIN_PAGE_SIZE);
+  const list = useExceptionList({ page, pageSize }, scope !== null);
   const open = params.get('excecao');
   const setOpen = (value: string | null) =>
     setParams((previous) => {
@@ -137,9 +139,10 @@ export function ExceptionsPage() {
         rows={list.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={ADMIN_PAGE_SIZE}
+        pageSize={pageSize}
         total={list.data?.total ?? 0}
-        onPageChange={(next) => setParams({ pagina: String(next) })}
+        onPageChange={(next) => setParams((previous) => withPaging(previous, { page: next }))}
+        onPageSizeChange={(size) => setParams((previous) => withPaging(previous, { pageSize: size }))}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}

@@ -827,6 +827,79 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
       expect(within(sheet).queryByText('Coleta no nó')).not.toBeInTheDocument();
     });
 
+    it('muitas fontes lidas: "Ver na tabela" abre a aba "Fontes lidas" na página da fonte, que fica marcada', async () => {
+      const busy = {
+        ...awsAccount(
+          '018f2c1e-0000-7000-8000-0000000c0ffa',
+          '999988883333',
+          'connected',
+          'trail_not_logging',
+        ),
+        connectionError: null,
+        collectionError: null,
+      };
+      // 40 grupos lidos; o 37º parou: é o único que pede atenção, e está na segunda página (25 por página).
+      const sources = Array.from({ length: 40 }, (_, index) => {
+        const name = `/app/grupo-${String(index + 1).padStart(2, '0')}`;
+        return index === 36
+          ? authorizedSourceFixture('cloudwatch_log_group', 'stalled', { name, stateCode: 'no_progress' })
+          : authorizedSourceFixture('cloudwatch_log_group', 'collecting', { name });
+      });
+      const router = renderAt(
+        `/cadastros/contas?conta=${busy.id}`,
+        undefined,
+        undefined,
+        listing(busy, { sources }),
+      );
+      const sheet = await screen.findByRole('dialog', { name: 'Conta AWS 999988883333' });
+      const overview = await within(sheet).findByRole('region', { name: 'Visão geral da conta' });
+      const item = within(overview)
+        .getAllByRole('listitem')
+        .find((candidate) => candidate.textContent?.includes('grupo-37')) as HTMLElement;
+      await userEvent.click(within(item).getByRole('link', { name: 'Ver na tabela' }));
+      await waitFor(() =>
+        expect(within(sheet).getByRole('tab', { selected: true })).toHaveTextContent('Fontes lidas'),
+      );
+      expect(router.state.location.search).toContain('aba=fontes');
+      const monitor = within(sheet).getByRole('region', { name: 'Fontes autorizadas' });
+      const row = (await within(monitor).findByRole('rowheader', { name: /grupo-37/ })).closest('tr');
+      expect(row).toHaveTextContent('Apontada pela conferência');
+      expect(within(monitor).getByRole('navigation', { name: 'Paginação' })).toHaveTextContent('26–40 de 40');
+      window.location.hash = '';
+    });
+
+    it('muitas fontes lidas: o endereço com a linha de uma fonte abre a aba e a página dela ao abrir a conta', async () => {
+      const busy = {
+        ...awsAccount(
+          '018f2c1e-0000-7000-8000-0000000c0ff9',
+          '999988882222',
+          'connected',
+          'trail_not_logging',
+        ),
+        connectionError: null,
+        collectionError: null,
+      };
+      const sources = Array.from({ length: 40 }, (_, index) =>
+        authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
+          name: `/app/grupo-${String(index + 1).padStart(2, '0')}`,
+        }),
+      );
+      const target = sources[32];
+      if (!target) throw new Error('fonte não criada');
+      // O link de fora (um e-mail, um favorito) chega com o `#` da linha; a tabela ainda está na primeira página.
+      window.location.hash = `#aws-autorizada-${target.id}`;
+      renderAt(`/cadastros/contas?conta=${busy.id}`, undefined, undefined, listing(busy, { sources }));
+      const sheet = await screen.findByRole('dialog', { name: 'Conta AWS 999988882222' });
+      await waitFor(() =>
+        expect(within(sheet).getByRole('tab', { selected: true })).toHaveTextContent('Fontes lidas'),
+      );
+      const monitor = within(sheet).getByRole('region', { name: 'Fontes autorizadas' });
+      const row = (await within(monitor).findByRole('rowheader', { name: /grupo-33/ })).closest('tr');
+      expect(row).toHaveTextContent('Apontada pela conferência');
+      expect(within(monitor).getByRole('navigation', { name: 'Paginação' })).toHaveTextContent('26–40 de 40');
+      window.location.hash = '';
+    });
+
     it('erro de bucket: a fonte do bucket cadastrado diz de qual é o bucket e o que conferir', async () => {
       const broken = awsAccount(
         '018f2c1e-0000-7000-8000-0000000c0ffd',
@@ -1537,5 +1610,115 @@ describe('papel de leitura nos cadastros', { timeout: FORM_TIMEOUT }, () => {
     await userEvent.click(screen.getByRole('button', { name: '80202' }));
     const sheet = await screen.findByRole('dialog');
     expect(within(sheet).queryByRole('button', { name: /Remover/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('"Por página" nos cadastros', { timeout: FORM_TIMEOUT }, () => {
+  /** Os pedidos de uma lista: "página/tamanho". */
+  function watch(path: string): string[] {
+    const asked: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith(path)) {
+        asked.push(`${url.searchParams.get('page')}/${url.searchParams.get('pageSize')}`);
+      }
+    });
+    return asked;
+  }
+  afterEach(() => server.events.removeAllListeners());
+
+  it.each([
+    {
+      screen: 'Clientes',
+      path: '/cadastros/clientes',
+      api: '/v1/tenants',
+      caption: 'Clientes',
+    },
+    { screen: 'Usuários', path: '/cadastros/usuarios', api: '/v1/users', caption: 'Usuários do cliente' },
+    {
+      screen: 'Contas cloud',
+      path: '/cadastros/contas',
+      api: '/v1/cloud-accounts',
+      caption: 'Contas cloud do cliente',
+    },
+    {
+      screen: 'Lista de proteção',
+      path: '/cadastros/protecao',
+      api: '/v1/protected-resources',
+      caption: 'Lista de proteção do cliente',
+    },
+    {
+      screen: 'Exceções',
+      path: '/cadastros/excecoes',
+      api: '/v1/alert-exceptions',
+      caption: 'Exceções de alerta do cliente',
+    },
+  ] as const)(
+    '$screen: o tamanho da URL vai à API (até 100, o máximo da rota); a troca fica na URL e volta à primeira página',
+    async (item) => {
+      const asked = watch(item.api);
+      const me =
+        item.screen === 'Clientes'
+          ? demoMe('admin_verax', { activeTenantId: null, scopeTenantId: null })
+          : demoMe('admin_cliente');
+      const router = renderAt(`${item.path}?por_pagina=10`, { me });
+      await rowsOf(item.caption);
+      await waitFor(() => expect(asked).toContain('1/10'));
+      const frame = screen.getByRole('region', { name: `Tabela: ${item.caption}` });
+      const nav = within(frame.parentElement ?? document.body).getByRole('navigation', { name: 'Paginação' });
+      expect(within(nav).getByLabelText('Por página')).toHaveValue('10');
+      // O maior tamanho oferecido é o máximo que a rota aceita desde que nasceu (100).
+      expect(
+        within(within(nav).getByLabelText('Por página'))
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['10', '25', '50', '100']);
+      await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '100');
+      await waitFor(() =>
+        expect(new URLSearchParams(router.state.location.search).get('por_pagina')).toBe('100'),
+      );
+      expect(new URLSearchParams(router.state.location.search).get('pagina')).toBeNull();
+      await waitFor(() => expect(asked).toContain('1/100'));
+    },
+  );
+
+  it('passar de página mantém o tamanho escolhido', async () => {
+    const asked = watch('/v1/protected-resources');
+    const router = renderAt('/cadastros/protecao?por_pagina=10', { me: demoMe('admin_cliente') }, undefined, [
+      http.get(`${API_URL}/v1/protected-resources`, () =>
+        HttpResponse.json({ items: [], page: 1, pageSize: 10, total: 30 }),
+      ),
+    ]);
+    const nav = await screen.findByRole('navigation', { name: 'Paginação' });
+    await waitFor(() => expect(nav).toHaveTextContent('1–10 de 30'));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Próxima página' }));
+    await waitFor(() => expect(asked).toContain('2/10'));
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('pagina')).toBe('2');
+    expect(search.get('por_pagina')).toBe('10');
+  });
+
+  it('as exceções amplas têm o próprio "Por página", que vai à API sem mexer na URL da lista de cima', async () => {
+    const asked = watch('/v1/scoped-exceptions');
+    const router = renderAt('/cadastros/excecoes', { me: demoMe('admin_cliente'), cases: 'on' }, undefined, [
+      http.get(`${API_URL}/v1/scoped-exceptions`, ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        return HttpResponse.json({
+          items: [],
+          page: Number(params.get('page')),
+          pageSize: Number(params.get('pageSize')),
+          total: 45,
+        });
+      }),
+    ]);
+    const section = await screen.findByRole('region', { name: 'Exceções amplas' });
+    await waitFor(() => expect(asked).toContain('1/20'));
+    const nav = within(section).getByRole('navigation', { name: 'Paginação' });
+    await waitFor(() => expect(nav).toHaveTextContent('Página 1 de 3'));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Próxima página' }));
+    await waitFor(() => expect(asked).toContain('2/20'));
+    await userEvent.selectOptions(within(nav).getByLabelText('Por página'), '50');
+    await waitFor(() => expect(asked).toContain('1/50'));
+    expect(router.state.location.search).not.toContain('por_pagina');
   });
 });

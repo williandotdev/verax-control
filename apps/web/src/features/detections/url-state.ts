@@ -19,13 +19,14 @@ import {
   MITRE_TACTIC_NAMES,
   MITRE_TECHNIQUE_PATTERN,
 } from '@verax/shared';
+import { PAGE_SIZE_PARAM, pageSizeFrom } from '@/lib/use-client-page';
 
 /**
  * Estado da tela Detecções na URL (em português), para o link de um e-mail, do tour ou de um favorito abrir a mesma
  * visão: os casos (o padrão, com eles ligados), os alertas (o padrão sem eles), os incidentes ou as vulnerabilidades, a
- * análise, os filtros, a página e o item aberto no painel. Valor desconhecido é ignorado, nunca enviado à API. Os
- * endereços de antes de 17/11/2026 continuam valendo: `visao=achados` é a visão dos alertas, e `achado=<id>` abre o
- * alerta. Com os casos desligados, a tela é a de sempre, seja qual for o endereço.
+ * análise, os filtros, a página (e o tamanho dela) e o item aberto no painel. Valor desconhecido é ignorado, nunca
+ * enviado à API. Os endereços de antes de 17/11/2026 continuam valendo: `visao=achados` é a visão dos alertas, e
+ * `achado=<id>` abre o alerta. Com os casos desligados, a tela é a de sempre, seja qual for o endereço.
  */
 export const DETECTION_PARAMS = {
   view: 'visao',
@@ -43,6 +44,7 @@ export const DETECTION_PARAMS = {
   unassigned: 'responsavel',
   sort: 'ordem',
   page: 'pagina',
+  pageSize: PAGE_SIZE_PARAM,
   incident: 'incidente',
   finding: 'alerta',
   case: 'caso',
@@ -51,6 +53,12 @@ export const DETECTION_PARAMS = {
   groupBy: 'agrupar',
   type: 'tipo',
 } as const;
+
+/**
+ * O tamanho padrão da página das listas (casos, alertas, incidentes e vulnerabilidades). "Por página" troca (10, 25, 50 ou
+ * 100: o máximo das rotas, desde que nasceram), e a escolha fica na URL (`por_pagina`), a mesma para as quatro listas.
+ */
+export const DETECTION_PAGE_SIZE = 20;
 
 /** O tipo do alerta na URL (E-06), em português: `?tipo=vulnerabilidade`. */
 const FINDING_TYPE_SLUGS: Readonly<Record<FindingType, string>> = {
@@ -125,6 +133,8 @@ export interface DetectionState {
   /** O tipo do alerta (E-06): só a lista de alertas, e só com os casos (o tipo vem do caso). */
   findingType: FindingType | undefined;
   page: number;
+  /** O tamanho da página: um dos oferecidos, ou o padrão. */
+  pageSize: number;
   selection: DetectionSelection;
 }
 
@@ -219,6 +229,7 @@ export function readDetectionState(params: URLSearchParams, mode: CaseMode = 'of
     sort: pick(DETECTION_SORTS, get('sort') === 'severidade' ? 'severity' : null) ?? 'recent',
     findingType: FINDING_TYPES.find((type) => FINDING_TYPE_SLUGS[type] === get('type')),
     page: Math.max(1, Number.parseInt(get('page') ?? '1', 10) || 1),
+    pageSize: pageSizeFrom(params, DETECTION_PAGE_SIZE),
     // Um item por vez: o alerta, se os dois vierem (o link de um alerta dentro do incidente); o caso por último (o
     // alerta aberto de dentro dele).
     selection:

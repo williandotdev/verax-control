@@ -9,23 +9,33 @@ import { cn } from '@/lib/cn';
  */
 export { Notice, Tag, ToneBadge, ToneIcon } from '@/components/ui/status';
 
+/**
+ * O atributo da seção que guarda linhas fora da tela (a tabela paginada): o começo do `id` delas. Um link para uma dessas
+ * linhas acha por ele a aba da seção (`AwsAccountTabs`), e a seção abre sozinha a página da linha.
+ */
+export const ANCHOR_PREFIX_ATTRIBUTE = 'data-anchor-prefix';
+
 /** Uma seção da tela da conta, com o título ligado a ela (região nomeada para o leitor de tela). */
 export function Section({
   id,
   title,
   children,
   className,
+  anchorPrefix,
 }: {
   id: string;
   title: ReactNode;
   children: ReactNode;
   className?: string;
+  /** O começo do `id` das linhas que a seção guarda, mesmo as de outra página (`ANCHOR_PREFIX_ATTRIBUTE`). */
+  anchorPrefix?: string;
 }) {
   return (
     <section
       id={id}
       aria-labelledby={`${id}-titulo`}
       className={cn('space-y-3 rounded-field border p-3', className)}
+      {...(anchorPrefix !== undefined && { [ANCHOR_PREFIX_ATTRIBUTE]: anchorPrefix })}
     >
       <h3 id={`${id}-titulo`} className="text-sm font-semibold">
         {title}
@@ -40,24 +50,33 @@ export function Section({
  * dois sentidos (de lado no celular, ou com um texto mais largo) e cabeçalho fixo. Toda tabela desta seção passa por
  * aqui, para nenhuma ficar sem o que o quadro precisa: ele é uma região com o nome da tabela e recebe o foco do
  * teclado, com o contorno de foco à vista. Sem mouse, é o foco no quadro que deixa rolar até as colunas da direita
- * (uma tabela só de texto não tem outro ponto de foco). Sem paginação: as conferências da conexão apontam para a linha
- * de uma fonte (`#aws-fonte-…`), e a linha apontada precisa estar na tela; o salto rola o quadro até ela.
+ * (uma tabela só de texto não tem outro ponto de foco). A tabela das fontes autorizadas (até 2.000) é paginada no
+ * navegador: as conferências da conexão apontam para a linha de uma fonte (`#aws-autorizada-…`), e o salto abre a página
+ * dela antes de rolar o quadro até a linha (`aws-source-monitor.tsx`). As outras (regiões, o que a descoberta não leu)
+ * são curtas e vêm inteiras.
  */
 export function ScrollTable({
   caption,
   className,
   tableClassName,
+  scrollKey,
   children,
 }: {
   /** O nome da tabela, um para cada tabela da tela: a legenda dela e, com "Tabela: " na frente, o nome do quadro. */
   caption: string;
   className?: string;
   tableClassName?: string;
+  /** Mudou (a página), o quadro volta ao topo. */
+  scrollKey?: unknown;
   /** O cabeçalho e o corpo da tabela (`thead` e `tbody`). */
   children: ReactNode;
 }) {
   return (
-    <TableFrame label={`Tabela: ${caption}`} className={cn('rounded-field border', className)}>
+    <TableFrame
+      label={`Tabela: ${caption}`}
+      scrollKey={scrollKey}
+      className={cn('rounded-field border', className)}
+    >
       <table className={cn('w-full', tableClassName)}>
         <caption className="sr-only">{caption}</caption>
         {children}

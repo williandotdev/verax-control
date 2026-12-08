@@ -38,21 +38,28 @@ import { api } from '@/lib/api';
  * troca de cliente da sessão já descarta o cache inteiro.
  */
 
+/** O tamanho padrão da página dos cadastros; a tela pode pedir outro ("Por página", até o máximo da API, 100). */
 const PAGE_SIZE = 20;
+
+/** A página pedida de uma lista de cadastro: o número e o tamanho. */
+export interface AdminListPage {
+  page: number;
+  pageSize: number;
+}
 
 function useList<T>(
   key: string,
   path: string,
   schema: z.ZodType<T>,
-  page: number,
+  { page, pageSize }: AdminListPage,
   enabled: boolean,
   /** Relê a página nesse intervalo enquanto algum item pedir (ms); sem informar, só quando a tela pede. */
   pollWhile?: { intervalMs: number; item: (item: T) => boolean },
 ) {
   const list = paginatedSchema(schema);
   return useQuery({
-    queryKey: [key, page],
-    queryFn: () => api.get(`${path}?page=${page}&pageSize=${PAGE_SIZE}`, list),
+    queryKey: [key, page, pageSize],
+    queryFn: () => api.get(`${path}?page=${page}&pageSize=${pageSize}`, list),
     enabled,
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>
@@ -85,7 +92,7 @@ export const ADMIN_PAGE_SIZE = PAGE_SIZE;
 const FORGET = { gcTime: 0 };
 
 // --- Clientes (T3.1, só admin_verax) ---
-export const useTenantList = (page: number, enabled: boolean) =>
+export const useTenantList = (page: AdminListPage, enabled: boolean) =>
   useList('admin-tenants', '/v1/tenants', tenantSummarySchema, page, enabled);
 export const useTenant = (id: string | null) =>
   useQuery({
@@ -106,7 +113,7 @@ export const useUpdateTenant = (id: string) =>
   );
 
 // --- Usuários do cliente (T3.2) ---
-export const useUserList = (page: number, enabled: boolean) =>
+export const useUserList = (page: AdminListPage, enabled: boolean) =>
   useList('admin-users', '/v1/users', userSchema, page, enabled);
 export const useCreateUser = () =>
   useWrite(['admin-users'], (input: UserCreate) => api.post('/v1/users', input, userCreatedSchema), FORGET);
@@ -130,7 +137,7 @@ export const useGenerateTemporaryPassword = (id: string) =>
  * enquanto a pilha é criada). O "Verificar" e o resto do onboarding da AWS ficam em `aws-onboarding-api.ts`.
  */
 export const AWS_CHECK_POLL_MS = 5_000;
-export const useCloudAccountList = (page: number, enabled: boolean) =>
+export const useCloudAccountList = (page: AdminListPage, enabled: boolean) =>
   useList('admin-cloud-accounts', '/v1/cloud-accounts', cloudAccountSchema, page, enabled, {
     intervalMs: AWS_CHECK_POLL_MS,
     item: (account) => account.checkRequestedAt !== null,
@@ -253,7 +260,7 @@ export function useCloudCredential(id: string) {
 }
 
 // --- Lista de proteção (T3.4) ---
-export const useProtectedList = (page: number, enabled: boolean) =>
+export const useProtectedList = (page: AdminListPage, enabled: boolean) =>
   useList('admin-protected', '/v1/protected-resources', protectedResourceSchema, page, enabled);
 export const useCreateProtected = () =>
   useWrite(['admin-protected'], (input: ProtectedResourceCreate) =>
@@ -288,7 +295,7 @@ export function useExceptionRuleTitles(ruleIds: readonly string[]): ReadonlyMap<
   return new Map(query.data.items.map((item) => [item.ruleId, item.title]));
 }
 
-export const useExceptionList = (page: number, enabled: boolean) =>
+export const useExceptionList = (page: AdminListPage, enabled: boolean) =>
   useList('admin-exceptions', '/v1/alert-exceptions', alertExceptionSchema, page, enabled);
 export const useCreateException = () =>
   useWrite(['admin-exceptions'], (input: AlertExceptionCreate) =>

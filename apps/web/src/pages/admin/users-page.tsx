@@ -26,6 +26,7 @@ import { fieldErrors } from '@/features/admin/forms';
 import { USER_STATUS_LABELS } from '@/features/admin/labels';
 import { TemporaryPasswordNotice } from '@/features/admin/temporary-password';
 import { useMe } from '@/features/session/session';
+import { pageSizeFrom, withPaging } from '@/lib/use-client-page';
 
 const NEW = 'novo';
 const ROLE_OPTIONS = TENANT_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }));
@@ -51,7 +52,8 @@ export function UsersPage() {
   const canWrite = me?.permissions.includes('users:write') === true;
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number.parseInt(params.get('pagina') ?? '1', 10) || 1);
-  const list = useUserList(page, scope !== null);
+  const pageSize = pageSizeFrom(params, ADMIN_PAGE_SIZE);
+  const list = useUserList({ page, pageSize }, scope !== null);
   const open = params.get('usuario');
   const setOpen = (value: string | null) =>
     setParams((previous) => {
@@ -124,9 +126,10 @@ export function UsersPage() {
         rows={list.data?.items}
         rowKey={(row) => row.id}
         page={page}
-        pageSize={ADMIN_PAGE_SIZE}
+        pageSize={pageSize}
         total={list.data?.total ?? 0}
-        onPageChange={(next) => setParams({ pagina: String(next) })}
+        onPageChange={(next) => setParams((previous) => withPaging(previous, { page: next }))}
+        onPageSizeChange={(size) => setParams((previous) => withPaging(previous, { pageSize: size }))}
         loading={list.isPending}
         error={list.error}
         onRetry={() => void list.refetch()}
