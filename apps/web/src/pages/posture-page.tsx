@@ -498,7 +498,7 @@ function PostureShell({ children }: { children: ReactNode }) {
   return (
     <section className="space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold">Postura cloud</h1>
+        <h1 className="text-page">Postura cloud</h1>
         {/* R-04: a frase curta à vista; como a nota é calculada, a um clique. */}
         <p className="text-sm text-muted-foreground">A configuração das contas AWS, conferida todo dia.</p>
         <Explainer label="Como a nota é calculada">

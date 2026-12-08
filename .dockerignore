@@ -11,6 +11,9 @@
 !packages/vault-envelope/package.json
 !packages/vault-envelope/tsconfig*.json
 !packages/vault-envelope/src
+# A base visual do console (a mesma do painel): o CSS e o package.json, sem os testes.
+!packages/ui-theme/package.json
+!packages/ui-theme/theme.css
 !apps/api/package.json
 !apps/api/tsconfig*.json
 !apps/api/nest-cli.json

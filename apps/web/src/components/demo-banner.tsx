@@ -7,7 +7,10 @@ import { DemoTourButton } from '@/features/tour/entry';
 export function DemoBanner({ mode = import.meta.env.MODE }: { mode?: string }) {
   if (mode !== 'mock') return null;
   return (
-    <div role="note" className="border-b bg-medium/15 px-4 py-1 text-center text-xs text-foreground">
+    <div
+      role="note"
+      className="border-b border-medium/40 bg-medium/15 px-4 py-1 text-center text-xs text-foreground"
+    >
       Ambiente de demonstração: todos os dados são fictícios.
       <DemoTourButton />
     </div>

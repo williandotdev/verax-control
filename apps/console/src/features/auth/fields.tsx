@@ -3,7 +3,7 @@ import { type ComponentProps, type ReactNode, useEffect, useId, useRef } from 'r
 import { cn } from '@/lib/cn';
 
 const INPUT =
-  'h-9 w-full rounded-md border border-border-strong bg-surface-raised px-3 text-sm placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-70 aria-invalid:border-critical';
+  'h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 text-sm placeholder:text-subtle-foreground disabled:cursor-not-allowed disabled:opacity-70 aria-invalid:border-critical';
 
 /**
  * Um campo das telas de acesso: rótulo de verdade, dica e erro ligados por `aria-describedby`. Sem o contexto dos
