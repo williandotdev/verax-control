@@ -8,7 +8,8 @@ import { AWS_COLLECTION_ERROR_CODES } from './cloud-accounts.js';
  * O caminho de uma fonte autorizada: `authorized` (`awaiting_collector`) → `configuring` (`awaiting_apply`: está na
  * lista do manager, que o nó ainda não aplicou) → `waiting_events` (aplicada, sem nada lido ainda) → `collecting` (o
  * Wazuh leu um objeto ou um evento dela) → `stalled` (`no_progress`, só na trilha e nos flow logs: a origem tem objeto
- * novo e o Wazuh não o leu em 2 horas). `ingestion_error` leva um dos avisos do nó (`AWS_COLLECTION_ERROR_CODES`) ou o
+ * novo e o Wazuh não o leu em 2 horas; `run_failing`, em qualquer fonte de bucket: a leitura termina com erro a cada
+ * execução, sem marcador novo). `ingestion_error` leva um dos avisos do nó (`AWS_COLLECTION_ERROR_CODES`) ou o
  * motivo de a fonte ter ficado de fora da lista (`AWS_WAZUH_SOURCE_EXCLUSION_CODES`).
  */
 
@@ -39,11 +40,17 @@ export type WazuhSourceExclusionCode = (typeof AWS_WAZUH_SOURCE_EXCLUSION_CODES)
 export const AWS_WAZUH_AWAITING_APPLY = 'awaiting_apply';
 /** `stalled`: a origem tem objeto novo, e o Wazuh não leu nada da fonte em 2 horas. */
 export const AWS_WAZUH_NO_PROGRESS = 'no_progress';
+/**
+ * `stalled`: o módulo do Wazuh começa a ler a fonte e termina com erro a cada execução (três ou mais seguidas), sem
+ * gravar marcador novo; cada execução relê o mesmo trecho. Vale mais que `no_progress`: diz por que a fonte não anda.
+ */
+export const AWS_WAZUH_RUN_FAILING = 'run_failing';
 
 /** Todos os motivos que a coleta pelo Wazuh grava numa fonte (além do `awaiting_collector` da autorização). */
 export const AWS_WAZUH_SOURCE_STATE_CODES = [
   AWS_WAZUH_AWAITING_APPLY,
   AWS_WAZUH_NO_PROGRESS,
+  AWS_WAZUH_RUN_FAILING,
   ...AWS_COLLECTION_ERROR_CODES,
   ...AWS_WAZUH_SOURCE_EXCLUSION_CODES,
 ] as const;

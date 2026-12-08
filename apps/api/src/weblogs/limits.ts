@@ -34,6 +34,8 @@ export interface WebLimits {
   maxLoginCells: number;
   /** Séries de 10 s por slot (a ordem entre falha e sucesso). */
   maxSeries: number;
+  /** Passagens de um cliente pela recuperação de senha num slot (a 990406), somados todos os slots. */
+  maxResetMarks: number;
   /** Posições (5 bytes) dos registros de quem saiu das rotas de login, somadas (`evicted.ts`). */
   maxEvictedCells: number;
   /** Hosts (SNI) por slot. */
@@ -62,6 +64,8 @@ export const DEFAULT_LIMITS: WebLimits = {
   maxRouteClients: 2_000,
   maxLoginCells: 16_000,
   maxSeries: 4_000,
+  // Cerca de 100 bytes por marca.
+  maxResetMarks: 8_000,
   maxEvictedCells: 262_144,
   maxHosts: 50,
   maxDetails: 2_000,
@@ -84,6 +88,7 @@ export function divideLimits(limits: WebLimits, sources: number): WebLimits {
     maxHashCells: share(limits.maxHashCells, 65_536),
     maxLoginCells: share(limits.maxLoginCells, 1_000),
     maxSeries: share(limits.maxSeries, 250),
+    maxResetMarks: share(limits.maxResetMarks, 500),
     maxEvictedCells: share(limits.maxEvictedCells, 16_384),
     maxDetails: share(limits.maxDetails, 200),
     maxDetectionCells: share(limits.maxDetectionCells, 1_000),

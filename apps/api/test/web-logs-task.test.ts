@@ -128,6 +128,7 @@ describe('tarefa web-logs', () => {
         clientErrors: 0,
         serverErrors: 0,
         flagged: 0,
+        loginFailures: 0,
       },
       {
         slot: -1,
@@ -138,6 +139,7 @@ describe('tarefa web-logs', () => {
         clientErrors: 0,
         serverErrors: 1,
         flagged: 0,
+        loginFailures: 0,
       },
       {
         slot: -1,
@@ -147,7 +149,9 @@ describe('tarefa web-logs', () => {
         blocked: 0,
         clientErrors: 30,
         serverErrors: 0,
-        flagged: 30,
+        // A força bruta é falha de login: conta à parte, e não como suspeita (ataque).
+        flagged: 0,
+        loginFailures: 30,
       },
     ]);
 

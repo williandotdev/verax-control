@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import {
   AWS_SOURCE_ACTIVE_STATES,
+  WEB_SUSPECT_ORIGINS_LIMIT,
   WEB_TRAFFIC_WINDOWS,
+  type WebSuspectOrigins,
+  type WebSuspectOriginsQuery,
   type WebTraffic,
   type WebTrafficQuery,
   type WebTrafficWindow,
@@ -10,6 +13,7 @@ import { TenantCache } from '../../common/cache/tenant-cache.js';
 import { PrismaService } from '../../common/prisma/prisma.service.js';
 import { webLogsStream } from '../collect/source-config.js';
 import { WebTrafficStore } from '../store/web-traffic-store.js';
+import { buildOrigins, type OriginAlerts, originKind } from './origins-view.js';
 import { buildTraffic, recentRange, type TrafficSource, viewSources, windowRange } from './traffic-view.js';
 
 /**
@@ -47,6 +51,75 @@ export class WebTrafficService {
   async traffic({ window }: WebTrafficQuery): Promise<WebTraffic> {
     const cache = this.byWindow.get(window) as TenantCache<WebTraffic>;
     return cache.get(this.prisma.scopeTenantId(), () => this.load(window, new Date()));
+  }
+
+  /**
+   * As origens suspeitas de um país (a lista que o mapa abre): o agregado por hora do banco, com os alertas de cada
+   * endereço na janela (o "Bloquear IP" sai do mais recente dos logs do balanceador) e se ele já é uma fonte confiável. Sem
+   * memória: é pedida num clique, e não a cada minuto.
+   */
+  async origins(query: WebSuspectOriginsQuery, now = new Date()): Promise<WebSuspectOrigins> {
+    const tenantId = this.prisma.scopeTenantId();
+    const { from, to } = windowRange(query.window, now);
+    const network = query.group === 'network';
+    const { country, focus } = query;
+    const { origins: stored, total } = await this.store.origins.byCountry(tenantId, {
+      from,
+      to,
+      country,
+      network,
+      focus,
+      limit: WEB_SUSPECT_ORIGINS_LIMIT,
+    });
+    const keys = stored.map((row) => row.origin);
+    const [details, alerts, trusted] = await Promise.all([
+      this.store.origins.detailsOf(tenantId, { from, to, country, network, origins: keys }),
+      this.alertsOf(
+        tenantId,
+        keys.filter((key) => originKind(key) === 'ipv4'),
+        from,
+      ),
+      this.prisma.scoped().webTrustedSource.findMany({
+        where: { expiresAt: { gt: now } },
+        select: { cidr: true },
+        take: 1_000,
+      }),
+    ]);
+    return buildOrigins({
+      query,
+      now,
+      stored,
+      total,
+      details,
+      alerts,
+      trusted: trusted.map((row) => row.cidr),
+    });
+  }
+
+  /**
+   * Os alertas de cada endereço IPv4 desde `from` (de qualquer fonte: é o "Ver alertas"), e o mais recente **dos logs do
+   * balanceador** (`logSource` `alb`): é dele que sai o "Bloquear IP", e o bloqueio vai para a Web ACL da conta do alerta. O
+   * alerta do CloudTrail com o mesmo IP, de outra conta, não serve. Do cliente da sessão.
+   */
+  private async alertsOf(
+    tenantId: string,
+    ips: readonly string[],
+    from: Date,
+  ): Promise<Map<string, OriginAlerts>> {
+    const out = new Map<string, OriginAlerts>();
+    if (ips.length === 0) return out;
+    const rows = await this.prisma.db().$queryRaw<
+      { sourceIp: string; count: bigint; latestId: string | null }[]
+    >`
+      SELECT "sourceIp", count(*)::bigint AS "count",
+        (array_agg("id"::text ORDER BY "occurredAt" DESC, "id" DESC) FILTER (WHERE "logSource" = 'alb'))[1]
+          AS "latestId"
+      FROM "Finding"
+      WHERE "tenantId" = ${tenantId}::uuid AND "sourceIp" = ANY(${[...ips]}::text[])
+        AND "occurredAt" >= ${from}::timestamptz
+      GROUP BY "sourceIp"`;
+    for (const row of rows) out.set(row.sourceIp, { count: Number(row.count), latestId: row.latestId });
+    return out;
   }
 
   private async load(window: WebTrafficWindow, now: Date): Promise<WebTraffic> {

@@ -492,6 +492,8 @@ export const AWS_WAZUH_SOURCE_STATE_CODE_TEXTS: Readonly<Record<WazuhSourceState
     'A fonte já entrou na configuração da coleta, e o servidor do Verax ainda não a aplicou. Leva alguns minutos: não é preciso fazer nada.',
   no_progress:
     'O bucket tem arquivos novos há mais de 30 minutos, e o Verax não lê nada desta fonte há mais de 2 horas. O que fazer: clique em Tentar de novo, para o Verax conferir a permissão; se continuar, fale com a Verax.',
+  run_failing:
+    'O coletor começa a ler esta fonte e termina com erro a cada tentativa, sem guardar até onde chegou: cada tentativa recomeça do mesmo ponto, e nada novo é lido. O que fazer: clique em Tentar de novo, para o Verax conferir a permissão; se continuar, fale com a Verax.',
   aws_token_stale:
     'O servidor do Verax não está renovando a credencial com que lê a AWS, e a leitura desta fonte parou. O problema é do servidor, não da sua conta: fale com a Verax.',
   wazuh_apply_failed:
@@ -692,8 +694,8 @@ export function awsSourceHealthText(source: AwsSource): { label: string; tone: T
       return {
         ...base,
         detail:
-          code === 'no_progress'
-            ? AWS_WAZUH_SOURCE_STATE_CODE_TEXTS.no_progress
+          code === 'no_progress' || code === 'run_failing'
+            ? AWS_WAZUH_SOURCE_STATE_CODE_TEXTS[code]
             : code === 'web_unread'
               ? WEB_SOURCE_STATE_CODE_TEXTS.web_unread
               : 'Esta fonte entrega eventos o tempo todo, e parou de entregar há mais de 2 horas.',

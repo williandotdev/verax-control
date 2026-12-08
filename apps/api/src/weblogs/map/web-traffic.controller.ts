@@ -1,5 +1,12 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { type WebTraffic, type WebTrafficQuery, webTrafficQuerySchema } from '@verax/shared';
+import {
+  type WebSuspectOrigins,
+  type WebSuspectOriginsQuery,
+  webSuspectOriginsQuerySchema,
+  type WebTraffic,
+  type WebTrafficQuery,
+  webTrafficQuerySchema,
+} from '@verax/shared';
 import { RequirePermission } from '../../auth/decorators.js';
 import { WebLogsEnabledGuard } from '../settings/web-logs-enabled.guard.js';
 import { WebTrafficService } from './web-traffic.service.js';
@@ -18,5 +25,17 @@ export class WebTrafficController {
   @RequirePermission('tower:read')
   traffic(@Query({ schema: webTrafficQuerySchema }) query: WebTrafficQuery): Promise<WebTraffic> {
     return this.webTraffic.traffic(query);
+  }
+
+  /**
+   * As origens suspeitas de um país: endereços, contagens e rotas mascaradas. A permissão é a de ler os alertas, que já
+   * mostram o endereço de quem age.
+   */
+  @Get('origins')
+  @RequirePermission('findings:read')
+  origins(
+    @Query({ schema: webSuspectOriginsQuerySchema }) query: WebSuspectOriginsQuery,
+  ): Promise<WebSuspectOrigins> {
+    return this.webTraffic.origins(query);
   }
 }

@@ -193,6 +193,50 @@ test.describe('tour guiado (modo mock)', () => {
     expect(errors).toEqual([]);
   });
 
+  // O detalhe abre numa janela modal (04/12/2026): os passos do incidente e de "Validar o alerta" destacam o que está dentro
+  // dela, com o cartão do tour por cima e com o foco; o passo seguinte, numa análise, fecha a janela.
+  for (const [device, width, height] of [
+    ['computador', 1440, 900],
+    ['celular', 390, 844],
+  ] as const) {
+    test(`"Detalhe do incidente" e "Validar o alerta" destacam o que está na janela do detalhe (${device})`, async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await page.setViewportSize({ width, height });
+      await setTourProgress(page, { seen: true, open: true, step: 'incidente' });
+      await page.goto('/');
+      const detail = page.locator('[data-detection-detail]');
+      const spotlit = async (target: string) => {
+        await currentStep(page);
+        await expect(backdrop(page)).toHaveAttribute('data-spotlight', 'sim');
+        await expect(detail.locator(target)).toBeVisible();
+        // O cartão fica por cima da janela, sem cobrir o destaque por inteiro, e cabe na tela.
+        const box = await card(page).boundingBox();
+        expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+        expect((box?.x ?? 0) + (box?.width ?? Number.POSITIVE_INFINITY)).toBeLessThanOrEqual(width);
+      };
+
+      await expect(card(page).getByRole('heading', { name: 'Detalhe do incidente' })).toBeVisible();
+      await expect(page).toHaveURL(/\?incidente=/);
+      await spotlit('[data-tour="incidente-resumo"]');
+      await expect(card(page)).toContainText('numa janela por cima da tela');
+
+      await card(page).getByRole('button', { name: 'Próximo' }).click();
+      await expect(card(page).getByRole('heading', { name: 'Validar o alerta' })).toBeVisible();
+      await expect(page).toHaveURL(/\?alerta=/);
+      await spotlit('[data-tour="alerta-validacao"]');
+      await expect(card(page)).toContainText('Na janela do alerta');
+
+      // O passo seguinte é uma análise: a janela do detalhe fecha, e o tour segue.
+      await card(page).getByRole('button', { name: 'Próximo' }).click();
+      await expect(card(page).getByRole('heading', { name: 'Análise: MITRE ATT&CK' })).toBeVisible();
+      await expect(detail).toHaveCount(0);
+      await currentStep(page);
+      expect(errors).toEqual([]);
+    });
+  }
+
   test('"Fazer o tour" na faixa reabre o tour; Esc encerra e o foco volta ao botão', async ({ page }) => {
     await skipDemoTour(page);
     await page.goto('/');

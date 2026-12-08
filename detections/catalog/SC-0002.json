@@ -1,7 +1,7 @@
 {
   "id": "SC-0002",
   "title": "Força bruta e adivinhação de senha",
-  "goal": "Detectar tentativas repetidas de login de um mesmo endereço ou espalhadas: no console da AWS, em porta de administração remota vista nos flow logs, nas rotas de login atrás do balanceador (inclusive a força bruta lenta, somando todos os endereços em horas, contra o normal da rota) e do Cloudflare e nos logins das instâncias com agente. Inclui a falha seguida de sucesso, que pode indicar que a senha foi descoberta.",
+  "goal": "Detectar tentativas repetidas de login de um mesmo endereço ou espalhadas: no console da AWS, em porta de administração remota vista nos flow logs, nas rotas de login atrás do balanceador (inclusive a força bruta lenta, somando todos os endereços em horas, contra o normal da rota) e do Cloudflare e nos logins das instâncias com agente. Inclui a falha seguida de sucesso, que pode indicar que a senha foi descoberta; quando o mesmo endereço passou pela recuperação de senha entre as falhas e o sucesso, nos logs do balanceador, o alerta desce dois degraus, porque parece alguém que esqueceu a senha.",
   "logSources": ["cloudtrail", "vpc_flow", "cloudflare_waf", "alb", "wazuh_agent"],
   "rules": [
     "80254",
@@ -76,7 +76,7 @@
     "techniques": ["T1078", "T1110", "T1110.004"]
   },
   "severity": "critical",
-  "expectedResponse": "Identificar o endereço de origem e o usuário alvo. Se houve sucesso depois das falhas, tratar como conta comprometida: trocar a senha, encerrar as sessões e revisar o que a conta fez. Sem sucesso, avaliar bloquear o endereço no WAF ou no firewall e conferir se a rota de login tem limite de taxa e MFA.",
+  "expectedResponse": "Identificar o endereço de origem e o usuário alvo. Se houve sucesso depois das falhas, tratar como conta comprometida: trocar a senha, encerrar as sessões e revisar o que a conta fez. Com a nota de senha redefinida, confirmar com o dono da conta que foi ele quem pediu a redefinição. Sem sucesso, avaliar bloquear o endereço no WAF ou no firewall e conferir se a rota de login tem limite de taxa e MFA.",
   "owner": "Equipe SOC da Verax",
   "state": "em_teste",
   "quietExpected": false,

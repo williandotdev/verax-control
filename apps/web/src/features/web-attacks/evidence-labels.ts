@@ -36,6 +36,8 @@ const NOTE_TEXTS: Readonly<Record<string, string>> = {
     'O uso de uma conta válida é uma possibilidade, não uma constatação. Confira na sua aplicação.',
   client_not_direct: 'O endereço é de uma CDN, de um proxy ou de rede privada: nenhum visitante é apontado.',
   bytes_include_headers: 'Os bytes de cada amostra incluem os cabeçalhos da resposta.',
+  password_reset:
+    'Senha redefinida: o endereço passou pela recuperação de senha entre as falhas e o sucesso, o que parece alguém que esqueceu a senha. Por isso a severidade foi reduzida. Confira se a redefinição foi pedida pelo dono da conta.',
   above_baseline:
     'A contagem passou muito do normal desta rota para o horário (a mesma hora dos 7 dias anteriores).',
   new_agent:

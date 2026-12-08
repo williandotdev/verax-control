@@ -75,6 +75,7 @@ const EVIDENCE_NOTES = [
   'valid_account_possible',
   'client_not_direct',
   'bytes_include_headers',
+  'password_reset',
   'above_baseline',
   'new_agent',
   'new_country',

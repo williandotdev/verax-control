@@ -101,6 +101,16 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'triage.bulk.continue': 'Retomou uma triagem em massa',
   'triage.bulk.replay': 'Repetiu um pedido de triagem em massa (nada mudou)',
   'agents.install_instructions.view': 'Viu as instruções de instalação dos agentes',
+  // Casos de uso: as regras e as listas exclusivas do cliente e o "Pedir à Verax" de uma sugestão.
+  'detection_rule.create': 'Criou regra de detecção exclusiva do cliente',
+  'detection_rule.update': 'Alterou regra de detecção exclusiva do cliente',
+  'detection_rule.delete': 'Apagou regra de detecção exclusiva do cliente',
+  'detection_list.create': 'Criou lista das regras do cliente',
+  'detection_list.update': 'Alterou lista das regras do cliente',
+  'detection_list.delete': 'Apagou lista das regras do cliente',
+  'detection_list.entries_add': 'Incluiu valores numa lista das regras do cliente',
+  'detection_list.entry_delete': 'Tirou um valor de uma lista das regras do cliente',
+  'detection_coverage.request': 'Pediu à Verax uma sugestão dos casos de uso',
 };
 
 export function actionLabel(action: string): string {

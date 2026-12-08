@@ -140,21 +140,34 @@ describe('Detecções: o mapa de origens no topo', () => {
     expect(asked).toBe(0);
   });
 
-  it('por um link direto (alerta, incidente ou análise) começa recolhido; abrir um alerta na tela não o recolhe', async () => {
-    for (const path of [`/?alerta=${FINDING}`, `/?incidente=${INCIDENT}`, '/?analise=mitre']) {
-      mockMedia((query) => query === SIDE_PANEL_QUERY);
-      renderAt(path);
+  it(
+    'por um link direto (alerta, incidente ou análise) começa recolhido; abrir um alerta na tela não o recolhe',
+    { timeout: 40_000 },
+    async () => {
+      // Com o detalhe aberto, a faixa fica por trás da janela, fora da árvore de acessibilidade: achada pelo marcador do tour,
+      // e aberta ou recolhida pelo `aria-expanded` do botão dela.
+      const behind = () =>
+        waitFor(() => {
+          const element = document.querySelector<HTMLElement>('[data-tour="deteccoes-origens"]');
+          expect(element?.querySelector('button[aria-expanded]')).toBeTruthy();
+          return element as HTMLElement;
+        }, SLOW);
+      const expanded = (region: HTMLElement) =>
+        region.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded');
+      for (const path of [`/?alerta=${FINDING}`, `/?incidente=${INCIDENT}`, '/?analise=mitre']) {
+        mockMedia((query) => query === SIDE_PANEL_QUERY);
+        renderAt(path);
+        expect(expanded(await behind()), path).toBe('false');
+        cleanup();
+      }
+      const router = renderAt('/');
       const region = await findBand();
-      expect(within(region).getByRole('button', { name: /^Mostrar/ }), path).toBeInTheDocument();
-      cleanup();
-    }
-    const router = renderAt('/');
-    const region = await findBand();
-    const [alert] = await screen.findAllByRole('button', { name: /^Abrir o alerta/ }, SLOW);
-    await userEvent.click(alert as HTMLElement);
-    await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
-    expect(within(region).getByRole('button', { name: /^Recolher/ })).toBeInTheDocument();
-  });
+      const [alert] = await screen.findAllByRole('button', { name: /^Abrir o alerta/ }, SLOW);
+      await userEvent.click(alert as HTMLElement);
+      await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
+      expect(expanded(region)).toBe('true');
+    },
+  );
 });
 
 describe('Detecções: a lista', () => {
@@ -446,7 +459,7 @@ describe('Detecções abaixo de 1280 px (R-08)', () => {
 });
 
 describe('Detecções: o detalhe e a triagem', () => {
-  it('o incidente abre na gaveta (tela estreita), com o resumo, o tratamento e a linha do tempo; o status muda ali', async () => {
+  it('o incidente abre na janela do detalhe, com o resumo, o tratamento e a linha do tempo; o status muda ali', async () => {
     const router = renderAt('/?visao=incidentes');
     await userEvent.click(
       await within(await list()).findByRole('button', {
@@ -460,7 +473,7 @@ describe('Detecções: o detalhe e a triagem', () => {
     expect(within(dialog).getByRole('heading', { name: /Linha do tempo \(3 alertas\)/ })).toBeInTheDocument();
     expect(within(dialog).getByText(/confirmado por Equipe Verax/)).toBeInTheDocument();
     await userEvent.selectOptions(within(dialog).getByLabelText('Status'), 'resolved');
-    // A lista atrás da gaveta (escondida do leitor de tela enquanto ela está aberta) já mostra o status novo.
+    // A lista atrás da janela (escondida do leitor de tela enquanto ela está aberta) já mostra o status novo.
     await waitFor(() => {
       const table = screen.getByRole('table', { name: /^Incidentes do cliente/, hidden: true });
       const row = within(table)
@@ -468,7 +481,7 @@ describe('Detecções: o detalhe e a triagem', () => {
         .closest('tr') as HTMLElement;
       expect(row).toHaveTextContent('Resolvido');
     });
-    // Um alerta da linha do tempo abre no mesmo painel.
+    // Um alerta da linha do tempo abre na mesma janela.
     await userEvent.click(within(dialog).getAllByRole('link')[0] as HTMLElement);
     await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
     await userEvent.keyboard('{Escape}');
@@ -634,20 +647,106 @@ describe('Detecções: o detalhe e a triagem', () => {
     },
   );
 
-  it('na tela larga, o detalhe fica ao lado da lista; Esc fecha e o foco volta para o item', async () => {
-    mockMedia((query) => query === '(min-width: 80rem)');
+  it('na tela larga, o detalhe abre numa janela por cima, com o radar por trás; Esc fecha e o foco volta para o item', async () => {
+    mockMedia((query) => query === SIDE_PANEL_QUERY);
     const router = renderAt('/?visao=incidentes');
     const open = await within(await list()).findByRole('button', {
       name: /^Abrir o incidente: Atividade suspeita com a chave/,
     });
     await userEvent.click(open);
-    const aside = await screen.findByRole('complementary', { name: /Atividade suspeita com a chave/ });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(within(aside).getByRole('heading', { level: 2 })).toHaveFocus());
+    const dialog = await screen.findByRole('dialog', { name: /Atividade suspeita com a chave/ });
+    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 2 })).toHaveFocus());
+    // O radar fica no lugar, por trás da janela (fora da árvore de acessibilidade enquanto ela está aberta).
+    expect(
+      screen.getByRole('region', { name: 'Radar das últimas 24 horas', hidden: true }),
+    ).toBeInTheDocument();
     expect(open).toHaveAttribute('aria-current', 'true');
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(search(router).get('incidente')).toBeNull());
     await waitFor(() => expect(open).toHaveFocus());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('"Anterior" e "Próximo" passam ao vizinho da lista sem fechar; ao fechar, o foco vai para o último aberto', async () => {
+    const router = renderAt('/');
+    const openers = within(await list()).getAllByRole('button', { name: /^Abrir o alerta: / });
+    const [first, second] = openers as [HTMLElement, HTMLElement];
+    await userEvent.click(first);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
+    const firstId = search(router).get('alerta');
+    // "1 de 20" à vista; o leitor de tela ouve "Alerta 1 de 20 nesta página da lista".
+    const position = (n: number) =>
+      within(dialog).getByText(
+        (_, element) =>
+          element?.tagName === 'P' &&
+          element.textContent === `Alerta ${n} de ${openers.length} nesta página da lista`,
+      );
+    expect(position(1)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Alerta anterior' })).toBeDisabled();
+
+    const next = within(dialog).getByRole('button', { name: 'Próximo alerta' });
+    await userEvent.click(next);
+    await waitFor(() => expect(search(router).get('alerta')).not.toBe(firstId));
+    // A mesma janela, o foco no botão (para passar de novo) e a lista marcando o aberto.
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(next).toHaveFocus();
+    expect(position(2)).toBeInTheDocument();
+    await waitFor(() => expect(second).toHaveAttribute('aria-current', 'true'));
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Alerta anterior' }));
+    await waitFor(() => expect(search(router).get('alerta')).toBe(firstId));
+    await userEvent.click(next);
+    await waitFor(() => expect(search(router).get('alerta')).not.toBe(firstId));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(search(router).get('alerta')).toBeNull());
+    await waitFor(() => expect(second).toHaveFocus());
+  });
+
+  it('na fila "a validar", o alerta decidido sai da lista e "Próximo" continua, levando ao seguinte', async () => {
+    const router = renderAt('/?visao=alertas&status=new');
+    const openers = within(await list()).getAllByRole('button', { name: /^Abrir o alerta: / });
+    expect(openers.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = openers as [HTMLElement, HTMLElement];
+    const nextTitle = second.getAttribute('aria-label')?.replace(/^Abrir o alerta: /, '') ?? '';
+    await userEvent.click(first);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(search(router).get('alerta')).not.toBeNull());
+    const firstId = search(router).get('alerta');
+    const decision = await within(dialog).findByRole('region', { name: 'O que você decide?' }, SLOW);
+    await userEvent.click(within(decision).getByRole('button', { name: 'Ainda não sei' }));
+
+    // A lista relida já não tem o alerta (ele saiu do filtro), e a janela continua com "Anterior" e "Próximo".
+    expect(
+      await within(dialog).findByText(
+        (_, element) =>
+          element?.tagName === 'P' && element.textContent === 'Alerta: Fora da lista com os filtros de agora',
+        undefined,
+        SLOW,
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Alerta anterior' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Próximo alerta' }));
+    await waitFor(() => expect(search(router).get('alerta')).not.toBe(firstId));
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    await screen.findByRole('dialog', { name: nextTitle }, SLOW);
+    // O seguinte é agora o primeiro da lista relida.
+    expect(
+      within(dialog).getByText(
+        (_, element) =>
+          element?.tagName === 'P' &&
+          /^Alerta 1 de \d+ nesta página da lista$/.test(element.textContent ?? ''),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('aberto por um link direto, fora da lista da tela, a janela não tem "Anterior" nem "Próximo"', async () => {
+    renderAt(`/?visao=incidentes&alerta=${BUCKET_ALERT}`);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Política de bucket alterada para permitir leitura pública',
+    });
+    expect(within(dialog).queryByRole('button', { name: 'Próximo alerta' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Alerta anterior' })).toBeNull();
   });
 });
 
@@ -918,38 +1017,46 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     server.events.removeAllListeners();
   });
 
-  it('trocar a análise não mexe na lista, nos filtros nem no detalhe aberto', async () => {
+  it('o detalhe abre por cima da análise; fechar volta a ela, com os mesmos filtros', async () => {
     desktop();
-    const router = renderAt(`/?severidade=critical&alerta=${FINDING}`);
-    await screen.findByRole('complementary', { name: /desligar a trilha/ });
-    await userEvent.click(screen.getByRole('tab', { name: 'Regras' }));
-    await waitFor(() => expect(search(router).get('analise')).toBe('regras'));
+    const router = renderAt(`/?severidade=critical&analise=regras&alerta=${FINDING}`);
+    const dialog = await screen.findByRole('dialog', { name: /desligar a trilha/ });
+    expect(
+      await screen.findByRole('table', { name: 'Regras que mais dispararam', hidden: true }),
+    ).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Fechar o detalhe' }));
+    await waitFor(() => expect(search(router).get('alerta')).toBeNull());
+    expect(search(router).get('analise')).toBe('regras');
     expect(search(router).get('severidade')).toBe('critical');
-    expect(search(router).get('alerta')).toBe(FINDING);
-    expect(await screen.findByRole('table', { name: 'Regras que mais dispararam' })).toBeInTheDocument();
-    // O detalhe continua no lugar do radar; de volta à "Lista", a lista com os mesmos filtros.
-    expect(screen.getByRole('complementary', { name: /desligar a trilha/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Regras' })).toHaveAttribute('aria-selected', 'true');
     await userEvent.click(screen.getByRole('tab', { name: 'Lista' }));
     await waitFor(() => expect(search(router).get('analise')).toBeNull());
     expect(await list()).toBeInTheDocument();
     expect(search(router).get('severidade')).toBe('critical');
   });
 
-  it('o detalhe abre no lugar do radar e, ao fechar, o radar volta', async () => {
+  it('o ponto do radar abre a janela, e o radar fica no lugar; ao fechar, o foco volta ao ponto', async () => {
     desktop();
     const router = renderAt('/?analise=mitre');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
-    await userEvent.click(within(radar).getAllByRole('link')[0] as HTMLElement);
+    const point = within(radar).getAllByRole('link')[0] as HTMLElement;
+    await userEvent.click(point);
     await waitFor(() => expect(search(router).get('alerta') ?? search(router).get('incidente')).toBeTruthy());
-    // A análise aberta continua a mesma.
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // A análise aberta continua a mesma, e o radar continua na tela, por trás da janela.
     expect(search(router).get('analise')).toBe('mitre');
-    expect(screen.queryByRole('region', { name: 'Radar das últimas 24 horas' })).toBeNull();
-    expect(screen.getByRole('tab', { name: 'MITRE ATT&CK' })).toHaveAttribute('aria-selected', 'true');
+    expect(radar).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'MITRE ATT&CK', hidden: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await userEvent.click(await screen.findByRole('button', { name: 'Fechar o detalhe' }));
-    expect(await screen.findByRole('region', { name: 'Radar das últimas 24 horas' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('region', { name: 'Radar das últimas 24 horas' })).toBe(radar);
+    await waitFor(() => expect(point).toHaveFocus());
   });
 
-  it('com o resumo recolhido, a lista e o detalhe ficam lado a lado, com o resumo no topo', async () => {
+  it('com o resumo recolhido, o detalhe abre na mesma janela, com o resumo no topo, por trás', async () => {
     desktop();
     renderAt('/');
     const strip = await screen.findByRole('region', { name: 'Situação agora' });
@@ -957,8 +1064,10 @@ describe('Detecções no computador: a lista ao lado do radar', () => {
     await userEvent.click(
       within(await list()).getByRole('button', { name: /^Abrir o alerta: Tentativa de desligar/ }),
     );
-    expect(await screen.findByRole('complementary', { name: /desligar a trilha/ })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Situação agora' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /desligar a trilha/ })).toBeInTheDocument();
+    // O resumo continua no topo da página, por trás da janela.
+    expect(strip).toBeInTheDocument();
+    expect(strip.querySelector('button[aria-expanded]')).toHaveAttribute('aria-expanded', 'false');
     window.localStorage.clear();
   });
 
@@ -1150,12 +1259,12 @@ describe('Detecções: análise e exportação', () => {
     });
   });
 
-  it('tela estreita: um ponto do radar aberto numa aba de análise volta para a lista, onde o detalhe aparece', async () => {
+  it('tela estreita: um ponto do radar aberto numa aba de análise abre a janela por cima da análise', async () => {
     const router = renderAt('/?analise=mitre');
     const radar = await screen.findByRole('region', { name: 'Radar das últimas 24 horas' });
     await userEvent.click(within(radar).getAllByRole('link')[0] as HTMLElement);
-    await waitFor(() => expect(search(router).get('analise')).toBeNull());
-    expect(search(router).get('alerta') ?? search(router).get('incidente')).toBeTruthy();
+    await waitFor(() => expect(search(router).get('alerta') ?? search(router).get('incidente')).toBeTruthy());
+    expect(search(router).get('analise')).toBe('mitre');
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
@@ -1207,6 +1316,61 @@ describe('Detecções: análise e exportação', () => {
     expect(text).not.toContain('"Alto"');
     // Na visão Incidentes, só os incidentes: nenhum alerta avulso.
     expect(text).not.toContain('"Alerta";');
+  });
+
+  /** O arquivo baixado pela exportação em OCSF, já separado em registros. */
+  async function ocsfDownload(path: string, me = demoMe('analista_cliente')) {
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:teste';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    renderAt(path, { me });
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Exportar (OCSF)' }));
+    expect(
+      await screen.findByText(/^\d+ registros? exportados? em OCSF 1\.10\.0, do período inteiro/),
+    ).toBeInTheDocument();
+    const blob = blobs[0] as Blob;
+    expect(blob.type).toBe('application/x-ndjson');
+    const text = await blob.text();
+    const link = click.mock.contexts[0] as HTMLAnchorElement;
+    return {
+      text,
+      file: link.download,
+      records: text
+        .split('\n')
+        .filter((line) => line !== '')
+        .map((line) => JSON.parse(line) as Record<string, unknown> & { class_uid: number }),
+    };
+  }
+
+  it('exporta em OCSF (JSON Lines) os alertas do período, sem o evento bruto', async () => {
+    const me = demoMe('analista_cliente');
+    const { text, file, records } = await ocsfDownload('/?visao=alertas&severidade=critical', me);
+    expect(file).toMatch(/^verax-ocsf-alertas-\d{4}-\d{2}-\d{2}\.jsonl$/);
+    expect(records.length).toBeGreaterThan(1);
+    // Alertas (Detection Finding) e, se houver, vulnerabilidades (Vulnerability Finding), todos do cliente da sessão.
+    expect(records.every((record) => [2004, 2002].includes(record.class_uid))).toBe(true);
+    expect(records.some((record) => record.class_uid === 2004)).toBe(true);
+    for (const record of records) {
+      expect(record).toMatchObject({ category_uid: 2, metadata: { tenant_uid: me.scopeTenantId } });
+    }
+    // O período inteiro: a severidade escolhida na tela não filtra o arquivo.
+    expect(records.some((record) => record['severity_id'] !== 5)).toBe(true);
+    expect(text).not.toMatch(/"raw_data"|"rawEvent"/);
+  });
+
+  it('na visão Incidentes, exporta os incidentes como Incident Finding', async () => {
+    const { file, records } = await ocsfDownload('/?visao=incidentes');
+    expect(file).toMatch(/^verax-ocsf-incidentes-/);
+    expect(records.length).toBeGreaterThan(0);
+    expect(records.every((record) => record.class_uid === 2005)).toBe(true);
+    expect(records.map((record) => (record['unmapped'] as { incident_uid: string }).incident_uid)).toContain(
+      INCIDENT,
+    );
   });
 
   it('a análise só aparece para quem lê relatórios', async () => {

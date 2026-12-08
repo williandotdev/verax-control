@@ -2,6 +2,7 @@ import type { PrismaService } from '../../common/prisma/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { MINUTE_MS, SLOT_MS } from '../limits.js';
 import { TRAFFIC_COUNTERS, type TrafficClass, type TrafficCounter, type TrafficDelta } from '../traffic.js';
+import { SuspectOriginStore } from './suspect-origin-store.js';
 
 export {
   TRAFFIC_CLASSES,
@@ -15,7 +16,8 @@ export {
 
 /**
  * O tráfego por país de cada balanceador (o mapa): contagens por intervalo de 5 minutos (`WebTrafficSlot`, 48 h) e por hora
- * (`WebTrafficHour`, até 35 dias). Nunca IP, caminho nem host: só o país, a classe do cliente e os números.
+ * (`WebTrafficHour`, até 35 dias). Nunca IP, caminho nem host: só o país, a classe do cliente e os números. Quem sondou,
+ * usou ferramenta ou falhou no login fica à parte, só o agregado por hora (`suspect-origin-store.ts`).
  *
  * **Cada requisição conta uma vez.** A soma de um objeto (`add`) é feita na transação que grava a linha dele no registro
  * (`web-object-ledger.ts`): o objeto relido acha a linha e não soma, e a transação desfeita desfaz as duas.
@@ -92,7 +94,12 @@ export function trafficHourCutoff(now: Date): Date {
 }
 
 export class WebTrafficStore {
-  constructor(private readonly prisma: PrismaService) {}
+  /** As origens suspeitas por hora e país (a lista do mapa): somadas na mesma transação do tráfego. */
+  readonly origins: SuspectOriginStore;
+
+  constructor(private readonly prisma: PrismaService) {
+    this.origins = new SuspectOriginStore(prisma);
+  }
 
   /**
    * Soma as contagens, na transação do chamador: a que gravou a linha do objeto no registro, e só se ela é nova
@@ -106,7 +113,7 @@ export class WebTrafficStore {
       await tx.$executeRaw`
         INSERT INTO "WebTrafficSlot" AS held (
           "tenantId", "sourceId", "slotStart", "country", "clientClass",
-          "requests", "blocked", "clientErrors", "serverErrors", "flagged"
+          "requests", "blocked", "clientErrors", "serverErrors", "flagged", "loginFailures"
         )
         SELECT * FROM unnest(
           ${chunk.map((row) => row.tenantId)}::uuid[],
@@ -118,14 +125,16 @@ export class WebTrafficStore {
           ${counts('blocked')}::bigint[],
           ${counts('clientErrors')}::bigint[],
           ${counts('serverErrors')}::bigint[],
-          ${counts('flagged')}::bigint[]
+          ${counts('flagged')}::bigint[],
+          ${counts('loginFailures')}::bigint[]
         )
         ON CONFLICT ("tenantId", "sourceId", "slotStart", "country", "clientClass") DO UPDATE SET
           "requests" = held."requests" + EXCLUDED."requests",
           "blocked" = held."blocked" + EXCLUDED."blocked",
           "clientErrors" = held."clientErrors" + EXCLUDED."clientErrors",
           "serverErrors" = held."serverErrors" + EXCLUDED."serverErrors",
-          "flagged" = held."flagged" + EXCLUDED."flagged"`;
+          "flagged" = held."flagged" + EXCLUDED."flagged",
+          "loginFailures" = held."loginFailures" + EXCLUDED."loginFailures"`;
     }
   }
 
@@ -160,11 +169,11 @@ export class WebTrafficStore {
       ), summed AS (
         INSERT INTO "WebTrafficHour" AS held (
           "tenantId", "sourceId", "hourStart", "country", "clientClass",
-          "requests", "blocked", "clientErrors", "serverErrors", "flagged"
+          "requests", "blocked", "clientErrors", "serverErrors", "flagged", "loginFailures"
         )
         SELECT "tenantId", "sourceId", ${hour}::timestamptz, "country", "clientClass",
           sum("requests")::bigint, sum("blocked")::bigint, sum("clientErrors")::bigint,
-          sum("serverErrors")::bigint, sum("flagged")::bigint
+          sum("serverErrors")::bigint, sum("flagged")::bigint, sum("loginFailures")::bigint
         FROM moved
         GROUP BY "tenantId", "sourceId", "country", "clientClass"
         ORDER BY "country", "clientClass"
@@ -173,7 +182,8 @@ export class WebTrafficStore {
           "blocked" = held."blocked" + EXCLUDED."blocked",
           "clientErrors" = held."clientErrors" + EXCLUDED."clientErrors",
           "serverErrors" = held."serverErrors" + EXCLUDED."serverErrors",
-          "flagged" = held."flagged" + EXCLUDED."flagged"
+          "flagged" = held."flagged" + EXCLUDED."flagged",
+          "loginFailures" = held."loginFailures" + EXCLUDED."loginFailures"
       )
       SELECT count(*)::int AS moved FROM moved`;
     return rows[0]?.moved ?? 0;
@@ -194,6 +204,16 @@ export class WebTrafficStore {
       }
     }
     return moved;
+  }
+
+  /** Deixa só as maiores origens suspeitas de cada país em cada hora fechada (a tarefa `web-logs` chama de hora em hora). */
+  async pruneOrigins(now: Date, tenantIds?: readonly string[], signal?: AbortSignal): Promise<number> {
+    let deleted = 0;
+    for (const tenantId of await this.tenants(tenantIds)) {
+      signal?.throwIfAborted();
+      deleted += await this.origins.prune(tenantId, now);
+    }
+    return deleted;
   }
 
   /** A hora mais antiga, de um balanceador, que já passou dos 35 dias, ou null. */
@@ -254,17 +274,18 @@ export class WebTrafficStore {
       SELECT "country", "clientClass",
         sum("requests")::bigint AS "requests", sum("blocked")::bigint AS "blocked",
         sum("clientErrors")::bigint AS "clientErrors", sum("serverErrors")::bigint AS "serverErrors",
-        sum("flagged")::bigint AS "flagged"
+        sum("flagged")::bigint AS "flagged", sum("loginFailures")::bigint AS "loginFailures"
       FROM (
         SELECT "country", "clientClass", sum("requests") AS "requests", sum("blocked") AS "blocked",
-          sum("clientErrors") AS "clientErrors", sum("serverErrors") AS "serverErrors", sum("flagged") AS "flagged"
+          sum("clientErrors") AS "clientErrors", sum("serverErrors") AS "serverErrors", sum("flagged") AS "flagged",
+          sum("loginFailures") AS "loginFailures"
         FROM "WebTrafficSlot"
         WHERE "tenantId" = ${tenantId}::uuid
           AND "slotStart" >= ${from}::timestamptz AND "slotStart" < ${to}::timestamptz
         GROUP BY "country", "clientClass"
         UNION ALL
         SELECT "country", "clientClass", sum("requests"), sum("blocked"), sum("clientErrors"), sum("serverErrors"),
-          sum("flagged")
+          sum("flagged"), sum("loginFailures")
         FROM "WebTrafficHour"
         WHERE "tenantId" = ${tenantId}::uuid
           AND "hourStart" >= ${fromHour}::timestamptz AND "hourStart" < ${toHour}::timestamptz

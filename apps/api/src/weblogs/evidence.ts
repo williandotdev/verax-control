@@ -59,6 +59,8 @@ export const EVIDENCE_NOTES = [
   'client_not_direct',
   /** O balanceador conta os cabeçalhos em `bytes`. */
   'bytes_include_headers',
+  /** O cliente passou pela recuperação de senha entre as falhas e o sucesso: a 990406 desceu dois degraus. */
+  'password_reset',
   /** A contagem passou do normal da rota (a mesma hora dos 7 dias anteriores, `api-history.ts`). */
   'above_baseline',
   /** Família de User-Agent de automação sem histórico na rota nos últimos 30 dias. */

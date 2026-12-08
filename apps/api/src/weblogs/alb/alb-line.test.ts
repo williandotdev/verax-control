@@ -55,6 +55,22 @@ describe('linha do log de acesso do ALB', () => {
     expect(parsed(albLine({ actions: '-' })).blocked).toBe(false);
   });
 
+  it('a linha barrada pelo WAF, com prioridade -1 e sem alvo, não é ambígua e conta o bloqueio', () => {
+    for (const priority of ['-1', '-', '0', '50000']) {
+      const line = parsed(
+        albLine({ status: 403, target: '-', targetGroup: '-', priority, actions: 'waf', fields: 30 }),
+      );
+      expect(line).toMatchObject({ blocked: true, ambiguous: false, domainName: 'loja.exemplo.com.br' });
+    }
+    // Só o -1: nenhum outro negativo, nem número longo demais.
+    for (const priority of ['-2', '--', '-10', '1234567']) {
+      expect(parsed(albLine({ priority, actions: 'waf' }))).toMatchObject({
+        blocked: false,
+        ambiguous: true,
+      });
+    }
+  });
+
   it('IPv6: a porta vem depois do último dois-pontos', () => {
     expect(parsed(albLine({ client: '2001:db8::1' })).clientIp).toBe('2001:db8::1');
     expect(parsed(albLine({ client: '[2001:db8::1]' })).clientIp).toBe('2001:db8::1');
