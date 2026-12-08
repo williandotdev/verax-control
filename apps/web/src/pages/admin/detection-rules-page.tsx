@@ -10,6 +10,7 @@ import {
   DETECTION_OBSERVE_DEFAULT_HOURS,
   DETECTION_SCENARIO_STATE_LABELS,
   DETECTION_STATUS_CLASSES,
+  DETECTION_TUNING_SCENARIOS,
   DETECTION_UA_SELECTORS,
   type DetectionCoverage,
   type DetectionHttpMethod,
@@ -17,12 +18,18 @@ import {
   type DetectionListKind,
   type DetectionListPurpose,
   detectionListCreateSchema,
+  detectionListUpdateSchema,
   type DetectionRule,
   type DetectionRuleKind,
   detectionRuleCreateSchema,
   type DetectionStatusClass,
+  type DetectionTuning,
+  type DetectionTuningScenario,
   type DetectionUaSelector,
+  type IocMatchSpec,
+  loginTuningEffects,
   mitreTacticsOfTechnique,
+  type RouteRateSpec,
   routeGlobOfSuggestion,
   type SharedIntelStatus,
 } from '@verax/shared';
@@ -39,11 +46,7 @@ import { Tag, ToneBadge } from '@/components/ui/status';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { AdminShell, ConfirmButton, FormError, SelectInput, TextAreaField } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
-import {
-  isCoverageUnavailable,
-  useCoverageRequest,
-  useDetectionCoverage,
-} from '@/features/detection-coverage/coverage-api';
+import { isCoverageUnavailable, useDetectionCoverage } from '@/features/detection-coverage/coverage-api';
 import {
   SITUATION_HINTS,
   SITUATION_ORDER,
@@ -66,7 +69,9 @@ import {
   useDetectionListEntries,
   useDetectionLists,
   useDetectionRules,
+  useDetectionTunings,
   useSharedIntel,
+  useUpdateDetectionList,
   useUpdateDetectionRule,
 } from '@/features/detection-rules/detection-rules-api';
 import {
@@ -78,43 +83,53 @@ import {
   ruleState,
   ruleSummary,
 } from '@/features/detection-rules/detection-rules-labels';
+import { TuningForm, TuningSummary } from '@/features/detection-rules/tuning-panel';
 import { TACTIC_LABELS } from '@/features/reports/labels';
 import { useMe } from '@/features/session/session';
 import { formatRelative } from '@/lib/format';
 
 type Open =
-  | { type: 'new-rule'; initial?: RuleDraft }
+  | { type: 'new-rule'; initial?: RuleDraft; implementing?: boolean }
   | { type: 'rule'; id: string }
+  | { type: 'edit-rule'; id: string }
   | { type: 'new-list' }
   | { type: 'list'; id: string }
-  | { type: 'scenario'; id: string };
+  | { type: 'scenario'; id: string }
+  | { type: 'tuning'; scenarioId: DetectionTuningScenario };
 
 const LEVELS = [5, 6, 7, 8, 9, 10, 11, 12].map((level) => ({
   value: String(level),
   label: levelLabel(level),
 }));
 
+const TUNABLE: ReadonlySet<string> = new Set(DETECTION_TUNING_SCENARIOS);
+
 /**
  * Casos de uso (pedido do responsável de 04/12/2026: "os casos de uso padrão de mercado e os exclusivos do cliente, e
  * sugestões para implementar, de forma simples"). Três partes: o padrão da Verax (o catálogo da Cobertura de detecção,
- * por objetivo, com o MITRE e a situação neste cliente), os exclusivos deste cliente (os limites por rota e as listas de
- * IOCs, cadastrados pela equipe da Verax) e as sugestões (o cliente pede à Verax; a Verax cria a regra). Os
- * administradores do cliente veem tudo; só a Verax muda as regras.
+ * por objetivo, com o MITRE e a situação neste cliente), os exclusivos deste cliente (os limites por rota, as listas de
+ * IOCs e os casos de uso do padrão com parâmetros ajustados) e as sugestões. Desde 08/12/2026, "Implementar" no lugar do
+ * "Pedir à Verax": o administrador do cliente e a equipe da Verax implementam a sugestão (os parâmetros, a regra, a
+ * lista), e tudo fica editável depois. Num servidor de antes (os parâmetros respondem 404), só a Verax grava.
  */
 export function DetectionRulesPage() {
   const { data: me } = useMe();
   const scoped = me?.scopeTenantId !== null && me !== undefined;
   const reader = me !== undefined && canReadDetectionRules(me.role);
-  const canWrite = me?.permissions.includes('tenants:write') === true;
   const rules = useDetectionRules(scoped && reader);
   const lists = useDetectionLists(scoped && reader);
   const sharedIntel = useSharedIntel(scoped && reader);
   const coverage = useDetectionCoverage(scoped && reader);
+  const tunings = useDetectionTunings(scoped && reader);
   // O nó do cliente ainda numa versão sem a cobertura (404): aviso, não erro; os exclusivos seguem.
   const unavailable = isCoverageUnavailable(coverage.error);
+  // Sem os parâmetros (404), o servidor é de antes: só a equipe da Verax grava nele (`tenants:write`).
+  const oldServer = isCoverageUnavailable(tunings.error);
+  const canWrite = tunings.data?.canWrite ?? me?.permissions.includes('tenants:write') === true;
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const allLists = lists.data?.items ?? [];
+  const tuningItems = tunings.data?.items ?? [];
 
   if (me !== undefined && !reader) {
     return (
@@ -187,22 +202,38 @@ export function DetectionRulesPage() {
     .filter((scenario) => !scenario.perCustomer)
     .sort((a, b) => SITUATION_ORDER[a.situation] - SITUATION_ORDER[b.situation]);
   const detectors = scenarios.filter((scenario) => scenario.perCustomer);
-  const rule = open?.type === 'rule' ? rules.data?.items.find((item) => item.id === open.id) : undefined;
+  const scenarioTitle = (id: string): string =>
+    scenarios.find((item) => item.id === id)?.title ?? `Caso de uso ${id}`;
+  const rule =
+    open?.type === 'rule' || open?.type === 'edit-rule'
+      ? rules.data?.items.find((item) => item.id === open.id)
+      : undefined;
   const list = open?.type === 'list' ? allLists.find((item) => item.id === open.id) : undefined;
   const scenario = open?.type === 'scenario' ? scenarios.find((item) => item.id === open.id) : undefined;
+  const tuning =
+    open?.type === 'tuning' ? tuningItems.find((item) => item.scenarioId === open.scenarioId) : undefined;
+  const tuned = tuningItems.filter((item) => item.tuning !== null);
+  // Um caso de uso com parâmetros, com a fonte ligada e ainda no padrão, vira sugestão de implementar.
+  const tuningSuggestions = canWrite
+    ? tuningItems.filter((item) => item.tuning === null && item.sourceOn)
+    : [];
   const title =
     open?.type === 'new-rule'
       ? 'Nova regra'
       : open?.type === 'new-list'
         ? 'Nova lista'
-        : (rule?.name ?? list?.name ?? scenario?.title ?? '');
+        : open?.type === 'edit-rule'
+          ? `Editar: ${rule?.name ?? ''}`
+          : tuning !== undefined
+            ? scenarioTitle(tuning.scenarioId)
+            : (rule?.name ?? list?.name ?? scenario?.title ?? '');
 
   return (
     <AdminShell
       title="Casos de uso"
       description="O que a Verax detecta neste cliente: os casos de uso do padrão da Verax, as regras exclusivas deste cliente e sugestões do que implementar."
     >
-      <CoverageSummary coverage={coverage.data} />
+      <CoverageSummary coverage={coverage.data} extraSuggestions={tuningSuggestions.length} />
       <section aria-labelledby="casos-padrao" className="space-y-2">
         <div className="space-y-1">
           <h2 id="casos-padrao" className="text-lg font-semibold">
@@ -210,8 +241,8 @@ export function DetectionRulesPage() {
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">
             Casos de uso de mercado mantidos pela Verax, cada um com um objetivo de detecção, as táticas do
-            MITRE ATT&CK e a situação neste cliente. Clique num caso para ver o objetivo, as fontes e o que
-            fazer.
+            MITRE ATT&CK e a situação neste cliente. Clique num caso para ver o objetivo, as fontes, os
+            parâmetros e o que fazer.
           </p>
         </div>
         {unavailable ? (
@@ -252,8 +283,8 @@ export function DetectionRulesPage() {
               Exclusivos deste cliente
             </h2>
             <p className="max-w-3xl text-sm text-muted-foreground">
-              Limites por rota nos logs do balanceador e listas de IOCs, ajustados ao cliente pela equipe da
-              Verax. Toda regra nova observa por 24 horas antes de alertar.
+              Limites por rota nos logs do balanceador, listas de IOCs e os casos de uso do padrão com
+              parâmetros ajustados a este cliente. Toda regra nova observa por 24 horas antes de alertar.
               {detectors.length > 0 &&
                 ` Detectores: ${detectors.map((item) => `${item.title} (${COVERAGE_SITUATION_LABELS[item.situation]})`).join('; ')}.`}
             </p>
@@ -267,6 +298,14 @@ export function DetectionRulesPage() {
             </span>
           )}
         </div>
+        {tuned.length > 0 && (
+          <TunedList
+            items={tuned}
+            titleOf={scenarioTitle}
+            canWrite={canWrite}
+            onEdit={(scenarioId) => setOpen({ type: 'tuning', scenarioId })}
+          />
+        )}
         <h3 className="text-base font-semibold">Regras</h3>
         <DataTable
           caption="Regras de detecção do cliente"
@@ -281,7 +320,7 @@ export function DetectionRulesPage() {
           error={rules.error}
           onRetry={() => void rules.refetch()}
           emptyTitle="Nenhuma regra exclusiva"
-          emptyDescription="A equipe da Verax cadastra aqui os limites e as listas próprias deste cliente. Veja as sugestões abaixo."
+          emptyDescription="Os limites e as listas próprias deste cliente ficam aqui. Veja as sugestões abaixo."
         />
         <h3 className="text-base font-semibold">Listas</h3>
         <DataTable
@@ -303,29 +342,109 @@ export function DetectionRulesPage() {
       {!unavailable && (
         <Suggestions
           coverage={coverage.data}
+          tuningSuggestions={tuningSuggestions}
+          titleOf={scenarioTitle}
           canWrite={canWrite}
-          requester={me?.role === 'admin_cliente'}
-          onCreateRule={(initial) => setOpen({ type: 'new-rule', initial })}
+          verax={me?.role === 'admin_verax'}
+          oldServer={oldServer && !canWrite}
+          onCreateRule={(initial) => setOpen({ type: 'new-rule', initial, implementing: true })}
           onOpenList={(id) => setOpen({ type: 'list', id })}
+          onTune={(scenarioId) => setOpen({ type: 'tuning', scenarioId })}
         />
       )}
       <Sheet
         open={
           open !== null &&
-          (open.type.startsWith('new') || rule !== undefined || list !== undefined || scenario !== undefined)
+          (open.type.startsWith('new') ||
+            rule !== undefined ||
+            list !== undefined ||
+            scenario !== undefined ||
+            tuning !== undefined)
         }
         onOpenChange={(value) => {
           if (!value) close();
         }}
         title={title}
       >
-        {open?.type === 'new-rule' && <RuleForm lists={allLists} initial={open.initial} onDone={close} />}
+        {open?.type === 'new-rule' && (
+          <RuleForm
+            lists={allLists}
+            initial={open.initial}
+            submitLabel={open.implementing === true ? 'Implementar' : 'Criar regra'}
+            onDone={close}
+          />
+        )}
         {open?.type === 'new-list' && <ListForm onDone={close} />}
-        {rule !== undefined && <RuleDetail rule={rule} lists={allLists} canWrite={canWrite} onDone={close} />}
+        {open?.type === 'rule' && rule !== undefined && (
+          <RuleDetail
+            rule={rule}
+            lists={allLists}
+            canWrite={canWrite}
+            onEdit={() => setOpen({ type: 'edit-rule', id: rule.id })}
+            onDone={close}
+          />
+        )}
+        {open?.type === 'edit-rule' && rule !== undefined && (
+          <RuleForm
+            key={rule.id}
+            lists={allLists}
+            initial={draftOfRule(rule)}
+            editing={rule.id}
+            submitLabel="Salvar"
+            onDone={() => setOpen({ type: 'rule', id: rule.id })}
+          />
+        )}
         {list !== undefined && <ListDetail list={list} canWrite={canWrite} onDone={close} />}
-        {scenario !== undefined && <ScenarioDetail scenario={scenario} />}
+        {scenario !== undefined && (
+          <ScenarioDetail
+            scenario={scenario}
+            tuning={tuningItems.find((item) => item.scenarioId === scenario.id)}
+            tunable={TUNABLE.has(scenario.id)}
+            oldServer={oldServer}
+            canWrite={canWrite}
+            onTune={(scenarioId) => setOpen({ type: 'tuning', scenarioId })}
+          />
+        )}
+        {tuning !== undefined && <TuningForm key={tuning.scenarioId} item={tuning} onDone={close} />}
       </Sheet>
     </AdminShell>
+  );
+}
+
+/** Os casos de uso do padrão com parâmetros ajustados a este cliente: o que vale agora e o "Editar". */
+function TunedList({
+  items,
+  titleOf,
+  canWrite,
+  onEdit,
+}: {
+  items: readonly DetectionTuning[];
+  titleOf: (id: string) => string;
+  canWrite: boolean;
+  onEdit: (scenarioId: DetectionTuningScenario) => void;
+}) {
+  return (
+    <>
+      <h3 className="text-base font-semibold">Casos de uso ajustados</h3>
+      <ul
+        aria-label="Casos de uso ajustados"
+        className="divide-y divide-border rounded-field border border-border"
+      >
+        {items.map((item) => (
+          <li key={item.scenarioId} className="flex flex-wrap items-start justify-between gap-3 p-3 text-sm">
+            <div className="min-w-0 flex-1 space-y-2">
+              <p className="font-medium">{titleOf(item.scenarioId)}</p>
+              <TuningSummary item={item} />
+            </div>
+            {canWrite && (
+              <Button size="sm" variant="secondary" onClick={() => onEdit(item.scenarioId)}>
+                Editar
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -454,7 +573,14 @@ function scenarioColumns(onOpen: (id: string) => void): Column<CoverageScenario>
  * Os números do topo: o que já roda (ativo), o que precisa de fonte, o que ainda está em teste (a homologação, à parte da
  * situação: um caso ativo pode estar em teste) e o que há para implementar.
  */
-function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined }) {
+function CoverageSummary({
+  coverage,
+  extraSuggestions,
+}: {
+  coverage: DetectionCoverage | undefined;
+  /** As sugestões que não vêm da cobertura (os casos de uso com parâmetros ainda no padrão). */
+  extraSuggestions: number;
+}) {
   if (coverage === undefined || !coverage.catalog.available) return null;
   const standard = coverage.scenarios.filter((scenario) => !scenario.perCustomer);
   const count = (situation: CoverageScenario['situation']) =>
@@ -464,7 +590,7 @@ function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined
     { label: 'Precisam de fonte', value: count('needs_source') },
     { label: 'Em teste', value: standard.filter((scenario) => scenario.state === 'em_teste').length },
     { label: 'Regras exclusivas', value: coverage.customRules?.total ?? 0 },
-    { label: 'Sugestões', value: coverage.suggestions?.length ?? 0 },
+    { label: 'Sugestões', value: (coverage.suggestions?.length ?? 0) + extraSuggestions },
   ];
   return (
     <dl aria-label="Resumo dos casos de uso" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -478,7 +604,23 @@ function CoverageSummary({ coverage }: { coverage: DetectionCoverage | undefined
   );
 }
 
-function ScenarioDetail({ scenario }: { scenario: CoverageScenario }) {
+function ScenarioDetail({
+  scenario,
+  tuning,
+  tunable,
+  oldServer,
+  canWrite,
+  onTune,
+}: {
+  scenario: CoverageScenario;
+  tuning: DetectionTuning | undefined;
+  /** O caso de uso tem parâmetros (`DETECTION_TUNING_SCENARIOS`). */
+  tunable: boolean;
+  /** O servidor é de antes: os parâmetros chegam com a atualização. */
+  oldServer: boolean;
+  canWrite: boolean;
+  onTune: (scenarioId: DetectionTuningScenario) => void;
+}) {
   return (
     <div className="space-y-4 text-sm">
       <p>
@@ -534,6 +676,27 @@ function ScenarioDetail({ scenario }: { scenario: CoverageScenario }) {
           ))}
         </ul>
       </div>
+      {tunable && (
+        <div className="space-y-2">
+          <h3 className="font-medium">Parâmetros neste cliente</h3>
+          {tuning !== undefined ? (
+            <>
+              <TuningSummary item={tuning} />
+              {canWrite && (
+                <Button size="sm" variant="secondary" onClick={() => onTune(tuning.scenarioId)}>
+                  {tuning.tuning === null ? 'Implementar' : 'Editar parâmetros'}
+                </Button>
+              )}
+            </>
+          ) : (
+            oldServer && (
+              <p className="text-muted-foreground">
+                Os parâmetros deste caso de uso chegam com a atualização do servidor deste cliente.
+              </p>
+            )
+          )}
+        </div>
+      )}
       {scenario.quietExpected && (
         <p className="text-muted-foreground">Evento raro por natureza: silêncio aqui é o esperado.</p>
       )}
@@ -542,25 +705,35 @@ function ScenarioDetail({ scenario }: { scenario: CoverageScenario }) {
 }
 
 /**
- * As sugestões: o cliente pede à Verax (o pedido fica na trilha dele, e a Verax o vê aqui, na própria sugestão; nenhum
- * aviso sai para a equipe, então a tela não promete resposta); a equipe da Verax cria a regra já preenchida, abre a lista
- * ou vai às fontes.
+ * As sugestões, com o "Implementar" (pedido de 08/12/2026, no lugar do "Pedir à Verax"): abre a configuração do que falta,
+ * já preenchida (a regra da rota de login, a regra de IOC, a lista vazia, os parâmetros do caso de uso), e ao confirmar
+ * vale para o cliente; a fonte que falta leva a Fontes. O administrador do cliente e a equipe da Verax implementam; o
+ * pedido antigo à Verax, se houver, aparece como informação.
  */
 function Suggestions({
   coverage,
+  tuningSuggestions,
+  titleOf,
   canWrite,
-  requester,
+  verax,
+  oldServer,
   onCreateRule,
   onOpenList,
+  onTune,
 }: {
   coverage: DetectionCoverage | undefined;
+  tuningSuggestions: readonly DetectionTuning[];
+  titleOf: (id: string) => string;
   canWrite: boolean;
-  requester: boolean;
+  verax: boolean;
+  /** O administrador do cliente num servidor de antes: o "Implementar" chega com a atualização. */
+  oldServer: boolean;
   onCreateRule: (initial: RuleDraft) => void;
   onOpenList: (id: string) => void;
+  onTune: (scenarioId: DetectionTuningScenario) => void;
 }) {
-  const request = useCoverageRequest();
   const suggestions = coverage?.suggestions ?? [];
+  const empty = suggestions.length === 0 && tuningSuggestions.length === 0;
   return (
     <section aria-labelledby="casos-sugestoes" className="space-y-2">
       <div className="space-y-1">
@@ -568,19 +741,35 @@ function Suggestions({
           Sugestões
         </h2>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          {canWrite
-            ? 'O que implementar neste cliente, tirado das fontes, das regras e das rotas que o ambiente já conhece.'
-            : 'O que vale implementar neste cliente. "Pedir à Verax" registra o pedido na auditoria deste cliente, e ele aparece para a equipe da Verax nesta sugestão.'}
+          O que implementar neste cliente, tirado das fontes, das regras e das rotas que o ambiente já
+          conhece.
+          {oldServer && ' Implementar pelo painel chega com a atualização do servidor deste cliente.'}
         </p>
       </div>
-      <FormError error={request.error} />
-      {coverage === undefined ? null : suggestions.length === 0 ? (
+      {coverage === undefined ? null : empty ? (
         <EmptyState
           title="Nenhuma sugestão"
           description="Nada a implementar agora com o que o ambiente já conhece."
         />
       ) : (
         <ul className="divide-y divide-border rounded-field border border-border">
+          {tuningSuggestions.map((item) => (
+            <li
+              key={`tuning:${item.scenarioId}`}
+              className="flex flex-wrap items-start justify-between gap-3 p-3 text-sm"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium break-words">Ajustar “{titleOf(item.scenarioId)}” a este cliente</p>
+                <p className="text-muted-foreground">
+                  Hoje vale o padrão da Verax: {loginTuningEffects(item.effective).failuresThenSuccess} Defina
+                  quantas falhas e em quanto tempo.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => onTune(item.scenarioId)}>
+                Implementar
+              </Button>
+            </li>
+          ))}
           {suggestions.map((suggestion) => {
             const text = suggestionText(suggestion, coverage.scenarios);
             return (
@@ -593,20 +782,18 @@ function Suggestions({
                   <p className="text-muted-foreground">{text.detail}</p>
                   {suggestion.requestedAt !== null && (
                     <p className="text-xs">
-                      {canWrite ? 'Pedido pelo cliente ' : 'Pedido à Verax '}
+                      {verax ? 'Pedido pelo cliente ' : 'Pedido à Verax '}
                       {formatRelative(suggestion.requestedAt)}.
                     </p>
                   )}
                 </div>
-                <SuggestionAction
-                  suggestion={suggestion}
-                  canWrite={canWrite}
-                  requester={requester}
-                  busy={request.isPending && request.variables === suggestion.key}
-                  onRequest={() => request.mutate(suggestion.key)}
-                  onCreateRule={onCreateRule}
-                  onOpenList={onOpenList}
-                />
+                {canWrite && (
+                  <SuggestionAction
+                    suggestion={suggestion}
+                    onCreateRule={onCreateRule}
+                    onOpenList={onOpenList}
+                  />
+                )}
               </li>
             );
           })}
@@ -616,78 +803,54 @@ function Suggestions({
   );
 }
 
+/** O "Implementar" de cada tipo de sugestão: o homologar é trabalho da Verax, sem botão. */
 function SuggestionAction({
   suggestion,
-  canWrite,
-  requester,
-  busy,
-  onRequest,
   onCreateRule,
   onOpenList,
 }: {
   suggestion: CoverageSuggestion;
-  canWrite: boolean;
-  requester: boolean;
-  busy: boolean;
-  onRequest: () => void;
   onCreateRule: (initial: RuleDraft) => void;
   onOpenList: (id: string) => void;
 }) {
-  if (canWrite) {
-    if (suggestion.kind === 'route_without_rule' && suggestion.route !== null) {
-      // A rota vista pelo motor vem mascarada (`{num}`, `{token}`...): o caminho da regra leva `*` no lugar.
-      const route = routeGlobOfSuggestion(suggestion.route);
-      return (
-        <Button
-          size="sm"
-          onClick={() =>
-            onCreateRule({
-              kind: 'route_rate',
-              name: `Limite no login ${route}`.slice(0, 80),
-              path: route,
-              methods: ['POST'],
-              statuses: ['4xx'],
-              mitre: 'T1110',
-            })
-          }
-        >
-          Criar regra
-        </Button>
-      );
-    }
-    if (suggestion.kind === 'ioc_rule_missing') {
-      return (
-        <Button
-          size="sm"
-          onClick={() => onCreateRule({ kind: 'ioc_match', name: 'Endereços de um incidente', mitre: '' })}
-        >
-          Criar regra
-        </Button>
-      );
-    }
-    if (suggestion.kind === 'ioc_list_empty' && suggestion.list !== null) {
-      const id = suggestion.list.id;
-      return (
-        <Button size="sm" variant="secondary" onClick={() => onOpenList(id)}>
-          Abrir lista
-        </Button>
-      );
-    }
-    if (suggestion.kind === 'enable_source') {
-      return (
-        <Link to="/cadastros/contas" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
-          Ver fontes
-        </Link>
-      );
-    }
-    return null;
-  }
-  if (!requester) return null;
-  return (
-    <Button size="sm" variant="secondary" disabled={busy} onClick={onRequest}>
-      {suggestion.requestedAt === null ? 'Pedir à Verax' : 'Pedir de novo'}
+  const implement = (onClick: () => void) => (
+    <Button size="sm" onClick={onClick}>
+      Implementar
     </Button>
   );
+  switch (suggestion.kind) {
+    case 'route_without_rule': {
+      if (suggestion.route === null) return null;
+      // A rota vista pelo motor vem mascarada (`{num}`, `{token}`...): o caminho da regra leva `*` no lugar.
+      const route = routeGlobOfSuggestion(suggestion.route);
+      return implement(() =>
+        onCreateRule({
+          kind: 'route_rate',
+          name: `Limite no login ${route}`.slice(0, 80),
+          path: route,
+          methods: ['POST'],
+          statuses: ['4xx'],
+          mitre: 'T1110',
+        }),
+      );
+    }
+    case 'ioc_rule_missing':
+      return implement(() =>
+        onCreateRule({ kind: 'ioc_match', name: 'Endereços de um incidente', mitre: '' }),
+      );
+    case 'ioc_list_empty': {
+      const id = suggestion.list?.id;
+      return id === undefined ? null : implement(() => onOpenList(id));
+    }
+    case 'enable_source':
+      return (
+        <Link to="/cadastros/contas" className={buttonVariants({ size: 'sm' })}>
+          Implementar
+        </Link>
+      );
+    case 'scenarios_testing':
+      return null;
+  }
 }
 
 /** Marca e desmarca um valor numa lista de opções. */
@@ -727,44 +890,95 @@ function Checks<T extends string>({
   );
 }
 
-/** O começo de uma regra nova, vindo de uma sugestão ("Criar regra"). */
+/** O começo de uma regra: vindo de uma sugestão ("Implementar") ou de uma regra que se edita (`draftOfRule`). */
 interface RuleDraft {
   kind: DetectionRuleKind;
   name: string;
   mitre: string;
+  level?: number;
   path?: string;
+  host?: string;
   methods?: DetectionHttpMethod[];
   statuses?: DetectionStatusClass[];
+  agents?: string;
+  key?: 'client' | 'user_agent';
+  threshold?: number;
+  windowMinutes?: number;
+  allow?: string[];
+  sourceId?: string | null;
+  iocs?: string[];
+  albTraffic?: boolean;
+  findings?: boolean;
 }
 
+/** A regra gravada como o começo do formulário de edição. */
+function draftOfRule(rule: DetectionRule): RuleDraft {
+  const common = { name: rule.name, mitre: rule.mitre ?? '', level: rule.level };
+  if (rule.kind === 'route_rate') {
+    const spec: RouteRateSpec = rule.spec;
+    return {
+      ...common,
+      kind: 'route_rate',
+      path: spec.path,
+      host: spec.host ?? '',
+      methods: [...spec.methods],
+      statuses: [...spec.statusClasses],
+      agents: spec.userAgents.join(', '),
+      key: spec.key,
+      threshold: spec.threshold,
+      windowMinutes: spec.windowMinutes,
+      allow: [...spec.allowListIds],
+      sourceId: spec.sourceId,
+    };
+  }
+  const spec: IocMatchSpec = rule.spec;
+  return {
+    ...common,
+    kind: 'ioc_match',
+    iocs: [...spec.listIds],
+    albTraffic: spec.albTraffic,
+    findings: spec.findings,
+  };
+}
+
+/**
+ * O formulário da regra: a nova (e a de uma sugestão, já preenchida) e a edição de uma existente (`editing`, o id dela),
+ * em que o tipo não muda e a observação tem os botões próprios no detalhe.
+ */
 function RuleForm({
   lists,
   initial,
+  editing,
+  submitLabel,
   onDone,
 }: {
   lists: readonly DetectionList[];
   initial?: RuleDraft | undefined;
+  editing?: string;
+  submitLabel: string;
   onDone: () => void;
 }) {
   const [kind, setKind] = useState<DetectionRuleKind>(initial?.kind ?? 'route_rate');
   const [name, setName] = useState(initial?.name ?? '');
-  const [level, setLevel] = useState('10');
+  const [level, setLevel] = useState(String(initial?.level ?? 10));
   const [mitre, setMitre] = useState(initial?.mitre ?? '');
   const [observeHours, setObserveHours] = useState(String(DETECTION_OBSERVE_DEFAULT_HOURS));
   const [path, setPath] = useState(initial?.path ?? '');
-  const [host, setHost] = useState('');
+  const [host, setHost] = useState(initial?.host ?? '');
   const [methods, setMethods] = useState<DetectionHttpMethod[]>(initial?.methods ?? []);
   const [statuses, setStatuses] = useState<DetectionStatusClass[]>(initial?.statuses ?? []);
-  const [agents, setAgents] = useState('');
-  const [key, setKey] = useState<'client' | 'user_agent'>('client');
-  const [threshold, setThreshold] = useState('300');
-  const [windowMinutes, setWindowMinutes] = useState('1');
-  const [allow, setAllow] = useState<string[]>([]);
-  const [iocs, setIocs] = useState<string[]>([]);
-  const [albTraffic, setAlbTraffic] = useState(true);
-  const [findings, setFindings] = useState(true);
+  const [agents, setAgents] = useState(initial?.agents ?? '');
+  const [key, setKey] = useState<'client' | 'user_agent'>(initial?.key ?? 'client');
+  const [threshold, setThreshold] = useState(String(initial?.threshold ?? 300));
+  const [windowMinutes, setWindowMinutes] = useState(String(initial?.windowMinutes ?? 1));
+  const [allow, setAllow] = useState<string[]>(initial?.allow ?? []);
+  const [iocs, setIocs] = useState<string[]>(initial?.iocs ?? []);
+  const [albTraffic, setAlbTraffic] = useState(initial?.albTraffic ?? true);
+  const [findings, setFindings] = useState(initial?.findings ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useCreateDetectionRule();
+  const update = useUpdateDetectionRule(editing ?? '');
+  const saving = editing === undefined ? create : update;
   // A isenção é de endereços; a lista de IOCs, de endereços ou de impressões JA4 (procuradas no log do WAF).
   const usableLists = (purpose: DetectionListPurpose) =>
     lists.filter(
@@ -778,7 +992,7 @@ function RuleForm({
       name,
       level: Number(level),
       mitre: mitre.trim() === '' ? null : mitre.trim(),
-      observeHours: Number(observeHours),
+      ...(editing === undefined && { observeHours: Number(observeHours) }),
     };
     const body =
       kind === 'route_rate'
@@ -787,7 +1001,7 @@ function RuleForm({
             kind,
             spec: {
               specVersion: 1,
-              sourceId: null,
+              sourceId: initial?.sourceId ?? null,
               host: host.trim() === '' ? null : host,
               path,
               methods,
@@ -809,20 +1023,27 @@ function RuleForm({
       return;
     }
     setErrors({});
-    create.mutate(input.data, { onSuccess: onDone });
+    if (editing === undefined) {
+      create.mutate(input.data, { onSuccess: onDone });
+      return;
+    }
+    const { kind: _kind, observeHours: _hours, ...changes } = input.data;
+    update.mutate(changes, { onSuccess: onDone });
   };
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <SelectInput
-        label="Tipo"
-        value={kind}
-        onChange={(event) => setKind(event.target.value as DetectionRuleKind)}
-        options={[
-          { value: 'route_rate', label: RULE_KIND_LABELS.route_rate },
-          { value: 'ioc_match', label: RULE_KIND_LABELS.ioc_match },
-        ]}
-      />
+      {editing === undefined && (
+        <SelectInput
+          label="Tipo"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as DetectionRuleKind)}
+          options={[
+            { value: 'route_rate', label: RULE_KIND_LABELS.route_rate },
+            { value: 'ioc_match', label: RULE_KIND_LABELS.ioc_match },
+          ]}
+        />
+      )}
       <Field
         label="Nome"
         value={name}
@@ -843,16 +1064,18 @@ function RuleForm({
         onChange={(event) => setMitre(event.target.value)}
         error={errors['mitre']}
       />
-      <Field
-        label="Horas de observação"
-        hint="Enquanto observa, a regra só conta; 0 alerta já."
-        type="number"
-        min={0}
-        max={168}
-        value={observeHours}
-        onChange={(event) => setObserveHours(event.target.value)}
-        error={errors['observeHours']}
-      />
+      {editing === undefined && (
+        <Field
+          label="Horas de observação"
+          hint="Enquanto observa, a regra só conta; 0 alerta já."
+          type="number"
+          min={0}
+          max={168}
+          value={observeHours}
+          onChange={(event) => setObserveHours(event.target.value)}
+          error={errors['observeHours']}
+        />
+      )}
       {kind === 'route_rate' ? (
         <>
           <Field
@@ -913,6 +1136,9 @@ function RuleForm({
             onChange={(event) => setWindowMinutes(event.target.value)}
             error={errors['spec.windowMinutes']}
           />
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            {rateEffect(key, Number(threshold), Number(windowMinutes))}
+          </p>
           <Checks
             legend="Listas de isenção (os endereços delas não contam)"
             options={usableLists('allow').map((item) => item.id)}
@@ -930,6 +1156,11 @@ function RuleForm({
             onChange={setIocs}
             labelOf={(id) => lists.find((item) => item.id === id)?.name ?? id}
           />
+          {usableLists('ioc').length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              Nenhuma lista de IOCs ainda: crie uma em “Nova lista” e volte aqui.
+            </p>
+          )}
           {errors['spec.listIds'] !== undefined && (
             <p className="text-sm text-critical-text">{errors['spec.listIds']}</p>
           )}
@@ -943,23 +1174,33 @@ function RuleForm({
           </label>
         </>
       )}
-      <FormError error={create.error} />
-      <Button type="submit" disabled={create.isPending}>
-        Criar regra
+      <FormError error={saving.error} />
+      <Button type="submit" disabled={saving.isPending}>
+        {submitLabel}
       </Button>
     </form>
   );
+}
+
+/** A frase do efeito do limite por rota, junto dos números. */
+function rateEffect(key: 'client' | 'user_agent', threshold: number, windowMinutes: number): string {
+  if (!Number.isInteger(threshold) || threshold < 1 || !Number.isInteger(windowMinutes) || windowMinutes < 1)
+    return 'Confira o limite e a janela.';
+  const who = key === 'client' ? 'o mesmo endereço' : 'a mesma família de User-Agent (somando os endereços)';
+  return `Dispara quando ${who} faz ${threshold} ${threshold === 1 ? 'requisição' : 'requisições'} que casam com a regra em ${windowMinutes} min.`;
 }
 
 function RuleDetail({
   rule,
   lists,
   canWrite,
+  onEdit,
   onDone,
 }: {
   rule: DetectionRule;
   lists: readonly DetectionList[];
   canWrite: boolean;
+  onEdit: () => void;
   onDone: () => void;
 }) {
   const update = useUpdateDetectionRule(rule.id);
@@ -987,6 +1228,7 @@ function RuleDetail({
         <>
           <FormError error={update.error ?? remove.error} />
           <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={onEdit}>Editar</Button>
             <Button
               variant="secondary"
               disabled={update.isPending}
@@ -1180,6 +1422,7 @@ function ListDetail({
           </Button>
         </div>
       )}
+      {canWrite && <ListRename list={list} />}
       {canWrite && (
         <>
           <FormError error={remove.error} />
@@ -1193,5 +1436,49 @@ function ListDetail({
         </>
       )}
     </div>
+  );
+}
+
+/** O nome e a descrição da lista, editáveis (o tipo e a finalidade não mudam: as regras dependem deles). */
+function ListRename({ list }: { list: DetectionList }) {
+  const [name, setName] = useState(list.name);
+  const [description, setDescription] = useState(list.description ?? '');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const update = useUpdateDetectionList(list.id);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const input = detectionListUpdateSchema.safeParse({
+      name,
+      description: description.trim() === '' ? null : description,
+    });
+    if (!input.success) {
+      setErrors(fieldErrors(input.error));
+      return;
+    }
+    setErrors({});
+    update.mutate(input.data);
+  };
+  return (
+    <form onSubmit={submit} noValidate className="space-y-3" aria-label="Nome e descrição da lista">
+      <Field
+        label="Nome da lista"
+        value={name}
+        maxLength={80}
+        onChange={(event) => setName(event.target.value)}
+        error={errors['name']}
+      />
+      <TextAreaField
+        label="Descrição da lista (opcional)"
+        value={description}
+        maxLength={200}
+        onChange={(event) => setDescription(event.target.value)}
+        error={errors['description']}
+      />
+      <FormError error={update.error} />
+      {update.isSuccess && <p role="status">Lista salva.</p>}
+      <Button type="submit" variant="secondary" disabled={update.isPending}>
+        Salvar lista
+      </Button>
+    </form>
   );
 }

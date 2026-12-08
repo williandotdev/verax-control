@@ -1,10 +1,15 @@
 import { Module } from '@nestjs/common';
 import { DetectionListsController, DetectionRulesController } from './detection-rules.controller.js';
 import { DetectionRulesService } from './detection-rules.service.js';
+import { DetectionTuningsController } from './detection-tunings.controller.js';
+import { DetectionTuningsService } from './detection-tunings.service.js';
 
-/** As regras de detecção por cliente e as listas delas (cadastro da equipe da Verax; o worker as lê a cada passagem). */
+/**
+ * As regras de detecção por cliente, as listas delas e os parâmetros dos casos de uso do padrão (cadastro dos
+ * administradores do cliente e da Verax; o worker os lê a cada passagem).
+ */
 @Module({
-  controllers: [DetectionRulesController, DetectionListsController],
-  providers: [DetectionRulesService],
+  controllers: [DetectionRulesController, DetectionListsController, DetectionTuningsController],
+  providers: [DetectionRulesService, DetectionTuningsService],
 })
 export class DetectionRulesModule {}

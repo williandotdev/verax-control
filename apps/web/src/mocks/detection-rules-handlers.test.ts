@@ -1,10 +1,13 @@
 import {
+  DEFAULT_LOGIN_TUNING,
   detectionListEntriesAddResultSchema,
   detectionListEntriesSchema,
   detectionListListSchema,
   detectionListSchema,
   detectionRuleListSchema,
   detectionRuleSchema,
+  detectionTuningListSchema,
+  detectionTuningStoredSchema,
 } from '@verax/shared';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -61,13 +64,14 @@ describe('regras de detecção na demonstração', () => {
       expect(value).toMatch(/^(?:192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|2001:db8:)|\.example$/);
     }
     expect(values[0]?.items.filter((entry) => !entry.active)).toHaveLength(1);
-    // O administrador do cliente só lê.
-    expect(await status(api.delete(`/v1/detection-rules/${DEMO_DETECTION_IDS.scannerRule}`))).toBe(403);
+    // Desde 08/12/2026, o administrador do cliente também cadastra ("Implementar").
+    expect(await status(api.delete(`/v1/detection-rules/${DEMO_DETECTION_IDS.scannerRule}`))).toBe(0);
   });
 
-  it('quem não administra não lê, e a Beta começa sem regra', async () => {
+  it('quem não administra não lê nem grava, e a Beta começa sem regra', async () => {
     server.use(...createHandlers({ me: demoMe('analista_cliente') }));
     expect(await status(api.get('/v1/detection-rules'))).toBe(403);
+    expect(await status(api.delete(`/v1/detection-rules/${DEMO_DETECTION_IDS.scannerRule}`))).toBe(403);
     server.resetHandlers();
     verax(BETA);
     expect((await api.get('/v1/detection-rules', detectionRuleListSchema)).items).toEqual([]);
@@ -127,5 +131,54 @@ describe('regras de detecção na demonstração', () => {
     await api.delete(`/v1/detection-rules/${rule.id}`);
     await api.delete(`/v1/detection-lists/${list.id}`);
     expect((await api.get('/v1/detection-lists', detectionListListSchema)).items).toHaveLength(3);
+  });
+});
+
+describe('parâmetros dos casos de uso na demonstração', () => {
+  const tunings = () => api.get('/v1/detection-tunings', detectionTuningListSchema);
+
+  it('o administrador do cliente implementa, muda e desliga; o padrão volta a valer desligado', async () => {
+    server.use(...createHandlers({ me: demoMe('admin_cliente') }));
+    const before = await tunings();
+    expect(before.canWrite).toBe(true);
+    expect(before.items).toEqual([
+      {
+        scenarioId: 'SC-0002',
+        effective: DEFAULT_LOGIN_TUNING,
+        defaults: DEFAULT_LOGIN_TUNING,
+        tuning: null,
+        sourceOn: true,
+      },
+    ]);
+    const values = {
+      ...DEFAULT_LOGIN_TUNING,
+      failuresThenSuccess: { failures: 5, windowMinutes: 30 },
+    };
+    const stored = await api.put(
+      '/v1/detection-tunings/SC-0002',
+      { values, enabled: true },
+      detectionTuningStoredSchema,
+    );
+    expect(stored).toMatchObject({ values, enabled: true, createdBy: 'demo-admin_cliente' });
+    expect((await tunings()).items[0]?.effective).toEqual(values);
+    await api.put('/v1/detection-tunings/SC-0002', { values, enabled: false }, detectionTuningStoredSchema);
+    const off = (await tunings()).items[0];
+    expect(off?.effective).toEqual(DEFAULT_LOGIN_TUNING);
+    expect(off?.tuning).toMatchObject({ values, enabled: false });
+    // Fora dos limites ou de outro caso de uso, 400.
+    const bad = { ...values, failuresThenSuccess: { failures: 2, windowMinutes: 30 } };
+    expect(await status(api.put('/v1/detection-tunings/SC-0002', { values: bad, enabled: true }))).toBe(400);
+    expect(await status(api.put('/v1/detection-tunings/SC-0001', { values, enabled: true }))).toBe(400);
+  });
+
+  it('a Beta, sem os logs do balanceador, vê a fonte desligada; quem não administra não lê nem grava', async () => {
+    verax(BETA);
+    expect((await tunings()).items[0]?.sourceOn).toBe(false);
+    server.resetHandlers();
+    server.use(...createHandlers({ me: demoMe('analista_cliente') }));
+    expect(await status(tunings())).toBe(403);
+    expect(
+      await status(api.put('/v1/detection-tunings/SC-0002', { values: DEFAULT_LOGIN_TUNING, enabled: true })),
+    ).toBe(403);
   });
 });

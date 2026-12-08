@@ -11,18 +11,24 @@ import {
   detectionRuleListSchema,
   detectionRuleSchema,
   type DetectionRuleUpdate,
+  detectionTuningListSchema,
+  type DetectionTuningScenario,
+  detectionTuningStoredSchema,
+  type DetectionTuningWrite,
   sharedIntelStatusSchema,
 } from '@verax/shared';
 import { api } from '@/lib/api';
 
 /**
- * As regras de detecção por cliente no painel (`/v1/detection-rules` e `/v1/detection-lists`). Só a equipe da Verax
- * grava; os administradores do cliente leem. Toda escrita relê as listas: a tela não adianta estado.
+ * As regras de detecção por cliente no painel (`/v1/detection-rules` e `/v1/detection-lists`) e os parâmetros dos casos
+ * de uso (`/v1/detection-tunings`). Os administradores (do cliente e da Verax) leem e gravam; num servidor de antes, só a
+ * Verax grava (o painel sabe pela resposta dos parâmetros: 404 lá). Toda escrita relê as listas: a tela não adianta estado.
  */
 
 export const ENTRIES_PAGE_SIZE = 50;
 const RULES = ['detection-rules'] as const;
 const LISTS = ['detection-lists'] as const;
+const TUNINGS = ['detection-tunings'] as const;
 /** A cobertura (`detection-coverage/coverage-api.ts`): as sugestões mudam com as regras e as listas. */
 const COVERAGE = ['detection-coverage'] as const;
 const entriesKey = (listId: string) => ['detection-list-entries', listId] as const;
@@ -53,6 +59,23 @@ export const useSharedIntel = (enabled: boolean) =>
     enabled,
     retry: false,
   });
+
+/**
+ * Os parâmetros dos casos de uso e quem pode mudar (`canWrite`). O servidor de antes responde 404: os casos aparecem sem
+ * os parâmetros, e o administrador do cliente sem o "Implementar".
+ */
+export const useDetectionTunings = (enabled: boolean) =>
+  useQuery({
+    queryKey: TUNINGS,
+    queryFn: () => api.get('/v1/detection-tunings', detectionTuningListSchema),
+    enabled,
+    retry: false,
+  });
+
+export const useWriteDetectionTuning = (scenarioId: DetectionTuningScenario) =>
+  useWrite([TUNINGS], (input: DetectionTuningWrite) =>
+    api.put(`/v1/detection-tunings/${id(scenarioId)}`, input, detectionTuningStoredSchema),
+  );
 
 export const useDetectionListEntries = (listId: string, page: number) =>
   useQuery({

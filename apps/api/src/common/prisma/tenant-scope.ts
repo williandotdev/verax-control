@@ -78,11 +78,12 @@ export const TENANT_SCOPED_MODELS = [
   'webTrafficHour',
   'webSuspectOrigin',
   'webAddressHour',
-  // Regras de detecção por cliente: a equipe da Verax cadastra (pelo escopo da sessão, com o cliente escolhido); o worker
-  // lê pelo escopo do cliente e só soma a contagem das detecções da regra.
+  // Regras de detecção por cliente e os parâmetros dos casos de uso: os administradores (do cliente e da Verax) cadastram
+  // pelo escopo da sessão; o worker lê pelo escopo do cliente e só soma a contagem das detecções da regra.
   'detectionRule',
   'detectionList',
   'detectionListEntry',
+  'detectionTuning',
   // Bloqueios do WAF (só leitura). Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'wafRead',
   'wafList',

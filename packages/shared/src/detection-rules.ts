@@ -1,15 +1,15 @@
 import { z } from 'zod';
 import { MITRE_TECHNIQUE_PATTERN } from './mitre.js';
 import { paginatedSchema, withPagination } from './pagination.js';
-import { hasPermission, type Role } from './permissions.js';
+import type { Role } from './permissions.js';
 
 /**
  * Regras de detecção por cliente (fatia 1): o contrato de `/v1/detection-rules` e de `/v1/detection-lists`.
  *
  * - O produto traz detectores **genéricos** (os tipos abaixo); o que é do cliente (a rota, o limite, os endereços de uma
- *   lista de IOCs) é **dado** do banco do nó, cadastrado pela equipe da Verax. Nada do cliente vai para o código.
- * - Só a equipe da Verax cadastra (`tenants:write`); os administradores do cliente leem (`canReadDetectionRules`). Não há
- *   permissão nova: a lista de `/v1/me` é um enum fechado no painel de antes.
+ *   lista de IOCs) é **dado** do banco do nó. Nada do cliente vai para o código.
+ * - Os administradores (do cliente e da Verax) leem e cadastram (`canReadDetectionRules`, `canWriteDetectionRules`); até
+ *   08/12/2026, só a Verax cadastrava. Não há permissão nova: a lista de `/v1/me` é um enum fechado no painel de antes.
  * - Nenhuma expressão regular do cliente: rota com curingas de segmento inteiro, listas de valores literais.
  * - O worker relê tudo a cada passagem (sem reiniciar). Regra nova observa por 24 h antes de alertar (`observeHours`).
  *
@@ -180,9 +180,13 @@ export function canReadDetectionRules(role: Role): boolean {
   return role === 'admin_verax' || role === 'admin_cliente';
 }
 
-/** Cadastrar: só a equipe da Verax. */
+/**
+ * Cadastrar, implementar uma sugestão, mudar e desligar as regras, as listas e os parâmetros dos casos de uso
+ * (`detection-tuning.ts`): o administrador do cliente e a equipe da Verax (pedido do responsável de 08/12/2026: o "Pedir à
+ * Verax" virou "Implementar"). A rota pede `cloud_accounts:write` (os administradores) e o service confere o papel.
+ */
 export function canWriteDetectionRules(role: Role): boolean {
-  return hasPermission(role, 'tenants:write');
+  return role === 'admin_verax' || role === 'admin_cliente';
 }
 
 /** A regra está observando agora: só conta, nenhum achado. */

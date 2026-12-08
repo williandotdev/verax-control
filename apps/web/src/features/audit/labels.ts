@@ -105,7 +105,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'triage.bulk.continue': 'Retomou uma triagem em massa',
   'triage.bulk.replay': 'Repetiu um pedido de triagem em massa (nada mudou)',
   'agents.install_instructions.view': 'Viu as instruções de instalação dos agentes',
-  // Casos de uso: as regras e as listas exclusivas do cliente e o "Pedir à Verax" de uma sugestão.
+  // Casos de uso: as regras e as listas exclusivas do cliente, os parâmetros de um caso de uso do padrão ("Implementar") e
+  // o "Pedir à Verax" do painel de antes de 08/12/2026.
   'detection_rule.create': 'Criou regra de detecção exclusiva do cliente',
   'detection_rule.update': 'Alterou regra de detecção exclusiva do cliente',
   'detection_rule.delete': 'Apagou regra de detecção exclusiva do cliente',
@@ -115,6 +116,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   'detection_list.entries_add': 'Incluiu valores numa lista das regras do cliente',
   'detection_list.entry_delete': 'Tirou um valor de uma lista das regras do cliente',
   'detection_coverage.request': 'Pediu à Verax uma sugestão dos casos de uso',
+  'detection_tuning.implement': 'Implementou os parâmetros de um caso de uso',
+  'detection_tuning.update': 'Alterou os parâmetros de um caso de uso',
   // Mapa de riscos e diagnóstico de maturidade (vCISO).
   'risk.create': 'Registrou risco',
   'risk.update': 'Alterou risco',

@@ -729,6 +729,7 @@ export class WebLogsCollector {
       bucket,
       mode: config.mode,
       multiplier: config.multiplier,
+      login: config.login,
       wafCollecting: context.waf.has(`${account.id}|${source.region}`) || context.waf.has(`${account.id}|`),
       exceptions: context.exceptions.get(source.tenantId) ?? [],
       memory,

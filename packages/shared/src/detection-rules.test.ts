@@ -224,7 +224,7 @@ describe('regras de detecção por cliente: o contrato', () => {
   it('quem lê e quem cadastra', () => {
     for (const role of ROLES) {
       expect(canReadDetectionRules(role), role).toBe(role === 'admin_verax' || role === 'admin_cliente');
-      expect(canWriteDetectionRules(role), role).toBe(role === 'admin_verax');
+      expect(canWriteDetectionRules(role), role).toBe(role === 'admin_verax' || role === 'admin_cliente');
     }
   });
 

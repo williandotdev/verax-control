@@ -51,7 +51,7 @@ const [ALFA, BETA] = DEMO_TENANTS;
  * As fontes de cada empresa da demonstração. A Alfa tem quase tudo (o Security Hub com a coleta parada, o CloudWatch
  * Logs esperando o primeiro dado), sem Inspector, Access Analyzer nem GCP; a Beta só tem o CloudTrail e o GuardDuty.
  */
-const DEMO_SOURCES: Readonly<Record<string, Partial<Record<FindingSource, CoverageSourceState>>>> = {
+export const DEMO_SOURCES: Readonly<Record<string, Partial<Record<FindingSource, CoverageSourceState>>>> = {
   [ALFA?.id ?? '']: {
     cloudtrail: 'collecting',
     guardduty: 'collecting',
@@ -69,7 +69,7 @@ const DEMO_SOURCES: Readonly<Record<string, Partial<Record<FindingSource, Covera
 
 /**
  * As rotas de login que o motor do ALB viu na Alfa (fictícias): a primeira já tem regra própria na demonstração; a última
- * vem mascarada, como o motor grava (o "Criar regra" troca o `{num}` por `*`).
+ * vem mascarada, como o motor grava (o "Implementar" troca o `{num}` por `*`).
  */
 const DEMO_LOGIN_ROUTES: Readonly<Record<string, readonly string[]>> = {
   [ALFA?.id ?? '']: ['/login', '/api/v1/auth/token', '/minha-conta/entrar', '/api/v2/lojas/{num}/entrar'],
@@ -144,8 +144,9 @@ export function demoCoverage(
 
 /**
  * `/v1/detection-coverage` na demonstração, com o contrato da API (`detection-coverage.controller.ts`): ler é de todos os
- * papéis (as sugestões e o resumo das regras, só de quem administra); o "Pedir à Verax", só do administrador do cliente,
- * de uma sugestão que ele vê agora. Os pedidos ficam em memória até recarregar a página.
+ * papéis (as sugestões e o resumo das regras, só de quem administra); o "Pedir à Verax" (do painel de antes de 08/12/2026,
+ * que a API segue aceitando), só do administrador do cliente, de uma sugestão que ele vê agora. Os pedidos ficam em
+ * memória até recarregar a página.
  */
 export function createDetectionCoverageHandlers(
   state: MockState,

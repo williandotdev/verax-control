@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { LoginTuning } from '@verax/shared';
 import type { PrismaService } from '../../common/prisma/prisma.service.js';
 import {
   detectionsForSource,
@@ -6,6 +7,7 @@ import {
   loadTenantDetections,
   type SharedIocSource,
 } from '../../detection-rules/compile.js';
+import { loadLoginTuning } from '../../detection-rules/tuning.js';
 import { observedSince } from '../observed-since.js';
 import { MAX_ROUTES, type WebRoute, webRouteSchema } from '../routes.js';
 import { MAX_TRUSTED, type WebTrustedSource } from '../trusted-sources.js';
@@ -23,6 +25,8 @@ export interface SourceConfig {
   routes: WebRoute[];
   /** As regras por cliente que valem para este balanceador, com a observação de cada uma no `now` da leitura. */
   detections: EngineDetections;
+  /** Os parâmetros do caso de uso de login do cliente (o ajuste ligado, ou o padrão), para todos os balanceadores dele. */
+  login: LoginTuning;
 }
 
 export async function loadSourceConfig(
@@ -34,7 +38,7 @@ export async function loadSourceConfig(
   const { tenantId, sourceId } = source;
   const db = prisma.forTenant(tenantId);
   const order = [{ createdAt: 'asc' }, { id: 'asc' }] as const;
-  const [settings, trusted, routes, detections] = await Promise.all([
+  const [settings, trusted, routes, detections, login] = await Promise.all([
     db.webSourceSettings.findFirst({
       where: { sourceId },
       select: { mode: true, observeUntil: true, thresholdMultiplier: true },
@@ -62,6 +66,7 @@ export async function loadSourceConfig(
       },
     }),
     loadTenantDetections(prisma, tenantId, now, shared),
+    loadLoginTuning(prisma, tenantId),
   ]);
   return {
     // Sem a linha da configuração (que a autorização cria), só observa.
@@ -79,6 +84,7 @@ export async function loadSourceConfig(
       return parsed.success ? [parsed.data] : [];
     }),
     detections: detectionsForSource(detections, sourceId),
+    login,
   };
 }
 
