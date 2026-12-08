@@ -12,8 +12,10 @@ import { DEMO_TENANTS, demoMe } from '@/mocks/fixtures';
 import { createHandlers, type MockState } from '@/mocks/handlers';
 import { routes } from '@/routes/router';
 
-// Cada decisão abre uma janela e espera a resposta: com a suíte inteira em paralelo, passa dos 5 s padrão.
-const TIMEOUT = 30_000;
+// Cada decisão abre uma janela e espera a resposta: com a suíte inteira em paralelo, passa do tempo padrão. A digitação
+// vai sem espera entre as teclas.
+const TIMEOUT = 60_000;
+const user = userEvent.setup({ delay: null });
 const ALFA = DEMO_TENANTS[0]?.id ?? '';
 
 const server = setupServer();
@@ -42,14 +44,14 @@ function renderAt(
 const verax = () => demoMe('admin_verax', { activeTenantId: ALFA, scopeTenantId: ALFA });
 
 async function decide(label: string, action: 'Manter' | 'Remover', justification?: string) {
-  await userEvent.click(screen.getByRole('button', { name: `${action} ${label}` }));
+  await user.click(screen.getByRole('button', { name: `${action} ${label}` }));
   const dialog = await screen.findByRole('dialog', {
     name: action === 'Manter' ? 'Manter o acesso' : 'Remover o acesso',
   });
   if (justification !== undefined) {
-    await userEvent.type(within(dialog).getByLabelText(/Justificativa|Nota/), justification);
+    await user.type(within(dialog).getByLabelText(/Justificativa|Nota/), justification);
   }
-  await userEvent.click(
+  await user.click(
     within(dialog).getByRole('button', { name: action === 'Manter' ? 'Manter' : 'Marcar para remover' }),
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -66,11 +68,11 @@ describe('revisão de acessos', { timeout: TIMEOUT }, () => {
     expect(screen.getByText('Falta decidir 6 identidades.')).toBeInTheDocument();
 
     // "Manter" exige a justificativa: sem ela, o botão fica desligado.
-    await userEvent.click(screen.getByRole('button', { name: 'Manter Root da conta 111111111111' }));
+    await user.click(screen.getByRole('button', { name: 'Manter Root da conta 111111111111' }));
     const keep = await screen.findByRole('dialog', { name: 'Manter o acesso' });
     expect(within(keep).getByRole('button', { name: 'Manter' })).toBeDisabled();
-    await userEvent.type(within(keep).getByLabelText('Justificativa'), 'Só com MFA físico.');
-    await userEvent.click(within(keep).getByRole('button', { name: 'Manter' }));
+    await user.type(within(keep).getByLabelText('Justificativa'), 'Só com MFA físico.');
+    await user.click(within(keep).getByRole('button', { name: 'Manter' }));
     await waitFor(() => expect(progress).toHaveTextContent('4 de 9 decididas'));
 
     for (const label of ['ana.souza', 'Operacao', 'Membro 3f2c9a7e', 'Carla Mendes']) {
@@ -79,10 +81,10 @@ describe('revisão de acessos', { timeout: TIMEOUT }, () => {
     await decide('Rafael Lima', 'Manter', 'Plantão de infraestrutura.');
     expect(await screen.findByText('9 de 9 decididas')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Concluir revisão' }));
+    await user.click(screen.getByRole('button', { name: 'Concluir revisão' }));
     const confirm = await screen.findByRole('dialog', { name: 'Concluir a revisão' });
     expect(within(confirm).getByText(/4 identidades mantidas e 5 marcadas para remover/)).toBeInTheDocument();
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Concluir revisão' }));
+    await user.click(within(confirm).getByRole('button', { name: 'Concluir revisão' }));
     expect(await screen.findByText('Revisão concluída.')).toHaveAttribute('role', 'status');
     expect(await screen.findByText('Em dia')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Revisão em andamento' })).not.toBeInTheDocument();
@@ -95,7 +97,7 @@ describe('revisão de acessos', { timeout: TIMEOUT }, () => {
   it('abre uma revisão concluída do histórico, só leitura', async () => {
     renderAt();
     const history = await screen.findByRole('table', { name: 'Revisões concluídas' });
-    await userEvent.click(within(history).getByRole('button', { name: /^Revisão de / }));
+    await user.click(within(history).getByRole('button', { name: /^Revisão de / }));
     const sheet = await screen.findByRole('dialog', { name: /^Revisão de / });
     expect(await within(sheet).findByText('estagiario-2025')).toBeInTheDocument();
     expect(within(sheet).getByText('Contrato encerrado.')).toBeInTheDocument();
@@ -119,7 +121,7 @@ describe('revisão de acessos', { timeout: TIMEOUT }, () => {
     const beta = DEMO_TENANTS[1]?.id ?? '';
     renderAt({ me: demoMe('admin_cliente', { tenantId: beta, scopeTenantId: beta }) });
     expect(await screen.findByText('Nenhuma revisão concluída')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Iniciar revisão' }));
+    await user.click(screen.getByRole('button', { name: 'Iniciar revisão' }));
     expect(await screen.findByRole('heading', { name: 'Revisão em andamento' })).toBeInTheDocument();
     expect(await screen.findByText('Nenhuma identidade privilegiada')).toBeInTheDocument();
   });
