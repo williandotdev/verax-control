@@ -6,6 +6,7 @@ import {
   Building2,
   ClipboardCheck,
   Cloud,
+  FileText,
   Gauge,
   Inbox,
   ListChecks,
@@ -62,10 +63,17 @@ export const NAVIGATION: NavGroup[] = [
       { to: '/ativos', label: 'Ativos e identidades', icon: Boxes, permission: 'assets:read' },
     ],
   },
-  // Gestão (08/12/2026): o que a Verax e o cliente acompanham juntos todo mês.
+  // Gestão (08/12/2026): o acompanhamento da Verax com o cliente, a "gestão" do playbook comercial. O relatório executivo
+  // (a semana ou o mês em poucos números e o PDF da reunião) vale para todos os papéis.
   {
     label: 'Gestão',
     items: [
+      {
+        to: '/relatorio-executivo',
+        label: 'Relatório executivo',
+        icon: FileText,
+        permission: 'reports:read',
+      },
       // Correções: o plano de correções com responsável e prazo, os 12 meses e os riscos aceitos. A permissão é a da
       // postura (todos os papéis leem); quem muda o quê, a API confere pelo papel (`REMEDIATION_ROLES`).
       {
