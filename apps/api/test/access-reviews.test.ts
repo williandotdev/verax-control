@@ -247,9 +247,57 @@ describe('revisão trimestral dos acessos privilegiados', () => {
       keep: 1,
       remove: review.items.length - 1,
     });
-    expect(await entryOf(done)).toMatchObject({ action: 'access_review.complete', tenantId: tenantA });
-    // Concluída não muda mais.
+    // A conclusão e uma ação de correção por identidade marcada "remover", tudo na trilha da mesma requisição.
+    const doneEntries = await prisma.auditLog.findMany({
+      where: { requestId: done.headers['x-request-id'] },
+    });
+    expect(doneEntries.find((entry) => entry.action === 'access_review.complete')).toMatchObject({
+      tenantId: tenantA,
+    });
+    const removed = rest;
+    const actions = await prisma.remediationAction.findMany({
+      where: { tenantId: tenantA, originKind: 'access_review' },
+      include: { events: true },
+    });
+    expect(actions.map((action) => action.originId).sort()).toEqual(removed.map((item) => item.id).sort());
+    for (const action of actions) {
+      const item = removed.find((candidate) => candidate.id === action.originId);
+      if (!item) throw new Error('ação sem identidade');
+      const high =
+        item.kind === 'aws_root' ||
+        item.reasons.some((reason) => reason === 'admin_granted' || reason === 'iam_full_granted');
+      expect(action).toMatchObject({
+        title: `Remover acesso: ${item.label}`.slice(0, 120),
+        priority: high ? 'high' : 'medium',
+        status: 'todo',
+        createdById: adminA.userId,
+        assigneeId: null,
+      });
+      expect(action.targetMonth).toBe(action.dueDate.toISOString().slice(0, 7));
+      // Prazo de 30 dias (contados no dia de Brasília: 29 a 31 dias do instante da conclusão, em UTC).
+      const days = (action.dueDate.getTime() - Date.now()) / DAY;
+      expect(days).toBeGreaterThan(28);
+      expect(days).toBeLessThan(31);
+      expect(action.events).toMatchObject([
+        { kind: 'created', actorId: adminA.userId, actorName: 'Bruna Admin', tenantId: tenantA },
+      ]);
+    }
+    expect(
+      doneEntries
+        .filter((entry) => entry.action === 'remediation_action.create')
+        .map((entry) => [entry.resourceId, entry.tenantId]),
+    ).toEqual(expect.arrayContaining(actions.map((action) => [action.id, tenantA])));
+    expect(doneEntries.filter((entry) => entry.action === 'remediation_action.create')).toHaveLength(
+      actions.length,
+    );
+    // No plano de correções do cliente, pela API.
+    const plan = await call(adminA).get('/v1/remediation-actions?originKind=access_review').expect(200);
+    expect((plan.body as { items: unknown[] }).items).toHaveLength(removed.length);
+    // Concluída não muda mais, e não cria as ações de novo.
     await call(adminA).post(`/v1/access-reviews/${review.id}/complete`).expect(409);
+    expect(
+      await prisma.remediationAction.count({ where: { tenantId: tenantA, originKind: 'access_review' } }),
+    ).toBe(removed.length);
     await call(adminA)
       .patch(`/v1/access-reviews/${review.id}/items/${first.id}`, { decision: 'remove' })
       .expect(409);
@@ -316,5 +364,6 @@ describe('revisão trimestral dos acessos privilegiados', () => {
     expect(await prisma.accessReview.findUniqueOrThrow({ where: { id: review.id } })).toMatchObject({
       status: 'in_progress',
     });
+    expect(await prisma.remediationAction.count({ where: { originId: item.id } })).toBe(0);
   });
 });

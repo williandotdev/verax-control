@@ -30,6 +30,7 @@ import {
   privilegedIdentities,
   type PrivilegedSources,
 } from './privileged-identities.js';
+import { createRemovalActions } from './removal-actions.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Teto de alertas lidos por fonte na foto (as concessões e o uso da root são raros). */
@@ -305,7 +306,10 @@ export class AccessReviewsService {
     return after;
   }
 
-  /** Conclui: todas as identidades decididas. Registra quem concluiu e quando; a próxima vence em 90 dias. */
+  /**
+   * Conclui: todas as identidades decididas. Registra quem concluiu e quando; a próxima vence em 90 dias. Cada identidade
+   * marcada "remover" vira uma ação de correção (origem `access_review`), com o evento de criação e o registro na trilha.
+   */
   async complete(auth: RequestAuth, reviewId: string, now: Date = new Date()): Promise<AccessReview> {
     const actor = await this.customerAdmin(auth);
     const db = this.prisma.scoped();
@@ -325,6 +329,13 @@ export class AccessReviewsService {
       data: { status: 'completed', completedAt: now, completedById: actor.id, completedByName: actor.name },
     });
     if (updated.count === 0) throw new ApiError(HttpStatus.CONFLICT, 'Esta revisão já foi concluída');
+    // Cada identidade marcada "remover" vira uma ação no plano de correções, na mesma transação da conclusão.
+    const removals = await db.accessReviewItem.findMany({
+      where: { reviewId, decision: 'remove' },
+      select: itemSelect,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const actions = await createRemovalActions(db, actor, removals.map(toItem), now);
     const review = await this.get(reviewId);
     this.audit.describe({
       action: 'access_review.complete',
@@ -338,8 +349,17 @@ export class AccessReviewsService {
         keep: review.keep,
         remove: review.remove,
         nextDueAt: accessReviewDueAt(now).toISOString(),
+        remediationActionIds: actions.map((action) => action.id),
       },
     });
+    for (const action of actions) {
+      this.audit.also({
+        action: 'remediation_action.create',
+        resourceType: 'remediation_action',
+        resourceId: action.id,
+        after: action,
+      });
+    }
     return review;
   }
 
