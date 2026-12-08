@@ -6953,6 +6953,28 @@ reescreve as chaves do Terraform; e toda chamada fica nos logs de auditoria de a
 A alternativa estudada, o pedido num objeto do Cloud Storage lido pela VM, não daria esse poder ao cp-worker, mas
 pediria uma concessão por nó num bucket do projeto do plano de controle, que o `cp-terraform` não alcança hoje.
 
+## CI dos PRs _(07/12/2026)_
+
+Os PRs rodam o `ci.yml`, o `security.yml` e o `iac.yml`. O ruleset da `main` exige 18 checks pelo nome exato; nenhum
+nome muda sem mudar o ruleset junto.
+
+- **Testes de navegador em 4 partes.** O job `e2e-parte` (matriz de 4) roda o `test:e2e` do painel com
+  `--shard=N/4`: o Playwright divide os testes, na ordem dele, em quatro blocos com o mesmo número de testes. As três
+  suítes pequenas ficam uma por parte: a 2 com a API real (`pnpm build` e o PostgreSQL), a 3 com o build único em dois
+  sites e a 4 com o console. O check obrigatório "Testes de navegador" é o job `e2e`, que roda sempre (`always()`) e
+  só passa com as 4 partes aprovadas, ou puladas num PR só de documentação. Parte que falha, cancelada ou pulada sem
+  motivo derruba o check. O relatório de falha sai por parte (`playwright-relatorios-parte-N`).
+- **PR só de documentação.** O job "Mudanças do PR", no `ci.yml` e no `iac.yml`, compara o merge de teste do PR com
+  o primeiro pai (`git diff --no-renames`). O `scripts/ci-mudancas.sh` decide: só `docs/**` e `*.md` fora de
+  `detections/` contam como documentação. A pasta `detections/` fica de fora porque o `catalog.test.ts` lê todo
+  arquivo dela. Num PR assim, Testes, Build, as duas imagens, as partes do navegador, Terraform, Pacote do nó, Wazuh,
+  Prowler e CloudFormation ficam pulados pelo `if` do job. O GitHub conta job pulado assim como sucesso no check
+  obrigatório ("Using conditions to control job execution", na documentação do GitHub Actions). Continuam sempre o
+  Lint, formatação e tipos (o Prettier confere o Markdown), todo o `security.yml` e o Checkov.
+- **O que roda tudo:** push na `main`, `workflow_call` (o `deploy.yml`) e o agendamento do `security.yml`. Se a
+  detecção falhar, a saída fica vazia e os jobs pesados rodam, porque só `pesados=false` os pula. O "Testes de
+  navegador" falha junto, para o defeito aparecer.
+
 ## Ordem de execução
 
 **Decisão de 02/11/2026** (os números dos passos são citados em outros arquivos):
