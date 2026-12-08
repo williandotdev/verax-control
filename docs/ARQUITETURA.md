@@ -4706,6 +4706,53 @@ caminho de cada linha só acrescentam a contagem do 404 e da sonda barrada (a gu
 rota `sensitive` (cada rota é lida com `safeParse`); a lista de rotas da API de antes recusaria uma rota `sensitive` já
 cadastrada: remova-a antes de voltar de versão. O painel de antes mostra o achado 990408 a 990412 pelo código da regra.
 
+## Relatórios padrão do balanceador, por endereço (`apps/api/src/weblogs/addresses.ts`, 08/12/2026)
+
+Pedido do responsável (07/12/2026): os principais IPs que fazem requisições a cada ALB e, para cada um, o que está fora do
+padrão. A aba **Balanceador** da tela Detecções (`apps/web/src/features/alb-reports/`) mostra, por balanceador e janela
+(24 h, 7 dias, 30 dias): os principais IPs com a marca "Fora do padrão", a nota e os motivos; o tráfego por CDN ou proxy numa
+linha só; o status no tempo; as principais rotas; os erros 5xx por rota; os user agents; e o atalho para o mapa de países.
+Cada tabela exporta em CSV. O detalhe de um endereço (linha do tempo por hora, status, métodos, rotas, user agents,
+reputação, alertas e casos, os motivos e as ações "Bloquear no WAF" e "Marcar como fonte confiável") abre da lista, do mapa
+de origens e do detalhe do alerta do ALB.
+
+1. **O que fica guardado (`WebAddressHour`).** Por balanceador, hora e endereço (o IPv4 ou o /64 do IPv6, a chave do motor),
+   só o agregado: requisições, 2xx/3xx/4xx/404/5xx, barradas, ambíguas, falhas de login, sondas, ferramentas, sem user agent,
+   as requisições de cada intervalo de 5 minutos da hora (o pico), os métodos, até 5 rotas mascaradas e até 3 famílias de
+   user agent (com 4xx, 5xx e barradas), as ferramentas, a primeira e a última vez, e dois mapas de bits (1.024 e 256 bits)
+   que estimam as rotas e os user agents distintos (contagem linear do FNV-1a; o mapa não volta à rota nem ao user agent).
+   Nunca a linha do log. A soma entra na transação que grava o objeto no registro (`settleWebLogObject`): o objeto relido não
+   soma de novo.
+2. **CDN e proxy.** O log do ALB não traz o `X-Forwarded-For`: atrás de uma CDN ou de um proxy, o endereço é o da borda. Esse
+   tráfego fica numa linha só por hora (`address` = `*`, classe `proxy`, sem IP) e nunca é analisado. O endereço público lido
+   sem a lista das CDNs (`unverified`) aparece, marcado "pode ser CDN", fora da análise. A fonte confiável em vigor
+   (monitor, escritório, parceiro, pentest) aparece marcada e fora da análise.
+3. **Tetos.** Na memória, 4.096 endereços por objeto (sai a metade de baixo); por objeto, vão para o banco os 200 maiores por
+   requisições e os 100 maiores por suspeita (sonda, ferramenta, falha de login e 404); de hora em hora, a tarefa `web-logs`
+   deixa, de cada balanceador em cada hora fechada das últimas 49 h, os 100 maiores por requisições, os 50 maiores por
+   suspeita e a linha da CDN. O expurgo diário tira o que passou de 35 dias. As rotas e os user agents do relatório são
+   somados entre os endereços guardados; o status no tempo sai do tráfego por país (`WebTrafficSlot` e `WebTrafficHour`),
+   que conta todas as requisições.
+4. **A análise (`packages/shared/src/web-addresses.ts`, `analyzeAddress`).** Pura, a mesma na API e no modo de demonstração.
+   Compara o endereço com o próprio histórico (os 7 dias antes da janela) e com o conjunto (a mediana dos principais). Cada
+   motivo tem peso (forte 3, médio 2, fraco 1) e o endereço fica "fora do padrão" com nota 3 ou mais (até 10). Os limites
+   são constantes documentadas (`WEB_ADDRESS_LIMITS`), conservadores: as taxas só valem com 100 requisições ou mais;
+   ferramenta de ataque, 5 sondas ou mais, 20 falhas de login ou mais, varredura (60% de 404 em 50 rotas ou mais) e lista
+   pública de bloqueio são fortes; volume (10× a mediana, 1.000 ou mais e 5% do total; ou 5× a média por hora ativa do
+   histórico), rajada (pico em 5 minutos 6× a média e 300 ou mais), 5xx (20% e 50 ou mais), enumeração (300 rotas ou mais)
+   e user agent trocando (20 ou mais) são médios; 4xx (50% e 100 ou mais), sem user agent (50%), fora do horário (80% nas
+   horas com menos de 10% da média do cliente nos 30 dias), saída do Tor e hospedagem com volume de navegador são fracos.
+5. **API.** `GET /v1/web-logs/addresses`, `/addresses/detail` e `/report` (`map/address-report.*`), com `findings:read` e o
+   guard dos ataques web (404 desligado ou no nó de antes, e o painel diz que o servidor ainda não tem o recurso). O cliente
+   é sempre o da sessão; o balanceador de outro cliente responde 404. O relatório executivo usa
+   `WebAddressReportService.periodSummary` (exportado pelo `WebLogsModule`): os totais, os 10 principais, os fora do padrão e
+   a CDN no período.
+6. **Desde quando.** A contagem começa na instalação da versão (sem releitura do S3: o registro dos objetos já lidos é o que
+   impede contar duas vezes o tráfego por país, e reler os objetos antigos só para os endereços exigiria um segundo
+   registro). A resposta traz `since`, a primeira hora guardada.
+7. **Diferença de versão.** Só acrescenta uma tabela. A imagem anterior não a conhece (as chaves estrangeiras são em
+   cascata) e o painel de antes não tem a aba.
+
 ## Ataques web no painel (`apps/web/src/features/web-attacks/`)
 
 _(PR-5. Nada muda num nó com os ataques web desligados, num nó de antes deles ou na célula: `/v1/web-logs` responde 404, e o
