@@ -111,6 +111,8 @@ describe('ataques web pelos logs do ALB: desligados', () => {
       `${own}/access-logs`,
       '/v1/web-logs/trusted-sources',
       '/v1/web-logs/traffic',
+      // O load balancer no relatório executivo: sem os logs do balanceador, 404 e o painel tira a seção.
+      '/v1/reports/executive/alb',
     ];
     const writes: ['post' | 'patch' | 'delete', string][] = [
       ['patch', `${own}/settings`],

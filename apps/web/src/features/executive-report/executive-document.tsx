@@ -21,15 +21,17 @@ import {
 const MAX_INCIDENT_ROWS = 8;
 
 /**
- * A ordem das páginas das outras seções, depois das do período: as correções e os riscos aceitos, o prazo dos críticos,
- * a maturidade e o mapa de riscos, e os próximos passos no fim, para fechar a reunião.
+ * A ordem das páginas das outras seções, depois das do período: as correções e os riscos aceitos, o prazo dos críticos, o
+ * load balancer, a maturidade, o mapa de riscos e a revisão de acessos, e os próximos passos no fim, para fechar a reunião.
  */
 const EXTRA_PAGE_ORDER = [
   'correcoes',
   'riscos-aceitos',
   'prazo-dos-criticos',
+  'load-balancer',
   'maturidade',
   'mapa-de-riscos',
+  'revisao-de-acessos',
   'proximos-passos',
 ];
 

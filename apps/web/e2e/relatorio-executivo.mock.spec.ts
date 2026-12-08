@@ -15,7 +15,8 @@ async function open(page: Page, path: string) {
   await expect(page.getByRole('heading', { level: 1, name: 'Relatório executivo' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Resumo em números' })).toBeVisible();
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
-  // O botão só habilita com as seções das outras rotas (correções, prazo dos críticos, maturidade e riscos) já respondidas.
+  // O botão só habilita com as seções das outras rotas (correções, prazo dos críticos, load balancer, maturidade e riscos,
+  // revisão de acessos) já respondidas.
   await expect(page.getByRole('button', { name: 'Exportar PDF' })).toBeEnabled();
 }
 
@@ -99,6 +100,7 @@ test.describe('relatório executivo (modo mock)', () => {
           'Riscos aceitos',
           'Prazo dos críticos',
           'Maturidade e mapa de riscos',
+          'Revisão de acessos',
         ]) {
           await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
         }

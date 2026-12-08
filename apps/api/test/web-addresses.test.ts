@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
-import { WEB_ADDRESSES_PER_HOUR } from '@verax/shared';
+import { executiveAlb, executiveAlbSchema, WEB_ADDRESSES_PER_HOUR } from '@verax/shared';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { RequestAuth } from '../src/common/auth/request-auth.js';
 import { requestContext } from '../src/common/context/request-context.js';
@@ -233,6 +233,13 @@ describe('conta por endereço do ALB', () => {
     expect(report.timeline.length).toBe(24);
     const summary = await service.periodSummary(a.tenantId, { from: new Date(NOW.getTime() - DAY), to: NOW });
     expect(summary.outliers.map((item) => item.address)).toEqual(['203.0.113.50']);
+    // O recorte do relatório executivo: só endereço, país, contagens e o motivo em uma frase; a CDN só como total.
+    const executive = executiveAlbSchema.parse(executiveAlb(summary, NOW));
+    expect(executive.outliers).toMatchObject([{ address: '203.0.113.50', outlier: true }]);
+    expect(executive.outliers[0]?.reasons.length).toBeGreaterThan(0);
+    expect(executive.proxyRequests).toBe(50);
+    expect(executive.partial).toBe(false);
+    expect(executive.top.some((item) => item.address === '203.0.113.77')).toBe(false);
   });
 
   it('o corte deixa os maiores por requisições, os suspeitos e a CDN; o expurgo tira o que passou de 35 dias', async () => {
