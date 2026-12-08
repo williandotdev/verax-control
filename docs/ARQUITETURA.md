@@ -5359,6 +5359,16 @@ curta obrigatória, também por CHECK no banco) ou "remover"; ao concluir, ficam
 **O produto só lê.** "Remover" é a decisão registrada para a correção, nunca uma ação na conta do cliente. Da identidade
 fica só o mínimo (tipo, conta, ARN ou nome e os motivos), nunca o evento do log.
 
+**"Remover" vira ação de correção** (`removal-actions.ts`). Ao concluir, cada identidade marcada "remover" vira uma
+`RemediationAction` no plano de correções, na mesma transação da conclusão: título "Remover acesso: {nome}", origem
+`access_review` com o id da identidade e o nome "{tipo}: {nome}", descrição com o tipo, o ARN ou nome, a conta e a nota
+do administrador, prioridade alta para a root da AWS e para quem recebeu administrador ou IAM total (média nas demais),
+prazo de 30 dias a partir de hoje em Brasília (`ACCESS_REMOVAL_DUE_DAYS`) e o mês do plano no mês do prazo, sem
+responsável. O autor é quem concluiu; o histórico da ação ganha o evento `created` e a trilha, um
+`remediation_action.create` por ação (registro adicional da mesma requisição), além do `access_review.complete`, que
+passa a listar os ids das ações (`remediationActionIds`). A resposta da API não muda. Concluir de novo é 409, então as
+ações nascem uma vez só.
+
 **De onde vem cada identidade** (`privileged-identities.ts`, com as permissões que o papel de leitura já tem):
 
 | Identidade                                   | Fonte                                                                              |
@@ -5382,7 +5392,7 @@ recusado ou acima do teto.
 **Papéis.** Sem permissão nova no `/v1/me` (enum fechado no painel de antes): ler é `users:read` (o administrador do
 cliente e a equipe da Verax, que acompanha); escrever é `users:write`, e o service recusa com 403 quem não é
 `admin_cliente` (também o `admin_verax` vendo como cliente). Toda escrita vai para a trilha (`access_review.start`,
-`access_review.decide` com antes e depois, `access_review.complete`).
+`access_review.decide` com antes e depois, `access_review.complete` e as `remediation_action.create` das remoções).
 
 **Relatório executivo.** `GET /v1/access-reviews/status` e `AccessReviewsService.statusForTenant(tenantId)` (ou
 `accessReviewStatus(prisma.forTenant(id))`) devolvem a última concluída (quando e quem), o vencimento, quantas

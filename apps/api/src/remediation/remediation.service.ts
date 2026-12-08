@@ -105,7 +105,7 @@ const FORBIDDEN = 'Seu papel não permite esta mudança na ação de correção'
 const changesSchema = z.array(remediationChangeSchema);
 
 /** O estado dos campos que o histórico acompanha. */
-function trackedFields(row: ActionRow): Record<RemediationChange['field'], string | null> {
+export function trackedFields(row: ActionRow): Record<RemediationChange['field'], string | null> {
   return {
     title: row.title,
     description: row.description,

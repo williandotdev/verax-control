@@ -59,8 +59,8 @@ export function AccessReviewPage() {
           </p>
           <p>
             Para cada uma, o administrador marca &quot;manter&quot;, com uma justificativa curta, ou
-            &quot;remover&quot;. A Verax só lê e nunca remove acesso: &quot;remover&quot; fica registrado para
-            a correção.
+            &quot;remover&quot;. A Verax só lê e nunca remove acesso: ao concluir, cada &quot;remover&quot;
+            vira uma ação no plano de correções, com prazo de 30 dias.
           </p>
           <p>
             Ao concluir, ficam quem concluiu e quando, e a próxima revisão vence em 90 dias. Toda decisão vai
@@ -334,6 +334,9 @@ function CompleteControl({
           {plural(review.keep, 'identidade mantida', 'identidades mantidas')} e{' '}
           {plural(review.remove, 'marcada para remover', 'marcadas para remover')}.
         </p>
+        {review.remove > 0 && (
+          <p>Cada uma marcada para remover vira uma ação no plano de correções, com prazo de 30 dias.</p>
+        )}
       </ConfirmDialog>
     </div>
   );
