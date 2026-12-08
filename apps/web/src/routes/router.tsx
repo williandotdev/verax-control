@@ -37,6 +37,10 @@ const RemediationPage = lazyPage(
   () => import('@/pages/remediation-page'),
   (m) => m.RemediationPage,
 );
+const ExecutiveReportPage = lazyPage(
+  () => import('@/pages/executive-report-page'),
+  (m) => m.ExecutiveReportPage,
+);
 const AssetsPage = lazyPage(
   () => import('@/pages/assets-page'),
   (m) => m.AssetsPage,
@@ -119,6 +123,7 @@ const pageByPath: Partial<Record<string, ComponentType>> = {
   '/postura': PosturePage,
   '/correcoes': RemediationPage,
   '/ativos': AssetsPage,
+  '/relatorio-executivo': ExecutiveReportPage,
   '/cadastros/clientes': TenantsPage,
   '/cadastros/usuarios': UsersPage,
   '/cadastros/contas': CloudAccountsPage,

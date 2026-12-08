@@ -39,6 +39,7 @@ describe('menu (R-09)', () => {
         '/cadastros/usuarios',
         '/correcoes',
         '/postura',
+        '/relatorio-executivo',
       ].sort(),
     );
   });
