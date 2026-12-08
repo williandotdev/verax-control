@@ -23,10 +23,10 @@ import { formatRelative, plural } from '@/lib/format';
 const NO_ASSIGNEE = '';
 
 /**
- * Detalhe do incidente (T7.9), no painel ao lado da lista da tela Detecções: severidade, status e nota, o resumo em
- * português com o primeiro passo, o tratamento (status e responsável), a linha do tempo dos alertas (cada um abre no
- * mesmo painel; para quem opera, "Editar alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE. Numa coluna só: o painel
- * é estreito.
+ * Detalhe do incidente (T7.9), na janela do detalhe da tela Detecções (`detail-modal.tsx`): severidade, status e nota, o
+ * resumo em português com o primeiro passo, o tratamento (status e responsável), a linha do tempo dos alertas (cada um abre
+ * na mesma janela; para quem opera, "Editar alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE.
+ * Numa coluna só, a mesma no celular, onde a janela ocupa a tela.
  */
 export function IncidentDetailView({ incident, canWrite }: { incident: IncidentDetail; canWrite: boolean }) {
   const [params] = useSearchParams();

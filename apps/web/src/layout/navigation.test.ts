@@ -44,15 +44,13 @@ describe('menu (R-09)', () => {
     expect(groupsOf('leitura').map(([label]) => label)).not.toContain('Verax');
   });
 
-  it('as regras de detecção do cliente só aparecem para quem administra', () => {
+  it('os casos de uso (as regras de detecção do cliente) só aparecem para quem administra', () => {
     for (const role of ROLES) {
       const labels = groupsOf(role).flatMap(([, items]) => items);
-      expect(labels.includes('Regras de detecção'), role).toBe(
-        role === 'admin_verax' || role === 'admin_cliente',
-      );
+      expect(labels.includes('Casos de uso'), role).toBe(role === 'admin_verax' || role === 'admin_cliente');
     }
     // Sem o papel, a entrada não aparece (a tela não tem permissão própria).
     const withoutRole = visibleNavigation(permissionsOf('admin_cliente')).flatMap((group) => group.items);
-    expect(withoutRole.map((item) => item.label)).not.toContain('Regras de detecção');
+    expect(withoutRole.map((item) => item.label)).not.toContain('Casos de uso');
   });
 });

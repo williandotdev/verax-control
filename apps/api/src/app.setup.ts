@@ -1,6 +1,7 @@
 import { type NestApplicationOptions, RequestMethod } from '@nestjs/common';
 import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface.js';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { OCSF_NEXT_CURSOR_HEADER, OCSF_TOTAL_HEADER } from '@verax/shared';
 import type { Request } from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -54,7 +55,8 @@ export function configureApp(app: NestExpressApplication, config: AppConfig): vo
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     // O token do Turnstile vai num header próprio no login e no pedido de redefinição (preflight do navegador).
     allowedHeaders: ['Content-Type', CSRF_HEADER, TURNSTILE_TOKEN_HEADER],
-    exposedHeaders: ['X-Request-Id'],
+    // A exportação em OCSF manda o cursor da página seguinte e o total em headers (o corpo é JSON Lines).
+    exposedHeaders: ['X-Request-Id', OCSF_NEXT_CURSOR_HEADER, OCSF_TOTAL_HEADER],
     maxAge: 600,
   };
   if (config.cell === null) {

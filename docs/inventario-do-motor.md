@@ -128,6 +128,7 @@ contagem e do achado de base.
 | `src/alerts/agent-alert-sync.ts:192`               | `parseAgentAlert`                                                                                                                                                     |
 | `src/alerts/cloudwatch-alert-sync.ts:263` e `:325` | `parseCloudWatchAlert`                                                                                                                                                |
 | `src/alerts/raw-alert.ts:17`                       | Tira `full_log` e `previous_output` do alerta mostrado no detalhe                                                                                                     |
+| `src/alerts/alert-event.ts`                        | O evento do alerta enxuto e mascarado gravado no achado (`Finding.alertEvent`): `timestamp`, `rule`, `agent`, `decoder`, `location` e `data`                          |
 | `src/findings/indexer-raw-events.ts:14-15`         | O alerta antigo, pelo `rawEventId`, no indexer                                                                                                                        |
 | `src/alerts/alert-owner.ts:8-28`                   | O dono pelo bucket que o módulo leu                                                                                                                                   |
 | `src/alerts/cloudwatch-ownership.ts`               | A prova do dono pela configuração aplicada no manager                                                                                                                 |
@@ -152,18 +153,20 @@ ordem de migração; "Onde fica o adaptador" na ARQUITETURA).
 | Onde                                                                                   | O que lê                                                                                                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/shared/src/findings.ts:189`                                                  | `FindingDetail.rawEvent`: o alerta do Wazuh lido no indexer (sem `full_log` nem `previous_output`), inteiro, no contrato da API |
-| `src/findings/findings.service.ts:478`                                                 | Preenche o `rawEvent` do detalhe (pelo `findings/indexer-raw-events.ts`)                                                        |
+| `src/findings/findings.service.ts:480`                                                 | Preenche o `rawEvent` do detalhe com o `alertEvent`; só o achado antigo cai no `findings/indexer-raw-events.ts`                 |
 | `apps/web/src/features/findings/finding-explanation.tsx:25-30` e `:39`                 | `rawAws`: o `data.aws` do alerta, de onde sai a alteração (`extractFindingChange`) quando a API não a tem gravada               |
-| `apps/web/src/features/findings/finding-detail.tsx:155-167`                            | "Evento bruto": o alerta do Wazuh inteiro, em JSON                                                                              |
+| `apps/web/src/features/findings/finding-detail.tsx:155-171`                            | "Evento do alerta": o evento enxuto do Wazuh, em JSON, e quantos campos ficaram de fora (`_excerpt.omitted`)                    |
 | `apps/web/src/mocks/findings-fixtures.ts:649` e `apps/web/src/mocks/finding-change.ts` | O modo de demonstração monta o evento bruto no formato do Wazuh                                                                 |
 
 O `extractFindingChange` (`packages/shared/src/finding-change.ts:909`) lê o registro do CloudTrail no formato da AWS (o
 que o módulo copia em `data.aws`), e não campo do motor: serve ao adaptador e ao coletor sem mudar.
 
-Destino: o `rawEvent` passa a ser a evidência mínima do evento (`evidence`). O documento do motor fica só para os achados
-antigos, lido pelo `engine.alertRef` enquanto o indexer o guarda, e o painel só o mostra como JSON, sem ler campo dele. A
-alteração sai só da API (o adaptador já a extrai, `src/alerts/wazuh-alert.ts:319`), e o `rawAws` do painel sai quando
-todo nó tiver a rota da alteração (passo 1 da ordem de migração).
+Destino: o `rawEvent` passa a ser a evidência mínima do evento (`evidence`). Desde 07/12/2026 (sem cópia de log bruto) o
+detalhe já mostra o `Finding.alertEvent`, o evento enxuto gravado na chegada, mas ainda no formato do Wazuh. O documento
+do motor fica só para os achados antigos, lido pelo `engine.alertRef` enquanto o indexer o guarda (7 dias), e o painel
+só o mostra como JSON, sem ler campo dele. A alteração sai só da API (o adaptador já a extrai,
+`src/alerts/wazuh-alert.ts:319`), e o `rawAws` do painel sai quando todo nó tiver a rota da alteração (passo 1 da ordem
+de migração).
 
 ### 2.3 Nó e scripts
 
@@ -176,7 +179,6 @@ todo nó tiver a rota da alteração (passo 1 da ordem de migração).
 | `infra/wazuh/config/indexer/ism-retention.json:19`                             | A retenção dos índices de alertas                                         |
 | `scripts/configure-indexer.sh:27` e `:50`                                      | O modelo de 1 shard e a retenção nos índices de alertas                   |
 | `scripts/init-security.sh:10-11`                                               | Os papéis `verax_api_read` e `wazuh_filebeat`                             |
-| `scripts/restore-snapshot.sh:7` e `:27`                                        | O padrão de índice restaurado                                             |
 | `scripts/render-manager-config.py:559`, `:583`, `:612` e `:637`                | `<bucket>`, `<service type="cloudwatchlogs">` e `<wodle name="aws-s3">`   |
 | `scripts/render-manager-config.py:780-788`                                     | As regras locais copiadas para `etc/rules`                                |
 | `scripts/export-aws-progress.py:43-45`                                         | Os marcadores do módulo em `/var/ossec/wodles/aws`                        |
@@ -242,8 +244,8 @@ na ARQUITETURA).
   grava o nível do motor em `src/alerts/alert-sync.ts:93`, `src/alerts/agent-alert-sync.ts:60` e
   `src/alerts/cloudwatch-alert-sync.ts:79`.
 - Painel: `apps/web/src/features/findings/finding-detail.tsx:82` ("regra (nível N)").
-- Cobertura: `apps/api/test/detection-coverage/repository-rules.ts:157` (pode virar achado = nível do XML acima do corte
-  do sync).
+- Cobertura: `apps/api/src/detection-coverage/inventory/repository-rules.ts:166` (pode virar achado = nível do XML
+  acima do corte do sync).
 - Na 5.0 não existe nível numérico: a regra tem severidade em palavra, e os níveis 4, 5 e 6 viram todos `low`.
 
 ### 4.2 O ID da regra como dado e como chave
@@ -266,26 +268,26 @@ na ARQUITETURA).
 
 Vão para o catálogo (passo 2 da ordem de migração).
 
-| Onde                                                      | IDs                                                                                                            | Para quê                                                                            |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `src/alerts/aws-rule-titles.ts:14-64`                     | 80252, 80254, 80255, 80443, 100202 a 100205, 100300 a 100324, 100400, 100401, 100500 a 100504, 100510 a 100512 | Título fixo do achado                                                               |
-| `src/alerts/aws-mitre.ts:151-153`                         | 80443                                                                                                          | ATT&CK que a regra de fábrica não tem                                               |
-| `src/alerts/wazuh-alert.ts:39`                            | 100400 e 100401                                                                                                | Identidade do achado da correlação dos flow logs                                    |
-| `src/alerts/wazuh-alert.ts:47`                            | 100510 a 100512                                                                                                | Identidade do achado da injeção barrada pelo WAF                                    |
-| `src/alerts/severity-adjust.ts:276-279`                   | 100300 a 100302, 80254 e 80255                                                                                 | Login no console depois de falhas                                                   |
-| `src/alerts/finding-store.ts:342-345`                     | 80254 e 80255                                                                                                  | A consulta da janela desse sinal                                                    |
-| `src/aws/findings/finding-keys.ts:76-79`                  | 80301 a 80303 e 80305 a 80307                                                                                  | O GuardDuty lido pela API leva a regra de fábrica para dividir a chave com o bucket |
-| `src/cases/case-key.ts:371`                               | 80254 e 80255                                                                                                  | Caso de login no console                                                            |
-| `src/cases/case-key.ts:377-386`                           | 80443 e 100510 a 100512 (mais quatro do Cloudflare)                                                            | Caso por IP no WAF                                                                  |
-| `src/cases/case-key.ts:406-413`                           | 57 regras de fábrica de falha de login nos agentes                                                             | Caso pela rede de origem                                                            |
-| `src/cases/case-key.ts:416`                               | 23501 a 23508                                                                                                  | Vulnerabilidade nas instâncias                                                      |
-| `src/cases/case-key.ts:418`                               | 19000 a 19015                                                                                                  | Avaliação de configuração (SCA)                                                     |
-| `src/cases/vulnerability-finding.ts:31-34`                | 23501 a 23508                                                                                                  | A consulta dos riscos de vulnerabilidade                                            |
-| `src/cases/case-titles.ts:60-67`                          | Os de `AWS_RULE_TITLES`                                                                                        | Título do caso por regra                                                            |
-| `packages/shared/src/finding-explanation.ts:1082-1093`    | 100300 a 100302, 80254, 80255, 100311 a 100313, 100322 e 100323                                                | A família da explicação do alerta                                                   |
-| `packages/shared/src/scoped-exceptions.ts:58-70`          | 100300 a 100324 e 80300 a 80309                                                                                | Exceção ampla proibida e exceção que exige o evento                                 |
-| `apps/api/test/detection-coverage/repository-rules.ts:67` | 550, 553, 2902 e 19007                                                                                         | Regras de fábrica dos agentes que viram achado                                      |
-| `detections/catalog/SC-0001.json` a `SC-0026.json`        | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
+| Onde                                                               | IDs                                                                                                            | Para quê                                                                            |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `src/alerts/aws-rule-titles.ts:14-64`                              | 80252, 80254, 80255, 80443, 100202 a 100205, 100300 a 100324, 100400, 100401, 100500 a 100504, 100510 a 100512 | Título fixo do achado                                                               |
+| `src/alerts/aws-mitre.ts:151-153`                                  | 80443                                                                                                          | ATT&CK que a regra de fábrica não tem                                               |
+| `src/alerts/wazuh-alert.ts:39`                                     | 100400 e 100401                                                                                                | Identidade do achado da correlação dos flow logs                                    |
+| `src/alerts/wazuh-alert.ts:47`                                     | 100510 a 100512                                                                                                | Identidade do achado da injeção barrada pelo WAF                                    |
+| `src/alerts/severity-adjust.ts:276-279`                            | 100300 a 100302, 80254 e 80255                                                                                 | Login no console depois de falhas                                                   |
+| `src/alerts/finding-store.ts:342-345`                              | 80254 e 80255                                                                                                  | A consulta da janela desse sinal                                                    |
+| `src/aws/findings/finding-keys.ts:76-79`                           | 80301 a 80303 e 80305 a 80307                                                                                  | O GuardDuty lido pela API leva a regra de fábrica para dividir a chave com o bucket |
+| `src/cases/case-key.ts:371`                                        | 80254 e 80255                                                                                                  | Caso de login no console                                                            |
+| `src/cases/case-key.ts:377-386`                                    | 80443 e 100510 a 100512 (mais quatro do Cloudflare)                                                            | Caso por IP no WAF                                                                  |
+| `src/cases/case-key.ts:406-413`                                    | 57 regras de fábrica de falha de login nos agentes                                                             | Caso pela rede de origem                                                            |
+| `src/cases/case-key.ts:416`                                        | 23501 a 23508                                                                                                  | Vulnerabilidade nas instâncias                                                      |
+| `src/cases/case-key.ts:418`                                        | 19000 a 19015                                                                                                  | Avaliação de configuração (SCA)                                                     |
+| `src/cases/vulnerability-finding.ts:31-34`                         | 23501 a 23508                                                                                                  | A consulta dos riscos de vulnerabilidade                                            |
+| `src/cases/case-titles.ts:60-67`                                   | Os de `AWS_RULE_TITLES`                                                                                        | Título do caso por regra                                                            |
+| `packages/shared/src/finding-explanation.ts:1082-1093`             | 100300 a 100302, 80254, 80255, 100311 a 100313, 100322 e 100323                                                | A família da explicação do alerta                                                   |
+| `packages/shared/src/scoped-exceptions.ts:58-70`                   | 100300 a 100324 e 80300 a 80309                                                                                | Exceção ampla proibida e exceção que exige o evento                                 |
+| `apps/api/src/detection-coverage/inventory/repository-rules.ts:75` | 550, 553, 2902 e 19007                                                                                         | Regras de fábrica dos agentes que viram achado                                      |
+| `detections/catalog/SC-0001.json` a `SC-0026.json`                 | As listas `rules`                                                                                              | Cenários da Cobertura de detecção                                                   |
 
 ### 4.4 Regras de fábrica que viram achado
 

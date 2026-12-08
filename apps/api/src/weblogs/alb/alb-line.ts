@@ -182,9 +182,14 @@ const starts = new Int32Array(MAX_TAIL_FIELDS);
 const ends = new Int32Array(MAX_TAIL_FIELDS);
 const quotedAt = new Uint8Array(MAX_TAIL_FIELDS);
 
-/** O campo é `-` ou um inteiro de até 6 algarismos. */
+/**
+ * O campo é `-`, `-1` ou um inteiro de até 6 algarismos. A AWS documenta o `-1` (erro na avaliação das regras do listener).
+ * Recusado, ele derrubava a linha inteira para ambígua, sem host e sem o bloqueio do WAF: é a explicação mais provável do
+ * país com tudo barrado pelo WAF e zero bloqueadas no mapa (o WAF decide antes das regras).
+ */
 function isPriority(line: string, from: number, to: number): boolean {
-  if (to - from === 1 && line.charCodeAt(from) === 45) return true;
+  if (line.charCodeAt(from) === 45)
+    return to - from === 1 || (to - from === 2 && line.charCodeAt(from + 1) === 49);
   return to - from >= 1 && to - from <= 6 && digits(line, from, to - from) >= 0;
 }
 

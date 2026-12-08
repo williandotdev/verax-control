@@ -1,5 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { type WebTraffic, type WebTrafficWindow, webTrafficSchema } from '@verax/shared';
+import {
+  type WebSuspectFocus,
+  type WebSuspectGrouping,
+  type WebSuspectOrigins,
+  webSuspectOriginsSchema,
+  type WebTraffic,
+  type WebTrafficWindow,
+  webTrafficSchema,
+} from '@verax/shared';
 import type { OriginCounts, WorldTraffic } from '@/components/security/world-map-model';
 import { api } from '@/lib/api';
 import { ApiRequestError } from '@/lib/api-client';
@@ -42,10 +50,48 @@ export function useOriginTraffic(
   });
 }
 
+/**
+ * As origens suspeitas de um país, ou null no nó de antes (sem a lista: 404). Pedida no clique, sem repetição: a lista é
+ * para triar, e não para acompanhar.
+ */
+async function fetchSuspects(input: SuspectsInput): Promise<WebSuspectOrigins | null> {
+  const params = new URLSearchParams({
+    window: input.window,
+    country: input.country,
+    focus: input.focus,
+    group: input.group,
+  });
+  try {
+    return await api.get(`/v1/web-logs/traffic/origins?${params.toString()}`, webSuspectOriginsSchema);
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export interface SuspectsInput {
+  window: WebTrafficWindow;
+  /** O país, ou `ZZ` para a origem desconhecida. */
+  country: string;
+  focus: WebSuspectFocus;
+  group: WebSuspectGrouping;
+}
+
+export function useSuspectOrigins(scope: string, input: SuspectsInput) {
+  return useQuery({
+    queryKey: ['web-traffic-origins', scope, input.window, input.country, input.focus, input.group],
+    queryFn: () => fetchSuspects(input),
+    staleTime: 60_000,
+  });
+}
+
 const together = (a: OriginCounts, b: OriginCounts): OriginCounts => ({
   requests: a.requests + b.requests,
   blocked: a.blocked + b.blocked,
   flagged: a.flagged + b.flagged,
+  ...((a.loginFailures !== undefined || b.loginFailures !== undefined) && {
+    loginFailures: (a.loginFailures ?? 0) + (b.loginFailures ?? 0),
+  }),
 });
 
 /**

@@ -23,6 +23,11 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter @verax/api...
 COPY packages/shared packages/shared
 COPY packages/vault-envelope packages/vault-envelope
 COPY apps/api apps/api
+# O catálogo da Cobertura de detecção (UC-6) e o que a fingerprint das regras dele lê: o build grava o
+# `dist/detection-coverage/catalog.json`, e só ele segue para a imagem.
+COPY detections/catalog detections/catalog
+COPY infra/wazuh/docker-compose.yml infra/wazuh/docker-compose.yml
+COPY infra/wazuh/config/manager/rules infra/wazuh/config/manager/rules
 RUN pnpm --filter @verax/shared build && pnpm --filter @verax/vault-envelope build && pnpm --filter @verax/api build
 RUN pnpm --filter @verax/api deploy --prod --legacy --ignore-scripts /out
 

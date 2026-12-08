@@ -58,6 +58,7 @@ const EVIDENCE_NOTES = [
   'valid_account_possible',
   'client_not_direct',
   'bytes_include_headers',
+  'password_reset',
 ];
 const ESTIMATE_ERRORS = [
   'account_not_connected',

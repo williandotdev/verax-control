@@ -13,6 +13,7 @@ import {
   WAZUH_COLLECTOR_STATES,
   type WazuhAccountRow,
   wazuhDate,
+  wazuhReadFrom,
   type WazuhSourceRow,
   wazuhSourcesGeneration,
 } from './wazuh-sources.js';
@@ -52,6 +53,7 @@ function source(overrides: Partial<WazuhSourceRow> = {}): WazuhSourceRow {
     origin: 'discovered',
     authorizedAt: AUTHORIZED,
     collectFrom: DAY,
+    resumeFrom: null,
     state: 'authorized',
     stateCode: 'awaiting_collector',
     stateSince: AUTHORIZED,
@@ -502,6 +504,86 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
     ]);
   });
 
+  describe('o grupo de logs lido de passagem', () => {
+    const standard = [
+      trail(),
+      group('/aws/rds/instance/banco/postgresql', {
+        details: { logGroup: '/aws/rds/instance/banco/postgresql', category: 'rds' },
+      }),
+      // O grupo gravado antes das categorias fica com o Wazuh, como era.
+      group('/aws/eks/loja/cluster'),
+    ];
+    const heavy = (
+      [
+        ['aws-waf-logs-loja', 'waf'],
+        ['/ecs/loja-api', 'containers'],
+        ['API-Gateway-Execution-Logs_abc/prod', 'api_gateway'],
+        ['/aws/vpc/fluxo', 'vpc_flow_logs'],
+        ['/app/api', 'other'],
+        ['RDSOSMetrics', 'metrics'],
+        ['/aws/codebuild/projeto', 'codebuild'],
+      ] as const
+    ).map(([name, category]) => group(name, { details: { logGroup: name, category } }));
+    /** O nó com o leitor de passagem de todas essas categorias. */
+    const reader = {
+      webLogs: false,
+      passthroughLogGroups: [
+        'waf',
+        'containers',
+        'api_gateway',
+        'vpc_flow_logs',
+        'other',
+        'metrics',
+        'codebuild',
+      ],
+    } as const;
+    const plan = (rows: WazuhSourceRow[], features?: typeof reader) =>
+      planWazuhSources([account(rows)], features);
+
+    it('sem o leitor de passagem (esta versão), o grupo pesado que o cliente pôs na leitura continua com o Wazuh', () => {
+      // Nenhum grupo sai do Wazuh antes de existir quem o leia: a detecção dele não fica sem ninguém.
+      expect(
+        plan([...standard, ...heavy]).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
+      ).toHaveLength(standard.length - 1 + heavy.length);
+    });
+
+    it('com o leitor da categoria, o Wazuh nem sabe que o grupo existe, e ele não ocupa o teto do Wazuh', () => {
+      const withReader = plan([...standard, ...heavy], reader);
+      // A lista e a geração são, byte a byte, as de sem os grupos de passagem.
+      expect(serializeWazuhSources(withReader.list)).toBe(serializeWazuhSources(plan(standard, reader).list));
+      expect(withReader.list.accounts[0]?.logGroups.flatMap((entry) => entry.names).sort()).toEqual([
+        '/aws/eks/loja/cluster',
+        '/aws/rds/instance/banco/postgresql',
+      ]);
+      // Nem de fora, com um código: a saúde gravada pela tarefa wazuh-config não os toca.
+      expect(withReader.sources.map(({ row }) => row.name).sort()).toEqual(
+        standard.map((row) => row.name).sort(),
+      );
+      // A conta que só tem grupos de passagem não entra na lista.
+      expect(plan(heavy, reader).list.accounts).toEqual([]);
+      expect(plan(heavy, reader).accounts).toEqual([]);
+      // 50 grupos do Wazuh entram, com qualquer número de grupos de passagem.
+      const many = Array.from({ length: AWS_MAX_AUTHORIZED_LOG_GROUPS }, (_, index) =>
+        group(`/aws/rds/instance/banco-${String(index).padStart(2, '0')}/postgresql`),
+      );
+      expect(
+        plan([...heavy, ...many], reader).list.accounts[0]?.logGroups.flatMap((entry) => entry.names),
+      ).toHaveLength(AWS_MAX_AUTHORIZED_LOG_GROUPS);
+      // A categoria pesada que o leitor não conhece continua com o Wazuh.
+      const partial = { webLogs: false, passthroughLogGroups: ['waf'] } as const;
+      expect(
+        planWazuhSources([account([...standard, ...heavy])], partial)
+          .list.accounts[0]?.logGroups.flatMap((entry) => entry.names)
+          .includes('aws-waf-logs-loja'),
+      ).toBe(false);
+      expect(
+        planWazuhSources([account([...standard, ...heavy])], partial)
+          .list.accounts[0]?.logGroups.flatMap((entry) => entry.names)
+          .includes('/app/api'),
+      ).toBe(true);
+    });
+  });
+
   it('a conta sem região ou sem o início da coleta fica de fora', () => {
     expect(toWazuhSources([account([trail()], { regions: [] })]).accounts).toEqual([]);
     expect(toWazuhSources([account([trail()], { ingestFrom: null })]).accounts).toEqual([]);
@@ -529,5 +611,81 @@ describe('lista das fontes da AWS para o Wazuh do nó (onboarding self-service)'
         ),
       ),
     ).toBe(wazuhSourcesGeneration(line));
+  });
+});
+
+describe('o ponto de retomada na lista (resumeFrom): de onde o módulo lê a fonte sem o marcador dela', () => {
+  const RESUME = new Date('2026-12-03T00:00:00.000Z');
+  const generationOf = (sources: WazuhSourceRow[]) =>
+    wazuhSourcesGeneration(serializeWazuhSources(toWazuhSources([account(sources)])));
+
+  it('o mais recente entre o início da coleta e o ponto de retomada; o de antes do início não vale', () => {
+    expect(wazuhReadFrom({ collectFrom: DAY, resumeFrom: null })).toEqual(DAY);
+    expect(wazuhReadFrom({ collectFrom: DAY, resumeFrom: RESUME })).toEqual(RESUME);
+    // O ponto de uma autorização anterior (a fonte autorizada de novo depois dele) fica para trás.
+    expect(wazuhReadFrom({ collectFrom: RESUME, resumeFrom: DAY })).toEqual(RESUME);
+    expect(wazuhReadFrom({ collectFrom: DAY, resumeFrom: DAY })).toEqual(DAY);
+    // Sem início da coleta: o da conta (a linha do cadastro anterior), ou nenhum.
+    const accountStart = new Date('2026-11-01T00:00:00.000Z');
+    expect(wazuhReadFrom({ collectFrom: null, resumeFrom: null }, accountStart)).toEqual(accountStart);
+    expect(wazuhReadFrom({ collectFrom: null, resumeFrom: RESUME }, accountStart)).toEqual(RESUME);
+    expect(wazuhReadFrom({ collectFrom: null, resumeFrom: RESUME })).toBeNull();
+  });
+
+  it('toda fonte lida pelo Wazuh sai do ponto de retomada: trilha, flow logs, GuardDuty, WAF, grupo e cadastro anterior', () => {
+    const resumed = { resumeFrom: RESUME };
+    const plan = planOf([
+      trail({}, resumed),
+      flow(undefined, resumed),
+      source({ kind: 'guardduty_export', details: { bucket: 'achados-da-conta' }, ...resumed }),
+      source({
+        kind: 'waf',
+        details: { bucket: 'aws-waf-logs-painel', webAclName: 'painel', webAclScope: 'REGIONAL' },
+        ...resumed,
+      }),
+      group('/aws/lambda/cobranca', resumed),
+    ]);
+    const [entry] = plan.list.accounts;
+    expect(entry?.s3.map((item) => [item.type, item.onlyLogsAfter])).toEqual([
+      ['cloudtrail', '2026-DEC-03'],
+      ['vpcflow', '2026-DEC-03'],
+      ['guardduty', '2026-DEC-03'],
+      ['waf', '2026-DEC-03'],
+    ]);
+    expect(entry?.logGroups).toEqual([
+      { region: 'sa-east-1', names: ['/aws/lambda/cobranca'], onlyLogsAfter: '2026-DEC-03' },
+    ]);
+    for (const collectFrom of [new Date('2026-11-01T00:00:00.000Z'), null]) {
+      const legacyPlan = planOf([legacy('cloudtrail', 'trilha-da-conta', { collectFrom, ...resumed })]);
+      expect(legacyPlan.list.accounts[0]?.s3).toEqual([
+        { type: 'cloudtrail', bucket: 'trilha-da-conta', onlyLogsAfter: '2026-DEC-03', legacy: true },
+      ]);
+    }
+  });
+
+  it('a lista só muda quando o ponto de retomada muda: a leitura de cada dia nunca entra nela', () => {
+    const rows = [trail(), flow(), group('/aws/lambda/cobranca')];
+    const first = generationOf(rows);
+    // Dez dias de leitura: o estado e os horários que a coleta grava andam a cada execução, e a geração fica.
+    for (let days = 0; days < 10; days += 1) {
+      const eventAt = new Date(Date.UTC(2026, 10, 21 + days, 11, 50));
+      const reading = rows.map((row) => ({
+        ...row,
+        state: 'collecting',
+        stateCode: null,
+        stateSince: eventAt,
+        lastSyncAt: new Date(eventAt.getTime() + 9 * 60_000),
+        lastEventAt: eventAt,
+        lastIngestedAt: new Date(eventAt.getTime() + 5 * 60_000),
+        lagSeconds: 300,
+      }));
+      expect(generationOf(reading)).toBe(first);
+    }
+    // O ponto de retomada gravado muda a geração (um reinício do manager), e o mesmo ponto, de novo, não.
+    const resumed = rows.map((row) => ({ ...row, resumeFrom: RESUME }));
+    expect(generationOf(resumed)).not.toBe(first);
+    expect(generationOf(rows.map((row) => ({ ...row, resumeFrom: RESUME })))).toBe(generationOf(resumed));
+    // Um ponto que não passa do início da coleta não muda nada.
+    expect(generationOf(rows.map((row) => ({ ...row, resumeFrom: DAY })))).toBe(first);
   });
 });

@@ -3,7 +3,9 @@
 
   Modelo: o scripts/render-manager-config.py grava etc/rules/verax_reader_rules.xml a partir dele, com o IP de saída
   do nó (NODE_EGRESS_IPS do node.conf) no lugar do marcador. Sem o IP, o bloco marcado (as regras por IP) sai: sem
-  saber de onde o nó chama, toda sessão do papel pareceria vir de fora.
+  saber de onde o nó chama, toda sessão do papel pareceria vir de fora. Numa troca de máquina, o IP anterior do nó entra
+  junto até o último dia que o NODE_PREVIOUS_EGRESS_IPS dá para ele (no máximo 7 dias à frente; o gerador confere o
+  prazo a cada geração): os eventos que o módulo relê, e a sessão do nó antigo que ainda vale, não viram nível 12.
 
   O nó entra no papel de cada conta com o token do Google (AssumeRoleWithWebIdentity, sessão verax-control-wazuh no
   Wazuh e verax-control-worker no worker) e lê os buckets, o KMS e a configuração. Tudo isso aparece no CloudTrail do

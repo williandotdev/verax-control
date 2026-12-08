@@ -16,7 +16,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
 | `scripts/init-certs.sh`            | Emite os certificados TLS com uma CA própria, uma vez.                                              |
 | `scripts/init-security.sh`         | Gera os usuários internos do indexer com o hash das senhas.                                         |
 | `scripts/security-admin.sh`        | Aplica a configuração de segurança no indexer (securityadmin).                                      |
-| `scripts/configure-indexer.sh`     | Retenção, 1 shard por índice de alertas e snapshot diário.                                          |
+| `scripts/configure-indexer.sh`     | Retenção (7 dias), 1 shard por índice de alertas e nenhum snapshot.                                 |
 | `scripts/render-manager-config.py` | Gera o `ossec.conf` do manager e os arquivos da AWS a partir das contas.                            |
 | `scripts/lib-passwords.sh`         | Formato, geração e conferência das senhas.                                                          |
 | `scripts/smoke-test.sh`            | Verificações de segurança, no fim de toda subida.                                                   |
@@ -48,7 +48,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
   ignora, sobe e tenta criar os templates `wazuh-states-inventory-*` com a credencial do filebeat, falha (um aviso por
   índice a cada partida, no `ossec.log`) e não indexa nada, porque o inventário e o FIM estão desligados; o
   `ci-test.sh` confere que a tentativa falha. A senha do `admin` só é usada pelo smoke test; o `securityadmin` e os
-  scripts de retenção e restauração usam o certificado admin, que só o contêiner do indexer tem.
+  scripts de retenção usam o certificado admin, que só o contêiner do indexer tem.
 - **Sem dashboard** (fase 2, PR-W1): sem o contêiner, sem o par de certificados e sem o usuário de serviço dele
   (`kibanaserver`). A operação lê os alertas pelo próprio produto ou pela API do indexer, de dentro da VM (seção
   "Ler os alertas sem o dashboard").
@@ -65,7 +65,7 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
   `own_index` para todos os usuários, que daria a qualquer usuário escrita num índice com o nome dele. A
   configuração de segurança é gerada inteira a cada subida (padrões da imagem + o bundle) e aplicada inteira.
 - **Menos ruído e menos índice:** sem SCA, inventário e detecção de vulnerabilidades do próprio contêiner; só alertas
-  de nível 5 para cima vão para o indexer, 1 shard por dia, guardados 30 dias.
+  de nível 5 para cima vão para o indexer, 1 shard por dia, guardados 7 dias (a fila da sincronização).
 - **Contêineres sem ganho de privilégio** (`no-new-privileges`). No nó, também sem capabilities (o manager recebe só
   as que o init da imagem usa), com limites de memória, CPU e processos e log com rotação.
 
@@ -74,9 +74,10 @@ Bundle do Wazuh single-node (manager e indexer 4.14.11, sem dashboard). Roda em 
 Dois serviços do systemd: o `verax-node` (`start.sh up`: a guarda do metadata, os arquivos de ambiente e a pilha da
 aplicação: banco, API, worker e túnel) e, depois dele, o `verax-wazuh` (`start.sh wazuh-up`), nesta ordem:
 `certs-init`, `security-init`, o indexer (espera o healthcheck), o `security-admin.sh`, o `configure-indexer.sh`, o
-`infra/node/bin/wazuh-apply.sh` (o `ossec.conf` do nó, com as fontes da AWS do banco), o manager (espera o healthcheck),
-o `smoke-test.sh` e a conferência de que manager e indexer não alcançam o servidor de metadados da VM (sem isso, os dois
-param e o serviço falha). Serviços separados de propósito: uma falha do Wazuh fica no `verax-wazuh`, e o banco, a API,
+`infra/node/bin/wazuh-apply.sh` (o `ossec.conf` do nó, com as fontes da AWS do banco), o manager sempre num contêiner
+novo (`--force-recreate --no-deps`; espera o healthcheck), o `wazuh-apply.sh` de novo (a conferência do que o manager
+lê; seção "Contas AWS dos clientes"), o `smoke-test.sh` e a conferência de que manager e indexer não alcançam o servidor
+de metadados da VM (sem isso, os dois param e o serviço falha). Serviços separados de propósito: uma falha do Wazuh fica no `verax-wazuh`, e o banco, a API,
 o worker, o túnel e o backup diário seguem no ar. `sudo systemctl restart verax-node` reinicia os dois e sobe o
 `verax-wazuh` de novo mesmo quando ele tinha falhado (drop-in `verax-node.service.d/wazuh.conf`, com `Wants=`, que o
 `install.sh` põe só no `standard`); `sudo systemctl restart verax-wazuh` reaplica só o Wazuh. A guarda do servidor de
@@ -114,8 +115,14 @@ metadados (`verax-metadata-guard`, antes do Docker e exigida por ele) não aceit
   `infra/node/bin/aws-token.sh`). Seção "Contas AWS dos clientes", abaixo.
 - **Memória e CPU:** indexer com 3 GiB, heap de 1,5 GiB travado e 1,5 CPU; manager com 1,5 GiB e 1 CPU. Com a
   aplicação, a soma dos limites fica em cerca de 6 GiB, numa VM de 8 GB (o CI confere).
-- **Alertas antigos:** o `verax-wazuh-alerts.timer` apaga todo dia os `logs/alerts/**/*.gz` do manager com mais de
-  7 dias (o Wazuh os guarda sem prazo).
+- **Sem cópia de log bruto (04/12/2026):** `logall`, `logall_json` e `alerts_log` em `no`, o corte em 5 e o
+  `analysisd.log_fw=0` (`etc/local_internal_options.conf`, escrito pelo gerador): sem ele, o analysisd guardava no
+  `logs/firewall/firewall.log` todo evento de firewall decodificado, com ou sem alerta. O gerador para sem escrever nada
+  se o `ossec.conf` desligar uma dessas proteções ou ganhar um destino novo de eventos (`check_alerts_only`), e o
+  `tests/test_raw_log_guard.py` quebra o CI no mesmo caso (`docs/ARQUITETURA.md`, "Sem cópia de log bruto").
+- **Arquivos do manager:** o `verax-wazuh-alerts.timer` apaga todo dia os `logs/alerts/**/*.gz` e `*.sum` com mais de
+  3 dias (o Wazuh os guarda sem prazo) e, em `logs/archives` e `logs/firewall`, tudo o que não é o arquivo do dia (o
+  analysisd os abre todo dia, vazios; o do dia com alguma coisa é esvaziado, com aviso no log).
 
 ### Agentes nas instâncias do cliente (opcional)
 
@@ -213,19 +220,71 @@ para tudo, sem escrever nada) e gera:
 - o `/root/.aws/config`, com um profile por conta que entra em `arn:aws:iam::<conta>:role/verax/verax-control-reader`
   (`AssumeRoleWithWebIdentity`) com o token de `/root/.aws/google-id-token`, que o host renova a cada 10 min
   (`infra/node/bin/aws-token.sh`). O ARN do papel é derivado do ID da conta, para a lista não conseguir apontar para
-  outro papel. Só as chaves de uma lista fixa, nunca `credential_process`, e não há arquivo `credentials`.
+  outro papel. Só as chaves de uma lista fixa, nunca `credential_process`, e não há arquivo `credentials`;
+- fora da GCP (a VM própria do cliente e o nó na AWS, com `VERAX_AWS_STATIC_KEYS=1`), o mesmo `/root/.aws/config` sem
+  o papel nem o token: cada profile pede a sessão ao ajudante do nó, com o `credential_process` igual a
+  `/var/ossec/framework/python/bin/python3 -I /verax/aws-session.py verax-<conta>`. É a única exceção à regra "nunca
+  `credential_process`", que existe para dado do cliente nunca virar execução de processo e continua valendo: o valor é
+  montado só de constantes do gerador e do nome do profile (12 dígitos), comparado inteiro, e qualquer outro é recusado.
+  O ajudante (`scripts/aws-session.py`, montado só leitura no manager pelo `infra/node/compose.wazuh.yaml`) recebe só o
+  nome do profile, lê o arquivo `/root/.aws/sessions`, que o host renova a cada 10 min (`infra/node/bin/aws-token.sh`:
+  uma sessão de 1 hora por conta, com a validade), e devolve ao botocore a sessão daquela conta com a validade. Com ela,
+  o botocore volta a pedir quando faltam menos de 15 min, e uma leitura que passa de 1 hora segue com a sessão
+  seguinte. Com a sessão pronta num arquivo `credentials` (até 04/12/2026), o botocore a lia uma vez só: a execução
+  longa morria com ela vencida, sem marcador, e recomeçava do mesmo ponto. O gerador apaga o `credentials` que sobrou.
 
-O gerador imprime só o hash da configuração que o manager lê ao subir: o `wazuh-apply.sh` reinicia o manager só quando
-ele muda e, se o manager não ficar saudável em 180 s, devolve a configuração anterior com os profiles dela (guardados
-juntos em `<config>/.prev`, que o init da imagem não copia; o token do Google fica como o host o deixou) com
-`VERAX_MANAGER_CONFIG_ROLLBACK=1`. O `scripts/test-aws-profile.sh` (no CI) confere
-na imagem, sem rede, que o boto3 do manager entra no papel por esses profiles.
+O gerador imprime só o hash da configuração que o manager lê ao subir: o `wazuh-apply.sh` troca a configuração do
+manager só quando ele muda e, se o manager não ficar saudável em 180 s, devolve a configuração anterior com os profiles
+dela (guardados juntos em `<config>/.prev`, que o init da imagem não copia; o token do Google fica como o host o deixou)
+com `VERAX_MANAGER_CONFIG_ROLLBACK=1`. O `scripts/test-aws-profile.sh` (no CI) confere na imagem, sem rede, que o boto3
+do manager entra no papel por esses profiles e, fora da GCP, que ele assina com a sessão que o ajudante devolve, pede
+de novo perto do vencimento e passa a assinar com a sessão nova depois de o host trocar o arquivo.
+
+**Como a configuração chega ao manager.** Quem copia o volume da configuração gerada (`/wazuh-config-mount`) para
+`/var/ossec/etc` é o init da imagem (`/etc/cont-init.d/0-wazuh-init`, função `mount_files`), e ele só chega à cópia
+quando roda inteiro. No reinício do mesmo contêiner, num nó sem grupos de agentes, ele para antes: o
+`mount_permanent_data` vê o volume `var/multigroups` vazio e tenta copiar o conteúdo dele de `data_tmp`, que a
+primeira partida apagou, e o script sai com 1 (`0-wazuh-init: exited 1`, Wazuh 4.14.9; o init da 4.14.11 é o
+mesmo). Até 04/12/2026, o `wazuh-apply.sh` reiniciava o mesmo contêiner: o manager subia saudável com a configuração
+da primeira partida, e o sinal dizia ok. Agora:
+
+- **a troca é sempre um contêiner novo** só do manager (`docker compose up --force-recreate --no-deps wazuh.manager`),
+  no `wazuh-apply.sh` e no `start.sh wazuh-up`: o init roda do começo, com o `data_tmp` da imagem, como na instalação
+  e numa atualização. O indexer fica como está. O `wazuh-up` para o manager antes da primeira chamada do
+  `wazuh-apply.sh` (que só deixa a configuração pronta, sem partida nem sinal): mesmo com ele religado pelo Docker
+  depois de uma queda do nó, a única partida é a do `wazuh-up`, conferida pela segunda chamada;
+- **a conferência** (job `manager-config-check`: o gerador com `--effective`, os volumes `manager-config` e
+  `manager-etc` só leitura, sem rede e sem nenhuma capability; o root do job tem o grupo `wazuh` e lê a pasta do
+  manager por ele) imprime o hash dos arquivos que o manager tem em `/var/ossec/etc`, nos caminhos da configuração
+  gerada e com a mesma conta do hash dela (o `authd.pass` fica de fora, nem é lido; um link não é seguido; o que o
+  manager tem a mais não conta). A capability de ler tudo (`DAC_READ_SEARCH`) ficou de fora de propósito: no seccomp
+  padrão do Docker, ela também libera o `open_by_handle_at` (o escape conhecido como "Shocker"). O sinal só diz `ok`
+  com o hash igual ao do gerador e o manager saudável; com o manager parado não há o que conferir, e o sinal fica como
+  estava até ele subir (o `wazuh-up` chama o `wazuh-apply.sh` de novo depois da partida). A conferência roda depois de
+  cada troca e a cada execução com a configuração que o manager deveria rodar, sem reiniciar nada: um manager que subiu
+  de novo por fora (um `docker start`, uma partida antiga) com o volume de antes é visto, e a configuração é aplicada
+  de novo (contada como duas trocas); um que lê a gerada mas não está saudável (o contêiner do `wazuh-up` que não
+  passou do healthcheck) dá `error`, sem reiniciar;
+- **a recuperação**, quando o contêiner novo sobe saudável sem a configuração gerada: a mesma cópia do init, de dentro
+  do manager (`cp -r /wazuh-config-mount/etc /var/ossec/`, que mantém o dono e o modo dos arquivos que já existem), e o
+  reinício do mesmo contêiner, que não depende do init (os arquivos já estão no lugar). Ainda diferente, o sinal
+  `error`, e a configuração fica em `/run/verax/wazuh-apply/unapplied`: enquanto a lista for a mesma, as execuções
+  seguintes só conferem, sem reiniciar em laço. Para tentar de novo: `sudo systemctl restart verax-wazuh`. A conferência
+  que não roda nunca vira `ok` nem reinício.
+
+O `journalctl -u verax-wazuh-apply` diz, pelo nome, quais arquivos o manager tem diferentes da configuração gerada. O
+`tests/wazuh-apply-test.sh` do nó simula o init da imagem (a cópia só num contêiner novo) e o `scripts/ci-test.sh`
+reproduz o defeito com a imagem: o reinício do mesmo contêiner fica registrado, e o contêiner novo e a recuperação têm de
+fazer o manager ler a configuração gerada. O init ainda troca dois marcadores no `ossec.conf` depois da cópia
+(`to_be_replaced_by_hostname` e `to_be_replaced_by_cluster_key`): a configuração gerada não pode ter nenhum dos dois,
+ou a conferência nunca daria igual (`tests/test_render_manager_config.py` confere).
 
 No fim de cada execução, o `wazuh-apply.sh` grava para o worker o sinal `applied` (`/run/verax/wazuh-signal/applied`,
 sem segredo): a geração da lista (o SHA-256 dela), `ok` ou `error`, a hora e `seq`, o número de sequência das trocas
 da configuração que o manager roda. O contador fica no disco do nó (`/var/lib/verax/wazuh-apply/seq`) e aumenta antes
-de cada reinício do manager com outra configuração (o da volta à anterior também); o worker usa o salto do número
-para saber que perdeu uma troca (`docs/ARQUITETURA.md`, "Dono dos alertas do CloudWatch Logs").
+de cada troca da configuração do manager (o contêiner novo com a nova, o da volta à anterior, o reinício da
+recuperação, e a troca que a conferência acha feita por fora); o worker usa o salto do número para saber que perdeu uma
+troca (`docs/ARQUITETURA.md`, "Dono dos alertas do CloudWatch Logs").
 
 O `scripts/test-aws-sources.sh` confere, também na imagem e sem rede, o que as fontes do onboarding self-service
 combinam com o módulo: o leitor de configuração do Wazuh (`wazuh-modulesd -t`) aceita o `ossec.conf` gerado para a
@@ -237,6 +296,17 @@ cada 5 min, `infra/node/bin/wazuh-progress.sh`) e só lê: abre para leitura os 
 já leu (`/var/ossec/wodles/aws/s3_cloudtrail.db` e `aws_services.db`) e imprime, numa linha de JSON, o último objeto
 lido de cada bucket, conta e região e o último evento de cada grupo de logs. O worker usa esse sinal para mostrar no
 painel o estado de cada fonte. Nenhum conteúdo de log sai dali.
+
+O mesmo exportador lê o fim do registro do manager (`/var/ossec/logs/ossec.log`, só leitura, os últimos 8 MB) e
+monta a parte `runs`: por bucket, caminho, tipo e conta, em quantas passagens seguidas do módulo (de
+`Starting fetching of logs.` a `Fetching logs finished.`) alguma execução terminou com erro (a linha
+`Executing Bucket Analysis` seguida de `Returned exit code`), desde quando, o código da última e quando foi a última
+passagem em que todas deram certo. A conta é por passagem porque o mesmo bucket pode ter dois blocos na lista (fontes
+autorizadas em dias diferentes), que a linha do módulo não distingue: o bloco que dá certo não zera a conta do que
+falha. O módulo só grava os marcadores no fim de uma execução: a que termina com erro relê o mesmo trecho na seguinte.
+Com 3 seguidas e o marcador da fonte parado desde a primeira, o worker marca a fonte como parada com o motivo
+`run_failing` e avisa no log dele. Só as linhas do módulo no formato exato do `wm_aws.c` 4.14.9 contam, e de cada uma
+saem só o nome do bucket, o caminho, o tipo, a conta, o código e a hora, conferidos: nenhuma mensagem.
 
 **EC2 legado.** O fluxo antigo do EC2 (o papel `VeraxControlReadOnly` com `ExternalId`, pela credencial da instância)
 não existe mais: o gerador recusa a lista com `externalId`, e o deploy do EC2 só sobe sem contas AWS
@@ -332,52 +402,30 @@ nível 12. O bloqueio de injeção não soma para a rajada genérica (80443). O 
 que não deve casar; o que é de um cliente (a rota, o limite, os endereços de um incidente) não entra aqui: vai nas regras
 por cliente do worker (`docs/runbooks/regras-por-cliente.md`).
 
-## Retenção e backup
+## Retenção, sem backup
 
-- **Retenção (decisão D-6 da fase 2):** a política ISM `verax-retencao` apaga os índices diários do Wazuh
-  (`wazuh-alerts-*`, `wazuh-monitoring-*` e `wazuh-statistics-*`) com 30 dias (`ALERT_RETENTION_DAYS`; o Terraform do
-  EC2 passa o dele). Ela vale para os índices novos, pelo `ism_template`, e é ligada aos que já existiam. Os achados
-  ficam no Postgres pelo prazo do plano; só o evento bruto do detalhe do achado expira com o índice.
+A Verax nunca guarda nem faz backup do log bruto do cliente (regra de 04/12/2026): o índice é só a fila de passagem da
+sincronização, e o alerta fica no achado do Postgres, com o evento enxuto e mascarado (`Finding.alertEvent`).
+
+- **Retenção:** a política ISM `verax-retencao` apaga os índices diários do Wazuh (`wazuh-alerts-*`,
+  `wazuh-monitoring-*` e `wazuh-statistics-*`) com 7 dias (`ALERT_RETENTION_DAYS`, de 1 a 7; acima disso o script
+  recusa, e o Terraform do EC2 tem o mesmo teto). Ela vale para os índices novos, pelo `ism_template`, e, num nó novo,
+  é ligada aos que já existiam. Os 7 dias são a folga para um worker parado voltar sem perder alerta. Num nó que já
+  tinha a política, os índices que já existem seguem a versão com que nasceram (30 dias, antes de 04/12/2026) até sair,
+  sem `change_policy`: é o prazo para o worker gravar o evento enxuto nos achados de antes
+  (`apps/api/src/alerts/alert-event-backfill.ts`).
 - **1 shard por dia:** o template legado `verax-alertas` (order 1) vale por cima do template do Wazuh (3 shards) nos
-  índices `wazuh-alerts-4.x-*`: 1 shard e nenhuma réplica. Com 30 índices, ficam 30 shards.
-- **Snapshot diário:** a política de Snapshot Management `verax-diario` faz o snapshot dos índices `wazuh-*` às
-  02:00 de Brasília no repositório em disco `verax-snapshots` e mantém 7 dias (mínimo de 3 snapshots). No nó, ele
-  fica só no disco (contra erro lógico; o disco inteiro tem o snapshot diário da GCP), sem cópia para o bucket.
-- **Cópia no S3 (EC2):** às 03:00 de Brasília o timer `verax-snapshot-sync` espelha o repositório no bucket de backup
-  (saída `backup_bucket`), privado, cifrado com KMS e versionado. A imagem oficial do indexer não traz o plugin
-  `repository-s3`, por isso a cópia é feita pelo host.
+  índices `wazuh-alerts-4.x-*`: 1 shard e nenhuma réplica.
+- **Sem snapshot:** nenhuma política de Snapshot Management, nenhum snapshot e nenhuma cópia no S3. Num nó de antes, o
+  script apaga os snapshots, a política `verax-diario` (só depois deles: até lá, ela continua expirando os antigos), os
+  snapshots de novo e o registro do repositório `verax-snapshots`; o bootstrap do EC2
+  tira o timer `verax-snapshot-sync`. Um índice perdido não volta de backup: o alerta já está no achado, e o banco tem o
+  backup dele. O `path.repo` e o volume `indexer-snapshots` ficam, vazios, até um PR seguinte.
 
 Tudo isso é aplicado a cada subida por `scripts/configure-indexer.sh`, de forma idempotente, usando o certificado
-admin do indexer (sem senha).
-
-### Restaurar o backup
-
-Roteiro testado em todo `ci-test.sh` (snapshot, índice apagado, restauração com e sem renomear, mesma contagem).
-Como root, em `/opt/verax/wazuh` no nó (com as variáveis `COMPOSE_*` da seção "Ler os alertas sem o dashboard") ou
-em `/opt/verax-wazuh` no EC2:
-
-1. **Escolha o que restaurar.** Para conferir o que existe:
-   `source scripts/lib-indexer.sh && indexer_admin GET '/_cat/snapshots/verax-snapshots?v' </dev/null && echo "$response_body"`.
-2. **Disco perdido:** no nó, restaure o snapshot do disco da GCP (traz o repositório junto). No EC2, suba o Wazuh pelo
-   documento de reaplicação e traga o repositório do S3 junto com a restauração, usando `--from-s3`.
-3. **Restaure:**
-   - para conferir dados antigos sem mexer nos atuais (recomendado), use `--rename`. Os índices voltam como
-     `restaurado-<nome>`, fora da política de retenção (índices com mais de 30 dias seriam apagados pela política se
-     voltassem com o nome original):
-
-     ```sh
-     bash scripts/restore-snapshot.sh --rename latest 'wazuh-alerts-4.x-2026.11.*'
-     ```
-
-   - para recompor os índices originais (perda de dados), os de mesmo nome não podem estar abertos. O script não
-     apaga nem fecha nada, para não perder dado por engano:
-
-     ```sh
-     bash scripts/restore-snapshot.sh --from-s3 latest 'wazuh-alerts-*'
-     ```
-
-4. **Confira** a contagem: `indexer_admin GET '/<índice>/_count' </dev/null`. Quando terminar a análise, apague os
-   índices `restaurado-*`.
+admin do indexer (sem senha). Numa migração ou restauração do nó, os volumes do Wazuh nunca saem dele: só o banco, os
+segredos e o marcador de leitura do módulo da AWS, sem conteúdo de log (`docs/runbooks/no-verax.md`, "Migração e
+restauração de um nó").
 
 ## Diagnóstico
 

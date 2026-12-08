@@ -1,0 +1,210 @@
+{
+  "$comment": "Recorte do JSON Schema oficial do OCSF 1.10.0 (Apache-2.0; ver README.md e LICENSE nesta pasta), gerado por scripts/update-ocsf-schema.mjs. Só saem atributos opcionais que a exportação da Verax não emite.",
+  "$defs": {
+    "analytic": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "type": { "title": "Type", "type": "string" },
+        "type_id": {
+          "enum": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99],
+          "title": "Type ID",
+          "type": "integer"
+        },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "required": ["type_id"],
+      "title": "Analytic",
+      "type": "object"
+    },
+    "attack": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["sub_technique"] }, { "required": ["tactic"] }, { "required": ["technique"] }],
+      "properties": {
+        "sub_technique": { "$ref": "#/$defs/sub_technique", "title": "MITRE Sub-technique" },
+        "tactic": { "$ref": "#/$defs/tactic", "title": "MITRE Tactic" },
+        "technique": { "$ref": "#/$defs/technique", "title": "MITRE Technique" }
+      },
+      "title": "Attack Tactics & Techniques",
+      "type": "object"
+    },
+    "finding_info": {
+      "additionalProperties": false,
+      "properties": {
+        "analytic": { "$ref": "#/$defs/analytic", "title": "Analytic" },
+        "attacks": {
+          "items": { "$ref": "#/$defs/attack" },
+          "title": "MITRE ATT&CK® and ATLAS™ Details",
+          "type": "array"
+        },
+        "created_time": { "title": "Created Time", "type": "integer" },
+        "data_sources": { "items": { "type": "string" }, "title": "Data Sources", "type": "array" },
+        "first_seen_time": { "title": "First Seen", "type": "integer" },
+        "last_seen_time": { "title": "Last Seen", "type": "integer" },
+        "modified_time": { "title": "Modified Time", "type": "integer" },
+        "src_url": { "title": "Source URL", "type": "string" },
+        "title": { "title": "Title", "type": "string" },
+        "types": { "items": { "type": "string" }, "title": "Types", "type": "array" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "required": ["uid"],
+      "title": "Finding Information",
+      "type": "object"
+    },
+    "group": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "type": { "title": "Group Type", "type": "string" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "title": "Group",
+      "type": "object"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "profiles": { "items": { "type": "string" }, "title": "Profiles", "type": "array" },
+        "tenant_uid": { "title": "Tenant UID", "type": "string" },
+        "product": { "$ref": "#/$defs/product", "title": "Product" },
+        "version": { "title": "Version", "type": "string" }
+      },
+      "required": ["product", "version"],
+      "title": "Metadata",
+      "type": "object"
+    },
+    "object": { "additionalProperties": true, "properties": {}, "title": "Object", "type": "object" },
+    "observable": {
+      "additionalProperties": false,
+      "properties": {
+        "name": { "title": "Name", "type": "string" },
+        "type": { "title": "Type", "type": "string" },
+        "type_id": {
+          "enum": [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+            27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 99
+          ],
+          "title": "Type ID",
+          "type": "integer"
+        },
+        "value": { "title": "Value", "type": "string" }
+      },
+      "required": ["type_id"],
+      "title": "Observable",
+      "type": "object"
+    },
+    "product": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "name": { "title": "Name", "type": "string" },
+        "vendor_name": { "title": "Vendor Name", "type": "string" }
+      },
+      "title": "Product",
+      "type": "object"
+    },
+    "sub_technique": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "name": { "title": "Name", "type": "string" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "title": "MITRE Sub-technique",
+      "type": "object"
+    },
+    "tactic": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "name": { "title": "Name", "type": "string" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "title": "MITRE Tactic",
+      "type": "object"
+    },
+    "technique": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "name": { "title": "Name", "type": "string" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "title": "MITRE Technique",
+      "type": "object"
+    },
+    "user": {
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["account"] }, { "required": ["name"] }, { "required": ["uid"] }],
+      "properties": {
+        "credential_uid": { "title": "User Credential ID", "type": "string" },
+        "name": { "title": "Name", "type": "string" },
+        "type": { "title": "Type", "type": "string" },
+        "type_id": { "enum": [0, 1, 2, 3, 4, 99], "title": "Type ID", "type": "integer" },
+        "uid": { "title": "Unique ID", "type": "string" }
+      },
+      "title": "User",
+      "type": "object"
+    }
+  },
+  "$id": "https://schema.ocsf.io/schema/classes/incident_finding",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "anyOf": [{ "required": ["assignee"] }, { "required": ["assignee_group"] }],
+  "properties": {
+    "unmapped": { "$ref": "#/$defs/object", "title": "Unmapped Data" },
+    "message": { "title": "Message", "type": "string" },
+    "category_uid": { "const": 2, "title": "Category ID", "type": "integer" },
+    "assignee": { "$ref": "#/$defs/user", "title": "Assignee" },
+    "desc": { "title": "Description", "type": "string" },
+    "finding_info_list": {
+      "items": { "$ref": "#/$defs/finding_info" },
+      "title": "Finding Information List",
+      "type": "array"
+    },
+    "status_code": { "title": "Status Code", "type": "string" },
+    "type_name": { "title": "Type Name", "type": "string" },
+    "time": { "title": "Event Time", "type": "integer" },
+    "status_id": { "enum": [0, 1, 2, 3, 4, 5, 99], "title": "Status ID", "type": "integer" },
+    "attacks": {
+      "items": { "$ref": "#/$defs/attack" },
+      "title": "MITRE ATT&CK® and ATLAS™ Details",
+      "type": "array"
+    },
+    "status": { "title": "Status", "type": "string" },
+    "activity_id": { "enum": [0, 1, 2, 3, 99], "title": "Activity ID", "type": "integer" },
+    "observables": { "items": { "$ref": "#/$defs/observable" }, "title": "Observables", "type": "array" },
+    "assignee_group": { "$ref": "#/$defs/group", "title": "Assignee Group" },
+    "class_uid": { "const": 2005, "title": "Class ID", "type": "integer" },
+    "activity_name": { "title": "Activity", "type": "string" },
+    "start_time": { "title": "Start Time", "type": "integer" },
+    "class_name": { "title": "Class", "type": "string" },
+    "verdict": { "title": "Verdict", "type": "string" },
+    "severity": { "title": "Severity", "type": "string" },
+    "src_url": { "title": "Source URL", "type": "string" },
+    "category_name": { "title": "Category", "type": "string" },
+    "severity_id": { "enum": [0, 1, 2, 3, 4, 5, 6, 99], "title": "Severity ID", "type": "integer" },
+    "verdict_id": {
+      "enum": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99],
+      "title": "Verdict ID",
+      "type": "integer"
+    },
+    "resolved_time": { "title": "Resolved Time", "type": "integer" },
+    "end_time": { "title": "End Time", "type": "integer" },
+    "type_uid": { "title": "Type ID", "type": "integer" },
+    "metadata": { "$ref": "#/$defs/metadata", "title": "Metadata" }
+  },
+  "required": [
+    "activity_id",
+    "category_uid",
+    "class_uid",
+    "finding_info_list",
+    "metadata",
+    "severity_id",
+    "status_id",
+    "time",
+    "type_uid"
+  ],
+  "title": "Incident Finding",
+  "type": "object"
+}

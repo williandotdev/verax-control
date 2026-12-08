@@ -59,6 +59,8 @@ export const EVIDENCE_NOTES = [
   'client_not_direct',
   /** O balanceador conta os cabeçalhos em `bytes`. */
   'bytes_include_headers',
+  /** O cliente passou pela recuperação de senha entre as falhas e o sucesso: a 990406 desceu dois degraus. */
+  'password_reset',
 ] as const;
 export type EvidenceNote = (typeof EVIDENCE_NOTES)[number];
 

@@ -65,6 +65,12 @@ NODE_PROFILE=lean
 # NAT.
 NODE_EGRESS_IPS=
 # NODE_EGRESS_IPS=203.0.113.10/32
+# Só numa troca de máquina do nó (docs/runbooks/migracao-no-wazuh.md; perfil standard, opcional): o IP de saída anterior
+# do nó com /32 e o último dia (UTC) em que ele ainda conta como do nó nas regras do papel de leitura do Wazuh, até 4,
+# separados por vírgula. O Wazuh relê no máximo um dia de eventos, com as leituras do nó antigo, e a sessão dele ainda vale
+# por até 1 hora: sem a linha, viram nível 12 (sessão do papel usada fora do IP do nó). O gerador só usa o IP com o
+# último dia de hoje a 7 dias à frente; depois dele, a regra volta sozinha (um reinício do manager). Tire a linha depois.
+# NODE_PREVIOUS_EGRESS_IPS=198.51.100.7/32@2026-12-06
 # Papel de leitura sem chave da AWS (nó de cliente, opcional): o ID único da conta de serviço do nó no Google, 21 dígitos
 # (`terraform output node_service_account_unique_id`, ou a saída `service_account_unique_id` do módulo), que Contas cloud
 # mostra para a pilha do cliente (`NodeServiceAccountId`). Não é segredo. Com ela, o worker confere a conexão de verdade

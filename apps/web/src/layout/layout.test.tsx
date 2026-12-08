@@ -60,8 +60,8 @@ describe('menu e cabeçalho por papel', () => {
   // "Fontes" (26/11/2026) junta Contas cloud e Agentes numa entrada só.
   const shared = ['Fontes', 'Lista de proteção', 'Exceções'];
   const operation = ['Detecções', 'Bloqueios', 'Postura cloud', 'Ativos e identidades'];
-  // As regras de detecção do cliente: só quem administra (o filtro de papel da entrada).
-  const rules = 'Regras de detecção';
+  // Os casos de uso (as regras de detecção do cliente): só quem administra (o filtro de papel da entrada).
+  const rules = 'Casos de uso';
   const expectedMenu: Record<Role, string[]> = {
     // R-09: Fontes, Regras e Conta no lugar de "Administração"; os clientes, no grupo da Verax.
     admin_verax: [

@@ -8,8 +8,9 @@ A sessão do papel vale no máximo 1 hora, e a AWS **só aceita o pedido vindo d
 papel sem chave está em `docs/ARQUITETURA.md` ("Por que papel sem chave").
 
 O papel **enxerga** o que a conta já registra (só configuração) e **lê só o que você autorizar** ao criar a pilha:
-os logs que a AWS grava no S3 para a sua conta, os achados de segurança, os grupos do CloudWatch Logs que você
-etiquetar e a saúde da operação (métricas e o estado dos serviços). Cada autorização é um parâmetro `true`/`false`, e a
+os logs que a AWS grava no S3 para a sua conta, os achados de segurança, os grupos do CloudWatch Logs da conta (todos,
+sem etiqueta, desde o modelo 6; o que fica fora da leitura você escolhe no painel) e a saúde da operação (métricas e o
+estado dos serviços). Cada autorização é um parâmetro `true`/`false`, e a
 seção "O que cada permissão libera" diz, uma a uma, o que o papel passa a ler e o que ele continua sem poder fazer.
 
 Nada que já existe na conta é alterado: trilhas, destinos de log, buckets, assinaturas e políticas continuam como
@@ -125,12 +126,12 @@ dela nem é criada na política. Nenhuma delas escreve, cria, apaga ou altera na
 | Descoberta e postura          | (vale sempre)          | Só configuração: o que a conta registra e como está protegida. Nenhum conteúdo                |
 | Logs que a AWS grava no S3    | `ReadAwsServiceLogs`   | Os objetos da pasta `AWSLogs/<conta>/`, em qualquer bucket, e só eles                         |
 | Achados de segurança          | `ReadSecurityFindings` | Os achados do GuardDuty, do Security Hub, do Inspector e do IAM Access Analyzer               |
-| Grupos do CloudWatch Logs     | `ReadTaggedLogGroups`  | Os eventos só dos grupos de log que você etiquetar com `verax-control=leitura`                |
+| Grupos do CloudWatch Logs     | `ReadLogGroups`        | Os eventos de todos os grupos de log desta conta (o que fica fora, você escolhe no painel)    |
 | Saúde da operação             | `ReadRuntimeHealth`    | Métricas do CloudWatch e o estado do ECS, do ElastiCache e dos destinos dos ALB: só metadados |
 | Buckets fora do padrão da AWS | `LogBucketArns`        | Os buckets que você informar, inteiros (ou só os prefixos de `LogObjectPrefix`)               |
 
 O papel carrega duas etiquetas que não dão permissão nenhuma, só informam: `verax-control:template` (a versão deste
-modelo, `4`) e `verax-control:capabilities` (o que foi autorizado, separado por espaço, como
+modelo, `6`) e `verax-control:capabilities` (o que foi autorizado, separado por espaço, como
 `discovery service-logs findings log-groups runtime`). O nó as lê do próprio papel, e o painel mostra o que está ligado.
 
 ### Descoberta e postura (vale sempre)
@@ -193,26 +194,27 @@ O papel lê os achados pela API de cada serviço: `guardduty:ListFindings` e `gu
 Ele **não ativa** nenhum desses serviços (ativar tem custo na AWS, e a decisão é sua), não arquiva, não altera nem
 apaga achado, e não envia nada ao Security Hub. Um serviço desligado só aparece no painel como "não habilitado".
 
-### Grupos do CloudWatch Logs que você etiquetar (`ReadTaggedLogGroups`)
+### Grupos do CloudWatch Logs desta conta (`ReadLogGroups`)
 
-Log de aplicação pode ter dado pessoal. Por isso, mesmo com esta autorização ligada, o papel **não lê nenhum grupo de
-log** até você pôr nele a etiqueta `verax-control` com o valor `leitura`. É você quem escolhe, grupo a grupo:
+Desde o modelo 6, com esta autorização ligada, o papel lê **todos os grupos do CloudWatch Logs desta conta**, em
+qualquer região, sem etiqueta e sem comando nenhum na sua conta. Até o modelo 5, era só o grupo que você etiquetasse com
+`verax-control=leitura`; essa etiqueta não muda mais nada (pode ficar ou sair).
 
-```sh
-aws logs tag-resource --resource-arn <arn do log group> --tags verax-control=leitura
-```
-
-O ARN é o do grupo, sem o `:*` do fim: `arn:aws:logs:<região>:<conta>:log-group:<nome>` (o campo `logGroupArn` de
-`aws logs describe-log-groups`). Para tirar a leitura de um grupo, tire a etiqueta:
-
-```sh
-aws logs untag-resource --resource-arn <arn do log group> --tag-keys verax-control
-```
-
-- Nos grupos etiquetados, o papel lista os streams e lê os eventos (`logs:DescribeLogStreams`, `logs:GetLogEvents` e
-  `logs:FilterLogEvents`). Nos outros, ele só vê o nome e as etiquetas, pela descoberta.
-- O papel **não consegue etiquetar** um grupo para ganhar a leitura: `logs:TagResource` é negado a ele.
-- A consulta do Logs Insights, a exportação e as assinaturas dos grupos ficam fora: o papel não tem essas permissões.
+- **O que entra:** lista os streams e lê os eventos (`logs:DescribeLogStreams`, `logs:GetLogEvents` e
+  `logs:FilterLogEvents`) e faz a consulta do Logs Insights (`logs:StartQuery`, `logs:GetQueryResults` e
+  `logs:StopQuery`), só nos grupos desta conta (`arn:aws:logs:*:<conta>:log-group:*`). O `logs:StopQuery` não tem
+  recurso no IAM e fica em `Resource: "*"`; ele só para uma consulta em curso. A consulta do Logs Insights é cobrada
+  pela AWS por GB lido (seção "Custos na sua conta").
+- **O que você escolhe no painel:** toda fonte descoberta passa a ser lida por padrão, e cada uma tem o botão
+  **Remover da leitura** (e **Voltar a ler**), com o registro de quem mudou e quando. Grupos que são só métricas ou
+  saída de build (Container Insights de desempenho, `RDSOSMetrics`, Lambda Insights, CodeBuild) nascem fora da leitura,
+  com o motivo, e você os liga se quiser. Nada disso pede comando na AWS.
+- **O que o Verax guarda:** nunca o log bruto. Ele lê de passagem e guarda só o alerta, o incidente e a evidência
+  mínima que explica cada um. O log continua só na sua conta.
+- **O que continua fora:** o dado mascarado pela proteção de dados do CloudWatch Logs continua mascarado
+  (`logs:Unmask` é negado), e a exportação, as assinaturas, o Live Tail e o registro inteiro de um evento
+  (`logs:GetLogRecord`) o papel não tem. Ele também **não etiqueta** nada (`logs:TagResource` é negado) e não grava,
+  apaga nem muda a retenção de nenhum grupo.
 
 ### Saúde da operação (`ReadRuntimeHealth`)
 
@@ -250,7 +252,8 @@ bucket além do padrão.
   template_ e troque o valor; ou o comando da CLI, abaixo). A permissão sai da política, e a etiqueta do papel passa a
   dizer o que ficou. No painel, o bloco "Atualize a pilha" entrega o arquivo já com a escolha nova; ao trocar o
   arquivo pelo console, confira o parâmetro na tela dos parâmetros, porque o console mantém o valor que a pilha tinha.
-- **Um grupo de log:** tire a etiqueta `verax-control` dele (comando acima). Não é preciso mexer na pilha.
+- **Um grupo de log (ou outra fonte):** no painel, **Remover da leitura**, na linha dele. Não é preciso mexer na pilha
+  nem rodar comando na AWS; **Voltar a ler** desfaz.
 - **Um bucket adicional:** tire o ARN dele de `LogBucketArns` e atualize a pilha.
 - **Tudo:** apague a pilha (seção "Como desconectar"). Sem o papel, o nó não entra mais na conta.
 
@@ -338,7 +341,7 @@ aws cloudformation deploy --stack-name verax-control-reader \
     NodeEgressIps=203.0.113.10/32 \
     ReadAwsServiceLogs=true \
     ReadSecurityFindings=true \
-    ReadTaggedLogGroups=true \
+    ReadLogGroups=true \
     ReadRuntimeHealth=true
 ```
 
@@ -351,7 +354,9 @@ de novo. Só as políticas e a etiqueta do papel mudam, e o nó continua entrand
 **Quem já tem a pilha de um modelo anterior:** atualize a pilha com este arquivo (_Update stack_ → _Replace existing
 template_, ou o comando acima, com os seus valores). Os parâmetros que você já tinha continuam valendo (o nó na Google
 Cloud continua entrando como antes), os buckets informados continuam legíveis, e as autorizações novas entram ligadas;
-desligue as que não quiser. Para passar ao nó na AWS, informe o `NodeRoleArn`, o `ExternalId` e o IP que o painel
+desligue as que não quiser. Do modelo 5 para o 6, o parâmetro dos grupos de log mudou de nome (`ReadTaggedLogGroups`
+virou `ReadLogGroups`): na tela dos parâmetros, confira o `ReadLogGroups` em `true` (o arquivo do painel já vem com ele
+preenchido). Para passar ao nó na AWS, informe o `NodeRoleArn`, o `ExternalId` e o IP que o painel
 mostrar.
 
 Para incluir ou tirar um **bucket adicional** depois, mude a lista no painel (**Buckets de log**, na conta) e
@@ -456,7 +461,7 @@ painel, e apague o que não se aplicar: na confiança, a declaração da identid
 é a do nó na AWS; `SoONoDaVerax`, a do nó na Google Cloud); as declarações dos buckets adicionais (`ListarBucketsDeLog`
 e `LerObjetosDeLog`); e as de uma autorização que você não queira dar (as de `Sid` `LerLogsDaAwsDestaConta`,
 `ListarLogsDaAwsDestaConta`, `VerPrimeiroNivelDosBuckets` e `DecifrarLogsDaAwsSoPeloS3`; `LerAchadosDeSeguranca`;
-`LerGruposDeLogEtiquetados`; `LerSaudeDaOperacao`). Ponha no papel as duas etiquetas, com a lista do que ficou (sempre
+`LerGruposDeLog` e `PararConsulta`; `LerSaudeDaOperacao`). Ponha no papel as duas etiquetas, com a lista do que ficou (sempre
 com `discovery`; o IAM não aceita vírgula no valor, por isso o espaço). O audience não muda. A trilha e o export do
 GuardDuty ficam só na pilha.
 
@@ -468,7 +473,7 @@ Com o `jq` (já instalado no AWS CloudShell):
 conta=$(aws sts get-caller-identity --query Account --output text)
 aws iam create-policy --path /verax/ --policy-name VeraxControlReader --policy-document "$(jq -c .VeraxControlReader verax-control-reader.policy.json)"
 aws iam create-policy --path /verax/ --policy-name VeraxControlGuardrails --policy-document "$(jq -c .VeraxControlGuardrails verax-control-reader.policy.json)"
-aws iam create-role --path /verax/ --role-name verax-control-reader --max-session-duration 3600 --permissions-boundary "arn:aws:iam::$conta:policy/verax/VeraxControlReader" --assume-role-policy-document "$(jq -c .AssumeRolePolicyDocument verax-control-reader.policy.json)" --tags Key=verax-control:template,Value=4 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'
+aws iam create-role --path /verax/ --role-name verax-control-reader --max-session-duration 3600 --permissions-boundary "arn:aws:iam::$conta:policy/verax/VeraxControlReader" --assume-role-policy-document "$(jq -c .AssumeRolePolicyDocument verax-control-reader.policy.json)" --tags Key=verax-control:template,Value=6 'Key=verax-control:capabilities,Value=discovery service-logs findings log-groups runtime'
 aws iam attach-role-policy --role-name verax-control-reader --policy-arn "arn:aws:iam::$conta:policy/verax/VeraxControlReader"
 aws iam attach-role-policy --role-name verax-control-reader --policy-arn "arn:aws:iam::$conta:policy/verax/VeraxControlGuardrails"
 ```
@@ -505,7 +510,7 @@ resource "aws_iam_role" "verax_control_reader" {
   max_session_duration = 3600
   permissions_boundary = aws_iam_policy.verax_control_reader.arn
   tags = {
-    "verax-control:template"     = "4"
+    "verax-control:template"     = "6"
     "verax-control:capabilities" = "discovery service-logs findings log-groups runtime"
   }
   assume_role_policy = jsonencode({
@@ -557,7 +562,9 @@ O papel e as políticas não têm custo, e a troca do token no STS também não.
 KMS, nos buckets com SSE-KMS) e a transferência dos logs para fora da AWS, cobradas pela AWS conforme o volume. Os valores estão nos
 [preços do S3](https://aws.amazon.com/s3/pricing/) e na [calculadora da AWS](https://calculator.aws/); com o CloudTrail
 compactado, o volume é pequeno. O log completo do WAF e os VPC Flow Logs podem pesar mais, e a leitura dos grupos do
-CloudWatch Logs paga a transferência dos eventos lidos: etiquete só os grupos de que precisa. As chamadas de
+CloudWatch Logs paga a transferência dos eventos lidos, e a consulta do Logs Insights (`logs:StartQuery`) é cobrada
+por GB lido (os [preços do CloudWatch](https://aws.amazon.com/cloudwatch/pricing/)): no painel, **Remover da leitura**
+tira um grupo de que você não precisa. As chamadas de
 descoberta e de leitura dos achados não são cobradas pela AWS. Ligar o GuardDuty, o Security Hub, o Inspector, uma
 trilha nova ou flow logs tem custo na AWS, e o Verax Control nunca liga nenhum deles: a decisão é sua. Cada
 entrada do nó no papel é um evento de gerenciamento a mais no seu CloudTrail (alguns por hora, por bucket), que a
@@ -743,8 +750,8 @@ cfn-guard (binário com o SHA-256 fixado, regras em `guard/`) e os testes de `te
 entrada no papel com a confiança, e confere que o `verax-control-reader.policy.json` é a pilha com os valores do
 exemplo e que a confiança deste README e o exemplo de Terraform são os mesmos. Do modelo 2, ele confere que cada
 autorização soma só as declarações dela (em todas as combinações), que toda ação liberada está numa lista exata
-(`ALLOWED_ACTIONS`: uma ação nova só passa se entrar nela e neste README), os padrões do S3 e a etiqueta dos grupos de
-log, as etiquetas do papel e o tamanho das políticas (o limite do IAM é 6.144 caracteres; a maior fica a mais de 500
+(`ALLOWED_ACTIONS`: uma ação nova só passa se entrar nela e neste README), os padrões do S3, os grupos de log só desta
+conta (modelo 6), as etiquetas do papel e o tamanho das políticas (o limite do IAM é 6.144 caracteres; a maior fica a mais de 500
 dele). Do modelo 4, a confiança: uma declaração por identidade do nó, cada uma só com o parâmetro dela preenchido, e as
 regras que exigem uma identidade e, com o papel do nó na AWS, o ExternalId. Localmente:
 

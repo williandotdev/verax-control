@@ -4,8 +4,8 @@ import { skipDemoTour } from './demo-tour';
 
 /**
  * 365 dias nas telas (fase 2, PR-20) na demonstração (`dev:mock`, nó no Profissional): o período de 12 meses nos
- * filtros de achados, auditoria e relatórios, para quem não administra também, e a retenção do evento bruto no detalhe
- * do achado. Sem violação de acessibilidade (WCAG 2.2 AA), nos dois temas, no computador e no celular.
+ * filtros de achados, auditoria e relatórios, para quem não administra também, e o evento do alerta no detalhe do achado
+ * (reduzido e mascarado: o log bruto nunca é guardado). Sem violação de acessibilidade (WCAG 2.2 AA), nos dois temas, no computador e no celular.
  */
 
 const FINDING = '018f2c1e-0000-7000-8000-000000001001';
@@ -107,28 +107,28 @@ test.describe('histórico de 12 meses (modo mock)', () => {
         await ready(page, 'Plano e uso');
         const history = page.getByRole('region', { name: 'Histórico' });
         await expect(history).toContainText('365 dias');
-        await expect(history).toContainText('o evento bruto do log, 30 dias');
+        await expect(history).toContainText('O log bruto nunca é guardado');
         expect(await violations(page)).toEqual([]);
       });
     }
 
-    test(`detalhe do alerta: o evento bruto disponível por 30 dias (${theme === 'light' ? 'claro' : 'escuro'})`, async ({
+    test(`detalhe do alerta: o evento reduzido e mascarado, sem log bruto (${theme === 'light' ? 'claro' : 'escuro'})`, async ({
       page,
     }) => {
       await page.addInitScript((value) => {
         window.localStorage.setItem('verax.mock.role', 'analista_cliente');
         window.localStorage.setItem('verax.theme', value);
       }, theme);
-      // Na tela larga (1280 px), o detalhe fica ao lado da lista.
+      // O detalhe abre numa janela por cima da tela.
       await page.goto(`/?alerta=${FINDING}`);
-      const panel = page.getByRole('complementary', {
+      const panel = page.getByRole('dialog', {
         name: 'Tentativa de desligar a trilha do CloudTrail',
       });
       await expect(panel).toBeVisible();
-      await panel.getByText('Evento bruto', { exact: true }).click();
+      await panel.getByText('Evento do alerta', { exact: true }).click();
       await expect(
         panel.getByText(
-          'Evento bruto do log disponível por 30 dias. Os dados do alerta acima ficam pelo histórico do plano, de 365 dias.',
+          'Só os campos que explicam o alerta. Segredos, campos de dado pessoal (e-mail, telefone, CPF) e números de documento e cartão saem mascarados; quem agiu aparece, como no alerta. O log bruto fica na conta de origem: a Verax não guarda cópia. O alerta fica pelo histórico do plano, de 365 dias.',
         ),
       ).toBeVisible();
       await expect(panel.getByText(/"eventName": "StopLogging"/)).toBeVisible();

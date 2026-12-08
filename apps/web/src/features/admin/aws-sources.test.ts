@@ -1,4 +1,10 @@
-import { AWS_ONBOARDING_STATES, type AwsOnboardingState, type AwsSource } from '@verax/shared';
+import {
+  AWS_MAX_AUTHORIZED_LOG_GROUPS,
+  AWS_ONBOARDING_STATES,
+  type AwsLogGroupCategory,
+  type AwsOnboardingState,
+  type AwsSource,
+} from '@verax/shared';
 import { describe, expect, it } from 'vitest';
 import {
   authorizedSourceFixture,
@@ -15,7 +21,9 @@ import {
 } from './aws-onboarding-api';
 import {
   attentionChecks,
+  awsReadLimitReached,
   awsSourceGroup,
+  awsSourceOutReason,
   groupAwsSources,
   isAuthorizableSource,
   isCoveredByGuardDutyApi,
@@ -147,13 +155,53 @@ describe('fontes da conta AWS: em que grupo cada uma aparece', () => {
     expect(isCoveredByGuardDutyApi(api, [api, exported])).toBe(false);
   });
 
-  it('o aviso de volume vale para os flow logs, os grupos de logs e a nota de volume alto', () => {
+  it('o aviso de volume vale para o WAF, os flow logs, os grupos de logs e a nota de volume alto', () => {
     expect(isHighVolumeSource(sourceFixture('vpc_flow_logs'))).toBe(true);
     expect(isHighVolumeSource(sourceFixture('cloudwatch_log_group'))).toBe(true);
-    expect(isHighVolumeSource(sourceFixture('waf', { notes: ['high_volume'] }))).toBe(true);
+    expect(isHighVolumeSource(sourceFixture('waf'))).toBe(true);
+    expect(isHighVolumeSource(sourceFixture('cloudtrail', { notes: ['high_volume'] }))).toBe(true);
     expect(isHighVolumeSource(sourceFixture('cloudtrail'))).toBe(false);
     expect(isFindingSource(sourceFixture('security_hub'))).toBe(true);
     expect(isFindingSource(sourceFixture('guardduty_export'))).toBe(false);
+  });
+
+  it('o motivo de uma fonte disponível estar fora da leitura: a regra, ou o teto cheio do leitor dela', () => {
+    const group = (category: AwsLogGroupCategory, overrides: Partial<AwsSource> = {}) =>
+      sourceFixture('cloudwatch_log_group', { ...overrides, details: { logGroup: 'g', category } });
+    const readBy = (category: AwsLogGroupCategory, count: number) =>
+      Array.from({ length: count }, () =>
+        authorizedSourceFixture('cloudwatch_log_group', 'collecting', {
+          details: { logGroup: 'g', category },
+        }),
+      );
+    const rds = group('rds');
+    // A regra aceita, e há lugar: entra na próxima descoberta, sem motivo para mostrar.
+    expect(awsSourceOutReason(rds, [rds])).toBeNull();
+    expect(awsReadLimitReached(rds, readBy('rds', AWS_MAX_AUTHORIZED_LOG_GROUPS - 1))).toBe(false);
+    // O teto do Wazuh cheio (os grupos que ele lê, de qualquer categoria standard).
+    const full = readBy('cloudtrail', AWS_MAX_AUTHORIZED_LOG_GROUPS);
+    expect(awsSourceOutReason(rds, [rds, ...full])).toBe('read_limit');
+    // O teto dos buckets é outro: os grupos não o ocupam.
+    expect(awsReadLimitReached(sourceFixture('cloudtrail'), full)).toBe(false);
+    // A regra diz o motivo antes do teto.
+    expect(awsSourceOutReason(group('lambda'), full)).toBe('no_passthrough_reader');
+    expect(awsSourceOutReason(group('metrics'), [])).toBe('not_security_events');
+    expect(awsSourceOutReason(group('cloudtrail', { notes: ['covered_by_trail'] }), [])).toBe(
+      'repeats_other_reading',
+    );
+    expect(awsSourceOutReason(sourceFixture('waf'), [])).toBe('high_volume');
+    // Sem motivo para dizer: já lida, tirada por alguém, sem permissão, do cadastro manual.
+    expect(awsSourceOutReason(readBy('rds', 1)[0]!, full)).toBeNull();
+    expect(
+      awsSourceOutReason(
+        group('rds', {
+          authorization: { authorizedAt: null, authorizedBy: null, revokedAt: new Date().toISOString() },
+        }),
+        full,
+      ),
+    ).toBeNull();
+    expect(awsSourceOutReason(group('rds', { permission: 'missing' }), full)).toBeNull();
+    expect(awsSourceOutReason(sourceFixture('cloudtrail', { origin: 'legacy' }), [])).toBeNull();
   });
 
   it('a busca dos grupos de logs é pelo nome ou pela região, sem diferenciar maiúsculas', () => {

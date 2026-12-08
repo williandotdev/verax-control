@@ -30,6 +30,10 @@
 !scripts/scan-bundle.mjs
 !infra/cloudformation/verax-control-reader.yaml
 !tsconfig.base.json
+# O catálogo da Cobertura de detecção e o que a fingerprint das regras lê, só no estágio de build da API (UC-6).
+!detections/catalog
+!infra/wazuh/docker-compose.yml
+!infra/wazuh/config/manager/rules
 
 # Mesmo dentro das pastas permitidas.
 **/node_modules

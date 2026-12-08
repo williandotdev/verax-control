@@ -107,7 +107,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('incidente-resumo')],
     permission: 'incidents:read',
     title: 'Detalhe do incidente',
-    body: 'O detalhe abre na coluna ao lado da lista, no lugar do resumo: a severidade e a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados (com "Remover do incidente") e os ativos envolvidos. O X volta ao resumo.',
+    body: 'O detalhe abre numa janela por cima da tela, com o radar e a lista por trás: a nota de risco, o resumo em português com o primeiro passo, o tratamento (status e responsável), os alertas confirmados e os ativos. Com o item na lista, "Anterior" e "Próximo" passam ao vizinho; Esc ou o X fecham.',
   },
   {
     id: 'alerta-validacao',
@@ -116,7 +116,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [tour('alerta-validacao'), tour('achado-triagem')],
     permission: 'findings:triage',
     title: 'Validar o alerta',
-    body: 'No detalhe do alerta, "O que você decide?": "É uma ameaça real" abre um incidente, com os relacionados já marcados; "É esperado" marca como legítimo, e o painel oferece uma exceção para alertas iguais; "Ainda não sei" deixa em análise. Anexar a um incidente aberto e resolver ficam em "Mais opções".',
+    body: 'Na janela do alerta, "O que você decide?": "É uma ameaça real" abre um incidente, com os relacionados já marcados; "É esperado" marca como legítimo e oferece uma exceção para alertas iguais; "Ainda não sei" deixa em análise. Anexar a um incidente aberto e resolver ficam em "Mais opções".',
   },
   {
     id: 'deteccoes-analise',
@@ -172,7 +172,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('fontes-abas'), inMain('tabela')],
     permission: 'cloud_accounts:read',
     title: 'Fontes',
-    body: 'Tudo o que o Verax lê, em abas: as contas cloud (AWS, GCP e Cloudflare) e os agentes dos servidores. Na AWS, "Conectar com AWS" cria um papel de leitura sem chave, e você autoriza as fontes de log que o Verax encontra. O Verax só lê.',
+    body: 'Tudo o que o Verax lê, em abas: as contas cloud (AWS, GCP e Cloudflare) e os agentes dos servidores. Na AWS, "Conectar com AWS" cria um papel de leitura sem chave, e o Verax lê as fontes de log que encontra; você tira da leitura a que quiser. O Verax só lê.',
   },
   {
     id: 'ataques-web',
@@ -205,8 +205,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
     target: [inMain('tabela')],
     permission: 'cloud_accounts:read',
     roles: ['admin_verax', 'admin_cliente'],
-    title: 'Regras de detecção do cliente',
-    body: 'Os limites por rota (o login, o checkout) e as listas de IOCs ajustados ao cliente. A equipe da Verax cadastra; os administradores do cliente veem o que está valendo. Toda regra nova observa por 24 horas antes de alertar.',
+    title: 'Casos de uso',
+    body: 'O que a Verax detecta neste cliente: os casos de uso do padrão Verax, com a situação de cada um (ativo ou precisa de fonte) e a homologação, as regras exclusivas do cliente e as sugestões do que implementar, que o cliente pede à Verax com um clique.',
   },
   {
     id: 'plano',

@@ -25,16 +25,24 @@
 #    volume público dos certificados; e à API do manager como o worker faz (PR-V6): da rede `wazuh`, pelo nome
 #    wazuh.manager, com a mesma CA e o verax_stats, que lê os contadores do analysisd; da rede da API (`wazuh-read`), o
 #    manager não é alcançado;
-# 7. retenção e backup: política de 30 dias ligada aos índices novos, 1 shard por índice de alertas, snapshot diário
-#    guardado 7 dias e o teste de restauração (snapshot, índice apagado, restauração com e sem renomear, mesma contagem);
+# 7. retenção sem backup (a Verax não guarda log bruto, 04/12/2026): política de 7 dias ligada aos índices novos, 1 shard
+#    por índice de alertas, nenhum snapshot; num nó de antes, o snapshot, a política diária e o repositório apagados, e
+#    retenção acima de 7 dias recusada;
 # 8. perfil do nó: limites de memória, CPU e processos, capabilities, log local, heap travado, tempo de parada, redes
 #    (o indexer só nas internas e sem rota para fora, o manager fora da rede do banco e sem alcançar a rede da API),
-#    ossec.conf do nó e a limpeza dos alertas antigos;
+#    ossec.conf do nó, um evento de firewall sem alerta que não fica em disco nenhum do manager e a limpeza dos alertas
+#    antigos, do archives e do firewall;
 # 9. atualização do manager (UPGRADE_FROM → a versão da compose) com os mesmos volumes: o código que a imagem nova traz
 #    para os volumes persistentes (wodles, integrations, active-response/bin e agentless) não fica escondido por eles,
 #    e o marcador do módulo da AWS continua lá;
 # 10. a versão que as imagens fixadas trazem de fato (logo depois da instalação nova): a da tag da compose, final da
-#    4.14.x, e o manager construído com os pacotes de produção da Wazuh, não com os de pré-lançamento (RC).
+#    4.14.x, e o manager construído com os pacotes de produção da Wazuh, não com os de pré-lançamento (RC);
+# 11. configuração nova com o manager no ar e o multigroups vazio (o defeito de 04/12/2026): a conferência do
+#    wazuh-apply.sh (job manager-config-check) vê o que o manager lê; o reinício do mesmo contêiner fica registrado (um
+#    detalhe da imagem: na 4.14.9 e na 4.14.11, o init para antes de copiar a configuração); o contêiner novo e a
+#    recuperação (a cópia de dentro do manager e o reinício) fazem o manager ler a configuração gerada. Em cada subida do item 1 e do
+#    2, o manager também lê a gerada. Antes, toda troca de configuração deste teste vinha com a rotação das senhas (o
+#    Compose recria o contêiner quando o arquivo de ambiente muda), e o reinício do mesmo contêiner nunca passava aqui.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -120,6 +128,23 @@ write_env() { # <arquivo> <CHAVE=valor...>
   for line in "${@:2}"; do printf "%s='%s'\n" "${line%%=*}" "${line#*=}" >>"$file"; done
 }
 
+# O gerador (job manager-config), com a lista e o IP de saída: imprime o hash da configuração gerada.
+render_config() { # <lista de contas AWS> <IP de saída>
+  docker compose --profile setup run --rm -T -e "VERAX_NODE_EGRESS_IPS=$2" manager-config <"$1"
+}
+# A conferência do wazuh-apply.sh (job manager-config-check, só leitura): o hash do que o manager tem em /var/ossec/etc.
+effective_hash() { docker compose --profile setup run --rm -T manager-config-check </dev/null; }
+# O healthcheck do manager depois do reinício do mesmo contêiner (até 10 min).
+wait_manager() {
+  local health
+  for _ in {1..120}; do
+    health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(container wazuh.manager)")
+    [[ $health == healthy ]] && return 0
+    sleep 5
+  done
+  return 1
+}
+
 # A sequência do wazuh_up do start.sh. A diferença é a lista de contas: no nó, o wazuh-apply.sh a lê do banco (o CLI
 # wazuh-sources); aqui, a do arquivo, com um IP de saída de documentação para as regras do papel de leitura.
 wazuh_up() { # <lista de contas AWS>
@@ -133,8 +158,10 @@ wazuh_up() { # <lista de contas AWS>
   docker compose up --detach --wait --wait-timeout 600 wazuh.indexer
   bash "$bundle/scripts/security-admin.sh"
   bash "$bundle/scripts/configure-indexer.sh"
-  docker compose --profile setup run --rm -T -e VERAX_NODE_EGRESS_IPS=203.0.113.10/32 manager-config <"$1"
-  docker compose up --detach --wait --wait-timeout 900 wazuh.manager
+  local generated
+  generated=$(render_config "$1" 203.0.113.10/32)
+  docker compose up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager
+  expect "o manager lê a configuração gerada (a conferência do wazuh-apply.sh)" "$generated" "$(effective_hash)"
   bash "$bundle/scripts/init-api-users.sh"
   bash "$bundle/scripts/smoke-test.sh"
 }
@@ -332,15 +359,13 @@ expect "regras do papel de leitura com o IP do nó (as duas do próprio nó e as
 expect "analysisd carregou as regras" 0 "$(manager_file_count 'Error loading the rules' /var/ossec/logs/ossec.log)"
 expect "analysisd rodando como wazuh" wazuh "$(docker exec "$manager" ps -o user= -C wazuh-analysisd | head -n 1 | tr -d ' ')"
 
-echo "== Retenção e backup"
+echo "== Retenção, sem backup do indexer"
 indexer_admin GET /_plugins/_ism/policies/verax-retencao </dev/null
-expect "política de retenção apaga com 30 dias" '"min_index_age":"30d"' "$(match_count '"min_index_age":"[^"]*"')"
+expect "política de retenção apaga com 7 dias" '"min_index_age":"7d"' "$(match_count '"min_index_age":"[^"]*"')"
 indexer_admin GET /_plugins/_sm/policies/verax-diario </dev/null
-expect "snapshot diário no repositório verax-snapshots" '"repository":"verax-snapshots"' \
-  "$(match_count '"repository":"[^"]*"')"
-expect "snapshots guardados por 7 dias" '"max_age":"7d"' "$(match_count '"max_age":"[^"]*"')"
-expect "repositório de snapshots só do indexer" '1000:700' \
-  "$(docker exec "$(container wazuh.indexer)" stat -c '%u:%a' /mnt/snapshots)"
+expect "sem política de snapshot" 404 "$response_code"
+indexer_admin GET /_snapshot/verax-snapshots </dev/null
+expect "sem repositório de snapshots" 404 "$response_code"
 test_index=wazuh-alerts-4.x-verax-teste
 for n in 1 2 3; do
   indexer_admin PUT "/$test_index/_doc/$n?refresh=true" <<<"{\"rule\":{\"level\":5},\"teste\":$n}"
@@ -356,19 +381,33 @@ for _ in {1..24}; do
   sleep 5
 done
 expect "índice novo de alertas segue a retenção" '"policy_id":"verax-retencao"' "$(match_count '"policy_id":"[^"]*"')"
-indexer_admin PUT '/_snapshot/verax-snapshots/teste-ci?wait_for_completion=true' \
+# Um nó de antes (04/12/2026) tinha o repositório em disco, o snapshot diário e a política de 30 dias: a versão nova
+# apaga os snapshots, a política e o registro do repositório, e a retenção cai para 7 dias.
+indexer_admin PUT /_snapshot/verax-snapshots <<<'{"type":"fs","settings":{"location":"/mnt/snapshots","compress":true}}'
+expect "nó de antes: repositório registrado" 200 "$response_code"
+indexer_admin PUT '/_snapshot/verax-snapshots/antigo?wait_for_completion=true' \
   <<<"{\"indices\":\"$test_index\",\"include_global_state\":false}"
-expect "snapshot criado" 200 "$response_code"
+expect "nó de antes: snapshot com alertas" 200 "$response_code"
+indexer_admin POST /_plugins/_sm/policies/verax-diario <<<'{"description":"nó de antes","creation":{"schedule":{"cron":{"expression":"0 2 * * *","timezone":"America/Sao_Paulo"}}},"deletion":{"schedule":{"cron":{"expression":"30 4 * * *","timezone":"America/Sao_Paulo"}},"condition":{"max_age":"7d","min_count":3}},"snapshot_config":{"repository":"verax-snapshots","indices":"wazuh-*"}}'
+expect "nó de antes: política de snapshot" 201 "$response_code"
+if ALERT_RETENTION_DAYS=30 bash "$bundle/scripts/configure-indexer.sh" >/dev/null 2>&1; then
+  retention_refused=0
+else
+  retention_refused=1
+fi
+expect "retenção acima de 7 dias recusada" 1 "$retention_refused"
+bash "$bundle/scripts/configure-indexer.sh" >/dev/null
+indexer_admin GET /_plugins/_sm/policies/verax-diario </dev/null
+expect "política de snapshot antiga apagada" 404 "$response_code"
+indexer_admin GET /_snapshot/verax-snapshots </dev/null
+expect "repositório de snapshots antigo apagado" 404 "$response_code"
+expect "nenhum arquivo de snapshot com alerta no volume" 0 \
+  "$(docker exec "$(container wazuh.indexer)" find /mnt/snapshots -path '*/indices/*' -type f | wc -l)"
+bash "$bundle/scripts/configure-indexer.sh" >/dev/null
+indexer_admin GET /_snapshot/verax-snapshots </dev/null
+expect "configuração do indexer idempotente, ainda sem snapshot" 404 "$response_code"
 indexer_admin DELETE "/$test_index" </dev/null
-expect "índice apagado" 200 "$response_code"
-bash "$bundle/scripts/restore-snapshot.sh" teste-ci "$test_index" >/dev/null
-indexer_admin GET "/$test_index/_count" </dev/null
-expect "restaurado com as 3 mensagens" '"count":3' "$(match_count '"count":[0-9]+')"
-bash "$bundle/scripts/restore-snapshot.sh" --rename latest "$test_index" >/dev/null
-indexer_admin GET "/restaurado-$test_index/_count" </dev/null
-expect "restauração renomeada a partir do último snapshot" '"count":3' "$(match_count '"count":[0-9]+')"
-expect "restauração recusa índice aberto de mesmo nome" 1 \
-  "$(bash "$bundle/scripts/restore-snapshot.sh" teste-ci "$test_index" >/dev/null 2>&1 && echo 0 || echo 1)"
+expect "índice de teste apagado" 200 "$response_code"
 
 echo "== Certificados"
 # Pelo serviço certs-init, que monta os três volumes em /out (mesma imagem da compose).
@@ -434,14 +473,84 @@ listening=$(docker exec "$manager" sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/de
 expect "remoted só no loopback (127.0.0.1:1514)" 1 "$(grep -c '^0100007F:05EA$' <<<"$listening" || true)"
 expect "fora do loopback, o manager só escuta a API (55000)" D6D8 \
   "$(awk -F: '$1 !~ /7F$/ && $1 != "00000000000000000000000001000000" { print $2 }' <<<"$listening" | sort -u | tr '\n' ' ' | sed 's/ $//')"
-# Limpeza dos alertas antigos (o script do timer do nó): só os .gz com mais de 7 dias saem.
+# Sem cópia de log bruto (04/12/2026): o firewall.log desligado pelo gerador, e um evento que não virou alerta não fica em
+# disco nenhum do manager. O evento de firewall (iptables do kernel, sem regra de nível 5) e, de controle, uma falha de
+# login no sshd (regra de nível 5) entram pela fila do analysisd, como o logcollector os entregaria. Só o segundo aparece,
+# e só no alerts.json.
+expect "firewall.log desligado (analysisd.log_fw=0)" 1 \
+  "$(manager_file_count '^analysisd.log_fw=0$' /var/ossec/etc/local_internal_options.conf)"
+docker exec "$manager" /var/ossec/framework/python/bin/python3 -c '
+import socket
+queue = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+queue.connect("/var/ossec/queue/sockets/queue")
+queue.send(b"1:/var/log/kern.log:Dec  4 17:50:01 srv1 kernel: [123456.789012] IN=eth0 OUT= SRC=198.51.100.77 DST=203.0.113.5 LEN=60 PROTO=TCP SPT=40009 DPT=22 SYN URGP=0")
+queue.send(b"1:/var/log/auth.log:Dec  4 17:50:02 srv1 sshd[1234]: Failed password for root from 198.51.100.78 port 40010 ssh2")'
+for _ in {1..12}; do
+  [[ $(manager_file_count '198\.51\.100\.78' /var/ossec/logs/alerts/alerts.json) -ge 1 ]] && break
+  sleep 5
+done
+expect "o evento com alerta chega ao alerts.json (controle)" 1 \
+  "$(manager_file_count '198\.51\.100\.78' /var/ossec/logs/alerts/alerts.json)"
+expect "o evento sem alerta não fica em disco nenhum do manager" '' \
+  "$(docker exec "$manager" grep -rl '198\.51\.100\.77' /var/ossec/logs /var/ossec/queue /var/ossec/stats 2>/dev/null || true)"
+expect "archives.log e firewall.log vazios" '0 0' \
+  "$(docker exec "$manager" stat -c %s /var/ossec/logs/archives/archives.log /var/ossec/logs/firewall/firewall.log | tr '\n' ' ' | sed 's/ $//')"
+# Limpeza dos arquivos antigos (o script do timer do nó): em alerts, só os .gz e .sum com mais de 3 dias saem; em
+# archives e firewall, tudo o que não é o arquivo do dia sai, e o do dia com eventos é esvaziado (o mesmo inode).
 # shellcheck disable=SC2016 # expandido pelo sh do contêiner
 docker exec "$manager" sh -c 'd=/var/ossec/logs/alerts/1999/Jan && mkdir -p "$d" &&
-  touch -d "8 days ago" "$d/ossec-alerts-01.json.gz" "$d/ossec-alerts-01.json" &&
-  touch -d "6 days ago" "$d/ossec-alerts-03.json.gz"'
+  touch -d "4 days ago" "$d/ossec-alerts-01.json.gz" "$d/ossec-alerts-01.json.sum" "$d/ossec-alerts-01.json" &&
+  touch -d "2 days ago" "$d/ossec-alerts-03.json.gz" &&
+  a=/var/ossec/logs/archives/1999/Jan && mkdir -p "$a" && echo evento-bruto | gzip >"$a/ossec-archive-02.log.gz" &&
+  touch "$a/ossec-archive-02.log.sum" && f=/var/ossec/logs/firewall/1999/Jan && mkdir -p "$f" &&
+  touch "$f/ossec-firewall-03.log.gz" && echo "linha de firewall" >>/var/ossec/logs/firewall/firewall.log'
 bash ../node/bin/wazuh-alerts-cleanup.sh
-expect "alertas compactados com mais de 7 dias apagados; os outros ficam" 'ossec-alerts-01.json ossec-alerts-03.json.gz ' \
+expect "alertas compactados com mais de 3 dias apagados; os outros ficam" 'ossec-alerts-01.json ossec-alerts-03.json.gz ' \
   "$(docker exec "$manager" sh -c 'cd /var/ossec/logs/alerts/1999/Jan && ls | tr "\n" " "')"
+expect "archives e firewall sem nada fora do arquivo do dia" '' \
+  "$(docker exec "$manager" find /var/ossec/logs/archives /var/ossec/logs/firewall -path '*/1999*')"
+expect "firewall.log do dia esvaziado" '0 0' "$(docker exec "$manager" sh -c 'stat -c %s /var/ossec/logs/firewall/firewall.log
+  stat -c %s "$(find /var/ossec/logs/firewall -mindepth 2 -samefile /var/ossec/logs/firewall/firewall.log)"' | tr '\n' ' ' | sed 's/ $//')"
+
+echo "== Configuração nova com o manager no ar e o multigroups vazio (o defeito de 04/12/2026)"
+# A troca que o wazuh-apply.sh faz quando uma fonte muda depois da instalação, sem mudar senha nenhuma: a lista vazia e
+# outro IP de saída mudam o ossec.conf e as regras do papel de leitura.
+expect "nó sem agentes: o volume var/multigroups vazio" 0 \
+  "$(docker exec "$manager" find /var/ossec/var/multigroups -mindepth 1 | wc -l)"
+changed=$(render_config /dev/null 198.51.100.20/32)
+expect "a conferência vê que o manager ainda lê a configuração de antes" diferente \
+  "$([[ $(effective_hash) == "$changed" ]] && echo igual || echo diferente)"
+# O reinício do mesmo contêiner (o que o wazuh-apply.sh fazia até 04/12/2026) é um detalhe da imagem: fica registrado,
+# sem ser exigido. Na 4.14.9 e na 4.14.11 (o mesmo 0-wazuh-init), ele sai com 1 antes de copiar /wazuh-config-mount.
+docker compose restart wazuh.manager >/dev/null
+if ! wait_manager; then echo "       o manager não ficou saudável depois do reinício do mesmo contêiner"; fi
+if [[ $(effective_hash) == "$changed" ]]; then
+  echo "       reinício do mesmo contêiner: a configuração chegou ao manager (a imagem passou a copiar no reinício)"
+else
+  echo "       reinício do mesmo contêiner: a configuração NÃO chegou ao manager ($(docker logs "$manager" 2>&1 |
+    grep -c '0-wazuh-init: exited 1' || true) saída(s) do 0-wazuh-init com erro no log)"
+fi
+# A troca do wazuh-apply.sh e do wazuh-up: um contêiner novo só do manager.
+docker compose up --detach --wait --wait-timeout 900 --force-recreate --no-deps wazuh.manager
+manager=$(container wazuh.manager)
+expect "contêiner novo: o manager lê a configuração gerada" "$changed" "$(effective_hash)"
+expect "  sem o módulo aws-s3 (a lista vazia) no ossec.conf que ele lê" 0 \
+  "$(manager_file_count '<wodle name="aws-s3">' /var/ossec/etc/ossec.conf)"
+expect "  as regras do papel de leitura com o IP novo" 4 \
+  "$(manager_file_count '198\\.51\\.100\\.20' /var/ossec/etc/rules/verax_reader_rules.xml)"
+expect "  o indexer ficou como estava (--no-deps)" "$indexer" "$(container wazuh.indexer)"
+# A recuperação do wazuh-apply.sh, que não depende do init: a cópia que ele faria, de dentro do manager, e o reinício do
+# mesmo contêiner. Volta a configuração da rotação, que a atualização abaixo usa.
+restored=$(render_config tests/fixtures/aws-sources.example.json 203.0.113.10/32)
+docker compose exec -T wazuh.manager cp -r /wazuh-config-mount/etc /var/ossec/ </dev/null
+docker compose restart wazuh.manager >/dev/null
+expect "recuperação: o manager saudável depois do reinício" 0 "$(wait_manager && echo 0 || echo 1)"
+expect "recuperação: a cópia de dentro do manager e o reinício do mesmo contêiner" "$restored" "$(effective_hash)"
+expect "  um bucket por fonte de novo" 4 \
+  "$(manager_file_count '<bucket type="(cloudtrail|guardduty|waf)">' /var/ossec/etc/ossec.conf)"
+expect "  o ossec.conf com o dono e o modo da imagem" 'root:wazuh:660' \
+  "$(docker exec "$manager" stat -c '%U:%G:%a' /var/ossec/etc/ossec.conf)"
+expect "  analysisd carregou as regras" 0 "$(manager_file_count 'Error loading the rules' /var/ossec/logs/ossec.log)"
 
 echo "== Atualização do manager ($UPGRADE_FROM → a versão da compose), com os mesmos volumes"
 current_image=$(docker inspect --format '{{.Config.Image}}' "$manager")

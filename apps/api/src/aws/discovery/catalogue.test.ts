@@ -527,8 +527,13 @@ describe('grupos do CloudWatch Logs', () => {
           '/aws/amplify/app',
           'aws-waf-logs-loja',
           '/aws/ecs/containerinsights/cluster/performance',
+          '/aws/containerinsights/cluster/performance',
+          '/aws/containerinsights/cluster/application',
           '/aws/lambda-insights',
           'RDSOSMetrics',
+          '/aws/codebuild/projeto',
+          '/ecs/loja-api',
+          '/aws/ecs/loja-worker',
           '/app/api',
         ].map((name) => [name, logGroupCategory(name)]),
       ),
@@ -542,10 +547,33 @@ describe('grupos do CloudWatch Logs', () => {
       '/aws/amplify/app': 'amplify',
       'aws-waf-logs-loja': 'waf',
       '/aws/ecs/containerinsights/cluster/performance': 'metrics',
+      '/aws/containerinsights/cluster/performance': 'metrics',
+      '/aws/containerinsights/cluster/application': 'containers',
       '/aws/lambda-insights': 'metrics',
       RDSOSMetrics: 'metrics',
+      '/aws/codebuild/projeto': 'codebuild',
+      '/ecs/loja-api': 'containers',
+      '/aws/ecs/loja-worker': 'containers',
       '/app/api': 'other',
     });
+  });
+
+  it('modelo 6 (a conta inteira): sem a nota da tag; o ruído (métricas e build) nasce com o motivo', () => {
+    // A tag não conta mais, nem lida nem não lida.
+    for (const tagged of [true, false, null]) {
+      const source = logGroupSource(group({ tagged }), 'sa-east-1', undefined, 'account');
+      expect(source.notes, String(tagged)).toEqual([]);
+    }
+    expect(logGroupSource(group({ name: 'RDSOSMetrics' }), 'sa-east-1', undefined, 'account').notes).toEqual([
+      'not_security_events',
+    ]);
+    expect(
+      logGroupSource(group({ name: '/aws/codebuild/projeto' }), 'sa-east-1', undefined, 'account').notes,
+    ).toEqual(['not_security_events']);
+    // O log do WAF no CloudWatch Logs é pesado, mas não é ruído: entra na leitura (de passagem).
+    expect(logGroupSource(group({ name: 'aws-waf-logs-loja' }), 'sa-east-1', 'waf', 'account').notes).toEqual(
+      [],
+    );
   });
 
   it('sem a tag: precisa dela; com a tag: sem a nota; as tags não lidas: a nota fica', () => {

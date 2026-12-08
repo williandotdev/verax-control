@@ -1,7 +1,8 @@
 /**
- * Evento bruto do detalhe do achado (T5.4). Fica no indexer do Wazuh, não no PostgreSQL: o achado guarda só
- * `(source, rawEventId)` para buscá-lo, com o ID do alerta da primeira leitura. Sem indexer configurado, o detalhe sai
- * sem o evento.
+ * Evento do alerta no indexer do Wazuh (T5.4), só para o achado gravado antes do `Finding.alertEvent` (04/12/2026): desde
+ * então, o detalhe mostra o evento enxuto e mascarado guardado com o achado (`alerts/alert-event.ts`) e não consulta o
+ * indexer. O achado antigo guarda só `(source, rawEventId)` para buscá-lo, com o ID do alerta da primeira leitura,
+ * enquanto o índice o tem (7 dias). Sem indexer configurado, o detalhe sai sem o evento.
  */
 export const RAW_EVENT_READER = Symbol('RAW_EVENT_READER');
 

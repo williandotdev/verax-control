@@ -117,10 +117,11 @@ test.describe('radar de detecções da tela Detecções (modo mock)', () => {
     await first.focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/\?alerta=018f2c1e-0000-7000-8000-000000001001$/);
-    // Na tela larga, o detalhe abre ao lado da lista.
+    // O detalhe abre numa janela por cima, e o radar fica no lugar, por trás.
     await expect(
-      page.getByRole('complementary', { name: 'Tentativa de desligar a trilha do CloudTrail' }),
+      page.getByRole('dialog', { name: 'Tentativa de desligar a trilha do CloudTrail' }),
     ).toBeVisible();
+    await expect(page.locator('[data-tour="deteccoes-radar"]')).toBeVisible();
   });
 
   test('com menos movimento pedido: sem varredura nem pulso, com todos os pontos', async ({ page }) => {

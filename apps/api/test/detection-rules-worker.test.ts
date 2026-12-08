@@ -197,11 +197,20 @@ describe('regras de detecção por cliente no worker', () => {
         kind: 'ioc_match',
         name: 'IOCs do incidente',
         level: 12,
+        mitre: 'T1071',
         spec: { specVersion: 1, listIds: [listId], albTraffic: false, findings: true },
       });
       const store = new FindingStore(prisma, undefined, { iocs: new IocWatch(prisma) });
       const now = new Date(NOON);
-      expect(await store.persist(draftOf(tenantId, '198.51.100.23'), null, now)).toBe('created');
+      // O evento do alerta enxuto vai junto: o detalhe do 990602 não depende do indexer (sem log bruto, 04/12/2026).
+      const alertEvent = {
+        rule: { id: '80254', level: 5 },
+        data: { aws: { eventName: 'ConsoleLogin', sourceIPAddress: '198.51.100.23' } },
+        _excerpt: { version: 1, omitted: 0 },
+      };
+      expect(await store.persist(draftOf(tenantId, '198.51.100.23', { alertEvent }), null, now)).toBe(
+        'created',
+      );
       expect(await store.persist(draftOf(tenantId, '198.51.100.23'), null, now)).toBe('created');
       expect(await store.persist(draftOf(tenantId, '192.0.2.10'), null, now)).toBe('created');
       const rows = await findingsOf(tenantId);
@@ -213,8 +222,12 @@ describe('regras de detecção por cliente no worker', () => {
         resource: `detection:${id}`,
         sourceIp: '198.51.100.23',
         rawEventId: '1793527200.000001',
+        alertEvent,
         eventName: 'IOCs do incidente (alerta da regra 80254)',
         status: 'new',
+        // A técnica da regra do cliente e a tática que sai dela (pela matriz do ATT&CK).
+        mitreTechniques: ['T1071'],
+        mitreTactics: ['Command and Control'],
       });
       expect(rows.filter((row) => row.ruleId === '80254')).toHaveLength(3);
       expect(await stats(id)).toMatchObject({ matchCount: 1 });

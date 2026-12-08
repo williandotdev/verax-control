@@ -396,6 +396,85 @@ describe('cardinalidade', () => {
     expect(of(feed(lines, { limits }).evaluate().drafts, '990406')).toHaveLength(1);
   });
 
+  describe('a senha redefinida (990406 rebaixada) não vira saída para o atacante', () => {
+    const at = (minute: number, second = 0): number => T0 - SLOT + minute * 60_000 + second * 1000;
+    const reset = (client: string, time: number): LineSpec => ({
+      client,
+      method: 'POST',
+      path: '/api/recover-password',
+      status: 200,
+      time,
+    });
+    const levelOf = (harness: Harness): number[] =>
+      of(harness.evaluate().drafts, '990406').map((draft) => draft.ruleLevel);
+    const attack = [
+      ...times(30, () => login(ATTACKER, 401, { time: at(1) })),
+      reset(ATTACKER, at(1, 30)),
+      login(ATTACKER, 302, { time: at(2) }),
+    ];
+
+    it('com a série de 10 s, a recuperação depois das falhas rebaixa', () => {
+      expect(levelOf(feed(attack))).toEqual([4]);
+    });
+
+    it('intercalar a recuperação com cada palpite não rebaixa, rápido ou devagar', () => {
+      const cycles = (count: number, every: number): LineSpec[] =>
+        times(count, (i) => [
+          reset(ATTACKER, at(0, every * i)),
+          login(ATTACKER, 401, { time: at(0, every * i + 1) }),
+        ]).flat();
+      const fast = feed([...cycles(60, 4), login(ATTACKER, 302, { time: at(4, 30) })]).evaluate().drafts;
+      expect(of(fast, '990406').map((draft) => draft.ruleLevel)).toEqual([12]);
+      // Devagar, abaixo da 990405 (20 falhas em 15 min): só a 990406 mostra o ataque, e ela fica alta.
+      const slow = feed([...cycles(15, 16), login(ATTACKER, 302, { time: at(4, 30) })]).evaluate().drafts;
+      expect(of(slow, '990406').map((draft) => draft.ruleLevel)).toEqual([10]);
+      expect(of(slow, '990405')).toEqual([]);
+    });
+
+    it('a força bruta no código de redefinição que cai na rota comum (teto de rotas cheio) continua alta', () => {
+      // 20 rotas com 20 tentativas cada: nenhuma sai, e a próxima rota cai na comum, que não é de recuperação.
+      const invented = times(400, (i) =>
+        login(visitor(i), 401, { path: `/${'abcdefghijklmnopqrst'[i % 20]}x/login`, time: at(0) }),
+      );
+      const code = (status: number, time: number): LineSpec =>
+        login(ATTACKER, status, { path: '/login/reset-password/code', time });
+      const brute = [...times(12, () => code(401, at(1))), code(200, at(2))];
+      const [draft] = of(feed([...invented, ...brute]).evaluate().drafts, '990406');
+      expect(draft).toMatchObject({ ruleLevel: 10, evidence: { route: '/{etc}' } });
+    });
+
+    it('o rótulo da rota de recuperação abaixo do login não passa do teto da evidência', () => {
+      // Segmentos legíveis de 60 caracteres: o rótulo da rota de login chega a 250, e o sufixo não cabe.
+      const segment = `${'z'.repeat(10)}-`.repeat(5) + 'z'.repeat(5);
+      const long = `/${times(4, () => segment).join('/')}/login/reset-password`;
+      const code = (status: number, time: number): LineSpec => login(ATTACKER, status, { path: long, time });
+      const drafts = feed([...times(12, () => code(401, at(1))), code(200, at(2))]).evaluate().drafts;
+      const [draft] = of(drafts, '990406');
+      expect(draft).toMatchObject({ ruleLevel: 10, evidence: { route: '/{etc}/{reset}' } });
+      for (const item of drafts) expect(webEvidenceSchema.safeParse(item.evidence).success).toBe(true);
+    });
+
+    it('sem lugar para a série, as falhas aproximadas não são explicadas: erra para mais', () => {
+      const limits = { ...DEFAULT_LIMITS, maxSeries: 0 };
+      expect(levelOf(feed(attack, { limits }))).toEqual([10]);
+    });
+
+    it('encher as marcas de recuperação com outros endereços só deixa de rebaixar, e a memória tem teto', () => {
+      const limits = { ...DEFAULT_LIMITS, maxResetMarks: 500 };
+      const flood = times(20_000, (i) => reset(visitor(i), at(0)));
+      const harness = feed([...flood, ...attack], { limits });
+      expect(harness.engine.usage.resetMarks).toBe(500);
+      expect(levelOf(harness)).toEqual([10]);
+    });
+
+    it('as marcas saem da memória com o slot', () => {
+      const harness = feed(attack);
+      expect(harness.engine.usage.resetMarks).toBe(1);
+      harness.evaluate(T0 + 90 * 60_000);
+      expect(harness.engine.usage.resetMarks).toBe(0);
+    });
+  });
+
   it('amostras têm teto, e o achado sai sem elas', () => {
     const limits = { ...DEFAULT_LIMITS, maxDetails: 5 };
     const harness = feed(times(50, (i) => failures(20, visitor(i))).flat(), { limits });
