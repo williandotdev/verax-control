@@ -17,6 +17,7 @@ import { AuditContext } from '../common/audit/audit-context.service.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { jsonValue } from './json-value.js';
 
 const reviewSelect = {
   id: true,
@@ -118,8 +119,8 @@ export class RiskReviewsService {
         reviewedById: auth.userId,
         note: input.note?.trim() ? input.note.trim() : null,
         riskCount: snapshot.length,
-        changes,
-        snapshot,
+        changes: jsonValue(changes),
+        snapshot: jsonValue(snapshot),
       } as Prisma.RiskReviewUncheckedCreateInput,
       select: reviewSelect,
     });
