@@ -231,6 +231,15 @@ const byPriority = (a: RemediationAction, b: RemediationAction) =>
   a.dueDate.localeCompare(b.dueDate) ||
   a.id.localeCompare(b.id);
 
+/** O plano do cliente no mock: vazio na primeira vez. */
+function storeOf(stores: Map<string, Store>, tenantId: string): Store {
+  const found = stores.get(tenantId);
+  if (found) return found;
+  const store: Store = { actions: [], history: new Map(), acceptances: [] };
+  stores.set(tenantId, store);
+  return store;
+}
+
 /** O plano de correções e o aceite de risco do modo mock, com o contrato da API e as mesmas regras de papel. */
 export function createRemediationHandlers(state: MockState, stores: Map<string, Store> = demoRemediation()) {
   const scoped = () => {
@@ -239,12 +248,7 @@ export function createRemediationHandlers(state: MockState, stores: Map<string, 
       return { error: problem(403, 'Acesso negado') } as const;
     const tenantId = state.me.scopeTenantId;
     if (!tenantId) return { error: problem(400, 'Escolha um cliente', 'TENANT_REQUIRED') } as const;
-    let store = stores.get(tenantId);
-    if (!store) {
-      store = { actions: [], history: new Map(), acceptances: [] };
-      stores.set(tenantId, store);
-    }
-    return { tenantId, store, me: state.me } as const;
+    return { tenantId, store: storeOf(stores, tenantId), me: state.me } as const;
   };
   const view = (action: RemediationAction): RemediationAction => ({
     ...action,
