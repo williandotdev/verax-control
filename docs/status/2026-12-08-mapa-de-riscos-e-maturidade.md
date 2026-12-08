@@ -1,4 +1,4 @@
-# Mapa de riscos, revisão trimestral e diagnóstico de maturidade (08/12/2026)
+# Mapa de riscos, revisão trimestral e diagnóstico de maturidade ⚠️ altera o banco (migration) (08/12/2026)
 
 - **Por quê:** promessas do playbook comercial do vCISO que o produto ainda não tinha: "no início, diagnóstico de
   maturidade e mapa de riscos" e "a cada trimestre, revisão do mapa de riscos". O plano de 12 meses e a revisão de
