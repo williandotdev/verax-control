@@ -1547,6 +1547,26 @@ function heuristicLoginRoute(info: PathInfo): { label: string; reset: boolean } 
 }
 
 /**
+ * A rota de login sem configuração de um caminho, a mesma da contagem (`heuristicLoginRoute`); null se o caminho não é de
+ * login. Serve à conferência da 990406 no log do WAF (`collect/login-checks.ts`): a requisição do WAF é da rota do achado
+ * quando dá o mesmo rótulo. O método fica com quem chama (`LOGIN_METHODS`).
+ */
+export function heuristicLoginLabel(raw: string): string | null {
+  const path = normalizePath(raw);
+  const loginLength = loginRouteLength(path.segments);
+  if (loginLength === 0) return null;
+  return heuristicLoginRoute({
+    path,
+    hash: null,
+    probe: null,
+    loginLength,
+    reset: isPasswordResetPath(path.segments),
+    masked: null,
+    loginRoute: null,
+  }).label;
+}
+
+/**
  * A linha é uma passagem pela recuperação de senha: a rota declarada `reset` com o código de sucesso dela (ou 2xx e 3xx,
  * sem códigos), ou, sem rota declarada que diga outro tipo, o caminho reconhecido (`isPasswordResetPath`) num `POST`,
  * `PUT` ou `PATCH` respondido com 2xx ou 3xx. Pelo caminho reconhecido, só o envio de um formulário conta: o `GET` que só

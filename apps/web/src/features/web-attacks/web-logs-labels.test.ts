@@ -81,6 +81,9 @@ const EVIDENCE_NOTES = [
   'new_country',
   'write_success',
   'protected_route',
+  'waf_no_visitor_header',
+  'waf_tool_ja4',
+  'waf_unchecked',
 ];
 const ESTIMATE_ERRORS = [
   'account_not_connected',

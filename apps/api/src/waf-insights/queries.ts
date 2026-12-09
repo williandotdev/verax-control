@@ -1,3 +1,6 @@
+import { VISITOR_HEADER_PATTERN } from '@verax/shared';
+import { LOGIN_STRONG_WORDS, LOGIN_WEAK_WORDS } from '../weblogs/login-paths.js';
+
 /**
  * As consultas do CloudWatch Logs Insights sobre o log do WAF, uma janela por vez. Duas por janela, sempre as mesmas: o
  * custo é da AWS, na conta do cliente (US$ 0,005 por GB varrido), e cada consulta varre a janela inteira, então o que
@@ -12,6 +15,14 @@
  *
  * Nada do cliente entra no texto da consulta: o grupo vai no parâmetro da chamada, e a janela são dois números. O texto é
  * fixo e conferido por teste.
+ *
+ * - **Sinais da 990406** (`loginSignalQuery`, desde 09/12/2026): fora das janelas, só quando há falhas de login seguidas de
+ *   sucesso à espera da conferência (`weblogs/collect/login-checks.ts`). Por endereço, impressão, método e rota mascarada,
+ *   as tentativas de login (POST, PUT e PATCH num caminho com palavra de login), quantas trouxeram o cabeçalho de
+ *   identificação do visitante e a amostra do User-Agent. **A exceção documentada** à regra acima: o nome do cabeçalho,
+ *   que é de cada cliente (o parâmetro do caso de uso `SC-0002`), entra no texto. Só a forma estrita do nome de cabeçalho
+ *   HTTP em minúsculas (`^[a-z0-9-]{1,64}$`, conferida na API, no banco e de novo aqui, que lança fora dela), e cada letra
+ *   vira uma classe de duas letras (`[Xx]`): nada que feche a regex, abra outro comando ou mude a consulta passa.
  */
 
 /** A janela de cada consulta. */
@@ -28,6 +39,7 @@ export const WAF_SETTLE_MS = 10 * 60 * 1000;
  */
 export const JA4_QUERY_ROWS = 10_000;
 export const ROUTES_QUERY_ROWS = 10_000;
+export const LOGIN_SIGNAL_ROWS = 10_000;
 /** O tamanho máximo do User-Agent lido do cabeçalho (o resto não entra na contagem). */
 const UA_MAX = 200;
 
@@ -292,5 +304,54 @@ export function routesQuery(window: QueryWindow): string {
     'stats count(*) as requests, count_distinct(ip) as clients, count_distinct(rid) as identifiers, min(@timestamp) as first_at, max(@timestamp) as last_at, latest(ip) as ip_sample, latest(ua) as ua_sample by ja4, route, action, agent, rule',
     'sort requests desc',
     `limit ${ROUTES_QUERY_ROWS}`,
+  ].join('\n| ');
+}
+
+/** Os métodos de uma tentativa de login na consulta dos sinais (os da rota sem configuração e o PATCH da declarada). */
+export const LOGIN_SIGNAL_METHODS = ['POST', 'PUT', 'PATCH'] as const;
+
+/**
+ * O nome do cabeçalho do visitante como padrão RE2 que casa o nome em qualquer caixa (o HTTP/1.1 guarda a do cliente; o
+ * HTTP/2, a minúscula): cada letra vira `[Xx]`; o algarismo e o hífen ficam como estão, e nenhum dos dois é especial fora
+ * de uma classe. Fora da forma estrita, lança: nada além dela chega ao texto da consulta.
+ */
+export function visitorHeaderPattern(name: string): string {
+  if (!VISITOR_HEADER_PATTERN.test(name)) throw new RangeError('cabeçalho do visitante fora do formato');
+  let out = '';
+  for (const char of name) {
+    out += char >= 'a' && char <= 'z' ? `[${char.toUpperCase()}${char}]` : char;
+  }
+  return out;
+}
+
+/**
+ * A consulta dos sinais da 990406 num período (fora das janelas de 5 min: o período das falhas e do sucesso de quem espera
+ * a conferência). Com o cabeçalho do visitante (`visitorHeader`), conta as tentativas que o trouxeram com algum valor; o
+ * valor nunca sai da consulta (só o primeiro caractere é casado, e só a contagem volta). Sem ele, `with_header` não vem.
+ */
+export function loginSignalQuery(window: QueryWindow, visitorHeader: string | null): string {
+  const words = [...LOGIN_STRONG_WORDS, ...LOGIN_WEAK_WORDS].map(escape).join('|');
+  const methods = LOGIN_SIGNAL_METHODS.map((method) => `"${method}"`).join(', ');
+  const route = ROUTE_MASKS.reduce(
+    (expression, [pattern, replacement]) => `regexReplace(${expression}, "${pattern}", "${replacement}")`,
+    'substr(path, 0, 200)',
+  );
+  const header =
+    visitorHeader === null
+      ? []
+      : [`parse @message /"name":"${visitorHeaderPattern(visitorHeader)}","value":"(?<vh>[^"])/`];
+  return [
+    'fields httpRequest.clientIp as ip, coalesce(ja4Fingerprint, "-") as ja4, httpRequest.httpMethod as method, tolower(httpRequest.uri) as path',
+    windowFilter(window),
+    `filter method in [${methods}]`,
+    // Superconjunto das rotas de login sem configuração (o trecho, e não o segmento): o nó confere a rota exata.
+    `filter path like /(?:${words})/`,
+    AGENT_PARSE,
+    ...header,
+    'parse ua /^(?<uatok>[A-Za-z][A-Za-z0-9._-]{0,31})/',
+    `fields ${route} as route, coalesce(uatok, "-") as agent`,
+    `stats count(*) as requests${visitorHeader === null ? '' : ', count(vh) as with_header'}, min(@timestamp) as first_at, max(@timestamp) as last_at, latest(ua) as ua_sample by ip, ja4, method, route, agent`,
+    'sort requests desc',
+    `limit ${LOGIN_SIGNAL_ROWS}`,
   ].join('\n| ');
 }

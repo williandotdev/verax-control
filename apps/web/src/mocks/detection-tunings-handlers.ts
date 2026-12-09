@@ -6,6 +6,7 @@ import {
   type DetectionTuningList,
   detectionTuningScenarioSchema,
   type DetectionTuningStored,
+  type DetectionTuningWafSignal,
   detectionTuningWriteSchema,
   isCoverageSourceOn,
   LOGIN_TUNING_SCENARIO,
@@ -23,11 +24,13 @@ const problem = (status: number, message: string, code?: string) =>
  * `/v1/detection-tunings` na demonstração, com o contrato da API (`detection-tunings.controller.ts`): ler é dos
  * administradores; implementar, mudar e desligar, do administrador do cliente e da equipe da Verax (com CSRF), sempre no
  * cliente da sessão. Nenhuma empresa começa ajustada (a Alfa, com os logs do balanceador chegando, vê a sugestão); o que
- * se grava fica em memória até recarregar a página.
+ * se grava fica em memória até recarregar a página. O sinal do WAF da 990406 (`/:scenarioId/waf-signal`): o cabeçalho do
+ * visitante gravado e o log do WAF lido onde a demonstração tem o WAF coletando.
  */
 export function createDetectionTuningHandlers(
   state: MockState,
   stores: Map<string, DetectionTuningStored> = new Map(),
+  headers: Map<string, string | null> = new Map(),
 ) {
   const itemOf = (tenantId: string): DetectionTuning => {
     const tuning = stores.get(tenantId) ?? null;
@@ -40,6 +43,25 @@ export function createDetectionTuningHandlers(
     };
   };
   return [
+    http.get(url('/v1/detection-tunings/:scenarioId/waf-signal'), ({ params }) => {
+      const me = state.me;
+      if (!me) return problem(401, 'Não autenticado');
+      if (!me.permissions.includes('cloud_accounts:read') || !canReadDetectionRules(me.role)) {
+        return problem(403, 'Sem permissão');
+      }
+      const tenantId = me.scopeTenantId;
+      if (!tenantId) return problem(409, 'Selecione um cliente para continuar', 'TENANT_REQUIRED');
+      if (!detectionTuningScenarioSchema.safeParse(params['scenarioId']).success) {
+        return problem(400, 'Dados inválidos');
+      }
+      const visitorHeader = headers.get(tenantId) ?? null;
+      return HttpResponse.json({
+        scenarioId: LOGIN_TUNING_SCENARIO,
+        visitorHeader,
+        effectiveVisitorHeader: stores.get(tenantId)?.enabled === true ? visitorHeader : null,
+        wafOn: DEMO_SOURCES[tenantId]?.waf === 'collecting',
+      } satisfies DetectionTuningWafSignal);
+    }),
     http.get(url('/v1/detection-tunings'), () => {
       const me = state.me;
       if (!me) return problem(401, 'Não autenticado');
@@ -77,6 +99,8 @@ export function createDetectionTuningHandlers(
         updatedBy: me.userId,
       };
       stores.set(tenantId, stored);
+      // Ausente (o painel de antes), fica o gravado; null apaga.
+      if (input.data.visitorHeader !== undefined) headers.set(tenantId, input.data.visitorHeader);
       return HttpResponse.json(stored);
     }),
   ];

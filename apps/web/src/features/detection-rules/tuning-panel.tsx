@@ -8,6 +8,7 @@ import {
   loginTuningEffects,
   loginTuningSchema,
   type TuningParam,
+  visitorHeaderSchema,
 } from '@verax/shared';
 import { type FormEvent, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,7 @@ import { type Tone, ToneBadge } from '@/components/ui/status';
 import { FormError } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
 import { formatRelative } from '@/lib/format';
-import { useWriteDetectionTuning } from './detection-rules-api';
+import { useDetectionTuningWafSignal, useWriteDetectionTuning } from './detection-rules-api';
 
 /**
  * Os parâmetros de um caso de uso do padrão neste cliente (os "multiplicadores", `@verax/shared` `detection-tuning.ts`): o
@@ -35,6 +36,7 @@ function tuningState(item: DetectionTuning): { tone: Tone; label: string } {
 export function TuningSummary({ item }: { item: DetectionTuning }) {
   const effects = loginTuningEffects(item.effective);
   const state = tuningState(item);
+  const header = useDetectionTuningWafSignal(item.scenarioId, true).data?.effectiveVisitorHeader ?? null;
   return (
     <div className="space-y-2">
       <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
@@ -44,10 +46,19 @@ export function TuningSummary({ item }: { item: DetectionTuning }) {
             <span className="font-medium">{LOGIN_TUNING_RULES[group].title}.</span> {effects[group]}
           </li>
         ))}
+        {header !== null && (
+          <li>
+            <span className="font-medium">Cabeçalho do visitante.</span> <code>{header}</code>
+          </li>
+        )}
       </ul>
     </div>
   );
 }
+
+/** O que o campo do cabeçalho diz, com o log do WAF lido ou não. */
+const headerHint = (wafOn: boolean): string =>
+  `Opcional. Com o log do WAF lido, as falhas seguidas de sucesso só alertam se os logins vierem sem ele ou com impressão TLS de ferramenta. Vazio: só a impressão TLS conta.${wafOn ? '' : ' O log do WAF deste cliente ainda não é lido: alertam como antes.'}`;
 
 type Draft = Record<LoginTuningGroup, Record<string, string>>;
 
@@ -85,19 +96,36 @@ const hintOf = (param: TuningParam): string =>
  */
 export function TuningForm({ item, onDone }: { item: DetectionTuning; onDone: () => void }) {
   const write = useWriteDetectionTuning(item.scenarioId);
+  // O servidor de antes (null) não tem o cabeçalho: o campo não aparece e não vai no pedido.
+  const signal = useDetectionTuningWafSignal(item.scenarioId, true).data ?? null;
   const { tuning } = item;
   const [draft, setDraft] = useState<Draft>(() => draftOf(tuning?.values ?? item.defaults));
+  const [header, setHeader] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const parsed = loginTuningSchema.safeParse(valuesOf(draft));
   const effects = parsed.success ? loginTuningEffects(parsed.data) : null;
+  const headerValue = header ?? signal?.visitorHeader ?? '';
 
   const save = (enabled: boolean) => {
-    if (!parsed.success) {
-      setErrors(fieldErrors(parsed.error));
+    const typed = headerValue.trim().toLowerCase();
+    const visitor = typed === '' ? null : visitorHeaderSchema.safeParse(typed);
+    const headerError = visitor !== null && !visitor.success ? visitor.error.issues[0]?.message : undefined;
+    if (!parsed.success || headerError !== undefined) {
+      setErrors({
+        ...(parsed.success ? {} : fieldErrors(parsed.error)),
+        ...(headerError !== undefined && { visitorHeader: headerError }),
+      });
       return;
     }
     setErrors({});
-    write.mutate({ values: parsed.data, enabled }, { onSuccess: onDone });
+    write.mutate(
+      {
+        values: parsed.data,
+        enabled,
+        ...(signal !== null && { visitorHeader: visitor?.success === true ? visitor.data : null }),
+      },
+      { onSuccess: onDone },
+    );
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -136,6 +164,19 @@ export function TuningForm({ item, onDone }: { item: DetectionTuning; onDone: ()
           <p className="text-muted-foreground" aria-live="polite">
             {effects?.[group] ?? 'Confira os números acima.'}
           </p>
+          {group === 'failuresThenSuccess' && signal !== null && (
+            <Field
+              label="Cabeçalho do visitante"
+              placeholder="nome-do-cabecalho"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={64}
+              hint={headerHint(signal.wafOn)}
+              value={headerValue}
+              onChange={(event) => setHeader(event.target.value)}
+              error={errors['visitorHeader']}
+            />
+          )}
         </fieldset>
       ))}
       <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">

@@ -102,6 +102,9 @@ export const TENANT_SCOPED_MODELS = [
   'riskAcceptance',
   // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'analyzedUsageDay',
+  // A 990406 à espera do log do WAF (o achado pronto até a conferência, e depois só a decisão, por 24 h). Só o sistema
+  // grava (`SYSTEM_WRITTEN_MODELS`, `weblogs/collect/login-checks.ts`).
+  'webLoginCheck',
   // Revisão trimestral dos acessos privilegiados: o administrador do cliente inicia, decide e conclui (pelo escopo da
   // sessão).
   'accessReview',
@@ -131,7 +134,7 @@ const SCOPED = new Set<string>(TENANT_SCOPED_MODELS);
  * país e as origens suspeitas (`weblogs/store/`), a evidência do achado (`alerts/finding-evidence.ts`) e o resumo do dia.
  * E as zonas do
  * Cloudflare (`CloudflareZone`, o que o worker leu de cada uma). E o histórico do cliente (`baseline/`), que sai dos alertas
- * gravados. No escopo do cliente, só
+ * gravados. E a 990406 à espera do log do WAF (`WebLoginCheck`, `weblogs/collect/login-checks.ts`). No escopo do cliente, só
  * a leitura passa; a gravação é recusada mesmo que um service a tente, e quem grava usa o cliente base, fora do escopo
  * (`tenants/tenant-host.ts`, `plan/tenant-plan.ts`, `retention/`, `cell/`, `usage/`, `control-plane-sync/`, `cases/`,
  * `weblogs/store/`, `alerts/finding-evidence.ts`, `cloudflare/`, `baseline/`).
@@ -162,6 +165,7 @@ export const SYSTEM_WRITTEN_MODELS = [
   'tenantBaselineTrack',
   'tenantBaseline',
   'analyzedUsageDay',
+  'webLoginCheck',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);
 const READ_OPERATIONS = new Set([

@@ -5,6 +5,7 @@ import {
   DEFAULT_LOGIN_TUNING,
   detectionTuningListSchema,
   detectionTuningStoredSchema,
+  detectionTuningWafSignalSchema,
   type LoginTuning,
   type Role,
   ROLES,
@@ -12,7 +13,7 @@ import {
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
-import { loadLoginTuning } from '../src/detection-rules/tuning.js';
+import { loadLoginTuning, loadVisitorHeader } from '../src/detection-rules/tuning.js';
 import { loadSourceConfig } from '../src/weblogs/collect/source-config.js';
 import { createSignedInUser, createTenant, withCsrf } from './support/auth-helpers.js';
 import { createApp, TEST_WEB_ORIGIN } from './support/create-app.js';
@@ -236,5 +237,118 @@ describe('parâmetros dos casos de uso por cliente', () => {
     );
     expect((await list(adminA)).items[0]?.tuning?.updatedBy).not.toBe(adminB.userId);
     await request(app.getHttpServer()).get(PATH).expect(401);
+  });
+
+  it('o cabeçalho do visitante (990406): grava, lê no sinal do WAF, fica quando o painel de antes não o manda, apaga com null', async () => {
+    const signalOf = (as: TestSession) =>
+      request(app.getHttpServer()).get(`${PATH}/SC-0002/waf-signal`).set('Cookie', as.cookie);
+    const signal = async (as: TestSession) =>
+      detectionTuningWafSignalSchema.parse((await signalOf(as).expect(200)).body);
+    expect(await signal(adminB)).toEqual({
+      scenarioId: 'SC-0002',
+      visitorHeader: null,
+      effectiveVisitorHeader: null,
+      wafOn: false,
+    });
+    const written = await put(adminB, {
+      values: TUNED,
+      enabled: true,
+      visitorHeader: 'x-demo-visitor',
+    }).expect(200);
+    // A resposta é a de sempre: o painel de antes a lê com o contrato estrito.
+    expect(detectionTuningStoredSchema.safeParse(written.body).success).toBe(true);
+    expect(written.body).not.toHaveProperty('visitorHeader');
+    expect(await entryOf(written)).toMatchObject({ after: { visitorHeader: 'x-demo-visitor' } });
+    expect(await signal(adminB)).toMatchObject({
+      visitorHeader: 'x-demo-visitor',
+      effectiveVisitorHeader: 'x-demo-visitor',
+    });
+    expect(await loadVisitorHeader(prisma, tenantB)).toBe('x-demo-visitor');
+    // O painel de antes não manda o campo: fica o gravado.
+    const old = await put(adminB, { values: TUNED, enabled: true }).expect(200);
+    expect(await entryOf(old)).toMatchObject({
+      before: { visitorHeader: 'x-demo-visitor' },
+      after: { visitorHeader: 'x-demo-visitor' },
+    });
+    // Desligado o ajuste, o motor não usa o cabeçalho, que fica guardado.
+    await put(adminB, { values: TUNED, enabled: false }).expect(200);
+    expect(await signal(adminB)).toMatchObject({
+      visitorHeader: 'x-demo-visitor',
+      effectiveVisitorHeader: null,
+    });
+    expect(await loadVisitorHeader(prisma, tenantB)).toBeNull();
+    // Fora da forma estrita (o nome entra no texto da consulta do WAF): 400, e nada muda.
+    for (const visitorHeader of [
+      'X-Demo-Visitor',
+      'x-demo-visitor/ | display @message',
+      'x"',
+      'x y',
+      '',
+      'a'.repeat(65),
+    ]) {
+      await put(adminB, { values: TUNED, enabled: true, visitorHeader }).expect(400);
+    }
+    expect(await signal(adminB)).toMatchObject({ visitorHeader: 'x-demo-visitor' });
+    // O banco recusa a linha fora da forma, mesmo gravada por fora da API.
+    await expect(
+      prisma.detectionTuning.updateMany({ where: { tenantId: tenantB }, data: { visitorHeader: 'X Y' } }),
+    ).rejects.toThrow();
+    // null apaga.
+    await put(adminB, { values: TUNED, enabled: true, visitorHeader: null }).expect(200);
+    expect(await signal(adminB)).toMatchObject({ visitorHeader: null, effectiveVisitorHeader: null });
+    // A não vê o de B; quem não administra não lê; sem sessão, 401.
+    await put(adminB, { values: TUNED, enabled: true, visitorHeader: 'x-demo-visitor' }).expect(200);
+    expect((await signal(adminA)).visitorHeader).toBeNull();
+    await signalOf(sessions.get('analista_cliente') as TestSession).expect(403);
+    await request(app.getHttpServer()).get(`${PATH}/SC-0002/waf-signal`).expect(401);
+    await signalOf(adminA).expect(200);
+    await request(app.getHttpServer())
+      .get(`${PATH}/SC-0001/waf-signal`)
+      .set('Cookie', adminA.cookie)
+      .expect(400);
+  });
+
+  it('o sinal do WAF diz se o log do WAF do cliente é lido pelas consultas agregadas', async () => {
+    const tenant = await createTenant(app, 'Cliente Demo D (sinal do WAF)');
+    const admin = await sessionFor(tenant, 'admin_cliente');
+    const signal = async () =>
+      detectionTuningWafSignalSchema.parse(
+        (
+          await request(app.getHttpServer())
+            .get(`${PATH}/SC-0002/waf-signal`)
+            .set('Cookie', admin.cookie)
+            .expect(200)
+        ).body,
+      );
+    expect((await signal()).wafOn).toBe(false);
+    const account = await prisma.cloudAccount.create({
+      data: {
+        tenantId: tenant,
+        provider: 'aws',
+        accountId: String(randomInt(100_000_000_000, 999_999_999_999)),
+        regions: ['sa-east-1'],
+        connection: 'connected',
+      },
+    });
+    await prisma.awsSource.create({
+      data: {
+        tenantId: tenant,
+        cloudAccountId: account.id,
+        kind: 'cloudwatch_log_group',
+        region: 'sa-east-1',
+        resourceId: 'aws-waf-logs-loja',
+        name: 'aws-waf-logs-loja',
+        details: { destinationType: 'cloudwatch', logGroup: 'aws-waf-logs-loja', category: 'waf' },
+        method: 'cloudwatch',
+        availability: 'available',
+        permission: 'granted',
+        origin: 'discovered',
+        authorizedAt: AUTHORIZED,
+        authorizedBy: 'usuario-de-teste',
+        collectFrom: AUTHORIZED,
+        state: 'collecting',
+      },
+    });
+    expect((await signal()).wafOn).toBe(true);
   });
 });

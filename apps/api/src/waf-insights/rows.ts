@@ -1,5 +1,5 @@
 import { JA4_PATTERN } from '@verax/shared';
-import { parseIp } from '../weblogs/ip.js';
+import { clientKeyOf, parseIp } from '../weblogs/ip.js';
 
 /**
  * As linhas que o CloudWatch Logs Insights devolve (`GetQueryResults`), conferidas campo a campo. A resposta é entrada
@@ -158,6 +158,55 @@ export function parseRouteRow(row: readonly ResultField[]): RouteRow | null {
     firstMs: Math.min(firstMs, lastMs),
     lastMs: Math.max(firstMs, lastMs),
     ipSample: addressOf(fields.get('ip_sample')),
+    uaSample: textOf(fields.get('ua_sample'), 200),
+  };
+}
+
+/** Uma linha da consulta dos sinais da 990406 (`loginSignalQuery`). */
+export interface LoginSignalRow {
+  /** O cliente como o motor do ALB o conta (`weblogs/ip.ts`): o IPv4, ou o /64 do IPv6. */
+  client: string;
+  /** null: a requisição veio sem impressão (o `-` da consulta). */
+  ja4: string | null;
+  method: 'POST' | 'PUT' | 'PATCH';
+  /** O caminho como a consulta o mascarou (o identificador virou `0`). */
+  route: string;
+  /** A primeira palavra do User-Agent; null sem User-Agent. */
+  agent: string | null;
+  requests: number;
+  /** As que trouxeram o cabeçalho do visitante; null: a consulta não o procurou (nenhum definido). */
+  withHeader: number | null;
+  firstMs: number;
+  lastMs: number;
+  uaSample: string | null;
+}
+
+const LOGIN_SIGNAL_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH']);
+
+/** Uma linha da consulta dos sinais; null se faltar o que a conferência usa. */
+export function parseLoginSignalRow(row: readonly ResultField[]): LoginSignalRow | null {
+  const fields = fieldsOf(row);
+  const ip = parseIp(fields.get('ip')?.trim().toLowerCase() ?? '');
+  const method = fields.get('method')?.trim().toUpperCase() ?? '';
+  const route = fields.get('route');
+  const requests = counter(fields.get('requests'));
+  const firstMs = insightsTime(fields.get('first_at'));
+  const lastMs = insightsTime(fields.get('last_at'));
+  if (ip === null || !LOGIN_SIGNAL_METHODS.has(method)) return null;
+  if (route === undefined || !route.startsWith('/') || requests === null || requests === 0) return null;
+  if (firstMs === null || lastMs === null) return null;
+  const agent = fields.get('agent');
+  const header = fields.get('with_header');
+  return {
+    client: clientKeyOf(ip),
+    ja4: ja4Of(fields.get('ja4')),
+    method: method as LoginSignalRow['method'],
+    route: route.slice(0, 200),
+    agent: agent !== undefined && AGENT.test(agent) ? agent.toLowerCase() : null,
+    requests,
+    withHeader: header === undefined ? null : Math.min(requests, counter(header) ?? 0),
+    firstMs: Math.min(firstMs, lastMs),
+    lastMs: Math.max(firstMs, lastMs),
     uaSample: textOf(fields.get('ua_sample'), 200),
   };
 }

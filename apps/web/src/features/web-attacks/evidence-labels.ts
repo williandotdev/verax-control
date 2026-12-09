@@ -46,6 +46,12 @@ const NOTE_TEXTS: Readonly<Record<string, string>> = {
   write_success: 'Houve escrita aceita (POST, PUT, PATCH ou DELETE com resposta de sucesso).',
   protected_route:
     'A rota recusa quem não tem credencial: a resposta de sucesso quer dizer que a credencial usada era válida.',
+  waf_no_visitor_header:
+    'Confirmado no log do WAF: logins deste endereço vieram sem o cabeçalho de identificação do visitante.',
+  waf_tool_ja4:
+    'Confirmado no log do WAF: logins deste endereço vieram com impressão TLS (JA4) de ferramenta ou de script, e não de navegador.',
+  waf_unchecked:
+    'O log do WAF não permitiu conferir este endereço no período: o alerta saiu como antes, sem a confirmação.',
 };
 
 /** O que uma observação da evidência quer dizer; a que a tela não conhece aparece pelo código. */
