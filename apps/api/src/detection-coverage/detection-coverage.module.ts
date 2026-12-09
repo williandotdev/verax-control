@@ -7,5 +7,7 @@ import { DetectionCoverageService } from './detection-coverage.service.js';
 @Module({
   controllers: [DetectionCoverageController],
   providers: [DetectionCatalog, DetectionCoverageService],
+  // A conversa com a IA (`detection-ai/`) lê o catálogo e a situação de cada caso de uso.
+  exports: [DetectionCatalog, DetectionCoverageService],
 })
 export class DetectionCoverageModule {}

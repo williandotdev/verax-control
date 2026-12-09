@@ -35,6 +35,8 @@ interface RequestOptions<T> {
   schema?: z.ZodType<T>;
   /** Headers a mais da chamada (ex.: o token do Turnstile no login). */
   headers?: Record<string, string>;
+  /** Cancela a chamada (a resposta em fluxo que a pessoa parou). */
+  signal?: AbortSignal;
 }
 
 /** Opções que as chamadas de escrita aceitam além do corpo e do schema. */
@@ -98,6 +100,19 @@ export class ApiClient {
     return { text: await response.text(), headers: response.headers };
   }
 
+  /**
+   * POST com resposta em fluxo (ex.: a conversa com a IA, em NDJSON): a resposta de sucesso inteira, para quem chama ler o
+   * corpo aos pedaços e validar cada linha. Os mesmos erros, desvios e o mesmo token CSRF das outras escritas.
+   */
+  postStream(path: string, body: unknown, accept: string, signal?: AbortSignal): Promise<Response> {
+    return this.send(path, {
+      method: 'POST',
+      body,
+      headers: { Accept: accept },
+      ...(signal !== undefined && { signal }),
+    });
+  }
+
   post<T>(path: string, body?: unknown, schema?: z.ZodType<T>, options: PostOptions = {}): Promise<T> {
     return this.request(path, { method: 'POST', body, schema, ...options });
   }
@@ -150,6 +165,7 @@ export class ApiClient {
       headers,
       credentials: 'include',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...(options.signal !== undefined && { signal: options.signal }),
     });
 
     if (!response.ok) {

@@ -11,5 +11,7 @@ import { DetectionTuningsService } from './detection-tunings.service.js';
 @Module({
   controllers: [DetectionRulesController, DetectionListsController, DetectionTuningsController],
   providers: [DetectionRulesService, DetectionTuningsService],
+  // A conversa com a IA (`detection-ai/`) lê os parâmetros de cada caso de uso.
+  exports: [DetectionTuningsService],
 })
 export class DetectionRulesModule {}

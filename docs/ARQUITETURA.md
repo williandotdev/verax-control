@@ -7915,6 +7915,28 @@ abre o editor de sempre já preenchido; quem grava é a pessoa, pela rota de sem
    cliente (40 respostas por hora, 2 ao mesmo tempo); decifra a chave e chama `claude-opus-5-5` com streaming. Devolve
    NDJSON (`detectionAiEventSchema`): trechos de texto, propostas conferidas, propostas descartadas, `done` ou `error`.
 
+**No servidor do cliente (`apps/api/src/detection-ai/`):** o worker guarda o token da última sincronização em
+`ControlPlaneSync.detectionAi` (o token, quando vence, o aviso do limite, o id do cliente do nó e a origem do plano de
+controle, que a API não tem na configuração); `null` quando a IA está desligada ou o plano de controle não conhece a
+capacidade. A API só lê: `GET /v1/detection-ai/status` diz se a barra aparece (o token do cliente da sessão, com mais de
+10 min de validade) e se o limite chegou; `POST /v1/detection-ai/chat` confere o papel e a sessão, monta o contexto do
+cliente da sessão (`prisma.scoped()` e um agregado em SQL filtrado pelo cliente da sessão), corta o pedido para caber
+(tira amostras, depois atividade, depois as trocas mais antigas) e devolve o fluxo do plano de controle conferindo cada
+proposta contra o banco do nó. A conversa é uma escrita para o CSRF e a trilha: `detection_ai.chat`, só com o número de
+mensagens. Uma recusa da IA (desligada, limite, ocupada, fora do ar) vem como evento `error` no fluxo, com status 200; a
+de papel, 403. Duas conversas ao mesmo tempo por cliente em cada processo da API.
+
+**No painel (`apps/web/src/features/detection-ai/`):** a barra "Conversar com a IA" fica logo abaixo do resumo da
+cobertura, para quem vê a tela, só quando o status diz ligada (404 ou desligada: sem barra; limite usado: só o aviso).
+A resposta chega aos pedaços; cada linha é conferida de novo pelo contrato (a proposta fora dele vira "descartada").
+Cada proposta é um cartão com o que muda e o porquê; "Implementar" (para quem grava: o administrador do cliente e a
+Verax) abre o formulário de sempre já preenchido: os parâmetros, a regra nova, a lista nova (criada, abre com os
+valores propostos no campo de incluir) ou os valores de uma lista existente, e o caso novo (só o administrador do
+cliente pede à Verax). Nada grava sem a pessoa confirmar no formulário. O histórico fica no `sessionStorage` da aba,
+um por cliente, conferido ao ler; volta à IA como texto, com o resumo das propostas no lugar do JSON, até 20 mensagens
+e 40 KB. Na demonstração (`src/mocks/detection-ai-handlers.ts`) a resposta é fixa, com uma proposta de cada tipo;
+`localStorage['verax.mock.detection-ai']` troca para `limit`, `off` ou `old`.
+
 **A chave da API:** cadastrada no console (`/ia`), cifrada pelo cp-admin com a chave pública do cofre da IA
 (`AI_KEY_VAULT_PUBLIC_KEY`, `@verax/vault-envelope`, rótulo `verax-ai-key:v1:anthropic`) e guardada em
 `aiSettings/anthropic`. Só o cp-worker tem a privada (`AI_KEY_VAULT_PRIVATE_KEY`) e a decifra na hora de cada conversa;
@@ -7940,7 +7962,9 @@ de ferramenta (cortada) é descartada. Erros do SDK tipados viram códigos gené
 
 **As ferramentas (só propõem, `strict: true` e `eager_input_streaming: true`):** `propose_tuning` (parâmetros de um caso
 do catálogo), `propose_rule` (regra exclusiva nova, `route_rate` ou `ioc_match`, sempre em observação), `propose_list`
-(lista exclusiva nova, ou valores para uma existente) e `request_new_case` (lógica nova no motor: vira um pedido à Verax).
+(lista exclusiva nova, ou valores para uma existente) e `request_new_case` (lógica nova no motor: vira um pedido à Verax,
+`POST /v1/detection-coverage/requests` com `newCase`, só do administrador do cliente, até 20 por dia, gravado na trilha
+do cliente como `detection_coverage.request` com o título e a descrição revisados pela pessoa).
 A entrada de cada uma é conferida com zod no cp-worker (`detectionAiProposalSchema`, as mesmas regras do cadastro) e de
 novo no servidor do cliente, contra o que existe nele; a que não passa é descartada e a tela diz que uma foi descartada.
 
@@ -7951,7 +7975,9 @@ falso positivo, viraram incidente; 14 dias) e poucas amostras da evidência já 
 tem teto de 96 KB.
 
 **O que fica guardado:** no plano de controle, só a chave cifrada, a ligação e o limite, os hashes dos tokens e o gasto do
-mês (tokens e custo). Nenhuma conversa: o histórico vive na sessão do navegador (some ao fechar a aba) e vai inteiro a
+mês (tokens e custo). No nó, o token corrente (2 h) e, na trilha do cliente, quem conversou e quando (sem o conteúdo). O
+token fica no banco do nó: na VM do cliente, quem tem o banco pode usá-lo, mas só para conversar com a IA em nome do
+próprio cliente, dentro do limite do mês e do ritmo por cliente que a Verax definiu. Nenhuma conversa: o histórico vive na sessão do navegador (some ao fechar a aba) e vai inteiro a
 cada pergunta, só como texto (até 20 mensagens). O log nunca leva o prompt, a resposta, as amostras, o token nem a chave.
 
 **Injeção de instruções:** as mensagens e as amostras são dados não confiáveis (um caminho ou user agent pode ter sido
