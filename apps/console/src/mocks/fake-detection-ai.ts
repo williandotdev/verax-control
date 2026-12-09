@@ -61,7 +61,8 @@ export function handleAiKeyRequest(
   if (method === 'PUT' && second === 'key') {
     const apiKey = (body as { apiKey?: unknown } | undefined)?.apiKey;
     if (typeof apiKey !== 'string' || !KEY_PATTERN.test(apiKey.trim())) {
-      return invalid('apiKey', 'não parece uma chave da API da Anthropic');
+      const message = 'não parece uma chave da API da Anthropic';
+      return invalid('apiKey', message);
     }
     state.key = { hint: apiKey.trim().slice(-4), updatedAt: now.toISOString(), updatedBy: `owner:${owner}` };
     return { status: 200, body: keyView() };
