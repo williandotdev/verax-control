@@ -4428,7 +4428,8 @@ não mudam.
     log do WAF, a consulta falhando ou no teto de linhas, o grupo autorizado depois do começo do período ou fora da
     coleta, o teto do dia e a tentativa sem JA4.
 - **JA4 que não é de navegador** (`isToolJa4`), basta um:
-  - a forma não é a de um navegador de hoje (`^[tq]13d\d{4}h[23]_`: TLS 1.3, SNI e ALPN HTTP/2 ou HTTP/3);
+  - a forma não é a de um navegador de hoje (`t13d` ou `q13d`, 4 algarismos, `h2_` ou `h3_`: TLS 1.3, SNI e ALPN
+    HTTP/2 ou HTTP/3), conferida caractere a caractere em `isBrowserShape`, sem expressão regular sobre a impressão;
   - o User-Agent das tentativas do endereço com ela é de ferramenta ou de script (`isToolingRow`, fora okhttp e Dart);
   - a linha de base do WAF não a conhece (`isNewJa4`), passado o aprendizado de 7 dias. A conferência só lê a linha de
     base.

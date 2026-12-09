@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FindingStore } from '../src/alerts/finding-store.js';
 import type { DiscoveryClientFactory } from '../src/aws/discovery/clients.js';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
+import { TenantScopeViolation } from '../src/common/prisma/tenant-scope.js';
 import { LoginChecks } from '../src/weblogs/collect/login-checks.js';
 import type { WebFindingDraft } from '../src/weblogs/draft.js';
 import { sealEvidence } from '../src/weblogs/evidence.js';
@@ -440,7 +441,10 @@ describe('a 990406 conferida no log do WAF', () => {
     await hold(checks, a, draftOf(a));
     expect(await prisma.forTenant(b.tenantId).webLoginCheck.count()).toBe(0);
     expect(await prisma.forTenant(a.tenantId).webLoginCheck.count()).toBe(1);
-    await expect(prisma.forTenant(a.tenantId).webLoginCheck.deleteMany({ where: {} })).rejects.toThrow();
+    // Só o sistema grava: no escopo do cliente, a escrita é recusada antes do banco (síncrona).
+    expect(() => prisma.forTenant(a.tenantId).webLoginCheck.deleteMany({ where: {} })).toThrow(
+      TenantScopeViolation,
+    );
     setClock(NOW + 25 * HOUR);
     await checks.resolve(new AbortController().signal);
     expect(await prisma.webLoginCheck.count({ where: { tenantId: a.tenantId } })).toBe(0);

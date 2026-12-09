@@ -16,15 +16,29 @@ import type { LoginSignalRow } from './rows.js';
  * sem impressão): `unknown`, e o achado sai como antes. Na dúvida, alerta.
  */
 
+const isDigit = (char: string): boolean => char.length === 1 && char >= '0' && char <= '9';
+
 /**
  * A primeira parte do JA4 de um navegador de hoje: TCP ou QUIC, TLS 1.3, com o nome do site (SNI) e o primeiro protocolo
- * oferecido HTTP/2 ou HTTP/3 (`t13d1516h2`, `q13d0312h3`). Os navegadores de hoje mandam sempre os três.
+ * oferecido HTTP/2 ou HTTP/3 (`t13d1516h2_`, `q13d0312h3_`). Os navegadores de hoje mandam sempre os três. Conferida
+ * caractere a caractere, sem expressão regular: a impressão vem do log do cliente.
  */
-const BROWSER_SHAPE = /^[tq]13d\d{4}h[23]_/;
+export function isBrowserShape(ja4: string): boolean {
+  const transport = ja4.charAt(0);
+  const alpn = ja4.charAt(9);
+  return (
+    (transport === 't' || transport === 'q') &&
+    ja4.startsWith('13d', 1) &&
+    [4, 5, 6, 7].every((index) => isDigit(ja4.charAt(index))) &&
+    ja4.charAt(8) === 'h' &&
+    (alpn === '2' || alpn === '3') &&
+    ja4.charAt(10) === '_'
+  );
+}
 
 /**
  * A impressão não é de navegador (é de ferramenta, de biblioteca ou de script) quando:
- * 1. **a forma** não é a de um navegador (`BROWSER_SHAPE`): sem SNI, sem ALPN (`00`), só HTTP/1.1 (`h1`) ou TLS abaixo
+ * 1. **a forma** não é a de um navegador (`isBrowserShape`): sem SNI, sem ALPN (`00`), só HTTP/1.1 (`h1`) ou TLS abaixo
  *    do 1.3 (é o que a biblioteca HTTP manda por padrão: `requests`, `urllib`, o Node.js sem HTTP/2);
  * 2. **o User-Agent** das tentativas do próprio endereço com ela é de ferramenta ou de biblioteca de programa
  *    (`isToolingRow`; a biblioteca do app móvel, okhttp e Dart, não conta: é o app do cliente);
@@ -37,7 +51,7 @@ export function isToolJa4(
   knowledge: Ja4Knowledge,
   nowMs: number,
 ): boolean {
-  if (!BROWSER_SHAPE.test(ja4)) return true;
+  if (!isBrowserShape(ja4)) return true;
   if (rows.some((row) => row.ja4 === ja4 && isToolingRow(row))) return true;
   return !knowledge.learning && isNewJa4(knowledge.seen(ja4), nowMs);
 }

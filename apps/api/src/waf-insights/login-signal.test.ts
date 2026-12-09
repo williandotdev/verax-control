@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Ja4Knowledge, Ja4Seen } from './detections.js';
-import { decideLoginSignal, isToolJa4, type LoginSignalCandidate } from './login-signal.js';
+import { decideLoginSignal, isBrowserShape, isToolJa4, type LoginSignalCandidate } from './login-signal.js';
 import { LOGIN_SIGNAL_ROWS, loginSignalQuery, queryRange, visitorHeaderPattern } from './queries.js';
 import { type LoginSignalRow, parseLoginSignalRow, type ResultField } from './rows.js';
 
@@ -251,6 +251,29 @@ describe('a impressão que não é de navegador', () => {
       't13i1516h2_8daaf6152771_02713d6af862',
     ]) {
       expect(isToolJa4(ja4, [], knowledge({ [ja4]: ESTABLISHED }), NOW), ja4).toBe(true);
+    }
+  });
+
+  it('a forma do navegador é conferida caractere a caractere (TCP ou QUIC, TLS 1.3, SNI, 4 algarismos, h2 ou h3, _)', () => {
+    for (const ja4 of ['t13d1516h2_', 'q13d0312h3_x', JA4_BROWSER])
+      expect(isBrowserShape(ja4), ja4).toBe(true);
+    for (const ja4 of [
+      '',
+      't13d1516h2',
+      'T13d1516h2_',
+      'u13d1516h2_',
+      't12d1516h2_',
+      't13i1516h2_',
+      't13d151xh2_',
+      't13d15 6h2_',
+      't13d1516h1_',
+      't13d1516h4_',
+      't13d1516H2_',
+      't13d1516h2-',
+      'xt13d1516h2_',
+      `t13d1516h${'2'.repeat(10_000)}_`,
+    ]) {
+      expect(isBrowserShape(ja4), ja4.slice(0, 20)).toBe(false);
     }
   });
 
