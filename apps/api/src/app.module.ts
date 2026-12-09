@@ -18,6 +18,7 @@ import { UndeclaredInputInterceptor } from './common/http/undeclared-input.inter
 import { AppValidationPipe } from './common/http/validation.pipe.js';
 import { buildLoggerParams, type LoggerParamsOptions } from './common/logger/logger.options.js';
 import { PrismaModule } from './common/prisma/prisma.module.js';
+import { DetectionAiModule } from './detection-ai/detection-ai.module.js';
 import { DetectionCoverageModule } from './detection-coverage/detection-coverage.module.js';
 import { DetectionRulesModule } from './detection-rules/detection-rules.module.js';
 import { SharedIntelModule } from './shared-intel/shared-intel.module.js';
@@ -75,6 +76,7 @@ export class AppModule {
         ExportModule,
         DetectionRulesModule,
         DetectionCoverageModule,
+        DetectionAiModule,
         SharedIntelModule,
         WafBlocksModule,
         CasesModule,

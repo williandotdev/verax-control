@@ -421,10 +421,43 @@ export const detectionCoverageSchema = z.strictObject({
 });
 export type DetectionCoverage = z.infer<typeof detectionCoverageSchema>;
 
-/** `POST /v1/detection-coverage/requests`: o "Pedir à Verax" de uma sugestão que o cliente vê agora. */
-export const coverageRequestSchema = z.strictObject({
-  key: z.string().max(300).regex(COVERAGE_SUGGESTION_KEY_PATTERN, { error: 'sugestão inválida' }),
+/** Sem caractere de controle (a quebra de linha, o retorno e a tabulação passam). */
+const noControl = (value: string): boolean =>
+  ![...value].some((char) => {
+    const code = char.charCodeAt(0);
+    return (code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127;
+  });
+
+/**
+ * Um caso de uso novo pedido à Verax (09/12/2026, a proposta da IA da tela "Casos de uso" que precisa de lógica nova no
+ * motor): o título e o que detectar, revisados pela pessoa antes de mandar.
+ */
+export const coverageNewCaseSchema = z.strictObject({
+  title: z
+    .string()
+    .trim()
+    .min(1, { error: 'Informe o título.' })
+    .max(120)
+    .refine((value) => noControl(value) && !value.includes('\n'), { error: 'Use uma linha só.' }),
+  description: z
+    .string()
+    .trim()
+    .min(1, { error: 'Descreva o que detectar.' })
+    .max(1500)
+    .refine(noControl, { error: 'Caractere não permitido.' }),
 });
+export type CoverageNewCase = z.infer<typeof coverageNewCaseSchema>;
+
+/**
+ * `POST /v1/detection-coverage/requests`: o "Pedir à Verax" de uma sugestão que o cliente vê agora (`key`) ou de um caso
+ * de uso novo (`newCase`). O servidor de antes só conhece o primeiro (o segundo recebe 400).
+ */
+export const coverageRequestSchema = z.union([
+  z.strictObject({
+    key: z.string().max(300).regex(COVERAGE_SUGGESTION_KEY_PATTERN, { error: 'sugestão inválida' }),
+  }),
+  z.strictObject({ newCase: coverageNewCaseSchema }),
+]);
 export type CoverageRequest = z.infer<typeof coverageRequestSchema>;
 
 export const coverageRequestResultSchema = z.strictObject({
@@ -432,6 +465,15 @@ export const coverageRequestResultSchema = z.strictObject({
   requestedAt: z.iso.datetime(),
 });
 export type CoverageRequestResult = z.infer<typeof coverageRequestResultSchema>;
+
+/** A resposta do pedido de um caso de uso novo. */
+export const coverageNewCaseResultSchema = z.strictObject({
+  newCase: coverageNewCaseSchema,
+  requestedAt: z.iso.datetime(),
+});
+export type CoverageNewCaseResult = z.infer<typeof coverageNewCaseResultSchema>;
+/** Quantos casos novos um cliente pede em 24 h (a trilha não vira depósito). */
+export const COVERAGE_NEW_CASE_DAILY_LIMIT = 20;
 
 /** A tática tem cobertura de fato: um cenário ativo ou uma regra exclusiva ligada (o que precisa de fonte não conta). */
 export const isTacticCovered = (tactic: Pick<CoverageTactic, 'active' | 'customRules'>): boolean =>

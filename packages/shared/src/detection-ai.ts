@@ -311,6 +311,15 @@ export function parseDetectionAiEvent(line: string): DetectionAiEvent | null {
 
 // --- o painel ------------------------------------------------------------------------------------------------------
 
+/** As rotas do servidor do cliente que o painel chama. O servidor de antes responde 404: a tela fica sem a barra. */
+export const DETECTION_AI_STATUS_PATH = '/v1/detection-ai/status' as const;
+export const DETECTION_AI_PANEL_CHAT_PATH = '/v1/detection-ai/chat' as const;
+/**
+ * O teto da conversa que o painel manda (bytes do JSON), abaixo do limite do corpo da API do nó (100 kB) e com folga para
+ * o contexto no pedido ao plano de controle (`DETECTION_AI_MAX_REQUEST_BYTES`): o painel tira as trocas mais antigas.
+ */
+export const DETECTION_AI_MAX_BODY_BYTES = 40 * 1024;
+
 /** `GET /v1/detection-ai/status` no servidor do cliente. */
 export const detectionAiStatusSchema = z.strictObject({
   enabled: z.boolean(),

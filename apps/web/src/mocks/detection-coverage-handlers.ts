@@ -189,13 +189,18 @@ export function createDetectionCoverageHandlers(
       if (!tenantId) return problem(409, 'Selecione um cliente para continuar', 'TENANT_REQUIRED');
       const input = coverageRequestSchema.safeParse(await request.json().catch(() => undefined));
       if (!input.success) return problem(400, 'Dados inválidos');
+      // O caso de uso novo (a proposta da IA): fica com a Verax, sem sugestão a conferir.
+      if ('newCase' in input.data) {
+        return HttpResponse.json({ newCase: input.data.newCase, requestedAt: new Date().toISOString() });
+      }
+      const { key } = input.data;
       const current = demoCoverage(tenantId, me.role, storeOf(tenantId), requestsOf(tenantId));
-      if (!(current.suggestions ?? []).some((item) => item.key === input.data.key)) {
+      if (!(current.suggestions ?? []).some((item) => item.key === key)) {
         return problem(404, 'Sugestão não encontrada');
       }
       const requestedAt = new Date().toISOString();
-      requestsOf(tenantId).set(input.data.key, requestedAt);
-      return HttpResponse.json({ key: input.data.key, requestedAt });
+      requestsOf(tenantId).set(key, requestedAt);
+      return HttpResponse.json({ key, requestedAt });
     }),
   ];
 }
