@@ -25,7 +25,7 @@ const TENANT = '018f2c1e-0000-7000-8000-00000000a1fa';
 const CHAT = `${API_URL}/v1/detection-ai/chat`;
 
 const server = setupServer();
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   api.resetCsrf();
