@@ -18,9 +18,9 @@ export function aiKeyLabel(): Buffer {
 }
 
 /** Cifra a chave conferida (`secret_invalid` fora do formato). */
-export function sealAiKey(publicKey: EnvelopePublicKey, apiKey: string): string {
-  if (!AI_API_KEY_PATTERN.test(apiKey)) throw new CredentialVaultError('secret_invalid');
-  return sealEnvelope(publicKey, aiKeyLabel(), Buffer.from(apiKey, 'utf8'));
+export function sealAiKey(publicKey: EnvelopePublicKey, secret: string): string {
+  if (!AI_API_KEY_PATTERN.test(secret)) throw new CredentialVaultError('secret_invalid');
+  return sealEnvelope(publicKey, aiKeyLabel(), Buffer.from(secret, 'utf8'));
 }
 
 /** Decifra e confere a chave (`payload_invalid` quando o que abriu não tem o formato). */
