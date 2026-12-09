@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Req } from '@nestjs/common';
 import {
+  type CoverageNewCaseResult,
   type CoverageRequest,
   type CoverageRequestResult,
   coverageRequestSchema,
@@ -32,7 +33,10 @@ export class DetectionCoverageController {
   request(
     @Req() request: Request,
     @Body({ schema: coverageRequestSchema }) body: CoverageRequest,
-  ): Promise<CoverageRequestResult> {
-    return this.coverage.request(request.auth as RequestAuth, body.key);
+  ): Promise<CoverageRequestResult | CoverageNewCaseResult> {
+    const auth = request.auth as RequestAuth;
+    // O caso de uso novo (desde 09/12/2026, a proposta da IA que pede lógica nova no motor) ou uma sugestão.
+    if ('newCase' in body) return this.coverage.requestNewCase(auth, body.newCase);
+    return this.coverage.request(auth, body.key);
   }
 }

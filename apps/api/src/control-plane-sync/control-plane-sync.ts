@@ -25,6 +25,7 @@ import {
   SHARED_INTEL_PUBLIC_KEYS,
 } from '@verax/shared';
 import { publicKeyFingerprint } from '@verax/vault-envelope';
+import { detectionAiNodeSessionSchema } from '../detection-ai/session.js';
 import { accountSelect, type NodeFacts, toAccount } from '../cloud-accounts/cloud-account-data.js';
 import type { ControlPlaneSyncConfig } from '../common/config/control-plane-sync.js';
 import { errorKind } from '../common/logger/error-kind.js';
@@ -70,14 +71,20 @@ const CLOUDFLARE_OAUTH_CAPABILITY = 'cloudflare_oauth' satisfies NodeSyncCapabil
  */
 const SHARED_INTEL_CAPABILITY = 'shared_intel' satisfies NodeSyncCapability;
 /**
+ * A conversa com a IA na tela "Casos de uso" (`detection-ai/`, `announceDetectionAi`): o token curto da IA vem na
+ * resposta, e a API do nó o usa. A chave da Anthropic fica no plano de controle.
+ */
+const DETECTION_AI_CAPABILITY = 'detection_ai' satisfies NodeSyncCapability;
+/**
  * O plano de controle anterior recusa a chamada inteira (400) com uma capacidade que não conhece: o nó a refaz sem as
- * opcionais (`cloudflare_oauth` e `shared_intel`) na hora e fica este tempo sem anunciá-las (na memória: uma partida nova
- * tenta de novo).
+ * opcionais (`cloudflare_oauth`, `shared_intel` e `detection_ai`) na hora e fica este tempo sem anunciá-las (na memória:
+ * uma partida nova tenta de novo).
  */
 export const CLOUDFLARE_OAUTH_REFUSED_MS = 60 * 60 * 1000;
 const OPTIONAL_CAPABILITIES: readonly NodeSyncCapability[] = [
   CLOUDFLARE_OAUTH_CAPABILITY,
   SHARED_INTEL_CAPABILITY,
+  DETECTION_AI_CAPABILITY,
 ];
 
 /** As esperas depois de uma falha: o nó não reconhecido (1 h), o cliente não apto (6 h) e as que passam sozinhas. */
@@ -211,6 +218,11 @@ export interface ControlPlaneSyncOptions {
   contributeSharedIntel?: boolean;
   /** As chaves em que o nó confia para a lista (`SHARED_INTEL_PUBLIC_KEYS`; os testes passam a deles). */
   sharedIntelKeys?: readonly string[];
+  /**
+   * Anuncia a capacidade `detection_ai` (a conversa com a IA nos casos de uso) e guarda o token que vier
+   * (`controlPlaneSyncTask` liga em todo nó que sincroniza). Sem informar, não.
+   */
+  announceDetectionAi?: boolean;
   logger: SyncLogger;
   /** O token do Google para o audience da rota (só no nó da GCP; `aws/web-identity.ts`, `fetchNodeSyncToken`). */
   idToken?: (audience: string, signal: AbortSignal) => Promise<string>;
@@ -389,6 +401,15 @@ export class ControlPlaneSync {
         if (built.request.sharedIntel !== undefined) {
           await this.keepSharedIntel(built.request.sharedIntel.indicators, result.response);
         }
+        if (this.options.announceDetectionAi === true) {
+          // Sem a capacidade nesta chamada (o plano de controle de antes), o token guardado sai: a tela fica sem a barra.
+          await this.keepDetectionAi(
+            tenant,
+            built.request.capabilities.includes(DETECTION_AI_CAPABILITY)
+              ? (result.response.detectionAi ?? null)
+              : null,
+          );
+        }
         const cloudflareOauth = await this.cloudflareOauthOn();
         if (tenant.kind === 'single') await this.markReported(tenant.id, built.reported);
         let changed = 0;
@@ -536,6 +557,9 @@ export class ControlPlaneSync {
       ...(this.options.announceSharedIntel === true && !refused
         ? [SHARED_INTEL_CAPABILITY as NodeSyncCapability]
         : []),
+      ...(this.options.announceDetectionAi === true && !refused
+        ? [DETECTION_AI_CAPABILITY as NodeSyncCapability]
+        : []),
     ];
   }
 
@@ -650,6 +674,34 @@ export class ControlPlaneSync {
     await this.prisma.controlPlaneSync.updateMany({
       where: { id: SYNC_ROW_ID },
       data: { cloudflareOauth: config === null ? Prisma.DbNull : { ...config, scopes: [...config.scopes] } },
+    });
+  }
+
+  /**
+   * O token da IA que veio na resposta (`detectionAi`), com o cliente do nó e a origem deste plano de controle; `null` (a
+   * IA desligada, a seção que falta, o banco sem um cliente só) apaga o guardado. Nunca vai para o log.
+   */
+  private async keepDetectionAi(
+    tenant: NodeTenant,
+    section: NodeSyncResponse['detectionAi'] | null,
+  ): Promise<void> {
+    let stored: Prisma.InputJsonObject | null = null;
+    if (section !== undefined && section !== null && tenant.kind === 'single') {
+      const parsed = detectionAiNodeSessionSchema.safeParse({
+        ...section,
+        tenantId: tenant.id.toLowerCase(),
+        origin: this.options.config.origin,
+      });
+      if (parsed.success) stored = { ...parsed.data };
+      else
+        this.options.logger.error(
+          { code: 'detection_ai_session_invalid' },
+          'sincronização com o plano de controle: a sessão da IA veio fora do formato; desligada',
+        );
+    }
+    await this.prisma.controlPlaneSync.updateMany({
+      where: { id: SYNC_ROW_ID },
+      data: { detectionAi: stored === null ? Prisma.DbNull : stored },
     });
   }
 

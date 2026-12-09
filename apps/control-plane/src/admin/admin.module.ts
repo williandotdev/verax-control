@@ -14,6 +14,10 @@ import { AdminFleetService } from './admin-fleet.service.js';
 import { AdminLegalController } from './admin-legal.controller.js';
 import { AdminLogSourcesController } from './admin-log-sources.controller.js';
 import { AdminLogSourcesService } from './admin-log-sources.service.js';
+import {
+  DETECTION_AI_ADMIN_CONTROLLERS,
+  DETECTION_AI_ADMIN_PROVIDERS,
+} from '../detection-ai/detection-ai.module.js';
 import { AdminNodeUsersController } from './admin-node-users.controller.js';
 import { AdminNodeUsersService } from './admin-node-users.service.js';
 import { AdminLegalService } from './admin-legal.service.js';
@@ -102,6 +106,7 @@ export class AdminModule {
         AdminTenantsController,
         AwsReaderTemplateController,
         SsoController,
+        ...DETECTION_AI_ADMIN_CONTROLLERS,
       ],
       providers: [
         AdminAuthService,
@@ -115,6 +120,7 @@ export class AdminModule {
         AdminLegalService,
         AdminLogSourcesService,
         AdminNodeUsersService,
+        ...DETECTION_AI_ADMIN_PROVIDERS,
         AdminPricingService,
         AdminTenantsService,
         SsoService,

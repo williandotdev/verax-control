@@ -31,6 +31,8 @@ export interface CreateAppOptions {
   enrollmentGateway?: Parameters<typeof AppModule.register>[1]['enrollmentGateway'];
   /** A sincronização do nó: o caminho do cp-public até o cp-worker, num dublê. */
   nodeSyncGateway?: Parameters<typeof AppModule.register>[1]['nodeSyncGateway'];
+  detectionAiGateway?: Parameters<typeof AppModule.register>[1]['detectionAiGateway'];
+  aiClientFactory?: Parameters<typeof AppModule.register>[1]['aiClientFactory'];
   bootstrapSecrets?: Parameters<typeof AppModule.register>[1]['bootstrapSecrets'];
   mailSender?: Parameters<typeof AppModule.register>[1]['mailSender'];
   /** As chaves de um "Google" gerado no teste (`TestGoogleIdentity`), para os tokens das rotas internas. */
@@ -82,6 +84,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<NestExp
         revealGateway: options.revealGateway,
         enrollmentGateway: options.enrollmentGateway,
         nodeSyncGateway: options.nodeSyncGateway,
+        detectionAiGateway: options.detectionAiGateway,
+        aiClientFactory: options.aiClientFactory,
         bootstrapSecrets: options.bootstrapSecrets,
         mailSender: options.mailSender,
         idTokenKeys: options.idTokenKeys,

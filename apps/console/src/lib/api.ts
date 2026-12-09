@@ -81,7 +81,7 @@ export class SessionExpiredError extends Error {
   }
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** O header do token do Turnstile na entrada (`features/auth/turnstile.ts`), o mesmo do painel. */
 export const TURNSTILE_TOKEN_HEADER = 'X-Turnstile-Token';

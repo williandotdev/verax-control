@@ -580,6 +580,13 @@ const envShape = {
   // permissão, separados por vírgula; nenhum indicador que caia neles é publicado.
   SHARED_INTEL_ENABLED: boolean('false'),
   SHARED_INTEL_SIGNING_KEY: z.string().min(1).max(4096).optional(),
+  // A conversa com a IA nos casos de uso (`detection-ai/`, docs/ARQUITETURA.md): o cofre da chave da API que o
+  // responsável cadastra no console. O cp-admin só cifra (a chave pública RSA, em PEM numa linha só ou o DER em
+  // base64) e o cp-worker, o único que chama a IA, só decifra (a privada PKCS#8, no mesmo formato de
+  // INTERNAL_TOKEN_PRIVATE_KEY). Sem a pública, o console recusa cadastrar (503); sem a privada, a IA fica desligada
+  // para todos. Nenhuma das duas é a chave da IA: ela fica só cifrada no banco do plano de controle.
+  AI_KEY_VAULT_PUBLIC_KEY: z.string().min(40).max(4096).optional(),
+  AI_KEY_VAULT_PRIVATE_KEY: z.string().min(40).max(8192).optional(),
   SHARED_INTEL_EXCLUDED_CIDRS: list(
     z.string().refine((value) => isSharedIntelCidr(value), {
       error: 'deve ser uma faixa IPv4 ou IPv6 (ex.: 203.0.113.0/24)',
@@ -613,7 +620,12 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
   {
     public: { secrets: ['STRIPE_WEBHOOK_SECRET', 'COOKIE_KEY'], settings: [] },
     worker: {
-      secrets: ['SMTP_PASSWORD', 'CLOUDFLARE_API_TOKEN', 'SHARED_INTEL_SIGNING_KEY'],
+      secrets: [
+        'SMTP_PASSWORD',
+        'CLOUDFLARE_API_TOKEN',
+        'SHARED_INTEL_SIGNING_KEY',
+        'AI_KEY_VAULT_PRIVATE_KEY',
+      ],
       settings: [
         'SHARED_INTEL_ENABLED',
         'SHARED_INTEL_EXCLUDED_CIDRS',
@@ -643,6 +655,7 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
         'SSO_REDIRECT_URIS',
         'ADMIN_TURNSTILE_SITE_KEY',
         'ADMIN_CONSOLE_HOSTNAME',
+        'AI_KEY_VAULT_PUBLIC_KEY',
       ],
     },
   };

@@ -267,4 +267,24 @@ describe('chave da sugestão', () => {
       expect(coverageRequestSchema.safeParse({ key }).success, key).toBe(false);
     }
   });
+
+  it('aceita o caso de uso novo (título de uma linha e descrição) e recusa a mistura com a sugestão', () => {
+    const newCase = {
+      title: 'Login de país novo',
+      description: 'Avisar quando o login vem de\num país novo.',
+    };
+    expect(coverageRequestSchema.safeParse({ newCase }).success).toBe(true);
+    expect(coverageRequestSchema.safeParse({ newCase, key: 'ioc-rule' }).success).toBe(false);
+    expect(coverageRequestSchema.safeParse({ newCase: { ...newCase, title: 'a\nb' } }).success).toBe(false);
+    expect(coverageRequestSchema.safeParse({ newCase: { ...newCase, description: ' ' } }).success).toBe(
+      false,
+    );
+    expect(
+      coverageRequestSchema.safeParse({ newCase: { ...newCase, description: 'x'.repeat(1501) } }).success,
+    ).toBe(false);
+    expect(
+      coverageRequestSchema.safeParse({ newCase: { ...newCase, title: `a${String.fromCharCode(7)}` } })
+        .success,
+    ).toBe(false);
+  });
 });

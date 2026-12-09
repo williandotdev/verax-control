@@ -94,12 +94,21 @@ const hintOf = (param: TuningParam): string =>
  * liga; depois, "Salvar" muda, "Desligar ajuste" volta ao padrão no motor sem perder os números, e "Voltar ao padrão" só
  * preenche os números do padrão (grava ao salvar).
  */
-export function TuningForm({ item, onDone }: { item: DetectionTuning; onDone: () => void }) {
+export function TuningForm({
+  item,
+  initial,
+  onDone,
+}: {
+  item: DetectionTuning;
+  /** Os números já preenchidos (a proposta da IA); sem eles, os gravados ou o padrão. */
+  initial?: LoginTuning | undefined;
+  onDone: () => void;
+}) {
   const write = useWriteDetectionTuning(item.scenarioId);
   // O servidor de antes (null) não tem o cabeçalho: o campo não aparece e não vai no pedido.
   const signal = useDetectionTuningWafSignal(item.scenarioId, true).data ?? null;
   const { tuning } = item;
-  const [draft, setDraft] = useState<Draft>(() => draftOf(tuning?.values ?? item.defaults));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(initial ?? tuning?.values ?? item.defaults));
   const [header, setHeader] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const parsed = loginTuningSchema.safeParse(valuesOf(draft));

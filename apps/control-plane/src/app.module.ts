@@ -14,6 +14,8 @@ import {
   type NodeEnrollmentModuleOptions,
 } from './enrollment/node-enrollment.module.js';
 import { CloudflareOauthModule } from './cloudflare-oauth/cloudflare-oauth.module.js';
+import type { AiClientFactory } from './detection-ai/ai-client.js';
+import { DetectionAiModule, type DetectionAiModuleOptions } from './detection-ai/detection-ai.module.js';
 import type { Clock } from './common/clock.js';
 import { type AppConfig, ConfigModule } from './common/config/config.module.js';
 import type { Role } from './common/config/env.schema.js';
@@ -47,6 +49,10 @@ export interface AppModuleOptions {
   enrollmentGateway?: NodeEnrollmentModuleOptions['enrollmentGateway'];
   /** Só nos testes: o caminho do cp-public até a sincronização do nó sem HTTP (em produção, o cp-worker). */
   nodeSyncGateway?: NodeSyncModuleOptions['nodeSyncGateway'];
+  /** Só nos testes: o caminho do cp-public até a conversa com a IA sem HTTP (em produção, o cp-worker). */
+  detectionAiGateway?: DetectionAiModuleOptions['detectionAiGateway'];
+  /** Só nos testes: o cliente da IA no cp-worker num dublê (em produção, o SDK da Anthropic). */
+  aiClientFactory?: AiClientFactory;
   /** Só nos testes: o cofre da senha inicial em memória (em produção, o Secret Manager do projeto dos nós). */
   bootstrapSecrets?: AccessWorkerModuleOptions['bootstrapSecrets'];
   /** Só nos testes: o envio de e-mail em memória (em produção, o SMTP da configuração). */
@@ -114,7 +120,8 @@ function modulesFor(config: AppConfig, options: AppModuleOptions): NonNullable<M
  * gatilho do plano B. Nenhum outro papel carrega estes módulos. O registro da VM do cliente segue o mesmo desenho: no
  * `cp-public`, `/v1/node-enrollment/*`, repassado ao cp-worker em `WORKER_URL` (`/internal/node-enrollment/*`), e a
  * sincronização do nó dedicado também: `/v1/node-sync` no cp-public, `/internal/node-sync/{managed,customer}` no cp-worker.
- * O retorno do Cloudflare na conexão por OAuth (`/v1/public/cloudflare/callback`) é só do `cp-public`.
+ * O retorno do Cloudflare na conexão por OAuth (`/v1/public/cloudflare/callback`) é só do `cp-public`. A conversa com a
+ * IA nos casos de uso também: `/v1/node-ai/chat` no cp-public, `/internal/node-ai/chat` no cp-worker.
  */
 function accessModulesFor(role: Role, options: AppModuleOptions): NonNullable<ModuleMetadata['imports']> {
   if (role === 'public') {
@@ -122,6 +129,7 @@ function accessModulesFor(role: Role, options: AppModuleOptions): NonNullable<Mo
       StatusModule.forRoot({ revealGateway: options.revealGateway }),
       NodeEnrollmentModule.forRoot({ enrollmentGateway: options.enrollmentGateway }),
       NodeSyncModule.forRoot({ nodeSyncGateway: options.nodeSyncGateway }),
+      DetectionAiModule.forRoot({ detectionAiGateway: options.detectionAiGateway }),
       CloudflareOauthModule,
     ];
   }
@@ -134,6 +142,7 @@ function accessModulesFor(role: Role, options: AppModuleOptions): NonNullable<Mo
         provisioning: options.provisioning,
         cellCommandSink: options.cellCommandSink,
         fleetCloud: options.fleetCloud,
+        aiClientFactory: options.aiClientFactory,
       }),
     ];
   }

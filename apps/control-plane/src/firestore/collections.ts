@@ -116,6 +116,13 @@ export const COLLECTIONS = {
   nodeUsers: (tenantId: string): string => tenantSubcollection(tenantId, 'nodeUsers'),
   nodeUserSecrets: (tenantId: string): string => tenantSubcollection(tenantId, 'nodeUserSecrets'),
   nodeUserReports: (tenantId: string): string => tenantSubcollection(tenantId, 'nodeUserReports'),
+  /**
+   * A conversa com a IA nos casos de uso (`detection-ai/`): por cliente, a ligação e o limite do mês (`settings`), a
+   * sessão do nó (`session`, só os hashes dos tokens) e o gasto de cada mês (`usage-AAAA-MM`). Nenhuma mensagem.
+   */
+  nodeAi: (tenantId: string): string => tenantSubcollection(tenantId, 'nodeAi'),
+  /** A chave da API da IA, cifrada (`anthropic`): uma só para todos os clientes. */
+  aiSettings: 'aiSettings',
 } as const;
 
 /** As subcoleções da sincronização do nó sob `tenants/{id}`, todas apagadas na exclusão (`deletion.node_sync`). */
@@ -127,6 +134,7 @@ export const NODE_SYNC_COLLECTIONS = [
   'nodeUsers',
   'nodeUserSecrets',
   'nodeUserReports',
+  'nodeAi',
 ] as const satisfies readonly (keyof typeof COLLECTIONS)[];
 
 export interface CompositeIndex {

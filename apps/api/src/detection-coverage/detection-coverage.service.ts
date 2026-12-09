@@ -1,7 +1,10 @@
 import { ForbiddenException, HttpStatus, Injectable } from '@nestjs/common';
 import {
   canReadDetectionRules,
+  COVERAGE_NEW_CASE_DAILY_LIMIT,
   COVERAGE_REQUEST_DAYS,
+  type CoverageNewCase,
+  type CoverageNewCaseResult,
   type CoverageRequestResult,
   coverageByTactic,
   coverageScenarios,
@@ -124,6 +127,39 @@ export class DetectionCoverageService {
       throw new ApiError(HttpStatus.NOT_FOUND, 'Sugestão não encontrada');
     }
     const result = { key, requestedAt: now.toISOString() };
+    this.audit.describe({ after: result });
+    return result;
+  }
+
+  /**
+   * O pedido de um caso de uso novo à Verax (a proposta da IA que precisa de lógica nova no motor, revisada pela pessoa):
+   * só grava na trilha do cliente, como o "Pedir à Verax" de uma sugestão, com o título e a descrição. Do administrador do
+   * cliente (a equipe da Verax já é quem implementa), com teto por dia.
+   */
+  async requestNewCase(
+    auth: RequestAuth,
+    newCase: CoverageNewCase,
+    now = new Date(),
+  ): Promise<CoverageNewCaseResult> {
+    if (auth.role !== 'admin_cliente') throw new ForbiddenException();
+    const tenantId = this.prisma.scopeTenantId();
+    this.audit.describe({ action: COVERAGE_REQUEST_ACTION, resourceType: 'tenant', resourceId: tenantId });
+    const rows = await this.prisma.scoped().auditLog.findMany({
+      where: {
+        action: COVERAGE_REQUEST_ACTION,
+        outcome: 'success',
+        occurredAt: { gte: new Date(now.getTime() - DAY_MS) },
+      },
+      select: { after: true },
+      take: 500,
+    });
+    const recent = rows.filter(
+      ({ after }) => typeof after === 'object' && after !== null && 'newCase' in after,
+    ).length;
+    if (recent >= COVERAGE_NEW_CASE_DAILY_LIMIT) {
+      throw new ApiError(HttpStatus.TOO_MANY_REQUESTS, 'Muitos pedidos de caso novo hoje; tente amanhã');
+    }
+    const result = { newCase, requestedAt: now.toISOString() };
     this.audit.describe({ after: result });
     return result;
   }

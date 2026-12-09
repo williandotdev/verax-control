@@ -1761,6 +1761,11 @@ model ControlPlaneSync {
   /// Os indicadores (só os valores) que o plano de controle aceitou na última chamada: o que o próprio nó mandou sozinho
   /// não volta como "visto em outro cliente".
   sharedIntelReported   String[]  @default([])
+  /// A conversa com a IA na tela "Casos de uso" (`detection-ai/`): o token curto que o plano de controle mandou na última
+  /// resposta (capacidade `detection_ai`), quando vence, se o limite do mês chegou, o cliente e a origem do plano de
+  /// controle (`detectionAiNodeSessionSchema`, conferido ao ler). Null: a IA está desligada para o cliente, ou o plano de
+  /// controle não conhece a capacidade. Só o worker grava; a API só lê.
+  detectionAi           Json?
 }
 
 /// Estado do agente do Wazuh, como o manager do nó informa.

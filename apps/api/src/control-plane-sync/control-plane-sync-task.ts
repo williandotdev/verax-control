@@ -97,6 +97,8 @@ export async function controlPlaneSyncTask(
     // gerenciado de cliente, e só quando o plano de controle pede.
     announceSharedIntel: true,
     contributeSharedIntel: contributesSharedIntel(config),
+    // A conversa com a IA em todo nó que sincroniza: o plano de controle só manda o token ao cliente em que a Verax ligou.
+    announceDetectionAi: true,
     checks:
       deps.checks ??
       panelCredentialChecks(
