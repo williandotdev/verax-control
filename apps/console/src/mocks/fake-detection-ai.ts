@@ -61,8 +61,9 @@ export function handleAiKeyRequest(
   if (method === 'PUT' && second === 'key') {
     const apiKey = (body as { apiKey?: unknown } | undefined)?.apiKey;
     if (typeof apiKey !== 'string' || !KEY_PATTERN.test(apiKey.trim())) {
-      const message = 'não parece uma chave da API da Anthropic';
-      return invalid('apiKey', message);
+      // O nome do campo no erro de validação, não uma chave fixa.
+      // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key
+      return invalid('apiKey', 'não parece uma chave da API da Anthropic');
     }
     state.key = { hint: apiKey.trim().slice(-4), updatedAt: now.toISOString(), updatedBy: `owner:${owner}` };
     return { status: 200, body: keyView() };
