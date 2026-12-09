@@ -71,6 +71,12 @@ export const EVIDENCE_NOTES = [
   'write_success',
   /** A rota recusa (401 ou 403) quem não tem credencial: o 2xx quer dizer credencial válida. */
   'protected_route',
+  /** 990406 conferida no log do WAF: tentativas de login do endereço sem o cabeçalho do visitante definido pelo cliente. */
+  'waf_no_visitor_header',
+  /** 990406 conferida no log do WAF: tentativas de login do endereço com impressão TLS (JA4) que não é de navegador. */
+  'waf_tool_ja4',
+  /** 990406 com o log do WAF lido, mas sem como conferir o endereço no período: sai como antes. */
+  'waf_unchecked',
 ] as const;
 export type EvidenceNote = (typeof EVIDENCE_NOTES)[number];
 

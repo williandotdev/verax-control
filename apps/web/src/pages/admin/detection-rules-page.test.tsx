@@ -281,6 +281,10 @@ describe('regras de detecção do cliente (painel)', () => {
       expect(put).toHaveLength(0);
       await user.clear(window);
       await user.type(window, '30');
+      // O servidor tem o sinal do WAF: o campo do cabeçalho aparece, vazio, e vai como null (só a impressão TLS conta).
+      expect(await within(success).findByLabelText('Cabeçalho do visitante', { exact: false })).toHaveValue(
+        '',
+      );
       await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
       await waitFor(() => expect(put).toHaveLength(1));
       expect(put[0]).toEqual({
@@ -292,6 +296,7 @@ describe('regras de detecção do cliente (painel)', () => {
             distributed: { failures: 500, clients: 30 },
           },
           enabled: true,
+          visitorHeader: null,
         },
       });
       // Implementado, sai das sugestões e vai para os ajustados, editável e com o desligar.
@@ -309,6 +314,90 @@ describe('regras de detecção do cliente (painel)', () => {
       expect(within(tuned).getByText(/erra o login 10 vezes/)).toBeInTheDocument();
     },
     FORM_TIMEOUT * 2,
+  );
+
+  /** Abre o "Implementar" dos parâmetros do login, pela sugestão. */
+  async function openLoginTuning(user: ReturnType<typeof userEvent.setup>) {
+    const section = await screen.findByRole('region', { name: 'Sugestões' });
+    const item = (
+      await within(section).findByText('Ajustar “Força bruta e adivinhação de senha” a este cliente')
+    ).closest('li');
+    if (item === null) throw new Error('sugestão sem item');
+    await user.click(within(item).getByRole('button', { name: 'Implementar' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Força bruta e adivinhação de senha' });
+    const success = within(sheet).getByRole('group', { name: 'Falhas de login seguidas de sucesso' });
+    return { sheet, success };
+  }
+
+  const putsInto = (put: unknown[]) =>
+    http.put(`${API_URL}/v1/detection-tunings/:scenarioId`, async ({ request }) => {
+      put.push(await request.clone().json());
+      return undefined;
+    });
+
+  it(
+    'o cabeçalho do visitante (990406): vai em minúsculas; fora do formato, não grava e diz o porquê; aparece no resumo',
+    async () => {
+      const put: unknown[] = [];
+      const user = userEvent.setup();
+      renderAs('admin_cliente', [], [putsInto(put)]);
+      const { sheet, success } = await openLoginTuning(user);
+      const header = await within(success).findByLabelText('Cabeçalho do visitante', { exact: false });
+      expect(
+        within(success).getByText(
+          /só alertam se os logins vierem sem ele ou com impressão TLS de ferramenta/,
+        ),
+      ).toBeInTheDocument();
+      await user.type(header, 'x visitor');
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
+      expect(
+        await within(success).findByText(
+          'Use o nome do cabeçalho em minúsculas: letras, algarismos e hífen, até 64.',
+        ),
+      ).toBeInTheDocument();
+      expect(put).toHaveLength(0);
+      await user.clear(header);
+      await user.type(header, 'X-Demo-Visitor');
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
+      await waitFor(() => expect(put).toHaveLength(1));
+      expect(put[0]).toMatchObject({ enabled: true, visitorHeader: 'x-demo-visitor' });
+      const tuned = await screen.findByRole('list', { name: 'Casos de uso ajustados' });
+      expect(await within(tuned).findByText('x-demo-visitor')).toBeInTheDocument();
+    },
+    FORM_TIMEOUT,
+  );
+
+  it(
+    'o servidor sem o sinal do WAF (404): o campo do cabeçalho não aparece, e o PUT vai sem ele',
+    async () => {
+      const put: unknown[] = [];
+      const user = userEvent.setup();
+      renderAs(
+        'admin_cliente',
+        [],
+        [
+          http.get(`${API_URL}/v1/detection-tunings/:scenarioId/waf-signal`, () =>
+            HttpResponse.json({ statusCode: 404, message: 'Não encontrado' }, { status: 404 }),
+          ),
+          putsInto(put),
+        ],
+      );
+      const { sheet, success } = await openLoginTuning(user);
+      await user.click(within(sheet).getByRole('button', { name: 'Implementar' }));
+      await waitFor(() => expect(put).toHaveLength(1));
+      expect(put[0]).toEqual({
+        values: {
+          failuresThenSuccess: { failures: 10, windowMinutes: 60 },
+          bruteForce: { failures: 20, windowMinutes: 15 },
+          distributed: { failures: 500, clients: 30 },
+        },
+        enabled: true,
+      });
+      expect(
+        within(success).queryByLabelText('Cabeçalho do visitante', { exact: false }),
+      ).not.toBeInTheDocument();
+    },
+    FORM_TIMEOUT,
   );
 
   it('o detalhe do caso de uso mostra os parâmetros que valem e o "Implementar"', async () => {

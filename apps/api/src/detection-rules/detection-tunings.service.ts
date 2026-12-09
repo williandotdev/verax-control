@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import {
+  AWS_WAF_LOG_GROUP_PREFIX,
   canReadDetectionRules,
   canWriteDetectionRules,
   DEFAULT_LOGIN_TUNING,
@@ -7,6 +8,7 @@ import {
   type DetectionTuningList,
   type DetectionTuningScenario,
   type DetectionTuningStored,
+  type DetectionTuningWafSignal,
   type DetectionTuningWrite,
   isCoverageSourceOn,
   LOGIN_TUNING_SCENARIO,
@@ -17,7 +19,7 @@ import type { RequestAuth } from '../common/auth/request-auth.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { sourceStates } from '../detection-coverage/coverage.js';
 import type { Prisma } from '../generated/prisma/client.js';
-import { loginTuningOf } from './tuning.js';
+import { loginTuningOf, visitorHeaderOf } from './tuning.js';
 
 /** A primeira vez que o caso de uso ganha parâmetros neste cliente ("Implementar") e as mudanças seguintes. */
 export const TUNING_IMPLEMENT_ACTION = 'detection_tuning.implement';
@@ -27,6 +29,7 @@ const TUNING_SELECT = {
   scenarioId: true,
   values: true,
   enabled: true,
+  visitorHeader: true,
   createdAt: true,
   createdBy: true,
   updatedAt: true,
@@ -92,6 +95,8 @@ export class DetectionTuningsService {
     const db = this.prisma.scoped();
     const current = await db.detectionTuning.findFirst({ where: { scenarioId }, select: TUNING_SELECT });
     const values = { ...input.values } as Prisma.InputJsonObject;
+    // Ausente (o painel de antes), fica o gravado; null apaga.
+    const header = input.visitorHeader === undefined ? {} : { visitorHeader: input.visitorHeader };
     const row =
       current === null
         ? await db.detectionTuning.create({
@@ -99,6 +104,7 @@ export class DetectionTuningsService {
               scenarioId,
               values,
               enabled: input.enabled,
+              ...header,
               // Quem implementou vem da sessão, nunca do corpo.
               createdBy: auth.userId,
               updatedBy: auth.userId,
@@ -107,7 +113,7 @@ export class DetectionTuningsService {
           })
         : await db.detectionTuning.update({
             where: { tenantId_scenarioId: { tenantId, scenarioId } },
-            data: { values, enabled: input.enabled, updatedBy: auth.userId },
+            data: { values, enabled: input.enabled, ...header, updatedBy: auth.userId },
             select: TUNING_SELECT,
           });
     const after = storedOf(row);
@@ -115,10 +121,42 @@ export class DetectionTuningsService {
     if (after === null) throw new Error('ajuste gravado fora do contrato');
     this.audit.describe({
       action: current === null ? TUNING_IMPLEMENT_ACTION : TUNING_UPDATE_ACTION,
-      ...(current !== null && { before: { scenarioId, ...storedOf(current) } }),
-      after: { scenarioId, ...after },
+      ...(current !== null && {
+        before: { scenarioId, ...storedOf(current), visitorHeader: current.visitorHeader },
+      }),
+      after: { scenarioId, ...after, visitorHeader: row.visitorHeader },
     });
     return after;
+  }
+
+  /**
+   * O sinal do WAF da 990406 no cliente da sessão: o cabeçalho do visitante gravado, o que o motor usa (com o ajuste
+   * ligado) e se o log do WAF é lido pelas consultas agregadas. À parte da lista (`@verax/shared`, `detectionTuningWafSignalSchema`).
+   */
+  async wafSignal(auth: RequestAuth, scenarioId: DetectionTuningScenario): Promise<DetectionTuningWafSignal> {
+    if (!canReadDetectionRules(auth.role)) throw new ForbiddenException();
+    const db = this.prisma.scoped();
+    const [row, groups] = await Promise.all([
+      db.detectionTuning.findFirst({ where: { scenarioId }, select: { enabled: true, visitorHeader: true } }),
+      db.awsSource.count({
+        where: {
+          kind: 'cloudwatch_log_group',
+          resourceId: { startsWith: AWS_WAF_LOG_GROUP_PREFIX },
+          authorizedAt: { not: null },
+          revokedAt: null,
+          state: 'collecting',
+          cloudAccount: { status: 'active' },
+        },
+      }),
+    ]);
+    const stored = row?.visitorHeader ?? null;
+    return {
+      scenarioId,
+      visitorHeader:
+        stored !== null && visitorHeaderOf({ enabled: true, visitorHeader: stored }) !== null ? stored : null,
+      effectiveVisitorHeader: visitorHeaderOf(row),
+      wafOn: groups > 0,
+    };
   }
 
   private itemOf(row: TuningRow | null, sourceOn: boolean): DetectionTuning {

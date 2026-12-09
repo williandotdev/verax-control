@@ -14,10 +14,13 @@ import {
   detectionTuningListSchema,
   type DetectionTuningScenario,
   detectionTuningStoredSchema,
+  type DetectionTuningWafSignal,
+  detectionTuningWafSignalSchema,
   type DetectionTuningWrite,
   sharedIntelStatusSchema,
 } from '@verax/shared';
 import { api } from '@/lib/api';
+import { ApiRequestError } from '@/lib/api-client';
 
 /**
  * As regras de detecção por cliente no painel (`/v1/detection-rules` e `/v1/detection-lists`) e os parâmetros dos casos
@@ -68,6 +71,28 @@ export const useDetectionTunings = (enabled: boolean) =>
   useQuery({
     queryKey: TUNINGS,
     queryFn: () => api.get('/v1/detection-tunings', detectionTuningListSchema),
+    enabled,
+    retry: false,
+  });
+
+/**
+ * O sinal do WAF da 990406 (o cabeçalho do visitante e se o log do WAF é lido). `null`: o servidor de antes (404), e o
+ * formulário não mostra nem manda o cabeçalho. A chave fica sob a dos parâmetros: gravar relê também esta.
+ */
+export const useDetectionTuningWafSignal = (scenarioId: DetectionTuningScenario, enabled: boolean) =>
+  useQuery({
+    queryKey: [...TUNINGS, scenarioId, 'waf-signal'],
+    queryFn: async (): Promise<DetectionTuningWafSignal | null> => {
+      try {
+        return await api.get(
+          `/v1/detection-tunings/${id(scenarioId)}/waf-signal`,
+          detectionTuningWafSignalSchema,
+        );
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 404) return null;
+        throw error;
+      }
+    },
     enabled,
     retry: false,
   });

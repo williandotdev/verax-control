@@ -169,7 +169,25 @@ export const LOGIN_TUNING_NOTES = [
   'O log do balanceador não traz a conta: as falhas contam por endereço e por rota de login.',
   `Endereço com cara de rede compartilhada (muitos navegadores e logins certos) precisa de ${LOGIN_TUNING_SHARED_FACTOR} vezes mais falhas.`,
   'O multiplicador do balanceador e o da rota declarada, quando houver, multiplicam estes números.',
+  'Com o log do WAF lido pela Verax, as falhas seguidas de sucesso só alertam quando os logins do endereço vêm sem o cabeçalho do visitante (se definido) ou com impressão TLS (JA4) de ferramenta. Sem como conferir no WAF, alertam como antes.',
 ] as const;
+
+// --- O sinal do WAF nas falhas seguidas de sucesso (990406, 09/12/2026) ---
+
+/**
+ * O cabeçalho que a aplicação do cliente põe em todo login para identificar o visitante (o nome é de cada cliente). Com o
+ * log do WAF lido pela Verax, a 990406 só vira alerta se os logins do endereço vieram sem ele, ou com impressão TLS (JA4) de
+ * ferramenta. Vazio, o sinal do cabeçalho fica desligado, e só a impressão conta. É um parâmetro do caso de uso: com o
+ * ajuste desligado, vale o padrão (sem cabeçalho).
+ *
+ * O nome entra no texto da consulta do log do WAF (a exceção documentada em `apps/api/src/waf-insights/queries.ts`), e por
+ * isso só passa na forma do cabeçalho HTTP em minúsculas: letras, algarismos e hífen, até 64. Nenhum desses caracteres é
+ * especial na consulta. A API, o banco (CHECK) e a montagem da consulta conferem a mesma forma.
+ */
+export const VISITOR_HEADER_PATTERN = /^[a-z0-9-]{1,64}$/;
+export const visitorHeaderSchema = z.string().regex(VISITOR_HEADER_PATTERN, {
+  error: 'Use o nome do cabeçalho em minúsculas: letras, algarismos e hífen, até 64.',
+});
 
 // --- O contrato ---
 
@@ -208,11 +226,32 @@ export const detectionTuningListSchema = z.strictObject({
 });
 export type DetectionTuningList = z.infer<typeof detectionTuningListSchema>;
 
-/** `PUT /v1/detection-tunings/:scenarioId`: implementa (a primeira vez) ou muda o ajuste; `enabled: false` desliga. */
+/**
+ * `PUT /v1/detection-tunings/:scenarioId`: implementa (a primeira vez) ou muda o ajuste; `enabled: false` desliga.
+ * `visitorHeader` (desde 09/12/2026): ausente, fica o gravado (o painel de antes não o manda); null, apaga. O painel novo só
+ * o manda ao servidor que responde `GET .../waf-signal` (o de antes recusaria o campo a mais).
+ */
 export const detectionTuningWriteSchema = z.strictObject({
   values: loginTuningSchema,
   enabled: z.boolean(),
+  visitorHeader: visitorHeaderSchema.nullable().optional(),
 });
 export type DetectionTuningWrite = z.infer<typeof detectionTuningWriteSchema>;
 
 export const detectionTuningScenarioSchema = z.enum(DETECTION_TUNING_SCENARIOS);
+
+/**
+ * `GET /v1/detection-tunings/:scenarioId/waf-signal` (desde 09/12/2026): o sinal do WAF da 990406 no cliente da sessão. À
+ * parte da lista: o contrato dela é estrito, e um campo novo derrubaria o painel de antes. O servidor de antes responde 404,
+ * e o painel novo não mostra o campo do cabeçalho.
+ */
+export const detectionTuningWafSignalSchema = z.strictObject({
+  scenarioId: z.literal(LOGIN_TUNING_SCENARIO),
+  /** O cabeçalho gravado no ajuste do caso de uso, ligado ou não; null: nenhum. */
+  visitorHeader: visitorHeaderSchema.nullable(),
+  /** O que o motor usa agora: o gravado, com o ajuste ligado; null: só a impressão TLS (JA4) conta. */
+  effectiveVisitorHeader: visitorHeaderSchema.nullable(),
+  /** O log do WAF do cliente é lido pela Verax (consultas agregadas, coletando): sem ele, a 990406 alerta como antes. */
+  wafOn: z.boolean(),
+});
+export type DetectionTuningWafSignal = z.infer<typeof detectionTuningWafSignalSchema>;

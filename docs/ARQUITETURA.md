@@ -4395,6 +4395,59 @@ senha e entrou.
   recuperação pela query (`wp-login.php?action=lostpassword`) não é reconhecida: o cliente declara a rota `reset`. A
   marca não guarda o host: a recuperação feita em outro app atrás do mesmo balanceador também conta.
 
+#### A conferência no log do WAF (`weblogs/collect/login-checks.ts` e `waf-insights/login-signal.ts`, desde 09/12/2026)
+
+_(Migration `20261211150000_web_login_waf_signal`: a coluna `DetectionTuning.visitorHeader` e a tabela `WebLoginCheck`.)_
+
+Decisão do responsável: com o log do WAF lido pela Verax, a 990406 só vira alerta com um **sinal de automação** nos logins
+do mesmo endereço, na mesma rota e no mesmo período: tentativa sem o **cabeçalho do visitante** (o nome é do cliente, o
+parâmetro opcional do SC-0002; vazio, só a JA4 conta) ou com **impressão TLS que não é de navegador**. A 990405 e a 990407
+não mudam.
+
+- **Quando confere:** o achado da 990406 de um endereço e uma rota, sem exceção do cliente, do balanceador alertando, na
+  conta e região com um grupo `aws-waf-logs-*` autorizado e coletando (seção "Log do WAF de passagem"). Fora disso, o
+  achado é gravado na hora, como antes.
+- **A espera, no banco** (`WebLoginCheck`, só o sistema grava, `SYSTEM_WRITTEN_MODELS`): o leitor do balanceador
+  (`source-reader.ts`) guarda o achado pronto no lugar de gravá-lo. O reinício do worker não perde o candidato. Guarda só
+  o achado que seria gravado (a evidência já mascarada, até 32 KB no CHECK), o período e os prazos. Nenhuma linha de log.
+  - **Prazo:** a linha expira 24 h depois da última atividade e sai pelo expurgo da conferência e pelo da retenção.
+  - **Atualização:** a reavaliação do motor atualiza o achado guardado sem adiar a conferência.
+- **Pronto:** o fim do período + 1 min (a diferença entre os relógios do ALB e do WAF) + os 10 min do WAF
+  (`WAF_SETTLE_MS`). O alerta sai na primeira execução da tarefa `web-logs` depois disso: de 11 a 15 min depois da última
+  tentativa, contra 5 a 12 min sem a conferência. Passados 20 min de pronto sem conferência, sai como antes.
+- **A consulta** (`loginSignalQuery`, a terceira do `queries.ts`): uma por grupo do WAF da conta e região, para os achados
+  que esperam juntos (período de até 2 h). Só quando há achado esperando: sem candidato, nenhuma consulta.
+  - **Tetos:** 8 consultas e 200 achados por execução, 2 min de conferência e o teto do dia do grupo (400 GB varridos).
+  - **Medidor:** o volume varrido entra no medidor "analisado" do grupo, sem contar os eventos de novo.
+- **A decisão** (`decideLoginSignal`, pura):
+  - **com sinal:** o alerta sai, com a nota (`waf_no_visitor_header`, `waf_tool_ja4`) na evidência e o sinal no nome do
+    evento;
+  - **lido inteiro e sem sinal:** nada sai. Fica a decisão `dropped` sem o achado por 24 h, para a reavaliação não
+    consultar de novo. A tentativa depois do período conferido volta a esperar;
+  - **sem como conferir:** o alerta sai como antes, com a nota `waf_unchecked`. Vale para o endereço sem tentativa no
+    log do WAF, a consulta falhando ou no teto de linhas, o grupo autorizado depois do começo do período ou fora da
+    coleta, o teto do dia e a tentativa sem JA4.
+- **JA4 que não é de navegador** (`isToolJa4`), basta um:
+  - a forma não é a de um navegador de hoje (`t13d` ou `q13d`, 4 algarismos, `h2_` ou `h3_`: TLS 1.3, SNI e ALPN
+    HTTP/2 ou HTTP/3), conferida caractere a caractere em `isBrowserShape`, sem expressão regular sobre a impressão;
+  - o User-Agent das tentativas do endereço com ela é de ferramenta ou de script (`isToolingRow`, fora okhttp e Dart);
+  - a linha de base do WAF não a conhece (`isNewJa4`), passado o aprendizado de 7 dias. A conferência só lê a linha de
+    base.
+- **A tentativa da rota:** a rota declarada casa pelo método e pelos segmentos (`RouteTable`); sem rota declarada, pelo
+  mesmo rótulo que a contagem do ALB daria ao caminho (`heuristicLoginLabel`) num `POST` ou `PUT`. A rota declarada sem
+  palavra de login no caminho e o login por `GET` não entram na consulta: alertam como antes.
+- **A evidência:** só a nota e o sufixo do evento. Nunca o nome nem o valor do cabeçalho, a JA4 ou o User-Agent.
+- **A autorização:** o alerta guardado é gravado com a autorização do balanceador conferida na transação, sob o lock da
+  conta. Balanceador retirado ou de volta à observação: o guardado é descartado.
+- **O parâmetro:** `PUT /v1/detection-tunings/SC-0002` aceita `visitorHeader` (`^[a-z0-9-]{1,64}$`, conferido no zod, no
+  CHECK do banco, na leitura do worker e no montador da consulta). Ausente, fica o gravado. A resposta não muda.
+  `GET /v1/detection-tunings/SC-0002/waf-signal` diz o gravado, o que vale e se o log do WAF é lido.
+- **Diferença de versão:**
+  - **Painel novo num nó de antes:** 404 no `waf-signal`, e o campo não aparece.
+  - **Painel de antes num nó novo:** grava sem o campo, que fica como está, e mostra as notas novas como observação do
+    servidor.
+  - **Imagem anterior do nó:** ignora a tabela, e os achados guardados naquele momento não saem.
+
 ## Logs de acesso do ALB: autorização, configuração e diferença de versão
 
 _(PR-3: os contratos e o isolamento do Wazuh, migration `20261201120000_web_logs_contracts`. Desligado por padrão. A leitura
@@ -5014,6 +5067,19 @@ de reputação; assim o rótulo ruidoso ou de reputação que vem antes na requi
 a query string, o corpo ou outro cabeçalho além do User-Agent. O teto de linhas é o da AWS (10.000; a AWS cobra o volume
 varrido, e não as linhas). Chegou nele, as contagens são piso (`counts_are_floor`), a janela conta em `truncated` no relatório
 e a fonte fica com o código `waf_rows_capped`.
+
+**A terceira consulta, fora das janelas** (`loginSignalQuery`, desde 09/12/2026): a conferência da 990406 do ALB (seção
+"A conferência no log do WAF"). Roda só quando há achado da 990406 esperando, sobre o período dele. Lê os `POST`, `PUT` e
+`PATCH` em caminho com palavra de login e agrupa por endereço, JA4, método, rota mascarada e primeira palavra do
+User-Agent.
+
+- **A exceção documentada à regra "nada do cliente no texto da consulta":** o nome do cabeçalho do visitante, que o
+  cliente define no SC-0002. Não há como contar um cabeçalho sem dizer qual.
+  - **Como entra:** só depois da validação (`^[a-z0-9-]{1,64}$`), como expressão regular, letra a letra em classe
+    (`[Xx]`, para o nome em qualquer caixa no log), dentro de um `parse` fixo. Fora do padrão, o montador recusa antes de
+    qualquer chamada.
+  - **O que sai:** o valor não sai da AWS; a consulta devolve só `count(vh)`, quantas tentativas o tinham.
+  - **Testes:** `login-signal.test.ts` tenta a injeção (aspas, barra, `|`, quebra de linha, espaço...).
 
 **A trava.** O cliente das consultas (`insights-client.ts`) só deixa passar `StartQuery`, `GetQueryResults` e `StopQuery`
 (esta só para parar a consulta da Verax que passou de 90 s, ou que ficou para trás quando a execução foi cancelada no meio:

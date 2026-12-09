@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LOGIN_TUNING,
   detectionTuningListSchema,
+  detectionTuningWafSignalSchema,
   detectionTuningWriteSchema,
   isDefaultLoginTuning,
   LOGIN_TUNING_GROUPS,
@@ -9,6 +10,8 @@ import {
   type LoginTuning,
   loginTuningEffects,
   loginTuningSchema,
+  VISITOR_HEADER_PATTERN,
+  visitorHeaderSchema,
 } from './detection-tuning.js';
 
 const tuned = (patch: Partial<{ [G in keyof LoginTuning]: Partial<LoginTuning[G]> }>): LoginTuning => ({
@@ -103,6 +106,62 @@ describe('parâmetros do caso de uso de login', () => {
     expect(
       detectionTuningListSchema.safeParse({ ...list, items: [{ ...list.items[0], scenarioId: 'SC-0001' }] })
         .success,
+    ).toBe(false);
+  });
+});
+
+describe('o cabeçalho do visitante (o sinal do WAF da 990406)', () => {
+  it.each(['x-demo-visitor', 'x-device-id', 'visitor', 'a', 'x-1', 'a'.repeat(64)])('aceita %s', (name) => {
+    expect(visitorHeaderSchema.safeParse(name).success).toBe(true);
+  });
+
+  // Tudo o que mudaria o texto da consulta do log do WAF (aspas, barra, pipe, colchete, quebra de linha) fica de fora.
+  it.each([
+    ['vazio', ''],
+    ['maiúscula', 'X-Demo-Visitor'],
+    ['espaço', 'x visitor'],
+    ['aspas', 'x-visitor"id'],
+    ['barra da regex', 'x-visitor/'],
+    ['pipe da consulta', 'x|stats'],
+    ['classe de caracteres', 'x-[a-z]'],
+    ['quebra de linha', 'x-visitor\nid'],
+    ['quebra de linha no fim', 'x-demo-visitor\n'],
+    ['barra invertida', 'x\\d'],
+    ['dois-pontos', 'x-visitor:id'],
+    ['sublinhado', 'x_visitor'],
+    ['ponto', 'x.visitor'],
+    ['acento', 'x-visitante-é'],
+    ['65 caracteres', 'a'.repeat(65)],
+  ])('recusa %s', (_name, name) => {
+    expect(visitorHeaderSchema.safeParse(name).success).toBe(false);
+    expect(VISITOR_HEADER_PATTERN.test(name)).toBe(false);
+  });
+
+  it('a escrita aceita o cabeçalho opcional (ausente: fica o gravado; null: apaga)', () => {
+    const body = { values: DEFAULT_LOGIN_TUNING, enabled: true };
+    expect(detectionTuningWriteSchema.parse(body)).toEqual(body);
+    expect(detectionTuningWriteSchema.parse({ ...body, visitorHeader: null })).toEqual({
+      ...body,
+      visitorHeader: null,
+    });
+    expect(detectionTuningWriteSchema.parse({ ...body, visitorHeader: 'x-demo-visitor' })).toEqual({
+      ...body,
+      visitorHeader: 'x-demo-visitor',
+    });
+    expect(detectionTuningWriteSchema.safeParse({ ...body, visitorHeader: 'X-Visitor' }).success).toBe(false);
+  });
+
+  it('o contrato do sinal do WAF', () => {
+    const signal = {
+      scenarioId: 'SC-0002',
+      visitorHeader: 'x-demo-visitor',
+      effectiveVisitorHeader: null,
+      wafOn: true,
+    };
+    expect(detectionTuningWafSignalSchema.parse(signal)).toEqual(signal);
+    expect(detectionTuningWafSignalSchema.safeParse({ ...signal, extra: 1 }).success).toBe(false);
+    expect(
+      detectionTuningWafSignalSchema.safeParse({ ...signal, effectiveVisitorHeader: 'a b' }).success,
     ).toBe(false);
   });
 });

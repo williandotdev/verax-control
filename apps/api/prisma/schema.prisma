@@ -173,6 +173,7 @@ model Tenant {
   webTrafficHours          WebTrafficHour[]
   webSuspectOrigins        WebSuspectOrigin[]
   webAddressHours          WebAddressHour[]
+  webLoginChecks           WebLoginCheck[]
   /// O log do WAF lido de passagem: o que as consultas agregadas varreram na conta do cliente, por dia (fora do plano).
   analyzedUsageDays        AnalyzedUsageDay[]
   /// O histórico do cliente (a linha de base): o que já foi visto, por tipo, e desde quando cada tipo aprende.
@@ -238,8 +239,8 @@ model User {
   usedTotpCodes              UsedTotpCode[]
   protectedResources         ProtectedResource[]
   alertExceptions            AlertException[]
-  scopedExceptionsCreated    ScopedException[]        @relation("ScopedExceptionAuthor")
-  scopedExceptionsRevoked    ScopedException[]        @relation("ScopedExceptionRevoker")
+  scopedExceptionsCreated    ScopedException[]       @relation("ScopedExceptionAuthor")
+  scopedExceptionsRevoked    ScopedException[]       @relation("ScopedExceptionRevoker")
   findingComments            FindingComment[]
   assignedIncidents          Incident[]              @relation("IncidentAssignee")
   /// Incidentes que a pessoa confirmou (promoveu a partir de alertas).
@@ -718,6 +719,7 @@ model AwsSource {
   webTrafficHours   WebTrafficHour[]
   webSuspectOrigins WebSuspectOrigin[]
   webAddressHours   WebAddressHour[]
+  webLoginChecks    WebLoginCheck[]
   /// O log do WAF lido de passagem: o volume varrido por dia.
   analyzedUsageDays AnalyzedUsageDay[]
 
@@ -886,107 +888,107 @@ enum FindingStatus {
 /// (`alertEvent`): a Verax nunca guarda o log bruto do cliente, e o indexer é só a fila de passagem da sincronização.
 /// `(source, sourceEventId)` é único: o sync relê uma janela de sobreposição sem duplicar achados.
 model Finding {
-  id              String                @id @default(uuid(7)) @db.Uuid
-  tenantId        String                @db.Uuid
-  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  id                String                @id @default(uuid(7)) @db.Uuid
+  tenantId          String                @db.Uuid
+  tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   /// Conta do provedor de onde veio o evento (12 dígitos, ID do projeto ou ID do Cloudflare).
-  accountId       String                @db.VarChar(32)
+  accountId         String                @db.VarChar(32)
   /// Sistema de origem do alerta: `wazuh`, `gcp`, `cloudflare` ou `aws` (os achados lidos pela API do Security Hub, do
   /// Inspector e do Access Analyzer; o GuardDuty lido pela API sai como `wazuh`, com a chave do caminho do bucket).
-  source          String                @db.VarChar(16)
+  source            String                @db.VarChar(16)
   /// Chave do achado na origem, a mesma a cada releitura do evento (no Wazuh, `wazuh/<conta>/<tipo>:<id>:<regra>`).
-  sourceEventId   String                @db.VarChar(128)
+  sourceEventId     String                @db.VarChar(128)
   /// Só no Wazuh: ID do alerta da primeira leitura. O detalhe só busca o evento no indexer por aqui quando o achado é de
   /// antes do `alertEvent` (e só enquanto o índice o tem, 7 dias).
-  rawEventId      String?               @db.VarChar(128)
+  rawEventId        String?               @db.VarChar(128)
   /// Fonte de log (`FINDING_SOURCES`): `cloudtrail`, `guardduty`, `waf`, `security_hub`, `inspector`...
-  logSource       String                @db.VarChar(32)
-  occurredAt      DateTime              @db.Timestamptz(3)
+  logSource         String                @db.VarChar(32)
+  occurredAt        DateTime              @db.Timestamptz(3)
   /// A severidade ajustada pelo desfecho (03/12/2026): é ela que ordena, filtra, conta nos casos e decide o aviso.
-  severity        FindingSeverity
+  severity          FindingSeverity
   /// A severidade da regra, só quando o desfecho a ajustou (`alerts/severity-adjust.ts`); nula quando as duas são iguais
   /// (e em todo alerta gravado antes da coluna).
-  baseSeverity    FindingSeverity?
+  baseSeverity      FindingSeverity?
   /// Os motivos do ajuste (`severityReasonSchema` de `@verax/shared`, no máximo 8 e 4 KiB, conferido por CHECK no banco):
   /// código, sentido e o texto em português, só com números vindos do evento.
-  severityReasons Json?
-  status          FindingStatus         @default(new)
+  severityReasons   Json?
+  status            FindingStatus         @default(new)
   /// Por que uma pessoa fechou o alerta (`CLOSE_REASONS`): só nos status legítimo e resolvido (CHECK no banco, com a lista).
   /// Nulo no alerta aberto, no fechado antes da coluna e no marcado como esperado pela exceção na chegada.
-  closeReason     String?               @db.VarChar(24)
-  ruleId          String                @db.VarChar(6)
-  ruleLevel       Int                   @db.SmallInt
+  closeReason       String?               @db.VarChar(24)
+  ruleId            String                @db.VarChar(6)
+  ruleLevel         Int                   @db.SmallInt
   /// Descrição da regra do Wazuh.
-  title           String                @db.VarChar(500)
-  eventName       String?               @db.VarChar(256)
-  region          String?               @db.VarChar(64)
-  resource        String?               @db.VarChar(2048)
-  actorUser       String?               @db.VarChar(512)
-  actorType       String?               @db.VarChar(64)
-  accessKeyId     String?               @db.VarChar(128)
-  sourceIp        String?               @db.VarChar(64)
-  mitreTactics    String[]
-  mitreTechniques String[]
+  title             String                @db.VarChar(500)
+  eventName         String?               @db.VarChar(256)
+  region            String?               @db.VarChar(64)
+  resource          String?               @db.VarChar(2048)
+  actorUser         String?               @db.VarChar(512)
+  actorType         String?               @db.VarChar(64)
+  accessKeyId       String?               @db.VarChar(128)
+  sourceIp          String?               @db.VarChar(64)
+  mitreTactics      String[]
+  mitreTechniques   String[]
   /// Exceção que marcou o achado como esperado na chegada (T3.5); o achado já nasce "legítimo".
-  exceptionId     String?               @db.Uuid
-  exception       AlertException?       @relation(fields: [exceptionId], references: [id], onDelete: SetNull)
+  exceptionId       String?               @db.Uuid
+  exception         AlertException?       @relation(fields: [exceptionId], references: [id], onDelete: SetNull)
   /// Exceção ampla (casos, PR-9) que marcou o achado como esperado na chegada. A chave estrangeira inclui o cliente e, no
   /// banco, é `ON DELETE SET NULL ("scopedExceptionId")`: só esta coluna vira nula, nunca o `tenantId` (o Prisma não
   /// declara a lista de colunas do SET NULL; aqui fica `NoAction`, e a migration `20261204120000_scoped_exceptions` manda).
-  scopedExceptionId String?             @db.Uuid
-  scopedException ScopedException?      @relation(fields: [scopedExceptionId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  scopedExceptionId String?               @db.Uuid
+  scopedException   ScopedException?      @relation(fields: [scopedExceptionId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
   /// Incidente em que o alerta foi confirmado (por uma pessoa, pela API), sempre do mesmo cliente.
-  incidentId      String?               @db.Uuid
-  incident        Incident?             @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+  incidentId        String?               @db.Uuid
+  incident          Incident?             @relation(fields: [incidentId], references: [id], onDelete: SetNull)
   /// Primeira vez que alguém tirou o achado de "novo" (relatório de tempo até a triagem).
-  triagedAt       DateTime?             @db.Timestamptz(3)
+  triagedAt         DateTime?             @db.Timestamptz(3)
   /// A versão do achado na origem (o `updatedAt`, que só avança). No GuardDuty, decide a reincidência: a versão mais
   /// nova de um achado já triado vira outro achado; a de um ainda não triado só avança esta data. Nos achados de estado
   /// lidos pela API da AWS (Security Hub, Inspector, Access Analyzer), a versão nova só avança esta data.
-  lastSeenAt      DateTime?             @db.Timestamptz(3)
+  lastSeenAt        DateTime?             @db.Timestamptz(3)
   /// Só no GuardDuty: a chave do achado inteiro na origem (`wazuh/<conta>/guardduty:<id>:<regra>`), a mesma no
   /// original, nas recorrências e, na sondagem de porta, no achado de cada IP. A cadeia da reincidência é lida por aqui.
-  chainKey        String?               @db.VarChar(128)
+  chainKey          String?               @db.VarChar(128)
   /// Achado original de que este é a recorrência (GuardDuty: atividade nova depois da triagem). A chave estrangeira
   /// inclui o cliente, então uma recorrência nunca aponta para achado de outro cliente.
-  recurrenceOfId  String?               @db.Uuid
-  recurrenceOf    Finding?              @relation("FindingRecurrence", fields: [recurrenceOfId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  recurrences     Finding[]             @relation("FindingRecurrence")
+  recurrenceOfId    String?               @db.Uuid
+  recurrenceOf      Finding?              @relation("FindingRecurrence", fields: [recurrenceOfId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  recurrences       Finding[]             @relation("FindingRecurrence")
   /// Caso (agrupamento) do alerta; nulo até a tarefa dos casos o atribuir. A chave estrangeira inclui o cliente, então um
   /// alerta nunca entra em caso de outro cliente, e não se propaga (`onUpdate: Restrict`): trocar o cliente do caso não
   /// leva os alertas dele junto. As contagens do caso saem de gatilhos desta tabela (migration
   /// `20261127120000_alert_cases`): mudar `caseId`, `status`, `severity` ou `incidentId` já acerta o caso.
-  caseId          String?               @db.Uuid
-  alertCase       AlertCase?            @relation(fields: [caseId, tenantId], references: [id, tenantId], onDelete: Restrict, onUpdate: Restrict)
+  caseId            String?               @db.Uuid
+  alertCase         AlertCase?            @relation(fields: [caseId, tenantId], references: [id, tenantId], onDelete: Restrict, onUpdate: Restrict)
   /// Subgrupo dentro do caso, para tratar só uma parte dele: o pacote vulnerável (gravado na chegada, no Inspector) ou
   /// o recurso do controle reprovado.
-  caseGroup       String?               @db.VarChar(128)
+  caseGroup         String?               @db.VarChar(128)
   /// Última operação de triagem em massa que mudou o alerta (`TriageOperation`). Sem chave estrangeira: o cabeçalho da
   /// operação tem retenção própria, e o alerta pode viver mais que ele.
-  triageOpId      String?               @db.Uuid
+  triageOpId        String?               @db.Uuid
   /// Só nos alertas da trilha da AWS: a alteração registrada no evento, reduzida e saneada na chegada (`findingChangeSchema`
   /// de `@verax/shared`, no máximo 16 KiB, conferido por CHECK no banco): o objeto alterado, o que mudou e por onde a ação
   /// veio. Nunca documento de política, senha, token ou texto livre. A seção "O que aconteceu" do detalhe sai daqui.
-  change          Json?
+  change            Json?
   /// A chave do objeto alterado quando a alteração traz o estado inteiro dele (a lista de IPs, a Web ACL ou o grupo de regras
   /// do WAF v2): o alerta anterior com a mesma chave, no mesmo cliente e na mesma conta, é o "antes". Índice parcial só no
   /// banco (`Finding_change_subject_idx`, migration `20261205120000_finding_change`).
-  changeSubject   String?               @db.VarChar(320)
+  changeSubject     String?               @db.VarChar(320)
   /// Só nos alertas lidos do indexer do Wazuh (04/12/2026): o evento do alerta enxuto e mascarado na chegada
   /// (`alerts/alert-event.ts`): a regra, o agente, o decoder, a origem e os campos decodificados mais rasos, com texto e
   /// listas cortados, nome de segredo sem valor e URLs mascaradas; nunca o `full_log` nem o `previous_output`. Um objeto
   /// JSON de até 8 KiB (CHECK `Finding_alertEvent_check`). É o que o detalhe mostra; vai embora com o achado.
-  alertEvent      Json?
-  createdAt       DateTime              @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime              @updatedAt @db.Timestamptz(3)
-  comments        FindingComment[]
-  notifications   Notification[]
-  triageItems     TriageOperationItem[]
+  alertEvent        Json?
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(3)
+  comments          FindingComment[]
+  notifications     Notification[]
+  triageItems       TriageOperationItem[]
   /// Há mais dois índices, parciais, só no banco (SQL da migration; o Prisma 7.10 não os declara nem os compara, então
   /// `migrate diff` e `migrate dev` não propõem apagá-los): `Finding_case_outbox_idx` (os alertas pendentes sem caso) e
   /// `Finding_mitre_tactics_idx` (os alertas com tática do MITRE).
   /// Só nos achados que trazem a própria evidência (os ataques web pelos logs do ALB).
-  evidence        FindingEvidence?
+  evidence          FindingEvidence?
 
   @@unique([source, sourceEventId])
   /// Alvo da chave composta dos comentários, das recorrências e dos itens da triagem em massa: só apontam para achado do
@@ -1148,19 +1150,19 @@ model TriageOperation {
 /// auditoria) e o que o desfazer devolve. Vive enquanto o alerta viver: sai em cascata com ele. A operação não sai
 /// enquanto tiver item (RESTRICT). As chaves estrangeiras incluem o cliente.
 model TriageOperationItem {
-  tenantId           String          @db.Uuid
-  tenant             Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  operationId        String          @db.Uuid
-  operation          TriageOperation @relation(fields: [operationId, tenantId], references: [id, tenantId], onDelete: Restrict, onUpdate: Restrict)
-  findingId          String          @db.Uuid
-  finding            Finding         @relation(fields: [findingId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
-  previousStatus     FindingStatus
+  tenantId            String          @db.Uuid
+  tenant              Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  operationId         String          @db.Uuid
+  operation           TriageOperation @relation(fields: [operationId, tenantId], references: [id, tenantId], onDelete: Restrict, onUpdate: Restrict)
+  findingId           String          @db.Uuid
+  finding             Finding         @relation(fields: [findingId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  previousStatus      FindingStatus
   /// O motivo do fechamento que o alerta tinha (o desfazer o devolve).
-  previousCloseReason String?        @db.VarChar(24)
-  previousTriagedAt  DateTime?       @db.Timestamptz(3)
+  previousCloseReason String?         @db.VarChar(24)
+  previousTriagedAt   DateTime?       @db.Timestamptz(3)
   /// Sem chave estrangeira: o incidente pode sair na retenção.
-  previousIncidentId String?         @db.Uuid
-  createdAt          DateTime        @default(now()) @db.Timestamptz(3)
+  previousIncidentId  String?         @db.Uuid
+  createdAt           DateTime        @default(now()) @db.Timestamptz(3)
 
   @@id([operationId, findingId])
   /// A cascata do alerta (sem ele, cada alerta apagado leria a tabela inteira).
@@ -2327,6 +2329,44 @@ model WebEngineState {
   @@index([tenantId, updatedAt])
 }
 
+/// A 990406 (falhas de login seguidas de sucesso) à espera do log do WAF (09/12/2026): o achado pronto, guardado só até a
+/// conferência (uns 15 a 35 minutos depois do sucesso; no máximo até `deadlineAt`), e depois só a decisão, até `expiresAt`
+/// (24 h depois da última atividade), para a reavaliação do motor não conferir de novo. Nenhuma linha de log: o achado é o
+/// mesmo que iria para `Finding` e `FindingEvidence`, e sai daqui na decisão. Só o sistema grava
+/// (`weblogs/collect/login-checks.ts`).
+model WebLoginCheck {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @db.Uuid
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// O balanceador (`elb_logs`) do achado.
+  sourceId   String    @db.Uuid
+  source     AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// A chave do achado (`aws/<conta>/alb:<resumo>`, `weblogs/draft.ts`).
+  findingKey String    @db.VarChar(128)
+  /// `pending` (à espera do WAF), `alerted` (virou alerta) ou `dropped` (o WAF não mostrou sinal) (CHECK).
+  state      String    @db.VarChar(16)
+  /// O achado (`WebFindingDraft`) enquanto espera; null depois da decisão (CHECK).
+  draft      Json?
+  /// As notas da evidência que a conferência pôs no alerta (`waf_no_visitor_header`, `waf_tool_ja4`, `waf_unchecked`): as
+  /// atualizações seguintes do mesmo alerta saem com elas.
+  notes      String[]  @default([]) @db.VarChar(32)
+  /// O período a conferir no log do WAF (o das tentativas do endereço na rota).
+  checkFrom  DateTime  @db.Timestamptz(3)
+  checkTo    DateTime  @db.Timestamptz(3)
+  /// A última atividade do achado guardado.
+  lastSeenAt DateTime  @db.Timestamptz(3)
+  /// Quando o log do WAF do período já chegou ao CloudWatch Logs, e quando desistir e alertar como antes.
+  readyAt    DateTime  @db.Timestamptz(3)
+  deadlineAt DateTime  @db.Timestamptz(3)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@unique([tenantId, findingKey])
+  @@index([state, readyAt])
+  @@index([expiresAt])
+}
+
 /// Tráfego por país de um balanceador, em intervalos de 5 minutos (o mapa): só contagens, nunca IP nem caminho. Somado na
 /// transação do objeto lido (`WebLogObject`); depois de 48 h, cada hora passa para o `WebTrafficHour` e sai daqui, na mesma
 /// instrução (`weblogs/store/web-traffic-store.ts`). Só o sistema grava.
@@ -2611,18 +2651,21 @@ model DetectionListEntry {
 /// cliente e caso de uso; desligado, vale o padrão. Quem implementou e quem mudou ficam aqui e, com o antes e o depois, na
 /// trilha do cliente.
 model DetectionTuning {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  tenantId   String   @db.Uuid
-  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @db.Uuid
+  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   /// O caso de uso do catálogo (`SC-0002`, CHECK).
-  scenarioId String   @db.VarChar(16)
+  scenarioId    String   @db.VarChar(16)
   /// Os valores, conferidos pelo schema do caso de uso na API e no worker (o fora do formato vale como o padrão).
-  values     Json
-  enabled    Boolean  @default(true)
-  createdAt  DateTime @default(now()) @db.Timestamptz(3)
-  createdBy  String?  @db.VarChar(64)
-  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
-  updatedBy  String?  @db.VarChar(64)
+  values        Json
+  enabled       Boolean  @default(true)
+  /// Só no `SC-0002` (desde 09/12/2026): o cabeçalho de identificação do visitante que a aplicação põe nos logins, para o
+  /// sinal do WAF da 990406. Null: o sinal do cabeçalho desligado. Cabeçalho HTTP em minúsculas (CHECK).
+  visitorHeader String?  @db.VarChar(64)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  createdBy     String?  @db.VarChar(64)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy     String?  @db.VarChar(64)
 
   @@unique([tenantId, scenarioId])
 }
@@ -2743,39 +2786,39 @@ model WafBlocker {
 /// Um IP que a Verax pôs (ou vai pôr) numa lista dela no WAF do cliente, com quem aprovou, o prazo e o resultado. Só uma
 /// entrada aberta por conta, endereço e modo (índice parcial, na migration).
 model WafBlock {
-  id                String       @id @default(uuid(7)) @db.Uuid
-  tenantId          String       @db.Uuid
-  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  cloudAccountId    String       @db.Uuid
-  cloudAccount      CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  id              String       @id @default(uuid(7)) @db.Uuid
+  tenantId        String       @db.Uuid
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cloudAccountId  String       @db.Uuid
+  cloudAccount    CloudAccount @relation(fields: [cloudAccountId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
   /// O endereço único na forma da lista (`203.0.113.7/32`, `2001:db8::1/128`).
-  entry             String       @db.VarChar(64)
+  entry           String       @db.VarChar(64)
   /// `IPV4` ou `IPV6`.
-  ipVersion         String       @db.VarChar(8)
+  ipVersion       String       @db.VarChar(8)
   /// `block` ou `challenge` (a lista da Verax em que entra).
-  mode              String       @default("block") @db.VarChar(16)
+  mode            String       @default("block") @db.VarChar(16)
   /// `pending`, `active`, `removing`, `removed` ou `failed` (`WAF_BLOCK_STATES`).
-  state             String       @db.VarChar(16)
+  state           String       @db.VarChar(16)
   /// O alerta de origem (sem chave estrangeira: o alerta sai no expurgo, o registro do bloqueio fica).
-  findingId         String?      @db.Uuid
-  ruleId            String?      @db.VarChar(16)
+  findingId       String?      @db.Uuid
+  ruleId          String?      @db.VarChar(16)
   /// O resumo do alerta e dos sinais no momento da aprovação.
-  evidence          Json         @default("{}")
+  evidence        Json         @default("{}")
   /// As travas avaliadas na aprovação.
-  guards            Json         @default("[]")
-  automatic         Boolean      @default(false)
-  sharedConfirmed   Boolean      @default(false)
-  approvedBy        String?      @db.VarChar(64)
-  approvedAt        DateTime     @db.Timestamptz(3)
-  durationMinutes   Int
-  expiresAt         DateTime     @db.Timestamptz(3)
-  appliedAt         DateTime?    @db.Timestamptz(3)
+  guards          Json         @default("[]")
+  automatic       Boolean      @default(false)
+  sharedConfirmed Boolean      @default(false)
+  approvedBy      String?      @db.VarChar(64)
+  approvedAt      DateTime     @db.Timestamptz(3)
+  durationMinutes Int
+  expiresAt       DateTime     @db.Timestamptz(3)
+  appliedAt       DateTime?    @db.Timestamptz(3)
   /// `expired`, `undo`, `undo_all`, `canary` ou `breaker`.
-  removalReason     String?      @db.VarChar(16)
-  removedBy         String?      @db.VarChar(64)
-  removedAt         DateTime?    @db.Timestamptz(3)
-  attempts          Int          @default(0)
-  lastError         String?      @db.VarChar(64)
+  removalReason   String?      @db.VarChar(16)
+  removedBy       String?      @db.VarChar(64)
+  removedAt       DateTime?    @db.Timestamptz(3)
+  attempts        Int          @default(0)
+  lastError       String?      @db.VarChar(64)
 
   @@index([tenantId, state])
   @@index([cloudAccountId, state])
@@ -2815,25 +2858,25 @@ model AccessReview {
 /// do log. A decisão do administrador do cliente ("manter", com justificativa, ou "remover") e quem decidiu. O produto
 /// só lê: "remover" é a decisão registrada para a correção, nunca uma ação na conta do cliente.
 model AccessReviewItem {
-  id             String       @id @default(uuid(7)) @db.Uuid
-  tenantId       String       @db.Uuid
-  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  reviewId       String       @db.Uuid
-  review         AccessReview @relation(fields: [reviewId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  id            String       @id @default(uuid(7)) @db.Uuid
+  tenantId      String       @db.Uuid
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reviewId      String       @db.Uuid
+  review        AccessReview @relation(fields: [reviewId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
   /// `ACCESS_IDENTITY_KINDS` (CHECK no banco).
-  kind           String       @db.VarChar(24)
-  accountId      String?      @db.VarChar(64)
-  identifier     String       @db.VarChar(512)
-  label          String       @db.VarChar(256)
+  kind          String       @db.VarChar(24)
+  accountId     String?      @db.VarChar(64)
+  identifier    String       @db.VarChar(512)
+  label         String       @db.VarChar(256)
   /// `ACCESS_REASONS`.
-  reasons        String[]     @default([])
+  reasons       String[]     @default([])
   /// `keep` ou `remove` (CHECK no banco); nulo até decidir.
-  decision       String?      @db.VarChar(8)
-  justification  String?      @db.VarChar(280)
-  decidedAt      DateTime?    @db.Timestamptz(3)
-  decidedById    String?      @db.VarChar(64)
-  decidedByName  String?      @db.VarChar(120)
-  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  decision      String?      @db.VarChar(8)
+  justification String?      @db.VarChar(280)
+  decidedAt     DateTime?    @db.Timestamptz(3)
+  decidedById   String?      @db.VarChar(64)
+  decidedByName String?      @db.VarChar(120)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
 
   @@unique([reviewId, kind, identifier])
   @@index([tenantId, reviewId])

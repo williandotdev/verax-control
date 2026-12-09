@@ -55,6 +55,7 @@ import type { CountryLookup } from '../traffic.js';
 import { AlbBucket } from './alb-bucket.js';
 import { type AlbTarget, albTargetOf, slotOf, utcDay, utcDays } from './alb-target.js';
 import { ENGINE_STATE_VERSION, readEngineState, writeEngineState } from './engine-state.js';
+import { LoginChecks, type LoginChecksOptions, type LoginChecksReport } from './login-checks.js';
 import { READ_LIMITS, type ReadLimits } from './object-reader.js';
 import { Observation } from './observation.js';
 import { type BudgetAmounts, RunBudget } from './run-budget.js';
@@ -157,6 +158,8 @@ export interface WebLogsReport extends ReadCounts {
   rolledUp: number;
   /** Origens suspeitas que saíram do corte por hora e país (só quando saiu alguma). */
   prunedOrigins?: number;
+  /** A conferência da 990406 no log do WAF (`login-checks.ts`), só quando houve alguma coisa. */
+  loginChecks?: LoginChecksReport;
   failures?: Record<string, number>;
 }
 
@@ -192,6 +195,8 @@ export interface WebLogsOptions {
   ranges?: readonly ProviderRanges[];
   /** Só os testes, que dividem o banco: restringe a execução às contas destes clientes. */
   tenantIds?: readonly string[];
+  /** Só os testes: a espera das consultas da conferência da 990406 e os tetos dela. */
+  loginChecks?: Pick<LoginChecksOptions, 'pollMs' | 'queryTimeoutMs' | 'queriesPerRun' | 'dailyScanBytes'>;
 }
 
 const ACCOUNT_SELECT = {
@@ -273,6 +278,8 @@ interface RunContext {
   exceptions: ReadonlyMap<string, ActiveException[]>;
   /** As fontes do WAF que estão coletando: `conta|região` (`conta|` na linha do cadastro anterior). */
   waf: ReadonlySet<string>;
+  /** Os grupos do log do WAF lidos pelas consultas agregadas: `conta|região` (onde a 990406 espera a conferência). */
+  wafInsights: ReadonlySet<string>;
   clients: Map<string, Promise<AccountClients>>;
   slices: number;
   expired: () => boolean;
@@ -325,6 +332,7 @@ export class WebLogsCollector {
   private readonly store: FindingStore;
   private readonly shared: SharedIocSource | undefined;
   private readonly traffic: WebTrafficStore;
+  private readonly loginChecks: LoginChecks;
   private readonly hashKey = randomBytes(16);
   private readonly countries: CountryLookup | null;
   private readonly name: string;
@@ -384,6 +392,7 @@ export class WebLogsCollector {
       refusalBackoff = WEB_LOGS_REFUSAL_BACKOFF,
       ranges,
       tenantIds,
+      loginChecks,
     }: WebLogsOptions = {},
   ) {
     this.audit = audit;
@@ -398,6 +407,13 @@ export class WebLogsCollector {
     // A lista gerenciada da inteligência compartilhada entra nas regras de IOC do tráfego (990604).
     this.shared = iocs?.shared;
     this.traffic = new WebTrafficStore(prisma);
+    this.loginChecks = new LoginChecks(prisma, this.store, credentials, clients, {
+      ...loginChecks,
+      now,
+      elapsed,
+      sleep,
+      ...(tenantIds !== undefined && { tenantIds }),
+    });
     this.countries = countries;
     this.name = name;
     this.now = now;
@@ -440,6 +456,7 @@ export class WebLogsCollector {
       budget: new RunBudget(this.amounts, expired),
       exceptions: new Map(),
       waf: new Set(),
+      wafInsights: new Set(),
       clients: new Map(),
       slices: 1,
       expired,
@@ -449,6 +466,7 @@ export class WebLogsCollector {
       const items = await this.selectItems(context, startedAt);
       if (items.length > 0) await this.collect(items, context);
       await this.rollUp(context);
+      await this.checkLogins(context);
       active.throwIfAborted();
       await this.prisma.syncState.update({
         where: { name: this.name },
@@ -587,6 +605,7 @@ export class WebLogsCollector {
     const now = this.now();
     context.exceptions = await this.store.activeExceptions(now);
     context.waf = await this.collectingWaf(items);
+    context.wafInsights = await this.loginChecks.collectingGroups(items.map((item) => item.account.id));
     context.slices = Math.min(MAX_SLICES, items.length);
     const limit = concurrencyLimit(this.concurrency);
     const phase = async (step: (item: Item) => Promise<void>): Promise<void> => {
@@ -648,6 +667,22 @@ export class WebLogsCollector {
   private countFailure(report: WebLogsReport, code: string): void {
     report.failed += 1;
     report.failures = { ...report.failures, [code]: (report.failures?.[code] ?? 0) + 1 };
+  }
+
+  /**
+   * A conferência da 990406 no log do WAF (`login-checks.ts`): os achados que esperam e já estão prontos, de todos os
+   * balanceadores (também dos que não foram lidos nesta execução). A falha fica no relatório; o achado espera a seguinte.
+   */
+  private async checkLogins(context: RunContext): Promise<void> {
+    try {
+      await this.loginChecks.resolve(context.signal);
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      context.firstError ??= errorKind(error);
+    } finally {
+      const counts = this.loginChecks.takeCounts();
+      if (Object.values(counts).some((value) => value > 0)) context.report.loginChecks = counts;
+    }
   }
 
   /** As fontes do WAF das contas que estão de fato coletando: a Web ACL regional, ou o bucket do cadastro anterior. */
@@ -731,6 +766,7 @@ export class WebLogsCollector {
       multiplier: config.multiplier,
       login: config.login,
       wafCollecting: context.waf.has(`${account.id}|${source.region}`) || context.waf.has(`${account.id}|`),
+      ...(context.wafInsights.has(`${account.id}|${source.region}`) && { loginChecks: this.loginChecks }),
       exceptions: context.exceptions.get(source.tenantId) ?? [],
       memory,
     };

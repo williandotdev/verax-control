@@ -13,7 +13,7 @@ import { upToScript } from './path.js';
  * **Limites:** `doLogin`, `/graphql` e autenticação HTTP Basic por GET não são reconhecidos: o cliente declara a rota
  * (`routes.ts`). Um prefixo trocado a cada tentativa (`/a/login`, `/b/login`), num app que aceite qualquer prefixo, espalha.
  */
-const STRONG: ReadonlySet<string> = new Set([
+export const LOGIN_STRONG_WORDS = [
   'login',
   'logon',
   'signin',
@@ -22,8 +22,8 @@ const STRONG: ReadonlySet<string> = new Set([
   'entrar',
   'wp-login',
   'xmlrpc',
-]);
-const WEAK: ReadonlySet<string> = new Set([
+] as const;
+export const LOGIN_WEAK_WORDS = [
   'auth',
   'oauth',
   'oauth2',
@@ -36,7 +36,10 @@ const WEAK: ReadonlySet<string> = new Set([
   'senha',
   'token',
   'tokens',
-]);
+] as const;
+/** As mesmas palavras levam a requisição à consulta dos sinais do WAF da 990406 (`waf-insights/queries.ts`). */
+const STRONG: ReadonlySet<string> = new Set(LOGIN_STRONG_WORDS);
+const WEAK: ReadonlySet<string> = new Set(LOGIN_WEAK_WORDS);
 
 /** O segmento sem a extensão (`login.php` é `login`). */
 function base(segment: string): string {

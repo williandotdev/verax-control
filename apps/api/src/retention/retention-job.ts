@@ -1161,6 +1161,11 @@ export class RetentionJob {
       const addresses = await this.traffic.addresses.purge(tenantId, cutoffs.trafficHours);
       if (addresses > 0) counts.webAddressHours = (counts.webAddressHours ?? 0) + addresses;
     }
+    // A 990406 à espera do log do WAF (`weblogs/collect/login-checks.ts`), passado o prazo dela (24 h): a tarefa
+    // `web-logs` já a tira; aqui, também com a tarefa desligada. Poucas linhas por cliente: um comando basta.
+    if (run.canStartBatch()) {
+      await db.webLoginCheck.deleteMany({ where: { tenantId, expiresAt: { lt: now } } });
+    }
 
     const states: Prisma.WebEngineStateWhereInput = {
       tenantId,

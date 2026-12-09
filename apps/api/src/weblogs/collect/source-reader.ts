@@ -11,6 +11,7 @@ import { COLLECTING_TENANT } from '../../tenants/tenant-status.js';
 import { objectHash } from '../../usage/aws-volume.js';
 import { UsageMeter } from '../../usage/usage-meter.js';
 import type { DetectionDraft } from '../detections.js';
+import type { WebFindingDraft } from '../draft.js';
 import type { EvaluateResult, WebLogEngine } from '../engine.js';
 import { MINUTE_MS, SLOT_MS } from '../limits.js';
 import { settleWebLogGaps, settleWebLogObject, type WebLogObjectStatus } from '../store/web-object-ledger.js';
@@ -21,6 +22,7 @@ import { type CountryLookup, ObjectTraffic, type TrafficDelta } from '../traffic
 import type { AlbBucket } from './alb-bucket.js';
 import { type AlbObject, compactTime, folderOf } from './alb-target.js';
 import { mergeSuppressed } from './engine-state.js';
+import type { LoginCheckHold } from './login-checks.js';
 import { ObjectRejected, readAlbObject, type ObjectRead, type ReadLimits } from './object-reader.js';
 import type { RunBudget } from './run-budget.js';
 import { type AlbAction, AlbCallError, albFailureOf, isArchived, isFatal, isGone } from './s3-errors.js';
@@ -151,6 +153,11 @@ export interface ReaderSource {
   /** Os parâmetros do caso de uso de login (`SourceConfig.login`); sem eles, o padrão. */
   login?: LoginTuning;
   wafCollecting: boolean;
+  /**
+   * A conferência da 990406 no log do WAF (`login-checks.ts`): só na conta e região com o log do WAF lido pelas consultas
+   * agregadas. Sem ela, o achado é gravado na hora, como sempre.
+   */
+  loginChecks?: LoginCheckHold;
   exceptions: readonly ActiveException[];
   memory: SourceMemory;
 }
@@ -516,16 +523,23 @@ export class SourceReader {
   }
 
   private async persist(result: EvaluateResult): Promise<void> {
-    const { memory, exceptions } = this.source;
+    const { memory, exceptions, loginChecks, tenantId, sourceId } = this.source;
     for (const draft of result.drafts) {
       if (isPersisted(memory, draft)) continue;
       this.signal.throwIfAborted();
       const now = this.deps.now();
       const exception = matchingException(draft, exceptions, now);
-      const outcome = await this.deps.store.persist(draft, exception, now, this.authorize);
+      // A 990406 espera o log do WAF (`login-checks.ts`); a que tem exceção do cliente é gravada já, como excetuada.
+      const finding: WebFindingDraft | null =
+        loginChecks === undefined || exception !== null
+          ? draft
+          : await loginChecks.hold({ tenantId, sourceId }, draft, now, this.authorize);
+      if (finding !== null) {
+        const outcome = await this.deps.store.persist(finding, exception, now, this.authorize);
+        if (outcome !== 'duplicate') this.counts.findings += 1;
+        if (outcome === 'excepted') this.counts.excepted += 1;
+      }
       markPersisted(memory, draft);
-      if (outcome !== 'duplicate') this.counts.findings += 1;
-      if (outcome === 'excepted') this.counts.excepted += 1;
     }
   }
 
