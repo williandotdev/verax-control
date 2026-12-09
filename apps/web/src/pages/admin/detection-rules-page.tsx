@@ -4,6 +4,8 @@ import {
   COVERAGE_SOURCE_STATE_LABELS,
   type CoverageScenario,
   type CoverageSuggestion,
+  coverageNewCaseSchema,
+  type DetectionAiProposal,
   DETECTION_HTTP_METHODS,
   DETECTION_LIST_KINDS,
   DETECTION_LIST_PURPOSES,
@@ -17,9 +19,11 @@ import {
   type DetectionList,
   type DetectionListKind,
   type DetectionListPurpose,
+  type DetectionListCreate,
   detectionListCreateSchema,
   detectionListUpdateSchema,
   type DetectionRule,
+  type DetectionRuleCreate,
   type DetectionRuleKind,
   detectionRuleCreateSchema,
   type DetectionStatusClass,
@@ -27,6 +31,7 @@ import {
   type DetectionTuningScenario,
   type DetectionUaSelector,
   type IocMatchSpec,
+  type LoginTuning,
   loginTuningEffects,
   mitreTacticsOfTechnique,
   type RouteRateSpec,
@@ -46,6 +51,12 @@ import { Tag, ToneBadge } from '@/components/ui/status';
 import { SEVERITY_STYLES } from '@/design/severity';
 import { AdminShell, ConfirmButton, FormError, SelectInput, TextAreaField } from '@/features/admin/admin-ui';
 import { fieldErrors } from '@/features/admin/forms';
+import { AiChatBar } from '@/features/detection-ai/ai-chat-bar';
+import {
+  tunedValues,
+  useDetectionAiStatus,
+  useRequestNewCase,
+} from '@/features/detection-ai/detection-ai-api';
 import { isCoverageUnavailable, useDetectionCoverage } from '@/features/detection-coverage/coverage-api';
 import {
   SITUATION_HINTS,
@@ -92,10 +103,13 @@ type Open =
   | { type: 'new-rule'; initial?: RuleDraft; implementing?: boolean }
   | { type: 'rule'; id: string }
   | { type: 'edit-rule'; id: string }
-  | { type: 'new-list' }
-  | { type: 'list'; id: string }
+  /** A lista nova; da IA, já preenchida e com os valores a incluir depois de criada. */
+  | { type: 'new-list'; initial?: DetectionListCreate; entries?: string[] }
+  /** `entries`: os valores propostos pela IA, já no campo de incluir. */
+  | { type: 'list'; id: string; entries?: string[] }
   | { type: 'scenario'; id: string }
-  | { type: 'tuning'; scenarioId: DetectionTuningScenario };
+  | { type: 'tuning'; scenarioId: DetectionTuningScenario; initial?: LoginTuning }
+  | { type: 'new-case'; title: string; description: string };
 
 const LEVELS = [5, 6, 7, 8, 9, 10, 11, 12].map((level) => ({
   value: String(level),
@@ -121,6 +135,8 @@ export function DetectionRulesPage() {
   const sharedIntel = useSharedIntel(scoped && reader);
   const coverage = useDetectionCoverage(scoped && reader);
   const tunings = useDetectionTunings(scoped && reader);
+  // A conversa com a IA: um servidor de antes responde 404 e a barra não aparece; desligada para o cliente, também.
+  const ai = useDetectionAiStatus(scoped && reader);
   // O nó do cliente ainda numa versão sem a cobertura (404): aviso, não erro; os exclusivos seguem.
   const unavailable = isCoverageUnavailable(coverage.error);
   // Sem os parâmetros (404), o servidor é de antes: só a equipe da Verax grava nele (`tenants:write`).
@@ -217,16 +233,44 @@ export function DetectionRulesPage() {
   const tuningSuggestions = canWrite
     ? tuningItems.filter((item) => item.tuning === null && item.sourceOn)
     : [];
+  const listName = (id: string): string =>
+    allLists.find((item) => item.id === id)?.name ?? 'lista não encontrada';
+  // "Implementar" num cartão da IA: abre o formulário de sempre, já preenchido; nada grava sem a pessoa confirmar ali.
+  const implement = (proposal: DetectionAiProposal) => {
+    switch (proposal.kind) {
+      case 'tuning': {
+        const item = tuningItems.find((entry) => entry.scenarioId === proposal.scenarioId);
+        if (item === undefined) return;
+        const initial = tunedValues(item.tuning?.values ?? item.defaults, proposal.changes);
+        setOpen({ type: 'tuning', scenarioId: item.scenarioId, initial });
+        return;
+      }
+      case 'rule':
+        setOpen({ type: 'new-rule', initial: draftOfRule(proposal.rule), implementing: true });
+        return;
+      case 'list':
+        setOpen(
+          proposal.targetListId === null
+            ? { type: 'new-list', initial: proposal.list, entries: proposal.entries }
+            : { type: 'list', id: proposal.targetListId, entries: proposal.entries },
+        );
+        return;
+      case 'new_case':
+        setOpen({ type: 'new-case', title: proposal.title, description: proposal.description });
+    }
+  };
   const title =
     open?.type === 'new-rule'
       ? 'Nova regra'
       : open?.type === 'new-list'
         ? 'Nova lista'
-        : open?.type === 'edit-rule'
-          ? `Editar: ${rule?.name ?? ''}`
-          : tuning !== undefined
-            ? scenarioTitle(tuning.scenarioId)
-            : (rule?.name ?? list?.name ?? scenario?.title ?? '');
+        : open?.type === 'new-case'
+          ? 'Pedir caso de uso novo à Verax'
+          : open?.type === 'edit-rule'
+            ? `Editar: ${rule?.name ?? ''}`
+            : tuning !== undefined
+              ? scenarioTitle(tuning.scenarioId)
+              : (rule?.name ?? list?.name ?? scenario?.title ?? '');
 
   return (
     <AdminShell
@@ -234,6 +278,16 @@ export function DetectionRulesPage() {
       description="O que a Verax detecta neste cliente: os casos de uso do padrão da Verax, as regras exclusivas deste cliente e sugestões do que implementar."
     >
       <CoverageSummary coverage={coverage.data} extraSuggestions={tuningSuggestions.length} />
+      {ai.data?.enabled === true && me?.scopeTenantId != null && (
+        <AiChatBar
+          key={`${me.scopeTenantId}:${String(ai.data.limitReached)}`}
+          status={{ ...ai.data, canImplement: ai.data.canImplement && canWrite }}
+          storageKey={me.scopeTenantId}
+          canRequestCase={me.role === 'admin_cliente'}
+          labels={{ scenarioTitle, listName }}
+          onImplement={implement}
+        />
+      )}
       <section aria-labelledby="casos-padrao" className="space-y-2">
         <div className="space-y-1">
           <h2 id="casos-padrao" className="text-lg font-semibold">
@@ -374,7 +428,25 @@ export function DetectionRulesPage() {
             onDone={close}
           />
         )}
-        {open?.type === 'new-list' && <ListForm onDone={close} />}
+        {open?.type === 'new-list' && (
+          <ListForm
+            initial={open.initial}
+            onDone={(created) =>
+              setOpen(
+                created !== undefined && (open.entries?.length ?? 0) > 0
+                  ? {
+                      type: 'list',
+                      id: created.id,
+                      ...(open.entries !== undefined && { entries: open.entries }),
+                    }
+                  : null,
+              )
+            }
+          />
+        )}
+        {open?.type === 'new-case' && (
+          <NewCaseForm title={open.title} description={open.description} onDone={close} />
+        )}
         {open?.type === 'rule' && rule !== undefined && (
           <RuleDetail
             rule={rule}
@@ -394,7 +466,15 @@ export function DetectionRulesPage() {
             onDone={() => setOpen({ type: 'rule', id: rule.id })}
           />
         )}
-        {list !== undefined && <ListDetail list={list} canWrite={canWrite} onDone={close} />}
+        {list !== undefined && (
+          <ListDetail
+            key={`${list.id}:${open?.type === 'list' ? (open.entries?.length ?? 0) : 0}`}
+            list={list}
+            canWrite={canWrite}
+            initialEntries={open?.type === 'list' ? open.entries : undefined}
+            onDone={close}
+          />
+        )}
         {scenario !== undefined && (
           <ScenarioDetail
             scenario={scenario}
@@ -405,7 +485,14 @@ export function DetectionRulesPage() {
             onTune={(scenarioId) => setOpen({ type: 'tuning', scenarioId })}
           />
         )}
-        {tuning !== undefined && <TuningForm key={tuning.scenarioId} item={tuning} onDone={close} />}
+        {tuning !== undefined && (
+          <TuningForm
+            key={`${tuning.scenarioId}:${open?.type === 'tuning' && open.initial !== undefined ? 'ia' : ''}`}
+            item={tuning}
+            initial={open?.type === 'tuning' ? open.initial : undefined}
+            onDone={close}
+          />
+        )}
       </Sheet>
     </AdminShell>
   );
@@ -911,8 +998,8 @@ interface RuleDraft {
   findings?: boolean;
 }
 
-/** A regra gravada como o começo do formulário de edição. */
-function draftOfRule(rule: DetectionRule): RuleDraft {
+/** A regra gravada (ou a proposta pela IA) como o começo do formulário. */
+function draftOfRule(rule: DetectionRule | DetectionRuleCreate): RuleDraft {
   const common = { name: rule.name, mitre: rule.mitre ?? '', level: rule.level };
   if (rule.kind === 'route_rate') {
     const spec: RouteRateSpec = rule.spec;
@@ -1267,11 +1354,18 @@ function RuleDetail({
   );
 }
 
-function ListForm({ onDone }: { onDone: () => void }) {
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<DetectionListKind>('ip_cidr');
-  const [purpose, setPurpose] = useState<DetectionListPurpose>('ioc');
-  const [description, setDescription] = useState('');
+/** A lista nova; a da IA vem preenchida (`initial`), e `onDone` recebe a criada para abrir com os valores propostos. */
+function ListForm({
+  initial,
+  onDone,
+}: {
+  initial?: DetectionListCreate | undefined;
+  onDone: (created?: DetectionList) => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? '');
+  const [kind, setKind] = useState<DetectionListKind>(initial?.kind ?? 'ip_cidr');
+  const [purpose, setPurpose] = useState<DetectionListPurpose>(initial?.purpose ?? 'ioc');
+  const [description, setDescription] = useState(initial?.description ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useCreateDetectionList();
   const submit = (event: FormEvent) => {
@@ -1287,7 +1381,7 @@ function ListForm({ onDone }: { onDone: () => void }) {
       return;
     }
     setErrors({});
-    create.mutate(input.data, { onSuccess: onDone });
+    create.mutate(input.data, { onSuccess: (created) => onDone(created) });
   };
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
@@ -1328,14 +1422,17 @@ function ListForm({ onDone }: { onDone: () => void }) {
 function ListDetail({
   list,
   canWrite,
+  initialEntries,
   onDone,
 }: {
   list: DetectionList;
   canWrite: boolean;
+  /** Os valores propostos pela IA, já no campo (incluir continua sendo um clique da pessoa). */
+  initialEntries?: readonly string[] | undefined;
   onDone: () => void;
 }) {
   const [page, setPage] = useState(1);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialEntries?.join('\n') ?? '');
   const [note, setNote] = useState('');
   const entries = useDetectionListEntries(list.id, page);
   const add = useAddDetectionEntries(list.id);
@@ -1436,6 +1533,74 @@ function ListDetail({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * O caso de uso novo proposto pela IA, que pede lógica nova no motor: vira um pedido à Verax (só o administrador do
+ * cliente pede; a Verax avalia). A pessoa revisa o título e a descrição antes de mandar.
+ */
+function NewCaseForm({
+  title,
+  description,
+  onDone,
+}: {
+  title: string;
+  description: string;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState(title);
+  const [text, setText] = useState(description);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const request = useRequestNewCase();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const input = coverageNewCaseSchema.safeParse({ title: name, description: text });
+    if (!input.success) {
+      setErrors(fieldErrors(input.error));
+      return;
+    }
+    setErrors({});
+    request.mutate(input.data);
+  };
+  if (request.isSuccess) {
+    return (
+      <div className="space-y-4 text-sm">
+        <p role="status">
+          Pedido enviado. A Verax avalia o caso de uso e responde por aqui ou pelo contato de sempre.
+        </p>
+        <Button variant="secondary" onClick={onDone}>
+          Fechar
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={submit} noValidate className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Este caso precisa de uma lógica nova no motor de detecção. Ele vai como pedido à Verax; nada muda
+        agora.
+      </p>
+      <Field
+        label="Título"
+        value={name}
+        maxLength={120}
+        onChange={(event) => setName(event.target.value)}
+        error={errors['title']}
+      />
+      <TextAreaField
+        label="O que detectar"
+        value={text}
+        rows={6}
+        maxLength={1500}
+        onChange={(event) => setText(event.target.value)}
+        error={errors['description']}
+      />
+      <FormError error={request.error} />
+      <Button type="submit" disabled={request.isPending}>
+        Pedir à Verax
+      </Button>
+    </form>
   );
 }
 

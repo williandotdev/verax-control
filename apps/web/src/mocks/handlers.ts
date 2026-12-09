@@ -11,6 +11,7 @@ import { createExportHandlers } from './export-handlers';
 import { type CloudflareOauthScenario, createCloudflareOauthHandlers } from './cloudflare-oauth';
 import { keyOf } from './case-store';
 import { addCaseFindings, createCaseHandlers, createCaseWorlds } from './cases-handlers';
+import { createDetectionAiHandlers, type MockDetectionAi } from './detection-ai-handlers';
 import { createDetectionCoverageHandlers } from './detection-coverage-handlers';
 import { createDetectionRulesHandlers, type DetectionStore } from './detection-rules-handlers';
 import { createDetectionTuningHandlers } from './detection-tunings-handlers';
@@ -78,6 +79,8 @@ export interface MockState {
   cloudflareOauth?: CloudflareOauthScenario | null;
   /** A tentativa vence no retorno (`return`) ou na escolha (`choosing`). Sem informar, vem do `localStorage`. */
   cloudflareOauthExpire?: string | null;
+  /** A IA nos casos de uso (`detection-ai-handlers.ts`). Sem informar, `localStorage['verax.mock.detection-ai']` ou ligada. */
+  detectionAi?: MockDetectionAi;
 }
 
 const url = (path: string): string => `${API_URL}${path}`;
@@ -172,6 +175,7 @@ export function createHandlers(state: MockState) {
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
     ...createDetectionTuningHandlers(state),
+    ...createDetectionAiHandlers(state),
     ...createWafBlocksHandlers(state, findings),
     ...createAccessReviewHandlers(state),
     http.get(url('/v1/me'), () =>
