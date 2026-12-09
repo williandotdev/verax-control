@@ -19,6 +19,7 @@ import { LegalEditorPage } from '@/features/legal/legal-editor-page';
 import { LegalHistoryPage } from '@/features/legal/legal-history-page';
 import { LegalNewPage } from '@/features/legal/legal-new-page';
 import { LegalOverviewPage } from '@/features/legal/legal-overview-page';
+import { AiKeyPage } from '@/features/detection-ai/ai-key-page';
 import { SimulatorPage } from '@/features/simulator/simulator-page';
 import { NewTenantPage } from '@/features/tenants/new-tenant-page';
 import { TenantDetailPage } from '@/features/tenants/tenant-detail-page';
@@ -49,6 +50,7 @@ export const routes: RouteObject[] = [
       { path: 'versoes', element: <FleetPage /> },
       { path: 'versoes/promover/:release', element: <PromotePage /> },
       { path: 'versoes/rodadas/:id', element: <RolloutPage /> },
+      { path: 'ia', element: <AiKeyPage /> },
       { path: 'textos-legais', element: <LegalOverviewPage /> },
       { path: 'textos-legais/:kind/novo', element: <LegalNewPage /> },
       { path: 'textos-legais/:kind/historico', element: <LegalHistoryPage /> },

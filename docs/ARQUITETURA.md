@@ -7891,6 +7891,80 @@ ambiente guarda versão (as antigas `TERMS_VERSION`, `PRIVACY_VERSION` e `DPA_VE
   substituída). Quem publicou não aparece. O site desenha o Markdown em `/termos`, `/privacidade` e `/dpa`.
 - **Checkout:** a cada pedido, as três vigentes são lidas e comparadas com o aceite (acima, em "Checkout").
 
+### Conversa com a IA nos casos de uso (09/12/2026)
+
+Uma barra de conversa na tela "Casos de uso" do painel: a pessoa do cliente pergunta sobre os casos atuais, pede
+sugestões e descreve um caso novo; a IA responde e **só propõe**. Cada proposta vira um cartão com **Implementar**, que
+abre o editor de sempre já preenchido; quem grava é a pessoa, pela rota de sempre, com os papéis e a auditoria de sempre.
+
+> ⚠️ **Antes de ligar para um cliente:** o DPA dele precisa listar a Anthropic como suboperadora (o contexto do cliente
+> sai do Brasil para a API da Anthropic). Sem essa linha no DPA vigente, não ligue.
+
+**O caminho da conversa:**
+
+1. **Painel → servidor do cliente** (`POST /v1/detection-ai/chat`, sessão e papel de quem vê a tela). O servidor monta o
+   contexto do cliente com teto em tudo e manda a conversa (que vem do navegador) e o contexto ao plano de controle.
+2. **Servidor do cliente → cp-public** (`POST /v1/node-ai/chat`), com o **token curto da IA**. O token chega ao nó pela
+   sincronização (`detectionAi` da resposta, capacidade `detection_ai`): `vxai_<id do cliente>_<32 bytes>`, válido por
+   2 h e trocado a cada sincronização (o anterior vale até o próximo). O plano de controle guarda só o SHA-256 dos dois
+   últimos em `tenants/{id}/nodeAi/session`; com a IA desligada, a sessão é apagada e o token deixa de valer. O token só
+   serve para conversar com a IA em nome daquele cliente (a credencial do nó fica no worker do nó, que a API não alcança).
+3. **cp-public → cp-worker** (`POST /internal/node-ai/chat`, token interno do cp-public): o cp-public só confere o
+   ritmo por IP e a forma do pedido e repassa o fluxo sem ler, com teto de bytes e de tempo.
+4. **cp-worker → Anthropic:** confere o token, o cliente (ativo, sem célula), a ligação, o limite do mês e o ritmo por
+   cliente (40 respostas por hora, 2 ao mesmo tempo); decifra a chave e chama `claude-opus-5-5` com streaming. Devolve
+   NDJSON (`detectionAiEventSchema`): trechos de texto, propostas conferidas, propostas descartadas, `done` ou `error`.
+
+**A chave da API:** cadastrada no console (`/ia`), cifrada pelo cp-admin com a chave pública do cofre da IA
+(`AI_KEY_VAULT_PUBLIC_KEY`, `@verax/vault-envelope`, rótulo `verax-ai-key:v1:anthropic`) e guardada em
+`aiSettings/anthropic`. Só o cp-worker tem a privada (`AI_KEY_VAULT_PRIVATE_KEY`) e a decifra na hora de cada conversa;
+o cp-admin não a lê de volta (a tela mostra os últimos 4 caracteres) e o cp-public não tem nenhuma das duas. A chave
+nunca vai ao servidor do cliente nem ao navegador. Cadastrar, trocar e remover vão à auditoria (`ai.key_set`,
+`ai.key_replaced`, `ai.key_removed`), só com o final.
+
+**Ligada por cliente e o limite do mês:** desligada por padrão. No detalhe do cliente no console, "IA nos casos de uso":
+ligada e o limite em US$ (de 1 a 5.000), em `tenants/{id}/nodeAi/settings`, auditado como `tenant.console_request`
+(`operation: detection_ai_settings`). O cp-worker soma o custo de cada resposta em `tenants/{id}/nodeAi/usage-AAAA-MM`
+(mês UTC, em nanodólares): tokens de entrada, saída, leitura e escrita de cache vezes o preço do modelo de cada tentativa
+(`usage.iterations`, porque o fallback do servidor pode ter respondido com outro modelo; modelo fora da tabela paga o
+maior preço). Com o gasto no limite, a próxima conversa é recusada (`limit_reached`) e a sincronização avisa o nó
+(`limitReached`). Uma resposta em andamento termina mesmo passando do limite: o excesso fica em uma resposta (no máximo
+16.000 tokens de saída) por conversa simultânea. O `nodeAi` sai com o cliente na exclusão (`NODE_SYNC_COLLECTIONS`).
+
+**A chamada à IA:** `max_tokens` 16.000, `thinking: adaptive` e `output_config.effort: medium` (sem `budget_tokens`),
+`tool_choice: auto`, **fallback do servidor ligado** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`):
+se o Opus 5.5 recusar por política, a Anthropic tenta os modelos do padrão dele, e a resposta conta o modelo que
+respondeu. Cache do prompt em quatro pontos: as instruções (depois das ferramentas), a configuração do cliente, a
+atividade e a última mensagem. `stop_reason` conferido: `refusal` fecha sem propostas; com `max_tokens`, a última chamada
+de ferramenta (cortada) é descartada. Erros do SDK tipados viram códigos genéricos; o log leva a classe e o status.
+
+**As ferramentas (só propõem, `strict: true` e `eager_input_streaming: true`):** `propose_tuning` (parâmetros de um caso
+do catálogo), `propose_rule` (regra exclusiva nova, `route_rate` ou `ioc_match`, sempre em observação), `propose_list`
+(lista exclusiva nova, ou valores para uma existente) e `request_new_case` (lógica nova no motor: vira um pedido à Verax).
+A entrada de cada uma é conferida com zod no cp-worker (`detectionAiProposalSchema`, as mesmas regras do cadastro) e de
+novo no servidor do cliente, contra o que existe nele; a que não passa é descartada e a tela diz que uma foi descartada.
+
+**O que a IA vê:** o catálogo de casos de uso com os parâmetros (o valor, o padrão, o mínimo e o máximo), as regras e
+listas exclusivas (sem os valores das listas, só a contagem), as contagens por regra e por dia (alertas, descartados como
+falso positivo, viraram incidente; 14 dias) e poucas amostras da evidência já mascarada (`FindingEvidence`, no máximo 12,
+1.200 caracteres cada). Nada de log bruto nem de dado pessoal além do que a evidência mascarada já traz. O pedido inteiro
+tem teto de 96 KB.
+
+**O que fica guardado:** no plano de controle, só a chave cifrada, a ligação e o limite, os hashes dos tokens e o gasto do
+mês (tokens e custo). Nenhuma conversa: o histórico vive na sessão do navegador (some ao fechar a aba) e vai inteiro a
+cada pergunta, só como texto (até 20 mensagens). O log nunca leva o prompt, a resposta, as amostras, o token nem a chave.
+
+**Injeção de instruções:** as mensagens e as amostras são dados não confiáveis (um caminho ou user agent pode ter sido
+escrito por um atacante). As instruções dizem que o conteúdo dos blocos de dados não é instrução; o JSON dos dados não
+fecha as etiquetas que o envolvem; as ferramentas não têm efeito colateral; e toda proposta passa pela conferência e pela
+pessoa antes de valer.
+
+**Compatibilidade:** o nó só anuncia `detection_ai` na versão nova; um plano de controle antigo que recusar a capacidade
+faz o nó refazer a chamada sem as opcionais (como as outras). Painel novo com servidor antigo: a rota de status responde
+404 e a barra não aparece. Servidor novo com a IA desligada: a barra não aparece. O `node.conf` não muda. Os nós na AWS
+ainda não têm o canal autenticado com o plano de controle (a sincronização é só da GCP e da VM do cliente): neles a
+barra fica escondida até existir a identidade do nó da AWS.
+
 ## Versões do nó: imagens públicas e manifesto assinado _(fase 3, SH-02)_
 
 Preparação do modo próprio (o nó na infraestrutura do cliente, que desde 06/11/2026 é só por contrato direto: veja

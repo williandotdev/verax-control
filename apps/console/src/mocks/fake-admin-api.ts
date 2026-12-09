@@ -1,3 +1,9 @@
+import {
+  createFakeDetectionAi,
+  type FakeDetectionAiState,
+  handleAiKeyRequest,
+  handleTenantAiRequest,
+} from './fake-detection-ai';
 import type {
   CostModel,
   PriceTable,
@@ -48,6 +54,8 @@ export interface FakeAdminState {
   fleet: FakeFleetState;
   /** O nó de cada cliente e as fontes de log (`fake-log-sources.ts`). */
   logSources: FakeLogSourcesState;
+  /** A IA nos casos de uso (`fake-detection-ai.ts`). */
+  detectionAi: FakeDetectionAiState;
 }
 
 const DAY = 86_400_000;
@@ -76,6 +84,7 @@ export function createFakeState(
     fleet: createFakeFleet(now()),
     logSources:
       options.empty === true ? { tenants: new Map(), panelAccounts: new Set() } : createFakeLogSources(now()),
+    detectionAi: createFakeDetectionAi(),
   };
   if (options.empty === true) return state;
   const at = (days: number): string => iso(new Date(now().getTime() - days * DAY));
@@ -297,6 +306,16 @@ export function handleAdminRequest(
       parts.slice(1).map(decodeURIComponent),
       body,
     );
+  }
+
+  if (first === 'ai') {
+    const handled = handleAiKeyRequest(state.detectionAi, state.email, now, method, second, body);
+    if (handled !== undefined) return handled;
+  }
+
+  if (first === 'tenants' && third === 'ai' && second !== undefined && parts.length === 3) {
+    if (!state.tenants.tenants.has(second)) return error(404, 'Cliente não encontrado.', 'tenant_not_found');
+    return handleTenantAiRequest(state.detectionAi, second, now, method, body);
   }
 
   if (

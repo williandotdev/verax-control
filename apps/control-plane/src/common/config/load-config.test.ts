@@ -436,11 +436,13 @@ describe('loadConfig (CP-01)', () => {
     expect(warningsOf(validProductionEnv)).toEqual([]);
   });
 
-  it('ROLE_ONLY cobre os cinco segredos do Terraform e só os de um papel', () => {
+  it('ROLE_ONLY cobre os seis segredos de um papel só', () => {
     const secrets = [...ROLE_ONLY.public.secrets, ...ROLE_ONLY.worker.secrets].sort();
-    // A chave da inteligência compartilhada vem do SSM da AWS (`/verax-cp/worker/SHARED_INTEL_SIGNING_KEY`); o Terraform
-    // da GCP (descontinuada) não tem o cofre dela.
+    // A chave da inteligência compartilhada e a privada do cofre da IA vêm do SSM da AWS
+    // (`/verax-cp/worker/SHARED_INTEL_SIGNING_KEY` e `/verax-cp/worker/AI_KEY_VAULT_PRIVATE_KEY`); o Terraform da GCP
+    // (descontinuada) não tem o cofre delas.
     expect(secrets).toEqual([
+      'AI_KEY_VAULT_PRIVATE_KEY',
       'CLOUDFLARE_API_TOKEN',
       'COOKIE_KEY',
       'SHARED_INTEL_SIGNING_KEY',

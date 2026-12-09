@@ -15,6 +15,7 @@ export * from './aws-wazuh-sources.js';
 export * from './cloud-accounts.js';
 export * from './cloud-credentials.js';
 export * from './cloudflare-oauth.js';
+export * from './detection-ai.js';
 export * from './detection-coverage.js';
 export * from './detection-rules.js';
 export * from './detection-tuning.js';

@@ -7,6 +7,7 @@ import type { DirectTenantCreated, TimelineStep, TimelineStepStatus } from '@/li
 import { cn } from '@/lib/cn';
 import { configurationSummary, formatDateTime, gbDayLabel } from '@/lib/format';
 import { formatCents, formatInteger } from '@/lib/numbers';
+import { TenantAiPanel } from '@/features/detection-ai/tenant-ai-panel';
 import { AmendContract, AmendmentHistory } from './amend-contract';
 import { termText } from './contract-term';
 import { ContractValueLine } from './contract-values-view';
@@ -312,6 +313,12 @@ export function TenantDetailPage() {
       {data.state !== 'deleted' && (
         <Panel title="Usuários do cliente" id="usuarios-do-cliente">
           <NodeUsers tenantId={data.id} />
+        </Panel>
+      )}
+
+      {data.state !== 'deleted' && (
+        <Panel title="IA nos casos de uso" id="ia-casos-de-uso">
+          <TenantAiPanel tenantId={data.id} />
         </Panel>
       )}
 

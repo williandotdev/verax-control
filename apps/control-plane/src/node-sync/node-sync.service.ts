@@ -29,6 +29,7 @@ import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { enrollmentHash, nodeKeyValid, sameHash } from '../enrollment/enrollment.js';
 import { COLLECTIONS } from '../firestore/collections.js';
+import { issueForSync, readForSync } from '../detection-ai/ai-session.js';
 import {
   DOCUMENT_STORE,
   type DocumentReader,
@@ -461,6 +462,10 @@ export class NodeSyncService {
       request.sharedIntel === undefined
         ? undefined
         : await tx.get(stateCollection, NODE_SYNC_SHARED_INTEL_DOC);
+    // A conversa com a IA (`detection-ai/`): só para o nó que anuncia a capacidade.
+    const detectionAiRead = respondsTo(request.capabilities, 'detection_ai')
+      ? await readForSync(tx, tenantId, now)
+      : undefined;
 
     const counts: SyncCounts = {
       unknownSources: 0,
@@ -659,6 +664,9 @@ export class NodeSyncService {
               },
             }
           : {}),
+        ...(detectionAiRead === undefined
+          ? {}
+          : { detectionAi: issueForSync(tx, tenantId, detectionAiRead, now) }),
       },
       items,
       counts,
