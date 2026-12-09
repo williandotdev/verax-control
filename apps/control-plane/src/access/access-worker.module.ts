@@ -35,6 +35,11 @@ import { FLEET_CONTROLLERS, fleetProviders } from '../fleet/fleet.module.js';
 import { FleetTickStep } from '../fleet/rollout-engine.js';
 import { MAIL_SENDER, type MailSender, mailSenderFor } from '../mail/mail-sender.js';
 import { NODE_SYNC_WORKER_CONTROLLERS, NODE_SYNC_WORKER_PROVIDERS } from '../node-sync/node-sync.module.js';
+import type { AiClientFactory } from '../detection-ai/ai-client.js';
+import {
+  DETECTION_AI_WORKER_CONTROLLERS,
+  detectionAiWorkerProviders,
+} from '../detection-ai/detection-ai.module.js';
 import { InstallationController } from '../provisioning/installation.js';
 import { NodeMailSyncController } from '../provisioning/node-mail.js';
 import { ProvisioningResumeController } from '../provisioning/provisioning-resume.js';
@@ -69,6 +74,8 @@ export interface AccessWorkerModuleOptions {
   cellCommandSink?: CellCommandSink;
   /** Só nos testes: a nuvem da frota (as VMs, a sonda e o Firebase) num dublê. */
   fleetCloud?: FleetCloud;
+  /** Só nos testes: o cliente da IA num dublê (em produção, o SDK da Anthropic; nenhum teste chama a IA de verdade). */
+  aiClientFactory?: AiClientFactory;
 }
 
 /**
@@ -86,7 +93,8 @@ export interface AccessWorkerModuleOptions {
  * (`/internal/node-enrollment/*`). Desde 22/11/2026, a revelação única também pelo responsável
  * (`POST /internal/tenants/:id/reveal-access`), que copia o acesso no console e manda ao cliente, e a sincronização do
  * nó dedicado (`POST /internal/node-sync/managed` e `/customer`, só para o cp-public, `node-sync/`), que usa as mesmas chaves do Google para
- * conferir o token do nó gerenciado.
+ * conferir o token do nó gerenciado. Desde 09/12/2026, a conversa com a IA nos casos de uso
+ * (`POST /internal/node-ai/chat`, só para o cp-public, `detection-ai/`).
  */
 @Module({})
 export class AccessWorkerModule {
@@ -105,6 +113,7 @@ export class AccessWorkerModule {
         EnrollmentCodeController,
         InternalEnrollmentController,
         ...NODE_SYNC_WORKER_CONTROLLERS,
+        ...DETECTION_AI_WORKER_CONTROLLERS,
         ...LIFECYCLE_CONTROLLERS,
         ...CELL_CONTROLLERS,
         ...FLEET_CONTROLLERS,
@@ -174,6 +183,7 @@ export class AccessWorkerModule {
         },
         WorkerCallerGuard,
         ...NODE_SYNC_WORKER_PROVIDERS,
+        ...detectionAiWorkerProviders(options.aiClientFactory),
       ],
       exports: [RevealEmailService, CellCommandPublisher, EnrollmentService],
     };

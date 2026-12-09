@@ -148,7 +148,13 @@ describe('sincronização do nó: constantes', () => {
     expect(NODE_SYNC_PROTOCOL).toBe(1);
     expect(NODE_SYNC_PATH).toBe('/v1/node-sync');
     // `cloudflare_oauth`: aceita pelo plano de controle antes de algum nó a anunciar.
-    expect(NODE_SYNC_CAPABILITIES).toEqual(['log_sources', 'users', 'cloudflare_oauth', 'shared_intel']);
+    expect(NODE_SYNC_CAPABILITIES).toEqual([
+      'log_sources',
+      'users',
+      'cloudflare_oauth',
+      'shared_intel',
+      'detection_ai',
+    ]);
   });
 
   it('os códigos por fonte e por usuário', () => {

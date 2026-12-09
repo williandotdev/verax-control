@@ -6,6 +6,7 @@ import {
   Rocket,
   Scale,
   ShieldCheck,
+  Sparkles,
   UserCog,
   Users,
   Wallet,
@@ -24,6 +25,7 @@ const NAVIGATION = [
   { to: '/simulador', label: 'Simulador de DRE', icon: Calculator },
   { to: '/clientes', label: 'Clientes', icon: Users },
   { to: '/versoes', label: 'Versões', icon: Rocket },
+  { to: '/ia', label: 'IA', icon: Sparkles },
   { to: '/textos-legais', label: 'Textos legais', icon: Scale },
 ] as const;
 

@@ -19,6 +19,7 @@ import {
   type NodePlatform,
 } from './cloud-credentials.js';
 import { cloudflareOauthConfigSchema } from './cloudflare-oauth.js';
+import { nodeSyncDetectionAiSchema } from './detection-ai.js';
 import { nodeSyncSharedIntelRequestSchema, nodeSyncSharedIntelResponseSchema } from './shared-intel.js';
 import { TENANT_ROLES, USER_STATUSES, userCreateSchema } from './users.js';
 
@@ -50,9 +51,16 @@ export const NODE_SYNC_PATH = '/v1/node-sync' as const;
  * aqui antes de algum nó a anunciar, porque o plano de controle anterior recusa a chamada inteira com uma que não
  * conhece: o plano de controle sobe antes. `cloudflare_oauth` (a seção `cloudflareOauth`) ainda não é anunciada por nó
  * nenhum. `shared_intel` (a seção `sharedIntel` do pedido e da resposta, `shared-intel.ts`): a inteligência
- * compartilhada, os indicadores confirmados do nó e a lista assinada da Verax. A próxima prevista é `plan_limits`.
+ * compartilhada, os indicadores confirmados do nó e a lista assinada da Verax. `detection_ai` (a seção `detectionAi` da
+ * resposta, `detection-ai.ts`): o token curto da conversa com a IA nos casos de uso. A próxima prevista é `plan_limits`.
  */
-export const NODE_SYNC_CAPABILITIES = ['log_sources', 'users', 'cloudflare_oauth', 'shared_intel'] as const;
+export const NODE_SYNC_CAPABILITIES = [
+  'log_sources',
+  'users',
+  'cloudflare_oauth',
+  'shared_intel',
+  'detection_ai',
+] as const;
 export type NodeSyncCapability = (typeof NODE_SYNC_CAPABILITIES)[number];
 
 /**
@@ -400,5 +408,7 @@ export const nodeSyncResponseSchema = z.strictObject({
   cloudflareOauth: cloudflareOauthConfigSchema.nullable().optional(),
   /** Só com a capacidade `shared_intel`: se o nó deve mandar os indicadores dele e a lista assinada mais nova. */
   sharedIntel: nodeSyncSharedIntelResponseSchema.optional(),
+  // A conversa com a IA nos casos de uso (`detection-ai.ts`): só para quem anuncia `detection_ai`; `null`, desligada.
+  detectionAi: nodeSyncDetectionAiSchema.nullable().optional(),
 });
 export type NodeSyncResponse = z.infer<typeof nodeSyncResponseSchema>;

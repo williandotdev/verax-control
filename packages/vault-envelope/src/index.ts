@@ -3,6 +3,7 @@
  * plano de controle, que cifra para o nó o que o responsável cadastra no console. O `@verax/shared` continua sem nada
  * disso, porque também vai para o navegador.
  */
+export { AI_API_KEY_PATTERN, aiKeyLabel, openAiKey, sealAiKey } from './ai-key.js';
 export {
   CLOUDFLARE_OAUTH_SEAL_USES,
   CLOUDFLARE_OAUTH_TOKEN_MAX_LENGTH,
