@@ -20,6 +20,8 @@
 !apps/api/prisma.config.ts
 !apps/api/prisma
 !apps/api/src
+# A tabela de cidade por endereço IP gerada na máquina (fora do git): a imagem a baixa com o SHA-256 fixado.
+apps/api/src/geo/data/ip-city.bin.gz
 !apps/control-plane/package.json
 !apps/control-plane/tsconfig*.json
 !apps/control-plane/nest-cli.json
