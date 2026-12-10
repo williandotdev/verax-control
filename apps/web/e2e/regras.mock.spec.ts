@@ -117,7 +117,10 @@ test.describe('casos de uso (modo mock)', () => {
     await expect(
       page.getByRole('heading', { name: 'Cobertura: o que as regras sabem detectar' }),
     ).toBeVisible();
+    // A tabela da cobertura começa fechada (10/12/2026): abre pelo trecho "Ver a cobertura".
     const table = page.getByRole('table', { name: 'Cobertura de detecção por tática do MITRE ATT&CK' });
+    await expect(table).toBeHidden();
+    await page.getByText(/^Ver a cobertura \(\d+ de 14 táticas cobertas\)$/).click();
     await expect(table.getByRole('row')).toHaveCount(15);
     // A regra exclusiva de força bruta no login (T1110.003) cai em Acesso a credenciais.
     await expect(table.getByRole('row', { name: /Acesso a credenciais/ })).toContainText('T1110.003');
