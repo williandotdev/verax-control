@@ -95,7 +95,10 @@ for (const theme of THEMES) {
       await page.getByLabel('Razão social').fill('Cliente Demo D Ltda');
       await page.getByLabel('CNPJ').fill('11.222.333/0001-81');
       await page.getByLabel('E-mail do administrador do cliente').fill('admin@cliente-demo-d.example');
-      await page.getByLabel('Subdomínio').fill('cliente-demo-d');
+      await page.getByLabel('Slug (id interno)').fill('cliente-demo-d');
+      // O endereço sem o nome do cliente: o "Gerar" sorteia o subdomínio público.
+      await page.getByRole('button', { name: 'Gerar' }).click();
+      await expect(page.getByLabel('Subdomínio público')).toHaveValue(/^[a-z][a-z0-9]{7}$/);
       await page.getByRole('radio', { name: 'Infraestrutura da Verax' }).check();
       await page.getByRole('button', { name: 'Calcular a cotação' }).click();
       await expect(page.getByRole('region', { name: 'Cotação de referência' })).toContainText('R$ 1.500,00');
@@ -171,7 +174,7 @@ for (const theme of THEMES) {
       await page.getByLabel('Razão social').fill('Cliente Demo H Ltda');
       await page.getByLabel('CNPJ').fill('11.222.333/0001-81');
       await page.getByLabel('E-mail do administrador do cliente').fill('admin@cliente-demo-h.example');
-      await page.getByLabel('Subdomínio').fill('cliente-demo-h');
+      await page.getByLabel('Slug (id interno)').fill('cliente-demo-h');
       // Sem escolher onde roda: o problema no grupo, com o foco pelo resumo.
       await page.getByRole('button', { name: 'Calcular a cotação' }).click();
       await expect(page.getByRole('alert').first()).toContainText('Escolha onde o ambiente roda');

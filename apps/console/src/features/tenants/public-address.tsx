@@ -1,4 +1,4 @@
-import { Globe } from 'lucide-react';
+import { Globe, Shuffle } from 'lucide-react';
 import { useId, useState } from 'react';
 import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -42,7 +42,8 @@ function subdomainProblem(value: string, current: string): string | undefined {
  * O endereço público do cliente: o subdomínio do painel e da API (separado do slug, o id interno), os dois endereços
  * para copiar, os anteriores e o registro de um subdomínio novo. O registro só grava no plano de controle: o DNS, o
  * túnel, a pasta do painel e a configuração do nó já têm de atender o endereço novo (o runbook
- * docs/runbooks/subdominio-publico.md); daí em diante o "Entrar", os e-mails e a frota usam o novo.
+ * docs/runbooks/subdominio-publico.md); daí em diante o "Entrar", os e-mails e a frota usam o novo. O "Gerar" sorteia
+ * um livre (o mesmo do cadastro), para preparar a infraestrutura com ele antes de registrar.
  */
 export function PublicAddressPanel({ tenant }: { tenant: TenantDetail }) {
   const ids = useId();
@@ -54,6 +55,7 @@ export function PublicAddressPanel({ tenant }: { tenant: TenantDetail }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>();
   const [done, setDone] = useState<PublicSubdomainRecorded>();
+  const [generating, setGenerating] = useState(false);
   const problem = subdomainProblem(value, tenant.publicSubdomain);
   const sameAsSlug = tenant.publicSubdomain === tenant.slug;
 
@@ -63,6 +65,20 @@ export function PublicAddressPanel({ tenant }: { tenant: TenantDetail }) {
     setValue('');
     setTouched(false);
     setError(undefined);
+  }
+
+  async function generate(): Promise<void> {
+    setGenerating(true);
+    setError(undefined);
+    try {
+      const { subdomain } = await tenantsApi.suggestPublicSubdomain();
+      setValue(subdomain);
+      setTouched(true);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setGenerating(false);
+    }
   }
 
   async function record(confirmSlug: string): Promise<void> {
@@ -159,23 +175,34 @@ export function PublicAddressPanel({ tenant }: { tenant: TenantDetail }) {
             <label htmlFor={`${ids}-novo`} className="text-sm font-medium">
               Novo subdomínio público
             </label>
-            <input
-              id={`${ids}-novo`}
-              className="h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm"
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={16}
-              value={value}
-              disabled={confirming || saving}
-              aria-invalid={(touched && problem !== undefined) || fieldError !== undefined}
-              aria-describedby={`${ids}-novo-dica`}
-              onChange={(event) => {
-                setValue(event.target.value.trim().toLowerCase());
-                setError(undefined);
-              }}
-              onBlur={() => setTouched(true)}
-            />
+            <div className="flex gap-2">
+              <input
+                id={`${ids}-novo`}
+                className="h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 font-mono text-sm"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={16}
+                value={value}
+                disabled={confirming || saving}
+                aria-invalid={(touched && problem !== undefined) || fieldError !== undefined}
+                aria-describedby={`${ids}-novo-dica`}
+                onChange={(event) => {
+                  setValue(event.target.value.trim().toLowerCase());
+                  setError(undefined);
+                }}
+                onBlur={() => setTouched(true)}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void generate()}
+                disabled={confirming || saving || generating}
+              >
+                <Shuffle aria-hidden />
+                {generating ? 'Gerando…' : 'Gerar'}
+              </Button>
+            </div>
             <p id={`${ids}-novo-dica`} className="text-xs text-muted-foreground">
               {fieldError ??
                 (touched && problem !== undefined ? problem : 'Ex.: k7q2m9xa (sem o nome do cliente).')}

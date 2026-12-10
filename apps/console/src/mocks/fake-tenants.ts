@@ -40,6 +40,8 @@ export interface FakeTenantsState {
   withoutInstaller?: boolean;
   /** A senha temporária no cofre já venceu (a revelação responde `password_expired`, sem marcar nada). */
   bootstrapExpired?: boolean;
+  /** O que o "Gerar" devolve, em ordem (os testes fixam); acabou a lista, um sorteio como o do cp-admin. */
+  suggestions?: string[];
 }
 
 export interface FakeResponse {
@@ -509,7 +511,38 @@ function urlsOf(subdomain: string): { panelUrl: string; apiUrl: string } {
   };
 }
 
-/** O nome já é de um cliente: o slug, o subdomínio público ou um anterior (o registro `slugs/{rótulo}`). */
+/** Qualquer cliente já tem o nome: o slug, o subdomínio público ou um anterior (o registro `slugs/{rótulo}`). */
+function labelTaken(state: FakeTenantsState, label: string): boolean {
+  return [...state.tenants.values()].some(
+    (tenant) =>
+      tenant.slug === label ||
+      tenant.publicSubdomain === label ||
+      tenant.previousPublicSubdomains.some((entry) => entry.subdomain === label),
+  );
+}
+
+/** Um sorteio no formato do cp-admin (uma letra e sete letras ou dígitos), com o gerador do navegador. */
+function drawPublicSubdomain(): string {
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const alphabet = `${letters}0123456789`;
+  const values = crypto.getRandomValues(new Uint32Array(8));
+  return [...values]
+    .map((value, index) => (index === 0 ? letters : alphabet).charAt(value % (index === 0 ? 26 : 36)))
+    .join('');
+}
+
+/** `GET .../public-subdomain/suggestion`: o "Gerar" do cadastro, um nome livre e fora da lista reservada. */
+function suggestPublicSubdomain(state: FakeTenantsState): FakeResponse {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = state.suggestions?.shift() ?? drawPublicSubdomain();
+    if (!RESERVED.has(candidate) && !labelTaken(state, candidate)) {
+      return { status: 200, body: { subdomain: candidate } };
+    }
+  }
+  return error(503, 'Nenhum subdomínio livre no sorteio. Tente de novo.', 'suggestion_unavailable');
+}
+
+/** O nome já é de outro cliente: o slug, o subdomínio público ou um anterior (o registro `slugs/{rótulo}`). */
 function labelTakenByOther(state: FakeTenantsState, tenant: TenantDetail, label: string): boolean {
   return [...state.tenants.values()].some(
     (other) =>
@@ -1003,6 +1036,9 @@ export function handleTenantsRequest(
     };
   }
   if (second === undefined && method === 'POST') return create(state, table, tableVersion, now, body);
+  if (second === 'public-subdomain' && third === 'suggestion' && method === 'GET') {
+    return suggestPublicSubdomain(state);
+  }
   if (second === undefined) return error(404, 'Recurso não encontrado', 'not_found');
 
   const tenant = state.tenants.get(second);
@@ -1065,6 +1101,12 @@ function create(
   }
   const slug = typeof body['slug'] === 'string' ? body['slug'] : '';
   if (slug !== '' && !SLUG_PATTERN.test(slug)) issues.push({ path: 'slug', message: 'subdomínio inválido' });
+  // O subdomínio público: ausente ou igual ao slug, o endereço é o slug.
+  const requested = body['publicSubdomain'];
+  if (requested !== undefined && (typeof requested !== 'string' || !SLUG_PATTERN.test(requested))) {
+    issues.push({ path: 'publicSubdomain', message: 'subdomínio inválido' });
+  }
+  const publicSubdomain = typeof requested === 'string' && requested !== '' ? requested : slug;
   const email = typeof body['adminEmail'] === 'string' ? body['adminEmail'] : '';
   if (email !== '' && !email.includes('@')) {
     issues.push({ path: 'adminEmail', message: 'Endereço de e-mail inválido' });
@@ -1085,7 +1127,11 @@ function create(
   const key = String(body['idempotencyKey']);
   const existing = state.tenants.get(key);
   if (existing !== undefined) {
-    if (existing.slug !== slug || existing.hosting !== hosting) {
+    if (
+      existing.slug !== slug ||
+      existing.hosting !== hosting ||
+      existing.publicSubdomain !== publicSubdomain
+    ) {
       return error(
         409,
         'Este cadastro já foi usado para outro cliente. Recarregue a página para começar um cadastro novo.',
@@ -1114,17 +1160,20 @@ function create(
     };
   }
   // O registro é um só para slugs e endereços públicos: um nome de qualquer cliente bloqueia o cadastro.
-  const taken = [...state.tenants.values()].some(
-    (tenant) =>
-      tenant.slug === slug ||
-      tenant.publicSubdomain === slug ||
-      tenant.previousPublicSubdomains.some((entry) => entry.subdomain === slug),
-  );
-  if (taken || RESERVED.has(slug)) {
+  if (labelTaken(state, slug) || RESERVED.has(slug)) {
     return error(409, 'Este subdomínio não está disponível.', 'slug_unavailable', {
       issues: [{ path: 'slug', message: 'Este subdomínio não está disponível. Escolha outro.' }],
     });
   }
+  if (publicSubdomain !== slug && (labelTaken(state, publicSubdomain) || RESERVED.has(publicSubdomain))) {
+    return error(
+      409,
+      'Este subdomínio não está disponível: é de outro cliente ou reservado.',
+      'public_subdomain_unavailable',
+      { issues: [{ path: 'publicSubdomain', message: 'Este subdomínio não está disponível. Gere outro.' }] },
+    );
+  }
+  const address = { publicSubdomain, urls: urlsOf(publicSubdomain) };
   if (table === undefined || tableVersion === undefined) {
     return error(409, 'Nenhuma tabela de preços vigente.', 'pricing_table_missing');
   }
@@ -1173,6 +1222,7 @@ function create(
   if (hosting === 'customer') {
     // No cliente: nasce esperando a instalação, sem passos, sem endereços da Verax e sem pedir nada ao worker.
     const { urls: _urls, ...rest } = base(key, slug, String(body['companyName']).trim(), at);
+    rest.publicSubdomain = publicSubdomain;
     state.tenants.set(
       key,
       withActions(
@@ -1211,6 +1261,7 @@ function create(
   const pending = withActions(
     {
       ...base(key, slug, String(body['companyName']).trim(), at),
+      ...address,
       createdAt: now.toISOString(),
       stateUpdatedAt: now.toISOString(),
       adminEmail: email.trim(),

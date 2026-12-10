@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { generatePublicSubdomain } from '../apps/control-plane/src/tenants/public-subdomain.ts';
 import { PANEL_DOMAIN, tenantFromHostname } from '../apps/web/src/lib/tenant-address.ts';
 import {
   findHeaderRulesLine,
@@ -139,6 +140,28 @@ describe('viewer-request: o cliente sai do Host', () => {
       }
     }
     assert.ok(accepted >= 5);
+  });
+
+  it('o subdomínio público sorteado pelo console vai à pasta dele, com a CSP da API dele', () => {
+    const next = random(20261210);
+    const labels = [
+      ...Array.from({ length: 500 }, () => generatePublicSubdomain((max) => Math.floor(next() * max))),
+      ...Array.from({ length: 100 }, () => generatePublicSubdomain()),
+      generatePublicSubdomain(() => 0),
+      generatePublicSubdomain((max) => max - 1),
+    ];
+    for (const label of labels) {
+      const host = `${label}.${PANEL_DOMAIN}`;
+      assert.equal(tenantFromHostname(host), label, host);
+      assert.equal(onRequest(host, '/login').uri, `/sites/${label}/index.html`, host);
+      assert.equal(
+        onRequest(host, '/assets/index-Cb2-6kEa.js').uri,
+        `/sites/${label}/assets/index-Cb2-6kEa.js`,
+      );
+    }
+    const [label] = labels;
+    const csp = onResponse(`${label}.${PANEL_DOMAIN}`, '/').headers['content-security-policy'].value;
+    assert.ok(csp.includes(`connect-src 'self' https://api-${label}.veraxsistemas.com.br;`), csp);
   });
 
   it('sem Host, 404', () => {

@@ -24,6 +24,7 @@ import type {
   EnrollmentCodeIssued,
   enrollmentCodeRequestSchema,
   PublicSubdomainRecorded,
+  PublicSubdomainSuggestion,
   publicSubdomainRequestSchema,
   revealAccessRequestSchema,
   TenantAction,
@@ -104,6 +105,7 @@ describe('contrato com as telas do console', () => {
     expectTypeOf<TenantAction>().toEqualTypeOf<Console.TenantAction>();
     expectTypeOf<Json<ContractAmendmentResult>>().toEqualTypeOf<Console.ContractAmendmentResult>();
     expectTypeOf<Json<PublicSubdomainRecorded>>().toEqualTypeOf<Console.PublicSubdomainRecorded>();
+    expectTypeOf<PublicSubdomainSuggestion>().toEqualTypeOf<Console.PublicSubdomainSuggestion>();
     // O login próprio: a troca do aplicativo e os códigos de recuperação.
     expectTypeOf<TotpEnrollmentView>().toEqualTypeOf<Console.TotpEnrollment>();
     expectTypeOf<

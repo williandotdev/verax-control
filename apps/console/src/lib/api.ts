@@ -37,6 +37,7 @@ import type {
   PriceTable,
   PublicSubdomainRecorded,
   PublicSubdomainRequest,
+  PublicSubdomainSuggestion,
   PublishResult,
   SimulationRequest,
   SimulationResult,
@@ -216,6 +217,9 @@ export const tenantsApi = {
   get: (id: string): Promise<TenantDetail> => request('GET', `${TENANTS}/${encodeURIComponent(id)}`),
   preview: (hosting: Hosting, configuration: DirectConfiguration): Promise<DirectTenantPreview> =>
     request('POST', `${TENANTS}/preview`, { hosting, configuration }),
+  /** O "Gerar" do cadastro: um subdomínio público sorteado e livre agora (o cadastro confere de novo). */
+  suggestPublicSubdomain: (): Promise<PublicSubdomainSuggestion> =>
+    request('GET', `${TENANTS}/public-subdomain/suggestion`),
   installation: (id: string): Promise<TenantInstallation> =>
     request('GET', `${TENANTS}/${encodeURIComponent(id)}/installation`),
   /** O código de instalação de uso único da VM do cliente: volta uma vez, e o console não o guarda. */

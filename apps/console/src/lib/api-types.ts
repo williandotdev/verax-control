@@ -570,6 +570,11 @@ export interface PublicSubdomainRequest {
   confirmSlug: string;
 }
 
+/** `GET /v1/admin/tenants/public-subdomain/suggestion`: um subdomínio público sorteado, livre agora (não reservado). */
+export interface PublicSubdomainSuggestion {
+  subdomain: string;
+}
+
 /** `POST /v1/admin/tenants/:id/public-subdomain`: o endereço gravado (`changed: false` se já era o de agora). */
 export interface PublicSubdomainRecorded {
   publicSubdomain: string;
@@ -701,6 +706,8 @@ export interface DirectTenantRequest {
   cnpj: string;
   adminEmail: string;
   slug: string;
+  /** O subdomínio público (o "Gerar"); ausente ou igual ao slug, o endereço é o slug. */
+  publicSubdomain?: string;
   hosting: Hosting;
   configuration: DirectConfiguration;
   /** O contratado; ausente, vale a referência da tabela. */

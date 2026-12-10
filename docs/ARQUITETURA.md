@@ -235,6 +235,14 @@ e em todo link que o cliente compartilha. Desde 10/12/2026, o endereço é o **s
   `tenant.public_subdomain_changed` (de e para) e, na recusa, `tenant.public_subdomain_refused` com o motivo. Nada sai
   do plano de controle: na AWS ele não tem permissão no DNS, no túnel, no bucket dos painéis nem no SSM, e o node.conf
   de um nó instalado só muda pelo instalador.
+- **O sorteio ("Gerar"):** `GET /v1/admin/tenants/public-subdomain/suggestion` devolve um rótulo de 8 caracteres
+  (`[a-z][a-z0-9]{7}`, o `randomInt` do `node:crypto`, `tenants/public-subdomain.ts`), conferido contra os reservados,
+  os rótulos da Verax e o registro, em até 10 sorteios (depois, 503 `suggestion_unavailable`). Sem traço, cabe no
+  `isTenantSlug` do painel e na função da CloudFront. A sugestão não reserva o nome: quem garante a unicidade é a
+  transação do cadastro ou do registro, e o conflito volta como 409 no campo, para o console gerar outro.
+- **Cliente novo:** o cadastro do console leva `publicSubdomain` (o campo **Subdomínio público**, com o **Gerar**);
+  vazio, o endereço é o slug. Na GCP, o provisionamento já cria o DNS, o túnel e o domínio do site por ele; na AWS, a
+  instalação à mão usa o mesmo rótulo (`docs/runbooks/subdominio-publico.md`, "Cliente novo").
 - **Célula:** fica com o slug. A API da célula amarra o `Host` `api-<slug>` ao cliente pela `TenantHost` (CE-01), e o
   schema recusa `publicSubdomain` num cliente com `placement`.
 - **Isolamento:** nenhuma rota do painel de um cliente mostra o subdomínio de outro. O nó só conhece o próprio endereço

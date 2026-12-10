@@ -69,6 +69,11 @@ export const directTenantRequestSchema = z.strictObject({
   cnpj: cnpjInputSchema,
   adminEmail: adminEmailSchema,
   slug: slugInputSchema,
+  /**
+   * O subdomínio público (o endereço do painel e da API), em geral o sorteado pelo "Gerar" do console
+   * (`GET /v1/admin/tenants/public-subdomain/suggestion`). Ausente ou igual ao slug, o endereço é o slug.
+   */
+  publicSubdomain: slugInputSchema.optional(),
   hosting: hostingSchema,
   configuration: directConfigurationSchema,
   /**
@@ -125,6 +130,14 @@ export const tenantActionSchemas = {
  * mudar nada (a repetição do registro). O próprio slug volta o endereço ao slug.
  */
 export const publicSubdomainRequestSchema = z.strictObject({ subdomain: slugInputSchema, confirmSlug });
+
+/**
+ * `GET /v1/admin/tenants/public-subdomain/suggestion`: um subdomínio público sorteado, livre no momento da resposta. A
+ * sugestão não reserva o nome: o cadastro o toma na transação dele.
+ */
+export interface PublicSubdomainSuggestion {
+  subdomain: string;
+}
 
 /** `POST /v1/admin/tenants/:id/public-subdomain`: o endereço gravado. */
 export interface PublicSubdomainRecorded {
