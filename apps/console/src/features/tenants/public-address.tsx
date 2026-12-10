@@ -9,12 +9,29 @@ import { ConfirmBySlug } from './confirm-by-slug';
 import { CopyValue } from './copy-value';
 import { useInvalidateTenants } from './queries';
 
-/** A regra do subdomínio (a mesma do plano de controle e do painel): 3 a 16, minúsculas, dígitos e hífen. */
-const SUBDOMAIN_PATTERN = /^[a-z][a-z0-9-]{1,14}[a-z0-9]$/;
+/**
+ * A regra do subdomínio (a mesma do plano de controle e do `isTenantSlug` do painel): de 3 a 16 caracteres, letra no
+ * começo, minúsculas, dígitos e hífen (nunca no fim) e sem `--` nas posições 3 e 4. Caractere a caractere, sem regex
+ * sobre o que foi digitado.
+ */
+function isSubdomain(value: string): boolean {
+  if (value.length < 3 || value.length > 16) return false;
+  if (value.slice(2, 4) === '--') return false;
+  const last = value.length - 1;
+  for (let index = 0; index <= last; index += 1) {
+    const char = value.charAt(index);
+    if (char >= 'a' && char <= 'z') continue;
+    if (index === 0) return false;
+    if (char >= '0' && char <= '9') continue;
+    if (char === '-' && index !== last) continue;
+    return false;
+  }
+  return true;
+}
 
 function subdomainProblem(value: string, current: string): string | undefined {
   if (value === '') return 'Digite o subdomínio público novo.';
-  if (!SUBDOMAIN_PATTERN.test(value) || value.slice(2, 4) === '--') {
+  if (!isSubdomain(value)) {
     return 'De 3 a 16 caracteres: letras minúsculas, números e hífen, começando por letra e sem hífen no fim.';
   }
   if (value === current) return 'Este já é o subdomínio público do cliente.';
