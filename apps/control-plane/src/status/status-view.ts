@@ -1,5 +1,10 @@
 import { tenantUrls, type TenantDomainSettings } from '../access/tenant-urls.js';
-import { hostingOf, type TenantRecord, type TenantState } from '../tenants/tenant.schema.js';
+import {
+  hostingOf,
+  publicSubdomainOf,
+  type TenantRecord,
+  type TenantState,
+} from '../tenants/tenant.schema.js';
 
 /**
  * Os passos do provisionamento na ordem do plano (§4c), com a estimativa de minutos até o ambiente ficar pronto a
@@ -95,7 +100,7 @@ export function buildStatusView(
     };
   }
   const ready = READY_STATES.has(tenant.state);
-  const urls = ready ? tenantUrls(tenant.slug, domains) : { panelUrl: null, apiUrl: null };
+  const urls = ready ? tenantUrls(publicSubdomainOf(tenant), domains) : { panelUrl: null, apiUrl: null };
   const progress =
     tenant.state === 'provisioning'
       ? progressOf(tenant, tenant.provisioning?.step)

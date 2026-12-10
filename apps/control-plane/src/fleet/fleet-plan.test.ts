@@ -96,6 +96,21 @@ describe('plano da frota', () => {
     ]);
   });
 
+  it('o dedicado com subdomínio público: a API e o site do painel são os do endereço; o rótulo e a VM, os do slug', () => {
+    const plan = buildFleetPlan(
+      [],
+      [tenant('cliente-demo-a', 'active', { publicSubdomain: 'k3m9q2xa' })],
+      HOSTS,
+    );
+    expect(plan.nodes).toHaveLength(1);
+    expect(plan.nodes[0]?.label).toBe('cliente-demo-a');
+    expect(plan.nodes[0]?.target).toMatchObject({ instance: 'vx-cliente-demo-a' });
+    expect(plan.nodes[0]?.apiOrigin).toBe('https://api-k3m9q2xa.veraxsistemas.com.br');
+    expect(plan.nodes[0]?.panels).toEqual([
+      { project: 'projeto-paineis', siteId: 'vxc-cliente-demo-a-a1b2c3', slug: 'k3m9q2xa' },
+    ]);
+  });
+
   it('célula fechada ou sem a VM no registro fica fora', () => {
     const staff = { project: 'projeto-paineis', siteId: 'verax-control-verax', slug: 'verax' };
     const plan = buildFleetPlan(

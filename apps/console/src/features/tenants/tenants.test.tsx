@@ -113,10 +113,10 @@ describe('clientes', () => {
     expect(confirm).toHaveTextContent('Nenhuma cobrança é feita pela Stripe');
     const create = within(confirm).getByRole('button', { name: 'Criar e provisionar' });
     expect(create).toBeDisabled();
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-x');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-x');
     expect(create).toBeDisabled();
-    await user.clear(within(confirm).getByLabelText(/Digite o subdomínio/));
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-d');
+    await user.clear(within(confirm).getByLabelText(/Digite o slug/));
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-d');
     await user.click(create);
 
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/clientes\/[0-9A-Z]{26}$/));
@@ -203,7 +203,7 @@ describe('clientes', () => {
     );
     // Confirmando, os campos ficam só para leitura.
     expect(within(recalculated).getByLabelText('Valor por GB/dia adicional')).toBeDisabled();
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-h');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-h');
     await user.click(within(confirm).getByRole('button', { name: 'Criar e provisionar' }));
 
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/clientes\/[0-9A-Z]{26}$/));
@@ -263,7 +263,7 @@ describe('clientes', () => {
     await user.click(screen.getByRole('button', { name: 'Calcular a cotação' }));
     await screen.findByRole('region', { name: 'Cotação de referência' });
     await user.click(screen.getByRole('button', { name: 'Revisar e confirmar…' }));
-    await user.type(screen.getByLabelText(/Digite o subdomínio/), 'cliente-demo-b');
+    await user.type(screen.getByLabelText(/Digite o slug/), 'cliente-demo-b');
     await user.click(screen.getByRole('button', { name: 'Criar e provisionar' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('slug');
@@ -289,7 +289,7 @@ describe('clientes', () => {
     await user.click(screen.getByRole('button', { name: 'Calcular a cotação' }));
     await screen.findByRole('region', { name: 'Cotação de referência' });
     await user.click(screen.getByRole('button', { name: 'Revisar e confirmar…' }));
-    await user.type(screen.getByLabelText(/Digite o subdomínio/), 'cliente-demo-f');
+    await user.type(screen.getByLabelText(/Digite o slug/), 'cliente-demo-f');
     await user.click(screen.getByRole('button', { name: 'Criar e provisionar' }));
 
     expect(await screen.findByText(/o provisionamento não começou/)).toHaveTextContent(
@@ -299,7 +299,7 @@ describe('clientes', () => {
 
     state.tenants.workerDown = false;
     await user.click(screen.getByRole('button', { name: 'Iniciar provisionamento…' }));
-    await user.type(screen.getByLabelText(/Digite o subdomínio/), 'cliente-demo-f');
+    await user.type(screen.getByLabelText(/Digite o slug/), 'cliente-demo-f');
     await user.click(screen.getByRole('button', { name: 'Confirmar: iniciar provisionamento' }));
     expect(
       await screen.findByText('Provisionamento iniciado: o primeiro passo está na fila.'),
@@ -323,7 +323,7 @@ describe('clientes', () => {
     await user.click(within(provisioning).getByRole('button', { name: 'Retomar provisionamento…' }));
     const confirm = within(provisioning).getByRole('button', { name: 'Confirmar: retomar provisionamento' });
     expect(confirm).toBeDisabled();
-    await user.type(within(provisioning).getByLabelText(/Digite o subdomínio/), 'cliente-demo-a');
+    await user.type(within(provisioning).getByLabelText(/Digite o slug/), 'cliente-demo-a');
     await user.click(confirm);
     expect(await within(provisioning).findByText(/O cp-worker não respondeu/)).toBeInTheDocument();
 
@@ -344,7 +344,7 @@ describe('clientes', () => {
 
     await user.click(within(lifecycle).getByRole('button', { name: 'Suspender…' }));
     expect(within(lifecycle).getByText(/A VM do cliente para/)).toBeInTheDocument();
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: suspender' }));
     expect(
       await within(lifecycle).findByText('Cliente suspenso: a VM está sendo parada.'),
@@ -352,7 +352,7 @@ describe('clientes', () => {
     await waitFor(() => expect(screen.getAllByText('Suspenso').length).toBeGreaterThan(0));
 
     await user.click(await within(lifecycle).findByRole('button', { name: 'Reativar…' }));
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: reativar' }));
     expect(
       await within(lifecycle).findByText('Cliente reativado: a VM está sendo ligada.'),
@@ -361,20 +361,20 @@ describe('clientes', () => {
     // Cancelar no fim do contrato: marcado, o cliente segue ativo.
     await user.click(await within(lifecycle).findByRole('button', { name: 'Cancelar contrato…' }));
     await user.type(within(lifecycle).getByLabelText('Cancelar em'), '2027-01-31');
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: cancelar contrato' }));
     expect(await within(lifecycle).findByText(/Cancelamento marcado para 31\/01\/2027/)).toBeInTheDocument();
     expect(await within(lifecycle).findByText('Cancelamento marcado')).toBeInTheDocument();
 
     // Agora: cancelado, com a exportação e o apagar agora.
     await user.click(within(lifecycle).getByRole('button', { name: 'Cancelar contrato…' }));
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: cancelar contrato' }));
     expect(await within(lifecycle).findByText(/Contrato cancelado/)).toBeInTheDocument();
 
     await user.click(await within(lifecycle).findByRole('button', { name: 'Exportar dados…' }));
     await user.type(within(lifecycle).getByLabelText('Backup'), 'postgres/verax-20261105T030000Z.dump');
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: exportar dados' }));
     const link = await within(lifecycle).findByRole('link', {
       name: /^https:\/\/storage\.googleapis\.com\/projeto-dos-nos-demo-vx-contrato-ativo-backups\//,
@@ -383,7 +383,7 @@ describe('clientes', () => {
 
     await user.click(within(lifecycle).getByRole('button', { name: 'Apagar agora…' }));
     expect(within(lifecycle).getByText(/Não tem volta/)).toBeInTheDocument();
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: apagar agora' }));
     expect(await within(lifecycle).findByText('A exclusão começou.')).toBeInTheDocument();
   });
@@ -430,7 +430,7 @@ describe('clientes', () => {
     const { user } = renderConsole(`/clientes/${PENDING_ID}`, state);
     const provisioning = await screen.findByRole('region', { name: 'Provisionamento' });
     await user.click(within(provisioning).getByRole('button', { name: 'Iniciar provisionamento…' }));
-    await user.type(within(provisioning).getByLabelText(/Digite o subdomínio/), 'cliente-demo-c');
+    await user.type(within(provisioning).getByLabelText(/Digite o slug/), 'cliente-demo-c');
     await user.click(
       within(provisioning).getByRole('button', { name: 'Confirmar: iniciar provisionamento' }),
     );
@@ -458,7 +458,7 @@ describe('clientes', () => {
     expect(confirm).toHaveTextContent('Infraestrutura do cliente');
     expect(confirm).toHaveTextContent('Nada é criado na infraestrutura da Verax');
     expect(confirm).not.toHaveTextContent(/GCP|Google/);
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-g');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-g');
     await user.click(within(confirm).getByRole('button', { name: 'Criar o cliente' }));
 
     await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/clientes\/[0-9A-Z]{26}$/));
@@ -539,7 +539,7 @@ describe('clientes', () => {
     expect(within(lifecycle).queryByRole('button', { name: 'Suspender…' })).not.toBeInTheDocument();
     await user.click(within(lifecycle).getByRole('button', { name: 'Cancelar contrato…' }));
     expect(within(lifecycle).getByText(/Só registra o fim do contrato/)).toBeInTheDocument();
-    await user.type(within(lifecycle).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(lifecycle).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(within(lifecycle).getByRole('button', { name: 'Confirmar: cancelar contrato' }));
     expect(await within(lifecycle).findByText(/Contrato cancelado/)).toBeInTheDocument();
     // Cancelado: não há comando a gerar.
@@ -561,7 +561,7 @@ describe('clientes', () => {
     expect(command).not.toHaveTextContent('O ambiente já está instalado');
     const confirm = within(command).getByRole('button', { name: 'Confirmar: gerar comando' });
     expect(confirm).toBeDisabled();
-    await user.type(within(command).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(command).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(confirm);
 
     const generated = await within(command).findByLabelText('Comando de instalação gerado');
@@ -600,7 +600,7 @@ describe('clientes', () => {
     const command = within(installation).getByRole('region', { name: '3. Comando de instalação' });
     await user.click(await within(command).findByRole('button', { name: 'Gerar comando…' }));
     expect(command).toHaveTextContent('O ambiente já está instalado');
-    await user.type(within(command).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(command).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(within(command).getByRole('button', { name: 'Confirmar: gerar comando' }));
     expect(await within(command).findByLabelText('Comando de instalação gerado')).toBeInTheDocument();
     expect(command).toHaveTextContent('A VM anterior deixou de valer');
@@ -663,7 +663,7 @@ describe('clientes', () => {
     const { user } = renderConsole(`/clientes/${CUSTOMER_ID}`, state);
     const command = await screen.findByRole('region', { name: '3. Comando de instalação' });
     await user.click(await within(command).findByRole('button', { name: 'Gerar comando…' }));
-    await user.type(within(command).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(command).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     state.tenants.workerDown = true;
     await user.click(within(command).getByRole('button', { name: 'Confirmar: gerar comando' }));
     expect(await within(command).findByRole('alert')).toHaveTextContent('O cp-worker não respondeu');

@@ -22,6 +22,8 @@ import { readReleaseManifest } from '../provisioning/release-manifest.js';
 import {
   hostingOf,
   type LifecycleRunKind,
+  publicSubdomainOf,
+  publicSubdomainsHeldBy,
   type Tenant,
   type TenantRecord,
 } from '../tenants/tenant.schema.js';
@@ -131,7 +133,7 @@ async function destroyEnv(
     nodeVersion,
     apis.releaseKeys,
   );
-  const hosts = tenantHosts(tenant.slug, settings);
+  const hosts = tenantHosts(publicSubdomainOf(tenant), settings);
   const subnetCidr = tenant.resources?.subnetCidr;
   const adminEmail = tenant.adminEmail;
   if (subnetCidr === undefined || adminEmail === undefined)
@@ -335,13 +337,17 @@ export class DeletionCloudflareStep extends BaseDeletionStep {
     if (found !== undefined) tunnels.add(found.id);
     for (const id of tunnels) await cloudflare.deleteTunnel(id);
 
-    const { apiHost, panelHost } = tenantHosts(tenant.slug, settings);
+    // Os endereços de todos os rótulos públicos deste cliente (o de agora e os anteriores):
+    // todos ficam tomados por ele em `slugs/{rótulo}`, então nenhum é de outro cliente.
+    const hosts = publicSubdomainsHeldBy(tenant).map((label) => tenantHosts(label, settings));
     const ours = (name: string): boolean => {
       const host = name.replace(/\.$/, '').toLowerCase();
-      return host === apiHost || host === panelHost || host.endsWith(`.${panelHost}`);
+      return hosts.some(
+        ({ apiHost, panelHost }) => host === apiHost || host === panelHost || host.endsWith(`.${panelHost}`),
+      );
     };
     const ids = new Set(tenant.resources?.dnsRecordIds ?? []);
-    for (const host of [apiHost, panelHost]) {
+    for (const host of hosts.flatMap(({ apiHost, panelHost }) => [apiHost, panelHost])) {
       for (const record of await cloudflare.listDnsRecordsByName(host)) ids.add(record.id);
     }
     let records = 0;
@@ -396,8 +402,12 @@ export class DeletionFirebaseStep extends BaseDeletionStep {
     ) {
       throw new DefinitiveStepError('firebase_site_not_owned');
     }
-    const { panelHost } = tenantHosts(tenant.slug, settings);
-    const domain = await this.apis.firebase.deleteCustomDomain(project, siteId, panelHost);
+    // O domínio de cada rótulo público deste cliente (um anterior pode ter ficado conectado ao site).
+    let domain = false;
+    for (const label of publicSubdomainsHeldBy(tenant)) {
+      const { panelHost } = tenantHosts(label, settings);
+      if (await this.apis.firebase.deleteCustomDomain(project, siteId, panelHost)) domain = true;
+    }
     const site = await this.apis.firebase.deleteSite(project, siteId);
     return { kind: 'next', outputs: { domain, site } };
   }

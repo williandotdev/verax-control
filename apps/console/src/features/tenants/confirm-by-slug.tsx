@@ -2,7 +2,8 @@ import { type ReactNode, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 
 /**
- * A confirmação de uma operação que cria custo ou mexe no ambiente de um cliente: o responsável digita o subdomínio dele.
+ * A confirmação de uma operação que cria custo ou mexe no ambiente de um cliente: o responsável digita o slug dele (o id
+ * interno, que não muda; o endereço público pode ser outro).
  * O botão só habilita com o texto igual, e a API confere de novo (`confirmSlug`). Fica na própria página, sem janela
  * modal, como a publicação das tabelas.
  */
@@ -32,7 +33,7 @@ export function ConfirmBySlug({
       <div className="space-y-2 text-sm">{children}</div>
       <div className="flex max-w-sm flex-col gap-1">
         <label htmlFor={`${ids}-confirmar`} className="text-sm font-medium">
-          Digite o subdomínio <span className="font-mono">{slug}</span> para confirmar
+          Digite o slug <span className="font-mono">{slug}</span> para confirmar
         </label>
         <input
           id={`${ids}-confirmar`}
@@ -45,7 +46,7 @@ export function ConfirmBySlug({
           aria-describedby={`${ids}-dica`}
         />
         <p id={`${ids}-dica`} className="text-xs text-muted-foreground">
-          {matches ? 'Confere.' : 'O botão libera quando o texto for igual ao subdomínio.'}
+          {matches ? 'Confere.' : 'O botão libera quando o texto for igual ao slug.'}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

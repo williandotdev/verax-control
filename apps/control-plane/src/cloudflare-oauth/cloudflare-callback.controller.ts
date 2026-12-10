@@ -7,6 +7,7 @@ import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { rateLimitKey, type RateLimitRule, TokenBucketLimiter } from '../common/http/rate-limiter.js';
 import { TenantStore } from '../tenants/tenant-store.js';
+import { publicSubdomainOf } from '../tenants/tenant.schema.js';
 import { parseCallbackQuery } from './callback-query.js';
 import {
   type CloudflareOauthSettings,
@@ -70,8 +71,11 @@ type Outcome = { target: string; tenantId: string } | { refusal: Refusal };
  * endereço fixo registrado no app, que devolve o navegador ao painel do cliente. Sem estado e sem segredo: não guarda o
  * código, não o troca, não sabe se a tentativa existe (quem decide é a API do nó, pelo `state` e pela sessão).
  *
- * - O destino é sempre `https://<subdomínio do cliente>.<PANEL_DOMAIN_SUFFIX>/conexao-cloudflare`, montado com o
- *   subdomínio gravado no cliente: nenhum pedaço de URL vem do pedido.
+ * - O destino é sempre `https://<subdomínio público do cliente>.<PANEL_DOMAIN_SUFFIX>/conexao-cloudflare`, montado com
+ *   o endereço gravado no cliente: nenhum pedaço de URL vem do pedido.
+ * - O rótulo do `state` é o do endereço público da API do nó (`api-<rótulo>`: o `publicSubdomain` ou, sem ele, o slug).
+ *   A lista de liberados é de slugs (o id interno, que não muda com o endereço): é conferida pelo slug do cliente achado
+ *   pelo rótulo, depois da leitura. Um endereço que deixou de ser o do cliente não acha ninguém.
  * - O código vai no fragmento, que não chega a servidor nem ao `Referer`. Resposta 303 sem corpo (um corpo repetiria o
  *   endereço), `no-store` e `no-referrer` (globais, `app.setup.ts`), sem CORS.
  * - Toda recusa é a mesma página, com o mesmo status: subdomínio inexistente, não liberado, na VM do cliente, na célula,
@@ -133,11 +137,13 @@ export class CloudflareCallbackController {
     if (this.settings === null) return { refusal: 'disabled' };
     const callback = parseCallbackQuery(query);
     if (callback === null) return { refusal: 'invalid_query' };
-    // Antes do banco: um subdomínio fora da lista não custa leitura e responde igual ao inexistente.
-    if (!isSlugReleased(this.settings, callback.slug)) return { refusal: 'not_released' };
-    const tenant = await this.tenants.findBySlug(callback.slug);
-    if (tenant === undefined || !isTenantReleased(this.settings, tenant)) return { refusal: 'not_eligible' };
-    const { panelUrl } = tenantUrls(tenant.slug, this.config);
+    // O rótulo pode ser o subdomínio público (que não está na lista de slugs): a lista é conferida pelo slug do cliente
+    // achado. Fora dela, a resposta é a mesma do inexistente; a leitura fica sob o limite por IP.
+    const tenant = await this.tenants.findByPublicSubdomain(callback.slug);
+    if (tenant === undefined) return { refusal: 'not_eligible' };
+    if (!isSlugReleased(this.settings, tenant.slug)) return { refusal: 'not_released' };
+    if (!isTenantReleased(this.settings, tenant)) return { refusal: 'not_eligible' };
+    const { panelUrl } = tenantUrls(publicSubdomainOf(tenant), this.config);
     return {
       target: `${panelUrl}${CLOUDFLARE_OAUTH_PANEL_PATH}#${callback.fragment}`,
       tenantId: tenant.id,

@@ -52,7 +52,7 @@ describe('mostrar a senha inicial', () => {
     expect(within(panel).getByText(WARNING)).toBeInTheDocument();
     const confirm = within(panel).getByRole('button', { name: 'Confirmar: mostrar a senha' });
     expect(confirm).toBeDisabled();
-    await user.type(within(panel).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(panel).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(confirm);
 
     const revealed = await within(panel).findByRole('region', { name: 'Acesso para enviar ao cliente' });
@@ -113,7 +113,7 @@ describe('mostrar a senha inicial', () => {
     const { user, client } = renderConsole(`/clientes/${CUSTOMER_ID}`, state);
     const panel = await accessPanel();
     await user.click(await within(panel).findByRole('button', { name: 'Mostrar senha inicial…' }));
-    await user.type(within(panel).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(panel).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     // Daqui em diante o detalhe do cliente não carrega mais (a releitura que a revelação dispara falha).
     server.use(
       http.get('*/v1/admin/tenants/:tenantId', () =>
@@ -163,7 +163,7 @@ describe('mostrar a senha inicial', () => {
     const { user } = renderConsole(`/clientes/${CUSTOMER_ID}`, state);
     const panel = await accessPanel();
     await user.click(await within(panel).findByRole('button', { name: 'Mostrar senha inicial…' }));
-    await user.type(within(panel).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(panel).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     const tenant = state.tenants.tenants.get(CUSTOMER_ID);
     if (tenant === undefined) throw new Error('cliente de exemplo ausente');
     state.tenants.tenants.set(CUSTOMER_ID, { ...tenant, access: { passwordRevealedAt: NOW.toISOString() } });
@@ -183,7 +183,7 @@ describe('mostrar a senha inicial', () => {
     const { user } = renderConsole(`/clientes/${CUSTOMER_ID}`, state);
     const panel = await accessPanel();
     await user.click(await within(panel).findByRole('button', { name: 'Mostrar senha inicial…' }));
-    await user.type(within(panel).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(panel).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(within(panel).getByRole('button', { name: 'Confirmar: mostrar a senha' }));
     const expired = await within(panel).findByRole('alert');
     expect(expired).toHaveTextContent(

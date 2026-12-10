@@ -12,6 +12,7 @@ import {
   BootstrapUnavailableError,
 } from './bootstrap-secrets.js';
 import type { StatusTokenKind } from './status-token.js';
+import { publicSubdomainOf } from '../tenants/tenant.schema.js';
 import { tenantUrls } from './tenant-urls.js';
 
 /** O passo que destrói as versões do `admin-bootstrap` depois da revelação (plano §4c, passo 10). */
@@ -178,7 +179,7 @@ export class RevealService {
     }
     this.logger.info({ event: 'access_revealed', tenantId, via: claim.kind }, 'senha inicial revelada');
     return {
-      panelUrl: tenantUrls(claim.tenant.slug, this.config).panelUrl,
+      panelUrl: tenantUrls(publicSubdomainOf(claim.tenant), this.config).panelUrl,
       adminEmail: credentials.email,
       password: credentials.password,
       passwordExpiresAt: credentials.expiresAt,

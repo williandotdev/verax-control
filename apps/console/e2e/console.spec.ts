@@ -100,7 +100,7 @@ for (const theme of THEMES) {
       await page.getByRole('button', { name: 'Calcular a cotação' }).click();
       await expect(page.getByRole('region', { name: 'Cotação de referência' })).toContainText('R$ 1.500,00');
       await page.getByRole('button', { name: 'Revisar e confirmar…' }).click();
-      await page.getByLabel(/Digite o subdomínio/).fill('cliente-demo-d');
+      await page.getByLabel(/Digite o slug/).fill('cliente-demo-d');
       await expect(page.getByRole('button', { name: 'Criar e provisionar' })).toBeEnabled();
       await audit(page, testInfo, `cliente-novo-${theme}`);
       await page.getByRole('button', { name: 'Criar e provisionar' }).click();
@@ -121,7 +121,7 @@ for (const theme of THEMES) {
       const lifecycle = page.getByRole('region', { name: 'Ciclo de vida' });
       await lifecycle.getByRole('button', { name: 'Cancelar contrato…' }).click();
       await lifecycle.getByLabel('Cancelar em').fill('2027-01-31');
-      await lifecycle.getByLabel(/Digite o subdomínio/).fill('contrato-ativo');
+      await lifecycle.getByLabel(/Digite o slug/).fill('contrato-ativo');
       await lifecycle.getByRole('button', { name: 'Confirmar: cancelar contrato' }).click();
       await expect(lifecycle.getByText(/Cancelamento marcado para 31\/01\/2027/)).toBeVisible();
       await lifecycle.getByRole('button', { name: 'Suspender…' }).click();
@@ -147,7 +147,7 @@ for (const theme of THEMES) {
       await form.getByRole('button', { name: 'Revisar e confirmar…' }).click();
       const diff = form.getByRole('table', { name: 'O que muda no contrato' });
       await expect(diff.getByRole('row', { name: /Onde o ambiente roda/ })).toContainText('muda');
-      await form.getByLabel(/Digite o subdomínio/).fill('cliente-demo-e');
+      await form.getByLabel(/Digite o slug/).fill('cliente-demo-e');
       await expect(form.getByRole('button', { name: 'Gravar o aditivo' })).toBeEnabled();
       await audit(page, testInfo, `cliente-aditivo-${theme}`);
       await form.getByRole('button', { name: 'Gravar o aditivo' }).click();
@@ -182,7 +182,7 @@ for (const theme of THEMES) {
         'GB/dia do servidor dedicado',
       );
       await page.getByRole('button', { name: 'Revisar e confirmar…' }).click();
-      await page.getByLabel(/Digite o subdomínio/).fill('cliente-demo-h');
+      await page.getByLabel(/Digite o slug/).fill('cliente-demo-h');
       await expect(page.getByRole('button', { name: 'Criar o cliente' })).toBeEnabled();
       await audit(page, testInfo, `cliente-no-cliente-novo-${theme}`);
       await page.getByRole('button', { name: 'Criar o cliente' }).click();
@@ -194,7 +194,7 @@ for (const theme of THEMES) {
       );
       const command = installation.getByRole('region', { name: '3. Comando de instalação' });
       await command.getByRole('button', { name: 'Gerar comando…' }).click();
-      await command.getByLabel(/Digite o subdomínio/).fill('cliente-demo-h');
+      await command.getByLabel(/Digite o slug/).fill('cliente-demo-h');
       await command.getByRole('button', { name: 'Confirmar: gerar comando' }).click();
       await expect(command.getByLabel('Comando de instalação gerado')).toContainText(
         'sudo bash verax-install.sh --codigo ',
@@ -228,7 +228,7 @@ for (const theme of THEMES) {
       const panel = page.getByRole('region', { name: 'Acesso do administrador' });
       await panel.getByRole('button', { name: 'Mostrar senha inicial…' }).click();
       await expect(panel).toContainText('A senha aparece uma única vez.');
-      await panel.getByLabel(/Digite o subdomínio/).fill('cliente-demo-e');
+      await panel.getByLabel(/Digite o slug/).fill('cliente-demo-e');
       await audit(page, testInfo, `senha-inicial-confirmar-${theme}`);
       await panel.getByRole('button', { name: 'Confirmar: mostrar a senha' }).click();
       const revealed = panel.getByRole('region', { name: 'Acesso para enviar ao cliente' });
@@ -283,7 +283,7 @@ for (const theme of THEMES) {
 
       await cloudflare.getByRole('button', { name: 'Remover…' }).click();
       await expect(cloudflare).toContainText('para a coleta desta fonte na próxima sincronização');
-      await cloudflare.getByLabel(/Digite o subdomínio/).fill('contrato-ativo');
+      await cloudflare.getByLabel(/Digite o slug/).fill('contrato-ativo');
       await cloudflare.getByRole('button', { name: 'Confirmar: remover a fonte' }).click();
       await expect(sources.getByText(/^Fonte removida\./)).toBeVisible();
       await expect(sources.getByRole('row', { name: /cf000000000000000000000000000009/ })).toContainText(

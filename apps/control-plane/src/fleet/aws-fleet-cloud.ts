@@ -48,7 +48,9 @@ import {
  *   novo a assinatura e faz o backup antes). O andamento é o do próprio comando (o comentário leva o id do pedido).
  * - **Demonstração** (onda 1): sem nó; "atualizar" é publicar o build de demonstração da versão (`demo-<commit>.tar.gz`
  *   do release) no bucket dela e invalidar a CloudFront. O pedido e a versão ficam nos metadados do `index.html`.
- * - **Painel de cada nó**: a pasta `sites/<slug>/` do bucket dos painéis, depois do nó, só se a função viewer-response
+ * - **Endereços**: a etiqueta é o slug (o id interno: o SSM, o nome da EC2); a API e a pasta do painel são as do
+ *   endereço público do cliente (`publicLabels`, do registro dos clientes; sem entrada, o próprio slug).
+ * - **Painel de cada nó**: a pasta `sites/<rótulo público>/` do bucket dos painéis, depois do nó, só se a função viewer-response
  *   no ar já tiver as regras de cabeçalho (a CSP) desta versão; senão, `panel_function_outdated` (aplique o
  *   `infra/aws/envs/panel` com a função gerada de novo).
  *
@@ -132,7 +134,10 @@ export class AwsFleetCloud implements FleetCloud {
 
   // --- O plano -------------------------------------------------------------------------------------------------------
 
-  async discoverPlan(hosts: FleetHosts): Promise<FleetPlan> {
+  async discoverPlan(
+    hosts: FleetHosts,
+    publicLabels: ReadonlyMap<string, string> = new Map(),
+  ): Promise<FleetPlan> {
     const tagged = asRecord(
       await this.aws.json('servidores', 'tagging', 'GetResources', {
         ResourceTypeFilters: ['ec2:instance'],
@@ -170,6 +175,7 @@ export class AwsFleetCloud implements FleetCloud {
         continue;
       }
       const target: AwsNodeTarget = { platform: 'aws', slug: node.slug, instanceId: node.instanceId };
+      const publicLabel = publicLabels.get(node.slug) ?? node.slug;
       nodes.push({
         key,
         kind: 'dedicated',
@@ -177,8 +183,8 @@ export class AwsFleetCloud implements FleetCloud {
         order: verax ? 0 : ++order,
         label,
         target,
-        apiOrigin: apiOriginOf(node.slug, hosts),
-        panels: [{ platform: 'aws', slug: node.slug }],
+        apiOrigin: apiOriginOf(publicLabel, hosts),
+        panels: [{ platform: 'aws', slug: publicLabel }],
       });
     }
     if (this.demoConfigured()) {

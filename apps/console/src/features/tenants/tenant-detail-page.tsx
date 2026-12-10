@@ -24,6 +24,7 @@ import {
 } from './labels';
 import { LogSourcesPanel } from './log-sources-panel';
 import { NodeUsers } from './node-users';
+import { PublicAddressPanel } from './public-address';
 import { useTenant } from './queries';
 import { RevealInitialAccess } from './reveal-access';
 import { TenantActionButtons } from './tenant-actions';
@@ -180,8 +181,11 @@ export function TenantDetailPage() {
           </p>
         )}
         <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Meta label="Subdomínio">
+          <Meta label="Slug (id interno)">
             <span className="font-mono">{data.slug}</span>
+          </Meta>
+          <Meta label="Subdomínio público">
+            <span className="font-mono">{data.publicSubdomain}</span>
           </Meta>
           <Meta label="CNPJ">
             <span className="tabular-nums">{formatCnpj(data.company.cnpj)}</span>
@@ -192,21 +196,13 @@ export function TenantDetailPage() {
             {STATE_LABELS[data.state]} desde {formatDateTime(data.stateUpdatedAt)}
           </Meta>
           <Meta label="Onde o ambiente roda">{HOSTING_LABELS[data.hosting]}</Meta>
-          {data.urls !== undefined && (
-            <Meta label="Painel">
-              <span className="font-mono text-xs">{data.urls.panelUrl}</span>
-            </Meta>
-          )}
-          {data.urls !== undefined && (
-            <Meta label="API">
-              <span className="font-mono text-xs">{data.urls.apiUrl}</span>
-            </Meta>
-          )}
           <Meta label="Id">
             <span className="font-mono text-xs">{data.id}</span>
           </Meta>
         </dl>
       </header>
+
+      <PublicAddressPanel tenant={data} />
 
       <Panel title="Contratado" id="contratado">
         <p className="text-sm">{configurationSummary(data.configuration)}</p>

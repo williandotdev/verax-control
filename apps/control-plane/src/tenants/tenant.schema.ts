@@ -193,7 +193,29 @@ export type TenantLock = z.infer<typeof lockSchema>;
  * apagado em silêncio pela gravação do documento inteiro. Nunca guarda segredo, senha, cartão nem token.
  */
 const tenantObjectSchema = z.strictObject({
+  /**
+   * O id interno do cliente: os nomes dos recursos (`vx-<slug>`), o prefixo do SSM (`/verax/nodes/<slug>`), a etiqueta
+   * `verax-node` da frota e as confirmações digitadas no console. Nunca muda. O endereço público é `publicSubdomain`.
+   */
   slug: slugSchema,
+  /**
+   * O subdomínio público (decisão do responsável de 10/12/2026): o rótulo do painel (`<rótulo>.<PANEL_DOMAIN_SUFFIX>`) e
+   * da API (`<API_DOMAIN_PREFIX><rótulo>.<zona>`), separado do slug para o endereço não precisar dizer quem é o cliente.
+   * Ausente é o próprio slug (`publicSubdomainOf`): todo cliente do checkout e todo cliente de antes do campo. Nunca
+   * igual ao slug (a ausência já diz isso). Tomado em `slugs/{rótulo}` como o slug, no mesmo espaço de nomes: um rótulo é
+   * de um cliente só, seja slug, seja endereço público. Muda só pelo registro do console
+   * (`TenantStore.recordPublicSubdomain`), depois de a infraestrutura já atender o endereço novo (o DNS, o túnel, a pasta
+   * do painel e a configuração do nó são passos à mão: `docs/runbooks/subdominio-publico.md`).
+   */
+  publicSubdomain: slugSchema.optional(),
+  /**
+   * Os endereços públicos anteriores, do mais antigo ao mais novo (até 20): o rótulo, até quando valeu e quem trocou.
+   * Ficam tomados em `slugs/{rótulo}` por este cliente para sempre: um endereço antigo nunca vira o de outro cliente.
+   */
+  previousPublicSubdomains: z
+    .array(z.strictObject({ subdomain: slugSchema, until: z.date(), by: z.email().max(254) }))
+    .max(20)
+    .optional(),
   state: tenantStateSchema,
   stateUpdatedAt: z.date(),
   /**
@@ -444,6 +466,30 @@ export const tenantSchema = tenantObjectSchema.superRefine((tenant, ctx) => {
   if (!customer && tenant.enrollment !== undefined) {
     ctx.addIssue({ code: 'custom', path: ['enrollment'], message: 'registro só do ambiente no cliente' });
   }
+  const current = publicSubdomainOf(tenant);
+  if (tenant.placement !== undefined && tenant.publicSubdomain !== undefined) {
+    // O canal da célula amarra os endereços ao slug (`cellTenantStateSchema`, `api-<slug>.` e `<slug>.control.`).
+    ctx.addIssue({
+      code: 'custom',
+      path: ['publicSubdomain'],
+      message: 'na célula, o endereço é o slug',
+    });
+  }
+  if (tenant.publicSubdomain === tenant.slug) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['publicSubdomain'],
+      message: 'igual ao slug: o campo fica ausente',
+    });
+  }
+  const previous = (tenant.previousPublicSubdomains ?? []).map((entry) => entry.subdomain);
+  if (previous.includes(current) || new Set(previous).size !== previous.length) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['previousPublicSubdomains'],
+      message: 'os anteriores são outros, sem repetir',
+    });
+  }
 });
 
 export type Tenant = z.infer<typeof tenantSchema>;
@@ -568,6 +614,11 @@ export const slugDocumentSchema = z.strictObject({
   tenantId: z.string().regex(ULID_PATTERN).optional(),
   checkoutSessionId: stripeId.optional(),
   order: storedSlugOrderSchema.optional(),
+  /**
+   * O rótulo é só um endereço público do cliente (`publicSubdomain` ou um anterior), não o slug
+   * dele. Para a unicidade, tanto faz: o documento tomado bloqueia o nome para qualquer outro cliente e para o checkout.
+   */
+  publicAddress: z.literal(true).optional(),
   updatedAt: z.date(),
   expiresAt: z.date().optional(),
 });
@@ -592,4 +643,26 @@ export function billingModeOf(tenant: Pick<Tenant, 'billing'>): BillingMode {
 /** Onde o ambiente roda; sem o campo, `verax` (todo cliente do checkout e os contratos diretos de antes da escolha). */
 export function hostingOf(tenant: Pick<Tenant, 'hosting'>): Hosting {
   return tenant.hosting ?? 'verax';
+}
+
+/**
+ * O rótulo do endereço público do cliente (o painel e a API): `publicSubdomain` ou, sem ele, o slug. Todo endereço que
+ * sai do plano de controle (e-mail, console, frota, provisionamento) parte daqui; o slug fica para os nomes internos.
+ */
+export function publicSubdomainOf(tenant: Pick<Tenant, 'slug' | 'publicSubdomain'>): string {
+  return tenant.publicSubdomain ?? tenant.slug;
+}
+
+/**
+ * Todos os rótulos públicos que são deste cliente: o de agora e os anteriores, sem repetir. A exclusão apaga o DNS de
+ * todos (nenhum deles é de outro cliente: ficam tomados em `slugs/{rótulo}` por este).
+ */
+export function publicSubdomainsHeldBy(
+  tenant: Pick<Tenant, 'slug' | 'publicSubdomain' | 'previousPublicSubdomains'>,
+): string[] {
+  const labels = [
+    publicSubdomainOf(tenant),
+    ...(tenant.previousPublicSubdomains ?? []).map((entry) => entry.subdomain),
+  ];
+  return [...new Set(labels)];
 }

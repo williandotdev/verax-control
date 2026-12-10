@@ -20,7 +20,7 @@ import {
 import { ensureTenantTunnel, tenantHosts } from '../provisioning/provisioning-steps.js';
 import { FIRST_PROVISIONING_STEP, STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
 import { LockNotHeldError, TenantNotFoundError, TenantStore } from '../tenants/tenant-store.js';
-import { hostingOf, type Tenant, type TenantRecord } from '../tenants/tenant.schema.js';
+import { hostingOf, publicSubdomainOf, type Tenant, type TenantRecord } from '../tenants/tenant.schema.js';
 import {
   adminBootstrapSecret,
   type ClaimRequest,
@@ -310,7 +310,7 @@ export class EnrollmentService {
     // O contrato que vai à VM sai do cliente gravado junto com o `claimedAt` (a mesma transação): um aditivo gravado
     // entre a primeira leitura e o registro já vale aqui, e um aditivo depois dele vê o `claimedAt` e marca os limites
     // como pendentes no nó (`nodeLimitsPending`).
-    const { apiOrigin, webOrigin } = tenantHosts(claimed.slug, settings);
+    const { apiOrigin, webOrigin } = tenantHosts(publicSubdomainOf(claimed), settings);
     return {
       ok: true,
       transient: [external.tunnelToken, nodeKey],

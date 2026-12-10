@@ -35,6 +35,8 @@ import type {
   NodeUserCreated,
   NodeUserCreateRequest,
   PriceTable,
+  PublicSubdomainRecorded,
+  PublicSubdomainRequest,
   PublishResult,
   SimulationRequest,
   SimulationResult,
@@ -231,6 +233,9 @@ export const tenantsApi = {
   /** O aditivo do contrato direto: o plano, o volume, onde roda (antes de instalar) e os valores. */
   amend: (id: string, body: AmendmentRequest): Promise<ContractAmendmentResult> =>
     request('POST', `${TENANTS}/${encodeURIComponent(id)}/amend`, body),
+  /** Registra o subdomínio público (o endereço do painel e da API): só no plano de controle, a infraestrutura já trocada. */
+  recordPublicSubdomain: (id: string, body: PublicSubdomainRequest): Promise<PublicSubdomainRecorded> =>
+    request('POST', `${TENANTS}/${encodeURIComponent(id)}/public-subdomain`, body),
   /**
    * O usuário do cliente criado pela Verax: a senha temporária volta só nesta resposta, e o console a guarda só no
    * estado da tela, nunca no cache das consultas.

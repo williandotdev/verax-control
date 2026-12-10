@@ -439,7 +439,12 @@ export type NodeFitProblem = 'mode' | 'size' | 'agents' | 'limits';
 /** Uma linha da lista de clientes. */
 export interface TenantListItem {
   id: string;
+  /** O id interno (nomes de recursos, confirmações digitadas). */
   slug: string;
+  /** O subdomínio público: o do endereço do painel e da API (o slug, num cliente sem outro registrado). */
+  publicSubdomain: string;
+  /** Os endereços do painel e da API, do subdomínio público. */
+  urls: { panelUrl: string; apiUrl: string };
   companyName: string;
   state: TenantState;
   stateUpdatedAt: string;
@@ -559,10 +564,36 @@ export interface ContractAmendmentResult {
   contractTerm: ContractTerm;
 }
 
+/** O que o console manda em `POST /v1/admin/tenants/:id/public-subdomain`. */
+export interface PublicSubdomainRequest {
+  subdomain: string;
+  confirmSlug: string;
+}
+
+/** `POST /v1/admin/tenants/:id/public-subdomain`: o endereço gravado (`changed: false` se já era o de agora). */
+export interface PublicSubdomainRecorded {
+  publicSubdomain: string;
+  previousSubdomain: string;
+  changed: boolean;
+  urls: { panelUrl: string; apiUrl: string };
+}
+
+/** Um endereço público que o cliente já teve. */
+export interface PreviousPublicSubdomainView {
+  subdomain: string;
+  until: string;
+  by: string;
+}
+
 /** `GET /v1/admin/tenants/:id`. */
 export interface TenantDetail {
   id: string;
+  /** O id interno (nomes de recursos, o prefixo do SSM, a etiqueta da frota, as confirmações digitadas). */
   slug: string;
+  /** O subdomínio público: o do endereço do painel e da API. */
+  publicSubdomain: string;
+  /** Os endereços públicos anteriores, do mais antigo ao mais novo. */
+  previousPublicSubdomains: PreviousPublicSubdomainView[];
   state: TenantState;
   stateUpdatedAt: string;
   createdAt: string;
@@ -622,7 +653,7 @@ export interface TenantLifecycleView {
 /**
  * O que o console oferece agora para o cliente (a API e o cp-worker conferem de novo). `enrollmentCode`: gerar o código
  * de instalação da VM do cliente. `amend`: o aditivo do contrato; `amendHosting`: o aditivo ainda pode mudar onde o
- * ambiente roda (nada instalado nem provisionado).
+ * ambiente roda (nada instalado nem provisionado). `publicSubdomain`: registrar o subdomínio público.
  */
 export type TenantActions = Record<
   | 'start'
@@ -634,7 +665,8 @@ export type TenantActions = Record<
   | 'export'
   | 'enrollmentCode'
   | 'amend'
-  | 'amendHosting',
+  | 'amendHosting'
+  | 'publicSubdomain',
   boolean
 >;
 

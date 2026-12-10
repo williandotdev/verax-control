@@ -23,6 +23,8 @@ import type {
   directTenantRequestSchema,
   EnrollmentCodeIssued,
   enrollmentCodeRequestSchema,
+  PublicSubdomainRecorded,
+  publicSubdomainRequestSchema,
   revealAccessRequestSchema,
   TenantAction,
   TenantActionResult,
@@ -101,6 +103,7 @@ describe('contrato com as telas do console', () => {
     expectTypeOf<TenantActionResult>().toEqualTypeOf<Console.TenantActionResult>();
     expectTypeOf<TenantAction>().toEqualTypeOf<Console.TenantAction>();
     expectTypeOf<Json<ContractAmendmentResult>>().toEqualTypeOf<Console.ContractAmendmentResult>();
+    expectTypeOf<Json<PublicSubdomainRecorded>>().toEqualTypeOf<Console.PublicSubdomainRecorded>();
     // O login próprio: a troca do aplicativo e os códigos de recuperação.
     expectTypeOf<TotpEnrollmentView>().toEqualTypeOf<Console.TotpEnrollment>();
     expectTypeOf<
@@ -140,6 +143,7 @@ describe('contrato com as telas do console', () => {
       z.input<typeof revealAccessRequestSchema>
     >();
     expectTypeOf<Console.AmendmentRequest>().toExtend<z.input<typeof amendmentRequestSchema>>();
+    expectTypeOf<Console.PublicSubdomainRequest>().toExtend<z.input<typeof publicSubdomainRequestSchema>>();
     expectTypeOf<Console.LoginRequest>().toExtend<z.input<typeof loginRequestSchema>>();
     expectTypeOf<Console.TotpConfirmRequest>().toExtend<z.input<typeof enrollmentConfirmRequestSchema>>();
     expectTypeOf<Console.PasswordChangeRequest>().toExtend<z.input<typeof passwordChangeRequestSchema>>();

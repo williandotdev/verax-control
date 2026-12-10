@@ -1,7 +1,7 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
-import { tenantUrls } from '../access/tenant-urls.js';
+import { isPublicSubdomainAllowed, type TenantDomainSettings, tenantUrls } from '../access/tenant-urls.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
@@ -46,6 +46,7 @@ import {
   isSlugFree,
   LIFECYCLE_RUN_KINDS,
   MODE_OF_HOSTING,
+  publicSubdomainOf,
   type Tenant,
   type TenantRecord,
   tenantStateSchema,
@@ -64,6 +65,8 @@ import {
   type EnrollmentCodeIssued,
   enrollmentCodeRequestSchema,
   type ProvisioningRequestOutcome,
+  type PublicSubdomainRecorded,
+  publicSubdomainRequestSchema,
   revealAccessRequestSchema,
   type TenantAction,
   type TenantActionResult,
@@ -357,6 +360,15 @@ function slugUnavailable(): ApiError {
   });
 }
 
+function publicSubdomainUnavailable(): ApiError {
+  return new ApiError(
+    HttpStatus.CONFLICT,
+    'Este subdomínio não está disponível: é de outro cliente ou reservado.',
+    'public_subdomain_unavailable',
+    { issues: [{ path: 'subdomain', message: 'Este subdomínio não está disponível. Escolha outro.' }] },
+  );
+}
+
 function rateLimited(): ApiError {
   return new ApiError(
     HttpStatus.TOO_MANY_REQUESTS,
@@ -389,6 +401,8 @@ export function availableActions(tenant: TenantRecord, now: Date): TenantActions
     enrollmentCode: !verax && ENROLLMENT_CODE_STATES.includes(tenant.state),
     amend: amendRefusalOf(tenant) === undefined,
     amendHosting: amendRefusalOf(tenant) === undefined && hostingChangeAllowed(tenant),
+    // Na célula, o canal amarra os endereços ao slug; depois da exclusão, não há endereço a manter.
+    publicSubdomain: tenant.state !== 'deleted' && tenant.placement === undefined,
     deleteNow:
       tenant.state === 'canceled' ||
       (tenant.state === 'deleted' &&
@@ -578,9 +592,10 @@ export class AdminTenantsService {
     }
     const redirects = new Set(this.config.SSO_REDIRECT_URIS ?? []);
     const items = tenants.map((tenant) => {
-      const item = listItemOf(tenant);
-      // "Entrar" só para o cliente cujo retorno da entrada única o console aceita (a lista exata do SSO_REDIRECT_URIS).
-      const api = `https://${this.config.API_DOMAIN_PREFIX}${tenant.slug}.${this.config.CLOUDFLARE_ZONE_NAME}`;
+      const item = listItemOf(tenant, this.config);
+      // "Entrar" só para o cliente cujo retorno da entrada única o console aceita (a lista exata do SSO_REDIRECT_URIS),
+      // pela API do endereço público dele.
+      const api = item.urls.apiUrl;
       return redirects.has(`${api}/v1/auth/sso/callback`)
         ? { ...item, ssoStartUrl: `${api}/v1/auth/sso/start` }
         : item;
@@ -619,6 +634,12 @@ export class AdminTenantsService {
     return {
       id: tenant.id,
       slug: tenant.slug,
+      publicSubdomain: publicSubdomainOf(tenant),
+      previousPublicSubdomains: (tenant.previousPublicSubdomains ?? []).map(({ subdomain, until, by }) => ({
+        subdomain,
+        until,
+        by,
+      })),
       state: tenant.state,
       stateUpdatedAt: tenant.stateUpdatedAt,
       createdAt: tenant.createdAt,
@@ -633,7 +654,9 @@ export class AdminTenantsService {
       ...(tenant.contractTerm === undefined ? {} : { contractTerm: tenant.contractTerm }),
       amendments: amendments.map(amendmentViewOf),
       // O painel e a API ficam na Verax também para a VM do cliente (o site e o túnel do provisionamento reduzido).
-      ...(hosting === 'verax' || runId !== undefined ? { urls: tenantUrls(tenant.slug, this.config) } : {}),
+      ...(hosting === 'verax' || runId !== undefined
+        ? { urls: tenantUrls(publicSubdomainOf(tenant), this.config) }
+        : {}),
       ...(provisioning === undefined
         ? {}
         : {
@@ -1261,6 +1284,83 @@ export class AdminTenantsService {
   }
 
   /**
+   * Registra o subdomínio público do cliente (decisão do responsável de 10/12/2026): o endereço do painel e da API passa
+   * a ser `<subdomínio>.<PANEL_DOMAIN_SUFFIX>` e `<API_DOMAIN_PREFIX><subdomínio>.<zona>` em tudo que o plano de controle
+   * monta (o "Entrar" do console, os e-mails, a frota, o retorno do OAuth do Cloudflare). Só registra: nada muda na
+   * nuvem, no DNS nem no nó, que o responsável já trocou à mão (`docs/runbooks/subdominio-publico.md`); por isso a
+   * repetição com o subdomínio de agora responde sem gravar nada, e a troca não depende de nenhum registro novo ou
+   * antigo existir.
+   *
+   * Confere o slug digitado, o formato, a lista reservada e os rótulos que o plano de controle conhece
+   * (`isPublicSubdomainAllowed`; o próprio slug sempre vale, para voltar a ele), o limite por responsável e, na
+   * transação do `TenantStore`, que o nome não é de outro cliente (`slugs/{rótulo}`). Recusas e o registro vão à
+   * auditoria com `owner:<e-mail>`.
+   */
+  async recordPublicSubdomain(
+    tenantId: string,
+    body: unknown,
+    owner: OwnerContext,
+  ): Promise<PublicSubdomainRecorded> {
+    if (!isUlid(tenantId)) throw notFound();
+    const tenant = await this.tenants.get(tenantId);
+    if (tenant === undefined) throw notFound();
+    const parsed = publicSubdomainRequestSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      await this.refusePublicSubdomain(owner, tenant, 'invalid_request');
+      throw invalidRequest(parsed.error);
+    }
+    const { subdomain, confirmSlug } = parsed.data;
+    if (confirmSlug !== tenant.slug) {
+      await this.refuseOperation(owner, tenant, 'public-subdomain', 'confirmation_mismatch');
+      throw workerError('confirmation_mismatch');
+    }
+    if (!availableActions(tenant, this.clock.now()).publicSubdomain) {
+      await this.refusePublicSubdomain(owner, tenant, 'not_allowed');
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        tenant.placement === undefined
+          ? 'O cliente já foi excluído: não há endereço a registrar.'
+          : 'Cliente na célula compartilhada: o endereço dele é o slug.',
+        'not_allowed',
+      );
+    }
+    if (subdomain !== tenant.slug && !isPublicSubdomainAllowed(subdomain, this.config)) {
+      await this.refusePublicSubdomain(owner, tenant, 'public_subdomain_reserved');
+      throw publicSubdomainUnavailable();
+    }
+    if (!this.limits.operations.take(owner.email).allowed) {
+      await this.refuseOperation(owner, tenant, 'public-subdomain', 'rate_limited');
+      throw rateLimited();
+    }
+    let result;
+    try {
+      result = await this.tenants.recordPublicSubdomain(tenant.id, subdomain, {
+        actor: `owner:${owner.email}`,
+        by: owner.email,
+        requestId: owner.requestId,
+      });
+    } catch (error) {
+      if (error instanceof SlugTakenError) {
+        await this.refusePublicSubdomain(owner, tenant, 'public_subdomain_unavailable');
+        throw publicSubdomainUnavailable();
+      }
+      if (error instanceof TenantNotFoundError) throw notFound();
+      throw error;
+    }
+    const recorded = publicSubdomainOf(result.tenant);
+    this.logger.info(
+      { event: 'public_subdomain_recorded', tenantId: tenant.id, changed: result.changed },
+      'subdomínio público registrado',
+    );
+    return {
+      publicSubdomain: recorded,
+      previousSubdomain: result.from,
+      changed: result.changed,
+      urls: tenantUrls(recorded, this.config),
+    };
+  }
+
+  /**
    * O pedido que a chave já criou, conferido inteiro contra o cliente gravado (que é o pedido normalizado): o modo de
    * cobrança, onde o ambiente roda, o subdomínio, a razão social, o CNPJ, o e-mail, a configuração levada à tabela da
    * cotação original (a mesma versão publicada, que não muda) e o contratado (sem ele no pedido, a referência daquela
@@ -1446,6 +1546,24 @@ export class AdminTenantsService {
     this.logger.info({ event: 'contract_tenant_refused', code }, 'cadastro de contrato direto recusado');
   }
 
+  private async refusePublicSubdomain(
+    owner: OwnerContext,
+    tenant: TenantRecord,
+    code: string,
+  ): Promise<void> {
+    await this.audit.write({
+      actor: `owner:${owner.email}`,
+      action: 'tenant.public_subdomain_refused',
+      tenantId: tenant.id,
+      details: { code, state: tenant.state },
+      requestId: owner.requestId,
+    });
+    this.logger.info(
+      { event: 'public_subdomain_refused', tenantId: tenant.id, code },
+      'registro do subdomínio público recusado',
+    );
+  }
+
   private async refuseAmend(owner: OwnerContext, tenant: TenantRecord, code: string): Promise<void> {
     await this.audit.write({
       actor: `owner:${owner.email}`,
@@ -1460,7 +1578,7 @@ export class AdminTenantsService {
   private async refuseOperation(
     owner: OwnerContext,
     tenant: TenantRecord,
-    action: TenantAction | 'enrollment-code' | 'reveal-access' | 'amend',
+    action: TenantAction | 'enrollment-code' | 'reveal-access' | 'amend' | 'public-subdomain',
     code: 'confirmation_mismatch' | 'rate_limited',
   ): Promise<void> {
     await this.audit.write({
@@ -1485,11 +1603,14 @@ export class AdminTenantsService {
   }
 }
 
-function listItemOf(tenant: TenantRecord): TenantListItem {
+function listItemOf(tenant: TenantRecord, domains: TenantDomainSettings): TenantListItem {
   const provisioningState = tenant.state === 'provisioning' || tenant.state === 'provisioning_failed';
+  const publicSubdomain = publicSubdomainOf(tenant);
   return {
     id: tenant.id,
     slug: tenant.slug,
+    publicSubdomain,
+    urls: tenantUrls(publicSubdomain, domains),
     companyName: tenant.company.legalName,
     state: tenant.state,
     stateUpdatedAt: tenant.stateUpdatedAt,

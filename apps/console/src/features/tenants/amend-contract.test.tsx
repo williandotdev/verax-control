@@ -72,7 +72,7 @@ describe('aditivo do contrato', () => {
     expect(confirm).toHaveTextContent('Iniciar provisionamento');
     const save = within(confirm).getByRole('button', { name: 'Gravar o aditivo' });
     expect(save).toBeDisabled();
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(save);
 
     const done = await within(contracted).findByRole('status');
@@ -130,7 +130,7 @@ describe('aditivo do contrato', () => {
     const confirm = within(form).getByRole('region', { name: 'Confirmar o aditivo' });
     expect(confirm).toHaveTextContent('os limites do nó');
     expect(within(confirm).queryByRole('row', { name: /Estado/ })).not.toBeInTheDocument();
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(confirm).getByRole('button', { name: 'Gravar o aditivo' }));
 
     const done = await within(contracted).findByRole('status');
@@ -179,7 +179,7 @@ describe('aditivo do contrato', () => {
     const diff = within(confirm).getByRole('table', { name: 'O que muda no contrato' });
     expect(within(diff).getByRole('row', { name: /Plano/ })).toHaveTextContent('SIEM DedicadoSIEM Cloudmuda');
     expect(within(diff).getByRole('row', { name: /Vigência/ })).toHaveTextContent('Sem registro12 meses');
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(within(confirm).getByRole('button', { name: 'Gravar o aditivo' }));
 
     expect(await within(contracted).findByRole('status')).toHaveTextContent('12 meses');
@@ -234,7 +234,7 @@ describe('aditivo do contrato', () => {
     await user.type(within(form).getByLabelText('Valor por GB/dia adicional'), '450,00');
     await user.click(within(form).getByRole('button', { name: 'Revisar e confirmar…' }));
     const confirm = within(form).getByRole('region', { name: 'Confirmar o aditivo' });
-    await user.type(within(confirm).getByLabelText(/Digite o subdomínio/), 'cliente-demo-e');
+    await user.type(within(confirm).getByLabelText(/Digite o slug/), 'cliente-demo-e');
     await user.click(within(confirm).getByRole('button', { name: 'Gravar o aditivo' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Nada muda neste aditivo');
   });

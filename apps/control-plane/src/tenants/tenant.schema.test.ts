@@ -8,6 +8,9 @@ import {
   hostingOf,
   isReservableSlug,
   MODE_OF_HOSTING,
+  publicSubdomainOf,
+  publicSubdomainsHeldBy,
+  slugDocumentSchema,
   slugSchema,
   tenantSchema,
 } from './tenant.schema.js';
@@ -124,6 +127,64 @@ describe('onde o ambiente roda (hosting)', () => {
     ]);
     expect(paths({ ...contract, state: 'waiting_customer_install' })).toEqual(['state']);
     expect(paths({ ...base, hosting: 'nuvem' })).toEqual(['hosting']);
+  });
+});
+
+describe('subdomínio público (publicSubdomain)', () => {
+  const at = new Date('2026-12-10T12:00:00.000Z');
+  const base = { ...demoTenant(), state: 'pending', stateUpdatedAt: at, createdAt: at, updatedAt: at };
+  const previous = { subdomain: 'cliente-demo-a', until: at, by: 'dono@example.com' };
+
+  function paths(input: unknown): string[] {
+    const result = tenantSchema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
+  }
+
+  it('sem o campo, o endereço é o slug; com ele, o subdomínio público, e o slug continua o id interno', () => {
+    const plain = tenantSchema.parse(base);
+    expect(publicSubdomainOf(plain)).toBe('cliente-demo-a');
+    expect(publicSubdomainsHeldBy(plain)).toEqual(['cliente-demo-a']);
+    const hashed = tenantSchema.parse({
+      ...base,
+      publicSubdomain: 'k3m9q2xa',
+      previousPublicSubdomains: [previous],
+    });
+    expect(hashed.slug).toBe('cliente-demo-a');
+    expect(publicSubdomainOf(hashed)).toBe('k3m9q2xa');
+    expect(publicSubdomainsHeldBy(hashed)).toEqual(['k3m9q2xa', 'cliente-demo-a']);
+  });
+
+  it('a regra do subdomínio; igual ao slug, só a ausência; os anteriores sem o de agora e sem repetir', () => {
+    expect(paths({ ...base, publicSubdomain: 'xn--abc' })).toEqual(['publicSubdomain']);
+    expect(paths({ ...base, publicSubdomain: 'Abc' })).toEqual(['publicSubdomain']);
+    expect(paths({ ...base, publicSubdomain: 'cliente-demo-a' })).toEqual(['publicSubdomain']);
+    expect(
+      paths({ ...base, publicSubdomain: 'k3m9q2xa', previousPublicSubdomains: [previous, previous] }),
+    ).toEqual(['previousPublicSubdomains']);
+    expect(
+      paths({ ...base, previousPublicSubdomains: [{ ...previous, subdomain: 'cliente-demo-a' }] }),
+    ).toEqual(['previousPublicSubdomains']);
+    expect(paths({ ...base, publicSubdomain: 'k3m9q2xa', extra: true })).toEqual(['']);
+  });
+
+  it('na célula, o endereço é o slug (o canal amarra os hosts a ele)', () => {
+    const placement = { kind: 'cell', cellId: 'cel-01' };
+    expect(paths({ ...base, placement })).toEqual([]);
+    expect(paths({ ...base, placement, publicSubdomain: 'k3m9q2xa' })).toEqual(['publicSubdomain']);
+  });
+
+  it('o registro marca o endereço público, sem mudar a regra de quem está livre', () => {
+    expect(
+      slugDocumentSchema.parse({
+        state: 'taken',
+        tenantId: '01JC0000000000000000000A01',
+        publicAddress: true,
+        updatedAt: at,
+      }),
+    ).toMatchObject({ publicAddress: true });
+    expect(
+      slugDocumentSchema.safeParse({ state: 'taken', publicAddress: false, updatedAt: at }).success,
+    ).toBe(false);
   });
 });
 
