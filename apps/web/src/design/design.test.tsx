@@ -25,22 +25,31 @@ describe('severidade', () => {
 });
 
 describe('tema', () => {
-  it('segue o sistema por padrão', () => {
+  it('abre no claro por padrão, mesmo com o sistema no escuro', () => {
     setPrefersDark(true);
     render(<ThemeToggle />);
-    expect(document.documentElement.dataset['theme']).toBe('dark');
-    expect(screen.getByRole('radio', { name: 'Sistema' })).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement.dataset['theme']).toBe('light');
+    expect(screen.getByRole('radio', { name: 'Claro' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('a escolha manual vale e fica guardada no navegador', async () => {
+  it('a escolha manual vale e fica guardada no navegador; "Sistema" segue o sistema', async () => {
     render(<ThemeToggle />);
     await userEvent.click(screen.getByRole('radio', { name: 'Escuro' }));
     expect(document.documentElement.dataset['theme']).toBe('dark');
     expect(window.localStorage.getItem('verax.theme')).toBe('dark');
 
+    setPrefersDark(true);
     await userEvent.click(screen.getByRole('radio', { name: 'Sistema' }));
-    expect(window.localStorage.getItem('verax.theme')).toBeNull();
-    expect(document.documentElement.dataset['theme']).toBe('light');
+    expect(window.localStorage.getItem('verax.theme')).toBe('system');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+  });
+
+  it('volta com a escolha guardada, inclusive "Sistema"', () => {
+    window.localStorage.setItem('verax.theme', 'system');
+    setPrefersDark(true);
+    render(<ThemeToggle />);
+    expect(screen.getByRole('radio', { name: 'Sistema' })).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement.dataset['theme']).toBe('dark');
   });
 });
 

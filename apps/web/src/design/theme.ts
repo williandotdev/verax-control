@@ -7,16 +7,17 @@ function systemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/** Sem escolha guardada, o claro: é o padrão na abertura. "Sistema" fica guardado como escolha, como os outros dois. */
 export function readThemePreference(): ThemePreference {
   const stored = window.localStorage.getItem(STORAGE_KEY);
-  return stored === 'light' || stored === 'dark' ? stored : 'system';
+  return stored === 'dark' || stored === 'system' ? stored : 'light';
 }
 
 export function applyTheme(preference: ThemePreference): void {
   document.documentElement.dataset['theme'] = preference === 'system' ? systemTheme() : preference;
 }
 
-/** Preferência de tema (claro, escuro ou do sistema), guardada no navegador. */
+/** Preferência de tema (claro, o padrão, escuro ou do sistema), guardada no navegador. */
 export function useTheme(): [ThemePreference, (next: ThemePreference) => void] {
   const [preference, setPreference] = useState<ThemePreference>(readThemePreference);
 
@@ -30,8 +31,7 @@ export function useTheme(): [ThemePreference, (next: ThemePreference) => void] {
   }, [preference]);
 
   const update = useCallback((next: ThemePreference) => {
-    if (next === 'system') window.localStorage.removeItem(STORAGE_KEY);
-    else window.localStorage.setItem(STORAGE_KEY, next);
+    window.localStorage.setItem(STORAGE_KEY, next);
     setPreference(next);
   }, []);
 
