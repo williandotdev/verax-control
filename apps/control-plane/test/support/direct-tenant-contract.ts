@@ -706,6 +706,8 @@ export function describeDirectTenantContract(
         // O aditivo é só do contrato direto.
         amend: false,
         amendHosting: false,
+        // O endereço público não depende da cobrança.
+        publicSubdomain: true,
       });
     });
 
@@ -953,6 +955,8 @@ export function describeDirectTenantContract(
         // Nada instalado ainda: o aditivo pode mudar até onde o ambiente roda.
         amend: true,
         amendHosting: true,
+        // O painel e a API do provisionamento reduzido ficam na Verax, no endereço público.
+        publicSubdomain: true,
       });
       expect((await service.list()).tenants[0]).toMatchObject({ id: created.id, hosting: 'customer' });
 

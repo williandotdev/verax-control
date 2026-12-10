@@ -1171,6 +1171,28 @@ describe('cp-worker: suspensão, reativação, cancelamento e exclusão (CP-11)'
       for (const dnsId of b.dnsIds) expect(cloud.dns.has(dnsId)).toBe(true);
       expect(capture.entries().some((e) => e.event === 'deletion_dns_record_skipped')).toBe(true);
     });
+
+    it('o endereço público trocado à mão: a exclusão apaga o DNS do subdomínio de agora e o do slug de antes', async () => {
+      const a = await provisioned('troca-a');
+      const b = await provisioned('troca-b');
+      // O runbook: os registros do rótulo novo criados à mão (o do slug ficou); o plano de controle só grava o rótulo.
+      const label = 'k3m9q2xa';
+      const created: string[] = [];
+      for (const [type, name, content, proxied] of [
+        ['CNAME', `api-${label}.veraxsistemas.com.br`, `${a.tunnelId}.cfargotunnel.com`, true],
+        ['CNAME', `${label}.control.veraxsistemas.com.br`, 'painel.example.net', false],
+      ] as const) {
+        const id = hex(16);
+        cloud.dns.set(id, { id, type, name, content, proxied });
+        created.push(id);
+      }
+      await tenants.recordPublicSubdomain(a.tenant.id, label, { ...SYSTEM, by: OWNER });
+      await cancel(a.tenant.id);
+      await ownerCall(`/internal/tenants/${a.tenant.id}/delete-now`, { confirmSlug: 'troca-a' }).expect(200);
+      await drain();
+      for (const dnsId of [...created, ...a.dnsIds]) expect(cloud.dns.has(dnsId)).toBe(false);
+      for (const dnsId of b.dnsIds) expect(cloud.dns.has(dnsId)).toBe(true);
+    });
   });
 
   // --- contrato direto e o console ------------------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { UserPlus } from 'lucide-react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { PagedTable } from '@/components/table-frame';
@@ -6,13 +7,15 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { Explainer } from '@/components/ui/explainer';
 import type { TenantListItem } from '@/lib/api-types';
 import { formatDateTime, PLAN_LABELS, plural } from '@/lib/format';
+import { CopyValue } from './copy-value';
 import { stepLabel } from './labels';
 import { useTenants } from './queries';
 import { BillingBadge, HostingBadge, TenantStateBadge } from './tenant-badges';
 
 /**
- * Os clientes (os mais novos primeiro): o estado, como paga, o passo do provisionamento e, se parou, o código. O
- * cadastro de um cliente de contrato direto começa aqui.
+ * Os clientes (os mais novos primeiro): o endereço público (o subdomínio, o painel e a API, para copiar), o estado, como
+ * paga, o passo do provisionamento e, se parou, o código. A busca acha pelo nome, pelo slug ou pelo subdomínio público.
+ * O cadastro de um cliente de contrato direto começa aqui.
  */
 export function TenantListPage() {
   const tenants = useTenants();
@@ -49,7 +52,48 @@ export function TenantListPage() {
         />
       )}
       {tenants.data !== undefined && tenants.data.tenants.length > 0 && (
-        <TenantTable tenants={tenants.data.tenants} />
+        <SearchableTenants tenants={tenants.data.tenants} />
+      )}
+    </div>
+  );
+}
+
+/** O texto da busca casa com o nome, o slug ou o subdomínio público (sem diferença de maiúsculas). */
+function matches(tenant: TenantListItem, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return true;
+  return [tenant.companyName, tenant.slug, tenant.publicSubdomain].some((value) =>
+    value.toLowerCase().includes(needle),
+  );
+}
+
+function SearchableTenants({ tenants }: { tenants: readonly TenantListItem[] }) {
+  const id = useId();
+  const [query, setQuery] = useState('');
+  const shown = tenants.filter((tenant) => matches(tenant, query));
+  return (
+    <div className="space-y-3">
+      <div className="flex max-w-sm flex-col gap-1">
+        <label htmlFor={id} className="text-sm font-medium">
+          Buscar cliente
+        </label>
+        <input
+          id={id}
+          type="search"
+          className="h-9 w-full rounded-field border border-border-strong bg-surface-raised px-3 text-sm"
+          placeholder="Nome, slug ou subdomínio público"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {shown.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Nenhum cliente com esse nome, slug ou subdomínio.
+        </p>
+      ) : (
+        <TenantTable tenants={shown} />
       )}
     </div>
   );
@@ -66,6 +110,9 @@ function TenantTable({ tenants }: { tenants: readonly TenantListItem[] }) {
             <tr>
               <th scope="col" className="px-3 py-2 font-medium">
                 Cliente
+              </th>
+              <th scope="col" className="px-3 py-2 font-medium">
+                Endereço público
               </th>
               <th scope="col" className="px-3 py-2 font-medium">
                 Estado
@@ -112,6 +159,23 @@ function TenantTable({ tenants }: { tenants: readonly TenantListItem[] }) {
                     </a>
                   )}
                 </th>
+                <td className="px-3 py-2 text-xs">
+                  <CopyValue
+                    value={tenant.publicSubdomain}
+                    label={`o subdomínio público de ${tenant.companyName}`}
+                    className="font-medium"
+                  />
+                  <CopyValue
+                    value={tenant.urls.panelUrl}
+                    label={`o endereço do painel de ${tenant.companyName}`}
+                    className="flex text-muted-foreground"
+                  />
+                  <CopyValue
+                    value={tenant.urls.apiUrl}
+                    label={`o endereço da API de ${tenant.companyName}`}
+                    className="flex text-muted-foreground"
+                  />
+                </td>
                 <td className="px-3 py-2">
                   <TenantStateBadge state={tenant.state} />
                 </td>

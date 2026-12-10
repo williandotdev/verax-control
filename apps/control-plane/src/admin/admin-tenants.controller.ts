@@ -7,6 +7,7 @@ import type {
   DirectTenantCreated,
   DirectTenantPreview,
   EnrollmentCodeIssued,
+  PublicSubdomainRecorded,
   TenantActionResult,
   TenantDetail,
   TenantInstallation,
@@ -23,7 +24,8 @@ import { type OwnerRequest, ownerOf } from './owner.guard.js';
  * `export`. Para o contrato direto com o ambiente na VM do cliente, a leitura do que mandar a ele (`installation`) e o
  * código de instalação de uso único (`enrollment-code`). A revelação única da senha inicial (`reveal-access`), para o
  * responsável copiar e mandar ao cliente. O aditivo de um contrato direto (`amend`): o plano, o volume,
- * onde o ambiente roda (só antes de qualquer instalação) e os valores, com o subdomínio digitado.
+ * onde o ambiente roda (só antes de qualquer instalação) e os valores, com o subdomínio digitado. O registro do
+ * subdomínio público (`public-subdomain`), depois de a infraestrutura já atender o endereço novo.
  */
 @Controller('admin/tenants')
 export class AdminTenantsController {
@@ -96,6 +98,20 @@ export class AdminTenantsController {
     @Req() req: OwnerRequest,
   ): Promise<ContractAmendmentResult> {
     return this.service.amend(id, body, ownerOf(req));
+  }
+
+  /**
+   * O subdomínio público do cliente (`AdminTenantsService.recordPublicSubdomain`): só registra no plano de controle; a
+   * infraestrutura (DNS, túnel, painel, nó) já foi trocada à mão.
+   */
+  @Post(':tenantId/public-subdomain')
+  @HttpCode(200)
+  publicSubdomain(
+    @Param('tenantId') id: string,
+    @Body() body: unknown,
+    @Req() req: OwnerRequest,
+  ): Promise<PublicSubdomainRecorded> {
+    return this.service.recordPublicSubdomain(id, body, ownerOf(req));
   }
 
   @Post(':tenantId/start')

@@ -18,7 +18,16 @@ const PATH = '/v1/public/cloudflare/callback';
 /** Valores marcados: nenhum pedaço deles pode aparecer em log ou em resposta de recusa. */
 const CODE = 'CODIGOMARCADO-abc.123~+/=';
 const NONCE = 'NONCEMARCADO'.padEnd(43, 'x');
-const RELEASED = ['liberado-a', 'liberado-vm', 'liberado-fim', 'liberado-susp', 'liberado-livre'];
+const RELEASED = [
+  'liberado-a',
+  'liberado-vm',
+  'liberado-fim',
+  'liberado-susp',
+  'liberado-livre',
+  'liberado-hash',
+];
+/** O subdomínio público (fictício) do cliente `liberado-hash`: o endereço do painel e da API dele. */
+const HASH = 'k7q2m9xa';
 
 function stateOf(slug: string): string {
   return `${slug}.${NONCE}`;
@@ -40,6 +49,7 @@ describe('cp-public: retorno do Cloudflare (OAuth ligado)', () => {
   beforeAll(async () => {
     await tenantIn(tenants, 'liberado-a', 'active');
     await tenantIn(tenants, 'fora-da-lista', 'active');
+    await tenantIn(tenants, 'liberado-hash', 'active', { publicSubdomain: HASH });
     await tenantIn(tenants, 'liberado-fim', 'canceled');
     await tenantIn(tenants, 'liberado-susp', 'pending');
     const seed = demoTenant('liberado-vm');
@@ -132,6 +142,7 @@ describe('cp-public: retorno do Cloudflare (OAuth ligado)', () => {
     const cases: Record<string, string> = {
       inexistente: query({ code: CODE, state: stateOf('liberado-livre') }),
       'fora da lista': query({ code: CODE, state: stateOf('fora-da-lista') }),
+      'slug de quem tem endereço público': query({ code: CODE, state: stateOf('liberado-hash') }),
       'VM do cliente': query({ code: CODE, state: stateOf('liberado-vm') }),
       cancelado: query({ code: CODE, state: stateOf('liberado-fim') }),
       pendente: query({ code: CODE, state: stateOf('liberado-susp') }),
@@ -158,16 +169,19 @@ describe('cp-public: retorno do Cloudflare (OAuth ligado)', () => {
     expect([...seen][0]).toContain('Volte ao painel do Verax Control');
   });
 
-  it('fora da lista não custa leitura do banco', async () => {
-    const find = vi.spyOn(TenantStore.prototype, 'findBySlug');
-    await get(query({ code: CODE, state: stateOf('fora-da-lista') }));
-    expect(find).not.toHaveBeenCalled();
-    await get(good);
-    expect(find).toHaveBeenCalledTimes(1);
+  it('o subdomínio público leva ao painel dele; a lista confere o slug do cliente achado', async () => {
+    const response = await get(query({ code: CODE, state: stateOf(HASH) }));
+    expect(response.status).toBe(303);
+    expect(new URL(response.headers['location'] ?? '').origin).toBe(
+      `https://${HASH}.control.veraxsistemas.com.br`,
+    );
+    const find = vi.spyOn(TenantStore.prototype, 'findByPublicSubdomain');
+    expect((await get(query({ code: CODE, state: stateOf('fora-da-lista') }))).status).toBe(400);
+    expect(find).toHaveBeenCalledWith('fora-da-lista');
   });
 
   it('banco fora do ar: página genérica, sem detalhe e sem redirecionar', async () => {
-    vi.spyOn(TenantStore.prototype, 'findBySlug').mockRejectedValue(new Error(`falha em ${CODE}`));
+    vi.spyOn(TenantStore.prototype, 'findByPublicSubdomain').mockRejectedValue(new Error(`falha em ${CODE}`));
     const response = await get(good);
     expect(response.status).toBe(503);
     expect(response.headers['location']).toBeUndefined();

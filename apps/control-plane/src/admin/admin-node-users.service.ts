@@ -32,7 +32,7 @@ import {
 } from '../node-sync/node-sync.schema.js';
 import type { OwnerContext } from '../pricing/pricing-store.js';
 import { TenantStore } from '../tenants/tenant-store.js';
-import { hostingOf, type TenantRecord } from '../tenants/tenant.schema.js';
+import { hostingOf, publicSubdomainOf, type TenantRecord } from '../tenants/tenant.schema.js';
 import { type NodeVault, nodeVaultOf, platformOf, readCollection } from './admin-node-sync-common.js';
 import {
   type NodeUserBlock,
@@ -312,7 +312,7 @@ export class AdminNodeUsersService {
       );
       return {
         requestId,
-        panelUrl: tenantUrls(tenant.slug, this.config).panelUrl,
+        panelUrl: tenantUrls(publicSubdomainOf(tenant), this.config).panelUrl,
         email,
         role,
         temporaryPassword,

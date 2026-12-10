@@ -34,7 +34,7 @@ describe('cp-public: retorno do Cloudflare (desligado)', () => {
   });
 
   it('cliente que existe e pedido bem formado: recusa genérica, sem redirecionar nem ler o banco', async () => {
-    const find = vi.spyOn(TenantStore.prototype, 'findBySlug');
+    const find = vi.spyOn(TenantStore.prototype, 'findByPublicSubdomain');
     const response = await request(app.getHttpServer())
       .get(PATH)
       .query({ code: 'CODIGO-de-teste', state: `liberado-a.${'n'.repeat(43)}` })

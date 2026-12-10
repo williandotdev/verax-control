@@ -138,6 +138,7 @@ function actionsOf(tenant: Omit<TenantDetail, 'actions'>, now: Date): TenantActi
       ].includes(tenant.state),
     amend: amendable(tenant),
     amendHosting: amendable(tenant) && hostingChangeAllowed(tenant),
+    publicSubdomain: tenant.state !== 'deleted',
   };
 }
 
@@ -247,6 +248,8 @@ function base(
   return {
     id,
     slug,
+    publicSubdomain: slug,
+    previousPublicSubdomains: [],
     hosting: 'verax',
     stateUpdatedAt: at(30),
     createdAt: at(120),
@@ -322,6 +325,13 @@ export function createFakeTenants(now: () => Date): FakeTenantsState {
     withActions(
       {
         ...base(paid, 'cliente-demo-b', 'Cliente Demo B S.A.', at),
+        // O endereço público FICTÍCIO, sem o nome do cliente (registrado depois da troca à mão).
+        publicSubdomain: 'q4w8e2rt',
+        previousPublicSubdomains: [{ subdomain: 'cliente-demo-b', until: at(100), by: 'dono@example.com' }],
+        urls: {
+          panelUrl: 'https://q4w8e2rt.control.veraxsistemas.com.br',
+          apiUrl: 'https://api-q4w8e2rt.veraxsistemas.com.br',
+        },
         // Contratado no modelo de preço anterior: a configuração de antes, só para leitura.
         configuration: {
           mode: 'managed',
@@ -474,6 +484,8 @@ function listItem(tenant: TenantDetail): TenantListItem {
   return {
     id: tenant.id,
     slug: tenant.slug,
+    publicSubdomain: tenant.publicSubdomain,
+    urls: urlsOf(tenant.publicSubdomain),
     companyName: tenant.company.legalName,
     state: tenant.state,
     stateUpdatedAt: tenant.stateUpdatedAt,
@@ -487,6 +499,75 @@ function listItem(tenant: TenantDetail): TenantListItem {
       : {}),
     createdAt: tenant.createdAt,
   };
+}
+
+/** Os endereços do painel e da API de um subdomínio público, como `tenantUrls` do cp-admin. */
+function urlsOf(subdomain: string): { panelUrl: string; apiUrl: string } {
+  return {
+    panelUrl: `https://${subdomain}.control.veraxsistemas.com.br`,
+    apiUrl: `https://api-${subdomain}.veraxsistemas.com.br`,
+  };
+}
+
+/** O nome já é de um cliente: o slug, o subdomínio público ou um anterior (o registro `slugs/{rótulo}`). */
+function labelTakenByOther(state: FakeTenantsState, tenant: TenantDetail, label: string): boolean {
+  return [...state.tenants.values()].some(
+    (other) =>
+      other.id !== tenant.id &&
+      (other.slug === label ||
+        other.publicSubdomain === label ||
+        other.previousPublicSubdomains.some((entry) => entry.subdomain === label)),
+  );
+}
+
+/**
+ * `POST .../public-subdomain`: o registro do subdomínio público, como o cp-admin: o slug digitado, o formato, a lista
+ * reservada, o nome livre (de nenhum outro cliente); o mesmo de agora responde sem mudar nada.
+ */
+function recordPublicSubdomain(
+  state: FakeTenantsState,
+  tenant: TenantDetail,
+  body: Record<string, unknown>,
+  now: Date,
+): FakeResponse {
+  const subdomain = body['subdomain'];
+  if (typeof subdomain !== 'string' || !SLUG_PATTERN.test(subdomain) || subdomain.slice(2, 4) === '--') {
+    return invalid([{ path: 'subdomain', message: 'subdomínio inválido' }]);
+  }
+  if (body['confirmSlug'] !== tenant.slug) {
+    return error(400, 'O subdomínio não confere com o do cliente: nada mudou.', 'confirmation_mismatch', {
+      issues: [{ path: 'confirmSlug', message: 'Digite o slug do cliente, igual, para confirmar.' }],
+    });
+  }
+  if (!tenant.actions.publicSubdomain) {
+    return error(409, 'O cliente já foi excluído: não há endereço a registrar.', 'not_allowed');
+  }
+  const from = tenant.publicSubdomain;
+  if (subdomain === from) {
+    return {
+      status: 200,
+      body: { publicSubdomain: from, previousSubdomain: from, changed: false, urls: urlsOf(from) },
+    };
+  }
+  if ((subdomain !== tenant.slug && RESERVED.has(subdomain)) || labelTakenByOther(state, tenant, subdomain)) {
+    return error(
+      409,
+      'Este subdomínio não está disponível: é de outro cliente ou reservado.',
+      'public_subdomain_unavailable',
+      { issues: [{ path: 'subdomain', message: 'Este subdomínio não está disponível. Escolha outro.' }] },
+    );
+  }
+  const urls = urlsOf(subdomain);
+  state.tenants.set(tenant.id, {
+    ...tenant,
+    publicSubdomain: subdomain,
+    previousPublicSubdomains: [
+      ...tenant.previousPublicSubdomains.filter((entry) => entry.subdomain !== subdomain),
+      { subdomain: from, until: now.toISOString(), by: 'dono@example.com' },
+    ],
+    ...(tenant.urls === undefined ? {} : { urls }),
+  });
+  return { status: 200, body: { publicSubdomain: subdomain, previousSubdomain: from, changed: true, urls } };
 }
 
 function problemsOf(configuration: ContractedConfiguration, hosting: Hosting): NodeFitProblem[] {
@@ -947,6 +1028,9 @@ export function handleTenantsRequest(
   if (third === 'amend' && method === 'POST') {
     return amend(state, table, tableVersion, tenant, isRecord(body) ? body : {}, now);
   }
+  if (third === 'public-subdomain' && method === 'POST') {
+    return recordPublicSubdomain(state, tenant, isRecord(body) ? body : {}, now);
+  }
   if (third !== undefined && method === 'POST')
     return act(state, tenant, third, isRecord(body) ? body : {}, now);
   return error(404, 'Recurso não encontrado', 'not_found');
@@ -1029,7 +1113,13 @@ function create(
       },
     };
   }
-  const taken = [...state.tenants.values()].some((tenant) => tenant.slug === slug);
+  // O registro é um só para slugs e endereços públicos: um nome de qualquer cliente bloqueia o cadastro.
+  const taken = [...state.tenants.values()].some(
+    (tenant) =>
+      tenant.slug === slug ||
+      tenant.publicSubdomain === slug ||
+      tenant.previousPublicSubdomains.some((entry) => entry.subdomain === slug),
+  );
   if (taken || RESERVED.has(slug)) {
     return error(409, 'Este subdomínio não está disponível.', 'slug_unavailable', {
       issues: [{ path: 'slug', message: 'Este subdomínio não está disponível. Escolha outro.' }],

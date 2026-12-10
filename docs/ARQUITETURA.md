@@ -189,13 +189,57 @@ destino é o bundle da versão do nó dele, publicado pelo plano de controle jun
   com aviso em toda tela.
 - `verax.control.veraxsistemas.com.br`: **SOC da própria Verax**. Monitora a infraestrutura da Verax na GCP e no
   Cloudflare.
-- `<cliente>.control.veraxsistemas.com.br`: um por cliente.
+- `<cliente>.control.veraxsistemas.com.br`: um por cliente, pelo subdomínio público dele (o slug, quando não tem
+  outro; "Subdomínio público", abaixo).
 
 A API de cada destino fica em `api-<cliente>.veraxsistemas.com.br` (a da Verax, em `api-verax`), e não em
 `api.<cliente>.control...`. Ela passa pelo túnel do Cloudflare, que exige o proxy ligado e, portanto, o certificado do
 Cloudflare. O certificado gratuito dele cobre só um nível de subdomínio (`*.veraxsistemas.com.br`), e o de mais níveis
 exigiria o Advanced Certificate Manager, pago à parte (decisão de 02/11/2026). Os painéis não têm esse limite: ficam
 com o proxy desligado e o certificado é do Firebase.
+
+### Subdomínio público: o endereço separado do slug (10/12/2026)
+
+O slug costuma ter o nome do cliente, e o endereço aparece para fora: no DNS, no túnel, no remetente dos e-mails do nó
+e em todo link que o cliente compartilha. Desde 10/12/2026, o endereço é o **subdomínio público**
+(`tenants/{id}.publicSubdomain`, um rótulo sorteado), e o slug fica só como id interno. Roteiro da troca:
+`docs/runbooks/subdominio-publico.md`.
+
+- **Fica com o slug:** o registro (`tenants/{id}.slug`), a confirmação das operações do console, o prefixo do SSM, a
+  etiqueta `verax-node` da EC2, os nomes `vx-<slug>` (a VM, o túnel, os cofres), o `siteId` `vxc-<slug>-…` do
+  Firebase, as chaves das rodadas da frota e a lista do Cloudflare por OAuth (`CLOUDFLARE_OAUTH_TENANT_SLUGS`).
+- **Usa o subdomínio público:** o painel (`<subdomínio>.control…`, a pasta `sites/<subdomínio>/` na AWS, o domínio do
+  site no Firebase), a API (`api-<subdomínio>`, o hostname e o registro do túnel), o `WEB_ORIGIN`, o `API_ORIGIN` e o
+  `MAIL_FROM` do nó, o **Entrar no painel**, a volta do Cloudflare por OAuth e os links dos e-mails e da página de
+  status do plano de controle.
+- **Padrão:** sem o campo, o subdomínio é o slug (`publicSubdomainOf`): nenhum cliente de antes muda. Gravar o próprio
+  slug apaga o campo.
+- **Um lugar só monta o endereço:** `access/tenant-urls.ts` (`tenantUrls`) e `provisioning/provisioning-steps.ts`
+  (`tenantHosts`) recebem o rótulo, e quem chama passa `publicSubdomainOf(tenant)`: o provisionamento (o DNS, o túnel, o
+  domínio do site e o executor), o primeiro acesso, ligar e parar o nó, a página de status, a revelação e o e-mail dela,
+  as contas do nó pelo console, a lista e o detalhe do console, a volta do Cloudflare por OAuth (o cliente achado pelo
+  rótulo, `findByPublicSubdomain`; a lista de liberados continua de slugs) e a frota (`fleet-plan.ts`; na AWS, a
+  etiqueta da EC2 é o slug, e o plano troca pelo subdomínio do registro, `listWithPublicSubdomain`). A exclusão apaga o
+  DNS e o domínio do site de todos os rótulos do cliente, o de agora e os anteriores (`publicSubdomainsHeldBy`).
+- **Unicidade:** um espaço de nomes só, `slugs/{rótulo}`. O slug e os subdomínios de cada cliente (o de agora e os
+  anteriores) ocupam o mesmo registro, gravado na transação que grava o cliente (o id do documento é a chave primária
+  no Firestore e no Postgres). De dois pedidos ao mesmo tempo, um ganha e o outro recebe 409
+  `public_subdomain_unavailable`. Um subdomínio nunca é solto, nem depois de trocado. Antes do registro, a API recusa o
+  nome reservado (`RESERVED_SLUGS`) e os rótulos da própria Verax que a configuração cita (`knownDnsLabels`: o console,
+  o site, o emissor da entrada única, o worker, a demonstração, o retorno da Stripe, o sufixo dos painéis e o slug do
+  nó da Verax, também sem o prefixo `api-`).
+- **Trocar o de um cliente existente:** `POST /v1/admin/tenants/:id/public-subdomain` (`{ subdomain, confirmSlug }`, só
+  o responsável, no limite das operações), o **Registrar subdomínio público…** do detalhe. **Só registra**, e é
+  idempotente: o mesmo rótulo de novo responde `changed: false` sem gravar, então a infraestrutura pode já ter sido
+  trocada. O anterior vai para `previousPublicSubdomains` (até 20, com a data e quem trocou), com a auditoria
+  `tenant.public_subdomain_changed` (de e para) e, na recusa, `tenant.public_subdomain_refused` com o motivo. Nada sai
+  do plano de controle: na AWS ele não tem permissão no DNS, no túnel, no bucket dos painéis nem no SSM, e o node.conf
+  de um nó instalado só muda pelo instalador.
+- **Célula:** fica com o slug. A API da célula amarra o `Host` `api-<slug>` ao cliente pela `TenantHost` (CE-01), e o
+  schema recusa `publicSubdomain` num cliente com `placement`.
+- **Isolamento:** nenhuma rota do painel de um cliente mostra o subdomínio de outro. O nó só conhece o próprio endereço
+  (`WEB_ORIGIN` e `API_ORIGIN`); no plano de controle, a lista com todos fica só no console do responsável, e cada rota
+  pública (status, revelação, OAuth) devolve só o do próprio cliente.
 
 ### Contas, exceções e cadastros depois da auditoria de UX (25/11/2026)
 

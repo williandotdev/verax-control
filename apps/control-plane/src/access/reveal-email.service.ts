@@ -6,7 +6,7 @@ import { forgetLiveSecret, registerLiveSecret } from '../common/logger/sanitize.
 import { MAIL_SENDER, type MailSender, MailUnavailableError } from '../mail/mail-sender.js';
 import { STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
 import { TenantStore } from '../tenants/tenant-store.js';
-import { billingModeOf } from '../tenants/tenant.schema.js';
+import { billingModeOf, publicSubdomainOf } from '../tenants/tenant.schema.js';
 import {
   type AccessAuditContext,
   AccessStore,
@@ -98,7 +98,7 @@ export class RevealEmailService {
       await this.mail.send(
         buildRevealEmail({
           to: tenant.adminEmail,
-          panelUrl: tenantUrls(tenant.slug, this.config).panelUrl,
+          panelUrl: tenantUrls(publicSubdomainOf(tenant), this.config).panelUrl,
           link: revealLink(pageUrl, link.value),
           linkExpiresAt: link.expiresAt,
         }),

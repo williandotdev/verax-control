@@ -50,6 +50,8 @@ export interface DemoTenantOptions {
   tenantId?: string;
   /** Campos da Stripe por cima dos do cliente fictício (o meio de pagamento, a fatura). */
   stripe?: Partial<NonNullable<NewTenant['stripe']>>;
+  /** O subdomínio público, diferente do slug (sem ele, o endereço é o slug). */
+  publicSubdomain?: string;
 }
 
 /** Um cliente fictício já no estado pedido, pelo caminho da tabela de transições. */
@@ -68,6 +70,7 @@ export async function tenantIn(
       ...(options.stripe === undefined
         ? {}
         : { stripe: { ...(base.stripe ?? { livemode: false }), ...options.stripe } }),
+      ...(options.publicSubdomain === undefined ? {} : { publicSubdomain: options.publicSubdomain }),
     },
     {
       reason: 'teste',

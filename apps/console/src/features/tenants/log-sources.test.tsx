@@ -742,7 +742,7 @@ describe('fontes de log', () => {
     );
     const confirm = within(detail).getByRole('button', { name: 'Confirmar: remover a fonte' });
     expect(confirm).toBeDisabled();
-    await user.type(within(detail).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(detail).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(confirm);
     expect(await within(region).findByText(/^Fonte removida\./)).toBeInTheDocument();
     expect(
@@ -794,7 +794,7 @@ describe('fontes de log', () => {
         ),
       ),
     );
-    await user.type(within(detail).getByLabelText(/Digite o subdomínio/), 'contrato-ativo');
+    await user.type(within(detail).getByLabelText(/Digite o slug/), 'contrato-ativo');
     await user.click(within(detail).getByRole('button', { name: 'Confirmar: remover a fonte' }));
     expect(await within(detail).findByRole('alert')).toHaveTextContent(
       'O subdomínio não confere com o do cliente: nada mudou.',

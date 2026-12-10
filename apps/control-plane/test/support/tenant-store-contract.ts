@@ -48,6 +48,10 @@ export function demoTenant(slug = 'cliente-demo-a', cnpj = '11222333000181'): Ne
 }
 
 const AUDIT = { actor: 'stripe:evt_demo_1', requestId: 'req-demo-00001' };
+/** Subdomínios públicos FICTÍCIOS (o formato do sorteio: uma letra e sete letras ou dígitos). */
+const HASH_A = 'k3m9q2xa';
+const HASH_B = 'p8z4n1wd';
+const HASH_C = 'r5t7y2uv';
 const LOCK_TTL_MS = 20 * MINUTE_MS;
 
 /** Segredos marcados: se qualquer um chegar à auditoria, a limpeza falhou. */
@@ -270,6 +274,139 @@ export function describeTenantStoreContract(name: string, factory: () => Promise
       await expect(h.store.require('01ARZ3NDEKTSV4RRFFQ69G5FAV')).rejects.toBeInstanceOf(TenantNotFoundError);
     });
 
+    it('o subdomínio público toma slugs/{rótulo} no mesmo registro: nem o slug nem o endereço de outro cliente', async () => {
+      const a = await h.store.create(
+        { ...demoTenant('cliente-demo-a'), publicSubdomain: HASH_A },
+        { reason: 'teste', audit: AUDIT },
+      );
+      expect(a.publicSubdomain).toBe(HASH_A);
+      expect(await h.store.getSlug(HASH_A)).toEqual({
+        state: 'taken',
+        tenantId: a.id,
+        publicAddress: true,
+        updatedAt: h.clock.now(),
+      });
+      expect((await h.audit.listForTenant(a.id))[0]?.details).toMatchObject({ publicSubdomain: HASH_A });
+
+      // O endereço de A não vira slug de ninguém, e o slug de A não vira endereço de ninguém.
+      await expect(
+        h.store.create(demoTenant(HASH_A, '22333444000181'), { reason: 'teste', audit: AUDIT }),
+      ).rejects.toEqual(new SlugTakenError(HASH_A));
+      await expect(
+        h.store.create(
+          { ...demoTenant('cliente-demo-c', '33444555000181'), publicSubdomain: 'cliente-demo-a' },
+          { reason: 'teste', audit: AUDIT },
+        ),
+      ).rejects.toEqual(new SlugTakenError('cliente-demo-a'));
+      // A recusa não deixa nada: nem o cliente, nem o slug dele tomado.
+      expect(await h.store.findBySlug('cliente-demo-c')).toBeUndefined();
+      expect(await h.store.getSlug('cliente-demo-c')).toBeUndefined();
+
+      // Igual ao slug é a ausência do campo.
+      const d = await h.store.create(
+        { ...demoTenant('cliente-demo-d', '44555666000181'), publicSubdomain: 'cliente-demo-d' },
+        { reason: 'teste', audit: AUDIT },
+      );
+      expect(d.publicSubdomain).toBeUndefined();
+      expect((await h.store.get(d.id))?.publicSubdomain).toBeUndefined();
+    });
+
+    it('registra o subdomínio público: toma o rótulo, guarda o anterior e audita; repetir não grava', async () => {
+      const a = await h.store.create(demoTenant('cliente-demo-a'), { reason: 'teste', audit: AUDIT });
+      const owner = { ...AUDIT, actor: 'owner:dono@example.com', by: 'dono@example.com' };
+
+      h.clock.advance(MINUTE_MS);
+      const first = await h.store.recordPublicSubdomain(a.id, HASH_A, owner);
+      expect(first).toMatchObject({ from: 'cliente-demo-a', changed: true });
+      expect(first.tenant).toMatchObject({
+        publicSubdomain: HASH_A,
+        previousPublicSubdomains: [
+          { subdomain: 'cliente-demo-a', until: h.clock.now(), by: 'dono@example.com' },
+        ],
+        updatedAt: h.clock.now(),
+      });
+      expect(await h.store.get(a.id)).toEqual(first.tenant);
+      expect(await h.store.getSlug(HASH_A)).toMatchObject({
+        state: 'taken',
+        tenantId: a.id,
+        publicAddress: true,
+      });
+      // O slug continua tomado por A (o id interno nunca muda).
+      expect((await h.store.getSlug('cliente-demo-a'))?.tenantId).toBe(a.id);
+
+      // O mesmo de novo: nada gravado, nada auditado.
+      h.clock.advance(MINUTE_MS);
+      const again = await h.store.recordPublicSubdomain(a.id, HASH_A, owner);
+      expect(again).toMatchObject({ from: HASH_A, changed: false });
+      expect((await h.store.get(a.id))?.updatedAt).toEqual(first.tenant.updatedAt);
+
+      const audits = (await h.audit.listForTenant(a.id)).filter(
+        (entry) => entry.action === 'tenant.public_subdomain_changed',
+      );
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        actor: 'owner:dono@example.com',
+        details: { from: 'cliente-demo-a', to: HASH_A },
+      });
+
+      // Pelo endereço, só o de agora acha o cliente.
+      expect((await h.store.findByPublicSubdomain(HASH_A))?.id).toBe(a.id);
+      expect(await h.store.findByPublicSubdomain('cliente-demo-a')).toBeUndefined();
+      expect((await h.store.listWithPublicSubdomain()).map((tenant) => tenant.id)).toEqual([a.id]);
+    });
+
+    it('o rótulo de outro cliente (slug, endereço ou anterior) é recusado; os do próprio cliente voltam', async () => {
+      const owner = { ...AUDIT, by: 'dono@example.com' };
+      const a = await h.store.create(demoTenant('cliente-demo-a'), { reason: 'teste', audit: AUDIT });
+      const b = await h.store.create(demoTenant('cliente-demo-b', '22333444000181'), {
+        reason: 'teste',
+        audit: AUDIT,
+      });
+      await h.store.recordPublicSubdomain(a.id, HASH_A, owner);
+      await h.store.recordPublicSubdomain(a.id, HASH_B, owner);
+
+      for (const label of [HASH_A, HASH_B, 'cliente-demo-a']) {
+        await expect(h.store.recordPublicSubdomain(b.id, label, owner)).rejects.toEqual(
+          new SlugTakenError(label),
+        );
+      }
+      expect((await h.store.get(b.id))?.publicSubdomain).toBeUndefined();
+
+      // A volta a um endereço anterior dele e ao próprio slug (o campo some).
+      await h.store.recordPublicSubdomain(a.id, HASH_A, owner);
+      const back = await h.store.recordPublicSubdomain(a.id, 'cliente-demo-a', owner);
+      expect(back.tenant.publicSubdomain).toBeUndefined();
+      expect(back.tenant.previousPublicSubdomains?.map((entry) => entry.subdomain)).toEqual([HASH_B, HASH_A]);
+      expect((await h.store.findByPublicSubdomain('cliente-demo-a'))?.id).toBe(a.id);
+      // Os anteriores continuam de A: ninguém mais os toma.
+      await expect(h.store.recordPublicSubdomain(b.id, HASH_A, owner)).rejects.toBeInstanceOf(SlugTakenError);
+      await expect(
+        h.store.recordPublicSubdomain('01ARZ3NDEKTSV4RRFFQ69G5FAV', HASH_C, owner),
+      ).rejects.toBeInstanceOf(TenantNotFoundError);
+    });
+
+    it('dois clientes pedem o mesmo rótulo ao mesmo tempo: só um fica com ele', async () => {
+      const owner = { ...AUDIT, by: 'dono@example.com' };
+      const a = await h.store.create(demoTenant('cliente-demo-a'), { reason: 'teste', audit: AUDIT });
+      const b = await h.store.create(demoTenant('cliente-demo-b', '22333444000181'), {
+        reason: 'teste',
+        audit: AUDIT,
+      });
+      const results = await Promise.allSettled([
+        h.store.recordPublicSubdomain(a.id, HASH_C, owner),
+        h.store.recordPublicSubdomain(b.id, HASH_C, owner),
+      ]);
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const loser = results.find((result) => result.status === 'rejected');
+      expect(loser?.reason).toBeInstanceOf(SlugTakenError);
+      const winner = (await h.store.getSlug(HASH_C))?.tenantId;
+      const holders = [await h.store.get(a.id), await h.store.get(b.id)].filter(
+        (tenant) => tenant?.publicSubdomain === HASH_C,
+      );
+      expect(holders).toHaveLength(1);
+      expect(holders[0]?.id ?? winner).toBe(winner);
+    });
+
     it('muda o estado pela tabela, com transição, auditoria e carimbo de tempo do relógio', async () => {
       const { id } = await h.store.create(demoTenant(), { reason: 'teste', audit: AUDIT });
       h.clock.advance(5 * MINUTE_MS);
@@ -373,11 +510,16 @@ export function describeTenantStoreContract(name: string, factory: () => Promise
       expect((await h.store.get(id))?.state).toBe('past_due');
     });
 
-    it('a mutação não pode mexer em slug, company, consent, hosting, createdAt nem lock; cópia igual passa', async () => {
+    it('a mutação não pode mexer em slug, endereço público, company, consent, hosting, createdAt nem lock; cópia igual passa', async () => {
       const { id } = await h.store.create(demoTenant(), { reason: 'teste', audit: AUDIT });
       await h.store.acquireLock(id, 'run-1', LOCK_TTL_MS);
       const changes: Record<(typeof IMMUTABLE_IN_TRANSITION)[number], (tenant: Tenant) => Tenant> = {
         slug: (tenant) => ({ ...tenant, slug: 'outro-slug' }),
+        publicSubdomain: (tenant) => ({ ...tenant, publicSubdomain: 'k3m9q2xa' }),
+        previousPublicSubdomains: (tenant) => ({
+          ...tenant,
+          previousPublicSubdomains: [{ subdomain: 'k3m9q2xa', until: new Date(0), by: 'dono@example.com' }],
+        }),
         company: (tenant) => ({ ...tenant, company: { ...tenant.company, legalName: 'Outra Ltda' } }),
         consent: (tenant) => ({ ...tenant, consent: undefined }),
         createdAt: (tenant) => ({ ...tenant, createdAt: new Date(0) }),

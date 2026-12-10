@@ -118,6 +118,31 @@ export const tenantActionSchemas = {
   export: z.strictObject({ confirmSlug, object: z.string().min(1).max(200) }),
 } as const satisfies Record<TenantAction, z.ZodType>;
 
+/**
+ * `POST /v1/admin/tenants/:id/public-subdomain`: registra o subdomínio público do cliente (o endereço do painel e da
+ * API), com o slug digitado como confirmação. Só registra: o DNS, o túnel, a pasta do painel e a configuração do nó já
+ * têm de atender o endereço novo (`docs/runbooks/subdominio-publico.md`). O mesmo subdomínio de agora é aceito sem
+ * mudar nada (a repetição do registro). O próprio slug volta o endereço ao slug.
+ */
+export const publicSubdomainRequestSchema = z.strictObject({ subdomain: slugInputSchema, confirmSlug });
+
+/** `POST /v1/admin/tenants/:id/public-subdomain`: o endereço gravado. */
+export interface PublicSubdomainRecorded {
+  publicSubdomain: string;
+  /** O subdomínio público de antes (igual a `publicSubdomain` quando nada mudou). */
+  previousSubdomain: string;
+  /** `false` quando o subdomínio pedido já era o de agora: nada foi gravado. */
+  changed: boolean;
+  urls: { panelUrl: string; apiUrl: string };
+}
+
+/** Um endereço público que o cliente já teve: o subdomínio, até quando valeu e quem registrou o seguinte. */
+export interface PreviousPublicSubdomainView {
+  subdomain: string;
+  until: Date;
+  by: string;
+}
+
 /** Sem caractere de controle (quebra de linha, tabulação, NUL): a observação vai à auditoria e ao console. */
 function hasNoControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
@@ -196,7 +221,12 @@ export interface ContractAmendmentResult {
 /** Uma linha da lista de clientes. */
 export interface TenantListItem {
   id: string;
+  /** O id interno (nomes de recursos, confirmações digitadas). */
   slug: string;
+  /** O subdomínio público: o do endereço do painel e da API (o slug, num cliente sem outro registrado). */
+  publicSubdomain: string;
+  /** Os endereços do painel e da API, montados do subdomínio público. */
+  urls: { panelUrl: string; apiUrl: string };
   companyName: string;
   state: TenantState;
   stateUpdatedAt: Date;
@@ -266,7 +296,7 @@ export interface TenantLifecycleView {
  * O que o console oferece agora (a API confere de novo em cada operação, e o cp-worker de novo). `enrollmentCode`: gerar
  * o código de instalação da VM do cliente (`POST /v1/admin/tenants/:id/enrollment-code`). `amend`: o aditivo do
  * contrato (`POST /v1/admin/tenants/:id/amend`); `amendHosting`: o aditivo ainda pode mudar onde o ambiente roda (nada
- * instalado nem provisionado).
+ * instalado nem provisionado). `publicSubdomain`: registrar o subdomínio público (fora da exclusão e da célula).
  */
 export type TenantActions = Record<
   | 'start'
@@ -278,14 +308,20 @@ export type TenantActions = Record<
   | 'export'
   | 'enrollmentCode'
   | 'amend'
-  | 'amendHosting',
+  | 'amendHosting'
+  | 'publicSubdomain',
   boolean
 >;
 
 /** `GET /v1/admin/tenants/:id`. Nunca segredo, senha, token nem dado de cartão. */
 export interface TenantDetail {
   id: string;
+  /** O id interno (nomes de recursos, o prefixo do SSM, a etiqueta da frota, as confirmações digitadas). */
   slug: string;
+  /** O subdomínio público: o do endereço do painel e da API (o slug, num cliente sem outro registrado). */
+  publicSubdomain: string;
+  /** Os endereços públicos anteriores, do mais antigo ao mais novo. */
+  previousPublicSubdomains: PreviousPublicSubdomainView[];
   state: TenantState;
   stateUpdatedAt: Date;
   createdAt: Date;

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type {
   ContractAmendmentResult,
   DirectTenantCreated,
+  PublicSubdomainRecorded,
   TenantActionResult,
   TenantDetail,
   TenantInstallation,
@@ -247,6 +248,7 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
         'delete-now',
         'export',
         'amend',
+        'public-subdomain',
       ]) {
         await send(
           `/v1/admin/tenants/${newUlid()}/${action}`,
@@ -581,6 +583,131 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
       expect(cancel.body).toMatchObject({ code: 'stripe_managed' });
       expect((await tenants.require(paid.id)).state).toBe('pending');
       expect(queue.tasks).toHaveLength(0);
+    });
+  });
+
+  describe('o subdomínio público (só registra: o DNS, o túnel, o painel e o nó são trocados à mão)', () => {
+    /** Um rótulo FICTÍCIO no formato do que o console gera. */
+    const HASH = 'k3m9q2xa';
+
+    it('registra, repete sem erro, volta ao slug; a lista, o detalhe e o "Entrar" passam ao endereço público', async () => {
+      const tenant = await created();
+      const callsBefore = workerCalls.length;
+      const path = `/v1/admin/tenants/${tenant.id}/public-subdomain`;
+
+      const recorded = (await send(path, { subdomain: HASH, confirmSlug: tenant.slug }).expect(200))
+        .body as PublicSubdomainRecorded;
+      expect(recorded).toEqual({
+        publicSubdomain: HASH,
+        previousSubdomain: tenant.slug,
+        changed: true,
+        urls: {
+          panelUrl: `https://${HASH}.control.veraxsistemas.com.br`,
+          apiUrl: `https://api-${HASH}.veraxsistemas.com.br`,
+        },
+      });
+      // A infraestrutura já foi trocada: o mesmo pedido de novo não falha nem grava nada.
+      const repeated = (await send(path, { subdomain: HASH, confirmSlug: tenant.slug }).expect(200))
+        .body as PublicSubdomainRecorded;
+      expect(repeated).toMatchObject({ publicSubdomain: HASH, previousSubdomain: HASH, changed: false });
+
+      const list = (await read('/v1/admin/tenants').expect(200)).body as TenantList;
+      expect(list.tenants[0]).toMatchObject({
+        slug: tenant.slug,
+        publicSubdomain: HASH,
+        urls: recorded.urls,
+      });
+      const detail = (await read(`/v1/admin/tenants/${tenant.id}`).expect(200)).body as TenantDetail;
+      expect(detail).toMatchObject({
+        slug: tenant.slug,
+        publicSubdomain: HASH,
+        urls: recorded.urls,
+        actions: { publicSubdomain: true },
+      });
+      expect(detail.previousPublicSubdomains).toEqual([
+        { subdomain: tenant.slug, until: clock.now().toISOString(), by: OWNER },
+      ]);
+
+      // O slug continua o id interno: voltar a ele devolve o endereço antigo, e o subdomínio passa à lista de antes.
+      const back = (await send(path, { subdomain: tenant.slug, confirmSlug: tenant.slug }).expect(200))
+        .body as PublicSubdomainRecorded;
+      expect(back).toMatchObject({ publicSubdomain: tenant.slug, previousSubdomain: HASH, changed: true });
+      const stored = await tenants.require(tenant.id);
+      expect(stored.publicSubdomain).toBeUndefined();
+      expect(stored.previousPublicSubdomains?.map((entry) => entry.subdomain)).toEqual([HASH]);
+
+      // Só o plano de controle muda: nenhum pedido ao worker, nenhum passo na fila.
+      expect(workerCalls).toHaveLength(callsBefore);
+      expect(queue.tasks.map((task) => task.step)).toEqual(['preflight']);
+      const changes = (await audit.listForTenant(tenant.id))
+        .filter((entry) => entry.action === 'tenant.public_subdomain_changed')
+        .map((entry) => [entry.actor, entry.details?.['from'], entry.details?.['to']]);
+      expect(changes).toEqual([
+        [`owner:${OWNER}`, tenant.slug, HASH],
+        [`owner:${OWNER}`, HASH, tenant.slug],
+      ]);
+    });
+
+    it('o "Entrar" do console usa a API do endereço público, não a do slug', async () => {
+      const tenant = await created();
+      await send(`/v1/admin/tenants/${tenant.id}/public-subdomain`, {
+        subdomain: 'cliente-entrar',
+        confirmSlug: tenant.slug,
+      }).expect(200);
+      const list = (await read('/v1/admin/tenants').expect(200)).body as TenantList;
+      expect(list.tenants[0]?.ssoStartUrl).toBe(
+        'https://api-cliente-entrar.veraxsistemas.com.br/v1/auth/sso/start',
+      );
+    });
+
+    it('recusa a confirmação errada, o nome reservado ou da Verax, o de outro cliente e o cliente excluído', async () => {
+      const tenant = await created();
+      const other = await tenantIn(tenants, 'cliente-demo-b', 'active', { publicSubdomain: 'p8z4n1wd' });
+      const path = `/v1/admin/tenants/${tenant.id}/public-subdomain`;
+
+      const mismatch = await send(path, { subdomain: HASH, confirmSlug: 'errado' }).expect(400);
+      expect(mismatch.body).toMatchObject({ code: 'confirmation_mismatch' });
+      const invalid = await send(path, { subdomain: 'Com Espaço', confirmSlug: tenant.slug }).expect(400);
+      expect(invalid.body).toMatchObject({ code: 'invalid_request' });
+      await send(path, { subdomain: HASH, confirmSlug: tenant.slug, extra: 1 }).expect(400);
+      // Reservado (`admin`), o rótulo do sufixo dos painéis (`control`) e o que é de outro cliente (o atual e o slug).
+      for (const subdomain of ['admin', 'control', 'p8z4n1wd', other.slug]) {
+        const taken = await send(path, { subdomain, confirmSlug: tenant.slug }).expect(409);
+        expect(taken.body).toMatchObject({
+          code: 'public_subdomain_unavailable',
+          details: { issues: [{ path: 'subdomain' }] },
+        });
+      }
+      expect((await tenants.require(tenant.id)).publicSubdomain).toBeUndefined();
+
+      const gone = await tenantIn(tenants, 'cliente-excluido', 'deleted');
+      const deleted = await send(`/v1/admin/tenants/${gone.id}/public-subdomain`, {
+        subdomain: HASH,
+        confirmSlug: 'cliente-excluido',
+      }).expect(409);
+      expect(deleted.body).toMatchObject({ code: 'not_allowed' });
+      await send(`/v1/admin/tenants/${newUlid()}/public-subdomain`, {
+        subdomain: HASH,
+        confirmSlug: 'x',
+      }).expect(404);
+
+      const refusals = (await audit.listForTenant(tenant.id))
+        .filter(
+          (entry) =>
+            entry.action === 'tenant.public_subdomain_refused' ||
+            (entry.action === 'tenant.console_request_refused' &&
+              entry.details?.['operation'] === 'public-subdomain'),
+        )
+        .map((entry) => entry.details?.['code']);
+      expect(refusals).toEqual([
+        'confirmation_mismatch',
+        'invalid_request',
+        'invalid_request',
+        'public_subdomain_reserved',
+        'public_subdomain_reserved',
+        'public_subdomain_unavailable',
+        'public_subdomain_unavailable',
+      ]);
     });
   });
 

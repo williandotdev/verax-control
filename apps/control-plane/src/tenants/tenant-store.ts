@@ -20,6 +20,7 @@ import {
   contractTermsSnapshotSchema,
   hostingOf,
   isSlugFree,
+  publicSubdomainOf,
   type SlugDocument,
   slugDocumentSchema,
   type Tenant,
@@ -41,7 +42,10 @@ export interface AuditContext {
 }
 
 /** Campos que o `TenantStore` preenche sozinho na criação. */
-export type NewTenant = Omit<Tenant, 'state' | 'stateUpdatedAt' | 'createdAt' | 'updatedAt' | 'lock'>;
+export type NewTenant = Omit<
+  Tenant,
+  'state' | 'stateUpdatedAt' | 'createdAt' | 'updatedAt' | 'lock' | 'previousPublicSubdomains'
+>;
 
 export interface CreateTenantOptions {
   /** O que criou o cliente (ex.: `checkout.session.completed`). */
@@ -168,12 +172,15 @@ export class LockNotHeldError extends Error {
 }
 
 /**
- * O que uma transição nunca muda: a identidade do cliente (`slug`, `company`), o aceite dos textos legais
+ * O que uma transição nunca muda: a identidade do cliente (`slug`, `company`), o endereço público (só a troca do
+ * console o muda: `recordPublicSubdomain`), o aceite dos textos legais
  * (`consent`), onde o ambiente roda (`hosting`: decidido no cadastro), a data de criação e a trava, que tem fluxo
  * próprio (`acquireLock`/`renewLock`/`releaseLock`).
  */
 export const IMMUTABLE_IN_TRANSITION = [
   'slug',
+  'publicSubdomain',
+  'previousPublicSubdomains',
   'company',
   'consent',
   'hosting',
@@ -222,13 +229,17 @@ export class TenantStore {
     }
     const id = options.tenantId ?? newUlid(now.getTime());
     const initialState = options.initialState ?? 'pending';
+    // O endereço público igual ao slug é a ausência do campo (uma forma só no documento).
+    const { publicSubdomain: requested, ...rest } = input;
     const tenant = tenantSchema.parse({
-      ...input,
+      ...rest,
+      ...(requested === undefined || requested === input.slug ? {} : { publicSubdomain: requested }),
       state: initialState,
       stateUpdatedAt: now,
       createdAt: now,
       updatedAt: now,
     });
+    const publicLabel = tenant.publicSubdomain;
     const taken = slugDocumentSchema.parse({
       state: 'taken',
       tenantId: id,
@@ -240,11 +251,19 @@ export class TenantStore {
         // Leituras antes de qualquer escrita, como o Firestore exige.
         const existing = options.tenantId === undefined ? undefined : await tx.get(COLLECTIONS.tenants, id);
         const current = await this.readSlug(tx, tenant.slug);
+        const currentPublic = publicLabel === undefined ? undefined : await this.readSlug(tx, publicLabel);
         if (existing !== undefined) throw new TenantAlreadyExistsError(id);
         if (current === undefined) tx.create(COLLECTIONS.slugs, tenant.slug, taken);
         else if (slugAvailableFor(current, tenant, options.tenantId, now))
           tx.set(COLLECTIONS.slugs, tenant.slug, taken);
         else throw new SlugTakenError(tenant.slug);
+        if (publicLabel !== undefined) {
+          // O endereço público no mesmo registro: o rótulo é de um cliente só, seja slug, seja endereço.
+          const takenPublic = publicAddressTaken(id, now);
+          if (currentPublic === undefined) tx.create(COLLECTIONS.slugs, publicLabel, takenPublic);
+          else if (isSlugFree(currentPublic, now)) tx.set(COLLECTIONS.slugs, publicLabel, takenPublic);
+          else throw new SlugTakenError(publicLabel);
+        }
         tx.create(COLLECTIONS.tenants, id, tenant);
         tx.create(
           COLLECTIONS.transitions(id),
@@ -263,6 +282,7 @@ export class TenantStore {
           tenantId: id,
           details: {
             slug: tenant.slug,
+            ...(publicLabel === undefined ? {} : { publicSubdomain: publicLabel }),
             size: tenant.configuration.size,
             priceTableVersion: tenant.pricing.priceTableVersion,
             // Contrato direto: a referência da tabela e o contratado (negociado ou não), em centavos.
@@ -282,6 +302,9 @@ export class TenantStore {
         if (error.documents.includes(`${COLLECTIONS.tenants}/${id}`)) throw new TenantAlreadyExistsError(id);
         if (error.documents.includes(`${COLLECTIONS.slugs}/${tenant.slug}`)) {
           throw new SlugTakenError(tenant.slug);
+        }
+        if (publicLabel !== undefined && error.documents.includes(`${COLLECTIONS.slugs}/${publicLabel}`)) {
+          throw new SlugTakenError(publicLabel);
         }
       }
       throw error;
@@ -456,6 +479,90 @@ export class TenantStore {
   /** O documento `slugs/{slug}`, se existir. */
   async getSlug(slug: string): Promise<SlugDocument | undefined> {
     return this.readSlug(this.store, slug);
+  }
+
+  /**
+   * O cliente cujo endereço público é este rótulo agora (o `publicSubdomain` ou, sem ele, o slug). Um slug que deixou
+   * de ser o endereço (o cliente ganhou outro) não acha ninguém: o endereço antigo não leva mais ao cliente.
+   */
+  async findByPublicSubdomain(label: string): Promise<TenantRecord | undefined> {
+    const found = await this.findOne('publicSubdomain', label);
+    if (found !== undefined) return found;
+    const bySlug = await this.findBySlug(label);
+    return bySlug !== undefined && publicSubdomainOf(bySlug) === label ? bySlug : undefined;
+  }
+
+  /**
+   * Os clientes com endereço público diferente do slug (`publicSubdomain` presente), até `limit`: a frota na AWS acha os
+   * nós pela etiqueta (o slug) e troca o endereço por este. Desigualdade num campo só: o índice simples basta.
+   */
+  async listWithPublicSubdomain(limit = 1000): Promise<TenantRecord[]> {
+    const docs = await this.store.query(COLLECTIONS.tenants, {
+      where: [{ field: 'publicSubdomain', op: '>', value: '' }],
+      limit,
+    });
+    return docs.map((doc) => ({
+      id: doc.id,
+      ...parseDocument(tenantSchema, COLLECTIONS.tenants, doc.id, doc.data),
+    }));
+  }
+
+  /**
+   * Registra o subdomínio público do cliente (o console, depois de a infraestrutura já atender o endereço novo: o DNS,
+   * o túnel, a pasta do painel e a configuração do nó, `docs/runbooks/subdominio-publico.md`). Numa transação: relê o
+   * cliente, toma `slugs/{to}` (livre, ou já deste cliente: o slug dele ou um endereço anterior; de outro, recusa com
+   * `SlugTakenError`), grava o rótulo novo e põe o de antes em `previousPublicSubdomains` (continua tomado por este
+   * cliente). Idempotente: o rótulo que já é o de agora não grava nada (`changed: false`). Daí em diante, todo endereço
+   * que o plano de controle monta (e-mail, console, frota, retorno do OAuth) usa o novo. Auditado com o antes e o depois.
+   */
+  async recordPublicSubdomain(
+    tenantId: string,
+    to: string,
+    audit: AuditContext & { by: string },
+  ): Promise<{ tenant: TenantRecord; from: string; changed: boolean }> {
+    try {
+      return await this.store.runTransaction(async (tx) => {
+        const current = await this.read(tx, tenantId);
+        const registry = await this.readSlug(tx, to);
+        const from = publicSubdomainOf(current);
+        if (to === from) return { tenant: { id: tenantId, ...current }, from, changed: false };
+        const now = this.clock.now();
+        const ours = registry?.state === 'taken' && registry.tenantId === tenantId;
+        if (!ours) {
+          if (!isSlugFree(registry, now)) throw new SlugTakenError(to);
+          if (registry === undefined) tx.create(COLLECTIONS.slugs, to, publicAddressTaken(tenantId, now));
+          else tx.set(COLLECTIONS.slugs, to, publicAddressTaken(tenantId, now));
+        }
+        const previous = [
+          ...(current.previousPublicSubdomains ?? []).filter((entry) => entry.subdomain !== to),
+          { subdomain: from, until: now, by: audit.by },
+        ].slice(-MAX_PREVIOUS_PUBLIC_SUBDOMAINS);
+        const { publicSubdomain: _before, previousPublicSubdomains: _old, ...rest } = current;
+        const next = tenantSchema.parse({
+          ...rest,
+          ...(to === current.slug ? {} : { publicSubdomain: to }),
+          previousPublicSubdomains: previous,
+          updatedAt: now,
+        });
+        tx.set(COLLECTIONS.tenants, tenantId, next);
+        this.audit.record(tx, {
+          actor: audit.actor,
+          action: 'tenant.public_subdomain_changed',
+          tenantId,
+          details: { from, to },
+          requestId: audit.requestId,
+        });
+        return { tenant: { id: tenantId, ...next }, from, changed: true };
+      });
+    } catch (error) {
+      if (
+        error instanceof DocumentAlreadyExistsError &&
+        error.documents.includes(`${COLLECTIONS.slugs}/${to}`)
+      ) {
+        throw new SlugTakenError(to);
+      }
+      throw error;
+    }
   }
 
   /** Muda o estado conforme a tabela de transições, gravando `transitions` e a auditoria na mesma transação. */
@@ -745,6 +852,14 @@ function termsOf(tenant: Tenant): ContractTermsSnapshot {
     ...(tenant.contractPricing === undefined ? {} : { contractPricing: tenant.contractPricing }),
     ...(tenant.contractTerm === undefined ? {} : { contractTerm: tenant.contractTerm }),
   });
+}
+
+/** Quantos endereços públicos anteriores o cliente guarda (os mais novos; o registro em `slugs/` fica com todos). */
+const MAX_PREVIOUS_PUBLIC_SUBDOMAINS = 20;
+
+/** O documento `slugs/{rótulo}` de um endereço público tomado por um cliente (sem prazo: nunca vence). */
+function publicAddressTaken(tenantId: string, now: Date): SlugDocument {
+  return slugDocumentSchema.parse({ state: 'taken', tenantId, publicAddress: true, updatedAt: now });
 }
 
 /**

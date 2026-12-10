@@ -64,9 +64,10 @@ export interface FleetCloud {
   listReleases(): Promise<string[]>;
   /**
    * O plano montado pela própria nuvem, no lugar do registro de células e clientes (na AWS: as EC2 com a etiqueta
-   * `verax-node` e a Demonstração). Sem ele, o plano sai do registro (`buildFleetPlan`).
+   * `verax-node` e a Demonstração). Sem ele, o plano sai do registro (`buildFleetPlan`). `publicLabels` leva o slug
+   * (a etiqueta) ao rótulo do endereço público, para os clientes que têm um diferente do slug (`publicSubdomain`).
    */
-  discoverPlan?(hosts: FleetHosts): Promise<FleetPlan>;
+  discoverPlan?(hosts: FleetHosts, publicLabels?: ReadonlyMap<string, string>): Promise<FleetPlan>;
 }
 
 /** Um destino que esta nuvem não atende (um nó da AWS numa rodada do Google, ou o contrário). */

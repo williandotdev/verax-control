@@ -203,6 +203,24 @@ describe('frota na AWS', () => {
     ]);
   });
 
+  it('o endereço público do cliente (do registro) vira a API e a pasta do painel; a etiqueta e o SSM ficam no slug', async () => {
+    const { cloud } = harness();
+    const customer = (await cloud.discoverPlan(HOSTS)).nodes.find((node) => node.wave === 2);
+    const target = customer?.target;
+    if (target === undefined || !('platform' in target) || target.platform !== 'aws') {
+      throw new Error('nó de cliente ausente no plano de exemplo');
+    }
+    // Um subdomínio público FICTÍCIO para o nó de cliente do exemplo, pela etiqueta (o slug) dele.
+    const plan = await cloud.discoverPlan(HOSTS, new Map([[target.slug, 'k3m9q2xa']]));
+    const node = plan.nodes.find((entry) => entry.key === customer?.key);
+    expect(node?.apiOrigin).toBe('https://api-k3m9q2xa.veraxsistemas.com.br');
+    expect(node?.panels).toEqual([{ platform: 'aws', slug: 'k3m9q2xa' }]);
+    expect(node?.target).toEqual(target);
+    expect(node?.label).toBe(customer?.label);
+    // Sem entrada no mapa, o endereço é o slug (a Verax).
+    expect(plan.nodes[0]?.apiOrigin).toBe('https://api-verax.veraxsistemas.com.br');
+  });
+
   it('pede a versão ao nó pelo SSM e acompanha o comando', async () => {
     const { aws, cloud } = harness();
     const target = { platform: 'aws' as const, slug: 'meubilhete', instanceId: 'i-0aaaaaaaaaaaaaaaa' };

@@ -8,7 +8,7 @@ import { newUlid } from '../common/ulid.js';
 import { CloudApiError } from '../provisioning/cloud-http.js';
 import { ReleaseManifestError } from '../provisioning/release-manifest.js';
 import { TenantStore } from '../tenants/tenant-store.js';
-import type { TenantRecord } from '../tenants/tenant.schema.js';
+import { publicSubdomainOf, type TenantRecord } from '../tenants/tenant.schema.js';
 import { type FleetCloud, ReleaseWithoutPanelError } from './fleet-cloud.js';
 import {
   buildFleetPlan,
@@ -175,7 +175,16 @@ export class FleetService {
   /** O plano de agora: as células e os clientes com nó no ar, nas ondas. */
   async plan(): Promise<FleetPlan> {
     const { cloud, settings } = this.configured();
-    if (cloud.discoverPlan !== undefined) return cloud.discoverPlan(settings);
+    if (cloud.discoverPlan !== undefined) {
+      // Os nós vêm da nuvem pela etiqueta (o slug); o endereço público de cada um, do registro dos clientes.
+      const labels = new Map(
+        (await this.tenants.listWithPublicSubdomain()).map((tenant) => [
+          tenant.slug,
+          publicSubdomainOf(tenant),
+        ]),
+      );
+      return cloud.discoverPlan(settings, labels);
+    }
     const states = [...RUNNING_TENANT_STATES, ...STOPPED_TENANT_STATES];
     const lists = await Promise.all(states.map((state) => this.tenants.listInState(state, { limit: 500 })));
     const tenants: TenantRecord[] = lists.flat();

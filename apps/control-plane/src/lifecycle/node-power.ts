@@ -9,7 +9,7 @@ import { CloudApiError } from '../provisioning/cloud-http.js';
 import { PROVISIONING_APIS, type ProvisioningApis } from '../provisioning/provisioning-settings.js';
 import { STEP_QUEUE, type StepQueue } from '../queue/step-queue.js';
 import { TenantStore } from '../tenants/tenant-store.js';
-import type { TenantRecord, TenantState } from '../tenants/tenant.schema.js';
+import { publicSubdomainOf, type TenantRecord, type TenantState } from '../tenants/tenant.schema.js';
 import { mayHaveNode, NODE_RUNNING_STATES, NODE_STOPPED_STATES } from './lifecycle-rules.js';
 import {
   NODE_START_STEP,
@@ -278,7 +278,7 @@ export class NodeStartStep extends NodePowerBase {
         ? this.again(tenant, input, NODE_POWER_WAITS.startPolls)
         : 'unexpected_status';
     }
-    const { apiUrl } = tenantUrls(tenant.slug, this.config);
+    const { apiUrl } = tenantUrls(publicSubdomainOf(tenant), this.config);
     if (!(await this.apis.probe.apiHealthy(apiUrl))) {
       return this.again(tenant, input, NODE_POWER_WAITS.startPolls);
     }

@@ -7,7 +7,13 @@ import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import type { StepContext, StepInput } from '../internal/step-handler.js';
 import { mailSenderConfigured } from '../mail/mail-sender.js';
 import { TenantStore } from '../tenants/tenant-store.js';
-import { billingModeOf, hostingOf, type Tenant, type TenantRecord } from '../tenants/tenant.schema.js';
+import {
+  billingModeOf,
+  hostingOf,
+  publicSubdomainOf,
+  type Tenant,
+  type TenantRecord,
+} from '../tenants/tenant.schema.js';
 import type { CloudflareApi, DesiredDnsRecord } from './cloudflare-api.js';
 import { executorEnv, isTenantEmail, isTenantName, type RunKind } from './executor-env.js';
 import { isExecutionName } from './google-apis.js';
@@ -72,7 +78,11 @@ const NODE_ERROR_PATTERN = /^[a-z][a-z_]{0,39}$/;
 /** O código do `report error` da VM do cliente (o contrato do registro aceita dígitos). */
 const ENROLLMENT_ERROR_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 
-/** Os endereços do cliente (plano §4c, passo 1): o painel no Firebase e a API pelo túnel. */
+/**
+ * Os endereços do cliente (plano §4c, passo 1): o painel no Firebase e a API pelo túnel, a partir do rótulo público
+ * (`publicSubdomainOf(tenant)`: o `publicSubdomain` ou, sem ele, o slug). Os nomes dos recursos (`vx-<slug>`, o site
+ * `vxc-<slug>-<hex>`, o túnel) continuam no slug.
+ */
 export interface TenantHosts {
   panelHost: string;
   apiHost: string;
@@ -80,9 +90,9 @@ export interface TenantHosts {
   apiOrigin: string;
 }
 
-export function tenantHosts(slug: string, settings: ProvisioningSettings): TenantHosts {
-  const panelHost = `${slug}.${settings.panelDomainSuffix}`;
-  const apiHost = `${settings.apiDomainPrefix}${slug}.${settings.cloudflare.zoneName}`;
+export function tenantHosts(label: string, settings: ProvisioningSettings): TenantHosts {
+  const panelHost = `${label}.${settings.panelDomainSuffix}`;
+  const apiHost = `${settings.apiDomainPrefix}${label}.${settings.cloudflare.zoneName}`;
   return { panelHost, apiHost, webOrigin: `https://${panelHost}`, apiOrigin: `https://${apiHost}` };
 }
 
@@ -335,7 +345,7 @@ export class CloudflareTunnelStep extends BaseStep {
     const settings = settingsOrFail(this.config);
     const cloudflare = this.apis.cloudflare(settings);
     const tunnel = await ensureTenantTunnel(cloudflare, tenant.slug);
-    const { apiHost } = tenantHosts(tenant.slug, settings);
+    const { apiHost } = tenantHosts(publicSubdomainOf(tenant), settings);
     await cloudflare.putTunnelIngress(tunnel.id, apiHost, NODE_API_SERVICE);
     const recordId = await cloudflare.ensureDnsRecord(
       { type: 'CNAME', name: apiHost, content: `${tunnel.id}.cfargotunnel.com`, proxied: true },
@@ -388,7 +398,7 @@ async function syncPanelDns(
   status: Awaited<ReturnType<ProvisioningApis['firebase']['getCustomDomain']>>;
 }> {
   const project = required(tenant.resources?.firebaseProject);
-  const { panelHost } = tenantHosts(tenant.slug, settings);
+  const { panelHost } = tenantHosts(publicSubdomainOf(tenant), settings);
   const status = await apis.firebase.getCustomDomain(project, siteId, panelHost);
   const recordIds: string[] = [];
   const cloudflare = apis.cloudflare(settings);
@@ -459,11 +469,11 @@ export class FirebaseSiteStep extends BaseStep {
       siteId = newSiteId(tenant.slug);
     }
 
-    const { apiOrigin, panelHost } = tenantHosts(tenant.slug, settings);
+    const { apiOrigin, panelHost } = tenantHosts(publicSubdomainOf(tenant), settings);
     const panelRelease = { release: release.release, panel };
     const result = await publishPanelRelease(
       this.apis.firebase,
-      { siteId, slug: tenant.slug, apiOrigin },
+      { siteId, slug: publicSubdomainOf(tenant), apiOrigin },
       panelRelease,
       () => loadPanelBundle(this.apis.storage, settings.releaseBucket, panelRelease),
     );
@@ -573,7 +583,7 @@ async function startApply(
 ): Promise<string> {
   const settings = settingsOrFail(config);
   const release = releaseOf(run);
-  const hosts = tenantHosts(tenant.slug, settings);
+  const hosts = tenantHosts(publicSubdomainOf(tenant), settings);
   const env = executorEnv({
     action: 'apply',
     kind: run?.kind ?? 'provision',
@@ -904,7 +914,7 @@ export class NodeHealthStep extends BaseStep {
 
   async execute({ tenant, poll }: StepRun): Promise<StepOutcome> {
     const settings = settingsOrFail(this.config);
-    const { apiOrigin } = tenantHosts(tenant.slug, settings);
+    const { apiOrigin } = tenantHosts(publicSubdomainOf(tenant), settings);
     const siteOrigin = `https://${required(tenant.resources?.siteId)}.web.app`;
     if (
       (await this.apis.probe.apiHealthy(apiOrigin)) &&
@@ -945,7 +955,7 @@ export class PanelDomainWaitStep extends BaseStep {
       withResources({ dnsRecordIds: unionIds(current.resources?.dnsRecordIds, recordIds) })(current);
     if (status === undefined) {
       // O domínio sumiu do site (apagado à mão): cria de novo e espera.
-      const { panelHost } = tenantHosts(tenant.slug, settings);
+      const { panelHost } = tenantHosts(publicSubdomainOf(tenant), settings);
       await this.apis.firebase.createCustomDomain(
         required(tenant.resources?.firebaseProject),
         siteId,

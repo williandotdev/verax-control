@@ -1,5 +1,10 @@
 import type { CellRecord } from '../cells/cell.schema.js';
-import { hostingOf, type TenantRecord, type TenantState } from '../tenants/tenant.schema.js';
+import {
+  hostingOf,
+  publicSubdomainOf,
+  type TenantRecord,
+  type TenantState,
+} from '../tenants/tenant.schema.js';
 import type { GcpPanelTarget, NodeKind, NodeTarget, PanelTarget, Wave } from './fleet.schema.js';
 
 /**
@@ -54,20 +59,26 @@ export interface FleetPlan {
   excluded: ExcludedNode[];
 }
 
-/** Os endereços públicos: `https://<prefixo><subdomínio>.<zona>` (o `api-<cliente>` pelo túnel). */
+/**
+ * Os endereços públicos: `https://<prefixo><rótulo>.<zona>` (o `api-<cliente>` pelo túnel). O rótulo é o do endereço
+ * público do cliente (`publicSubdomainOf`), não o slug.
+ */
 export interface FleetHosts {
   apiDomainPrefix: string;
   zoneName: string;
 }
 
-export function apiOriginOf(slug: string, hosts: FleetHosts): string {
-  return `https://${hosts.apiDomainPrefix}${slug}.${hosts.zoneName}`;
+export function apiOriginOf(label: string, hosts: FleetHosts): string {
+  return `https://${hosts.apiDomainPrefix}${label}.${hosts.zoneName}`;
 }
 
+/** O site do painel do cliente: o `slug` do destino é o rótulo público (o que a configuração do site leva). */
 function panelOf(tenant: TenantRecord): GcpPanelTarget | undefined {
   const project = tenant.resources?.firebaseProject;
   const siteId = tenant.resources?.siteId;
-  return project === undefined || siteId === undefined ? undefined : { project, siteId, slug: tenant.slug };
+  return project === undefined || siteId === undefined
+    ? undefined
+    : { project, siteId, slug: publicSubdomainOf(tenant) };
 }
 
 /**
@@ -105,7 +116,9 @@ export function buildFleetPlan(
       continue;
     }
     const cellTenants = [...(byCell.get(cell.id) ?? [])].sort((a, b) => a.slug.localeCompare(b.slug));
-    const addressSlug = cell.staffPanel?.slug ?? cellTenants[0]?.slug;
+    const firstTenant = cellTenants[0];
+    const addressSlug =
+      cell.staffPanel?.slug ?? (firstTenant === undefined ? undefined : publicSubdomainOf(firstTenant));
     if (addressSlug === undefined) {
       excluded.push({ key, label: cell.id, kind: 'cell', reason: 'cell_without_address' });
       continue;
@@ -163,7 +176,7 @@ export function buildFleetPlan(
       label: tenant.slug,
       tenantId: tenant.id,
       target: { project: resources.nodesProject, zone: resources.zone, instance: resources.instanceName },
-      apiOrigin: apiOriginOf(tenant.slug, hosts),
+      apiOrigin: apiOriginOf(publicSubdomainOf(tenant), hosts),
       panels: panel === undefined ? [] : [panel],
     });
   }
