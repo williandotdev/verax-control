@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AdminTenantLimits,
   AdminTenantsService,
@@ -631,6 +631,88 @@ export function describeDirectTenantContract(
       }
       expect(queue.tasks).toHaveLength(0);
       expect(worker.calls).toHaveLength(0);
+    });
+
+    it('o subdomínio público do cadastro: grava o rótulo, toma o registro, e a repetição confere o rótulo', async () => {
+      const request = directRequest({ publicSubdomain: 'k3m9q2xa' });
+      const created = await service.create(request, OWNER);
+      const tenant = await tenants.require(created.id);
+      expect(tenant.publicSubdomain).toBe('k3m9q2xa');
+      expect(await tenants.getSlug('k3m9q2xa')).toMatchObject({ state: 'taken', tenantId: created.id });
+      expect((await service.detail(created.id)).urls).toEqual({
+        panelUrl: 'https://k3m9q2xa.control.veraxsistemas.com.br',
+        apiUrl: 'https://api-k3m9q2xa.veraxsistemas.com.br',
+      });
+      expect(await service.create(request, OWNER)).toMatchObject({ id: created.id, replayed: true });
+      // A mesma chave com outro endereço é outro cadastro.
+      await expectApiError(
+        service.create({ ...request, publicSubdomain: 'p8z4n1wd' }, OWNER),
+        409,
+        'idempotency_conflict',
+      );
+      // Igual ao slug, é o padrão: nada a gravar.
+      const plain = directRequest({ slug: 'cliente-direto-b' });
+      const same = await service.create({ ...plain, publicSubdomain: plain['slug'] }, OWNER);
+      expect((await tenants.require(same.id)).publicSubdomain).toBeUndefined();
+    });
+
+    it('o subdomínio público de outro cliente, reservado ou tomado no meio do cadastro: 409 no campo, nada gravado', async () => {
+      await tenantIn(tenants, 'cliente-pago-c', 'active', { publicSubdomain: 'p8z4n1wd' });
+      for (const label of ['p8z4n1wd', 'cliente-pago-c', 'admin']) {
+        const request = directRequest({ publicSubdomain: label });
+        const refused = await expectApiError(
+          service.create(request, OWNER),
+          409,
+          'public_subdomain_unavailable',
+        );
+        expect(refused.details).toMatchObject({ issues: [{ path: 'publicSubdomain' }] });
+        expect(await tenants.get(String(request['idempotencyKey']))).toBeUndefined();
+      }
+      // Outro cadastro toma o nome entre a conferência e a transação: o registro recusa, com o mesmo 409.
+      const original = tenants.getSlug.bind(tenants);
+      let raced = false;
+      const spy = vi.spyOn(tenants, 'getSlug').mockImplementation(async (label) => {
+        if (label !== 'r5t7y2uv' || raced) return original(label);
+        raced = true;
+        await tenantIn(tenants, 'cliente-rapido', 'pending', { publicSubdomain: 'r5t7y2uv' });
+        return undefined;
+      });
+      try {
+        const request = directRequest({ publicSubdomain: 'r5t7y2uv' });
+        const refused = await expectApiError(
+          service.create(request, OWNER),
+          409,
+          'public_subdomain_unavailable',
+        );
+        expect(refused.details).toMatchObject({ issues: [{ path: 'publicSubdomain' }] });
+        expect(await tenants.get(String(request['idempotencyKey']))).toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(raced).toBe(true);
+      expect(queue.tasks).toHaveLength(0);
+      expect(worker.calls).toHaveLength(0);
+    });
+
+    it('o "Gerar": um rótulo sorteado, fora dos reservados e livre no registro', async () => {
+      await tenantIn(tenants, 'cliente-pago-c', 'active', { publicSubdomain: 'p8z4n1wd' });
+      const seen = new Set<string>();
+      for (let round = 0; round < 20; round += 1) {
+        const { subdomain } = await service.publicSubdomainSuggestion();
+        expect(subdomain).toMatch(/^[a-z][a-z0-9]{7}$/);
+        expect(await tenants.getSlug(subdomain)).toBeUndefined();
+        seen.add(subdomain);
+      }
+      expect(seen.size).toBe(20);
+      // O registro sempre ocupado (fora do ar ou respondendo errado): 503 depois dos sorteios, sem laço sem fim.
+      const spy = vi
+        .spyOn(tenants, 'getSlug')
+        .mockResolvedValue({ state: 'taken', tenantId: newUlid(), updatedAt: new Date() });
+      try {
+        await expectApiError(service.publicSubdomainSuggestion(), 503, 'suggestion_unavailable');
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('sem o cp-worker: o cliente fica em pending, e o "Iniciar provisionamento" depois o põe em provisioning', async () => {

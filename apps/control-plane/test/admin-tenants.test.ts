@@ -6,6 +6,7 @@ import type {
   ContractAmendmentResult,
   DirectTenantCreated,
   PublicSubdomainRecorded,
+  PublicSubdomainSuggestion,
   TenantActionResult,
   TenantDetail,
   TenantInstallation,
@@ -646,6 +647,32 @@ describe('cp-admin e cp-worker: cliente de contrato direto e as operações do r
         [`owner:${OWNER}`, tenant.slug, HASH],
         [`owner:${OWNER}`, HASH, tenant.slug],
       ]);
+    });
+
+    it('o "Gerar" do cadastro: só o responsável; o cliente nasce com o subdomínio sorteado', async () => {
+      const path = '/v1/admin/tenants/public-subdomain/suggestion';
+      await read(path, null).expect(401);
+      await read(path, ownerToken(STRANGER)).expect(403);
+      const { subdomain } = (await read(path).expect(200)).body as PublicSubdomainSuggestion;
+      expect(subdomain).toMatch(/^[a-z][a-z0-9]{7}$/);
+
+      const body = directRequest({ publicSubdomain: subdomain });
+      const result = (await send('/v1/admin/tenants', body).expect(201)).body as DirectTenantCreated;
+      const list = (await read('/v1/admin/tenants').expect(200)).body as TenantList;
+      expect(list.tenants[0]).toMatchObject({
+        id: result.id,
+        slug: body['slug'],
+        publicSubdomain: subdomain,
+        urls: { panelUrl: `https://${subdomain}.control.veraxsistemas.com.br` },
+      });
+      // O mesmo nome em outro cadastro: 409 no campo, para o console gerar outro.
+      const again = await send('/v1/admin/tenants', directRequest({ publicSubdomain: subdomain })).expect(
+        409,
+      );
+      expect(again.body).toMatchObject({
+        code: 'public_subdomain_unavailable',
+        details: { issues: [{ path: 'publicSubdomain' }] },
+      });
     });
 
     it('o "Entrar" do console usa a API do endereço público, não a do slug', async () => {

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { createFakeState } from '@/mocks/fake-admin-api';
 import { renderConsole } from '@/test/render';
@@ -103,6 +103,20 @@ describe('clientes: endereço público', () => {
     expect(within(address).getByRole('list', { name: 'Subdomínios públicos anteriores' })).toHaveTextContent(
       'contrato-ativo',
     );
+  });
+
+  it('o "Gerar" do registro preenche um subdomínio livre (pula o que já é de outro cliente)', async () => {
+    const state = createFakeState();
+    state.tenants.suggestions = [PAID_HASH, NEW_HASH];
+    const { user } = renderConsole(`/clientes/${ACTIVE_ID}`, state);
+    const address = await screen.findByRole('region', { name: 'Endereço público' });
+    await user.click(within(address).getByRole('button', { name: 'Registrar subdomínio público…' }));
+    await user.click(within(address).getByRole('button', { name: 'Gerar' }));
+    await waitFor(() =>
+      expect(within(address).getByLabelText('Novo subdomínio público')).toHaveValue(NEW_HASH),
+    );
+    // Gerar não registra: o endereço continua o de antes até a confirmação.
+    expect(state.tenants.tenants.get(ACTIVE_ID)?.publicSubdomain).toBe('contrato-ativo');
   });
 
   it('um subdomínio que é de outro cliente volta com o erro no campo, e nada muda', async () => {

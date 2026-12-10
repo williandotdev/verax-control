@@ -33,6 +33,7 @@ import { ConfirmBySlug } from './confirm-by-slug';
 import { completeContractValues, type ContractField, gbDayHint, prefillContracted } from './contract-values';
 import { ContractValueLine, ContractValuesSection } from './contract-values-view';
 import { CUSTOMER_PROBLEM_LABELS, HOSTING_LABELS, PROBLEM_LABELS } from './labels';
+import { PublicSubdomainField } from './public-subdomain-field';
 import { useInvalidateTenants } from './queries';
 import { QuoteSummary } from './quote-summary';
 
@@ -86,6 +87,8 @@ function splitError(caught: unknown): { issues: readonly ValidationIssue[]; erro
  * início do provisionamento, que segue os mesmos passos de uma compra paga; na do cliente, nada é provisionado, e o
  * detalhe mostra o que mandar a ele para instalar.
  *
+ * O endereço é o subdomínio público (o "Gerar" sorteia um sem o nome do cliente); o slug fica como id interno.
+ *
  * A chave de idempotência nasce com o formulário: o mesmo envio repetido (clique duplo, resposta que se perdeu) cria um
  * cliente só.
  */
@@ -118,6 +121,8 @@ export function NewTenantPage() {
   const [confirming, setConfirming] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<unknown>(undefined);
+  const [generating, setGenerating] = useState(false);
+  const [generateFailure, setGenerateFailure] = useState<string | undefined>(undefined);
 
   // A cotação vale para o lugar e as respostas com que foi calculada: mudar qualquer um pede outra.
   const previewKey = JSON.stringify({
@@ -187,6 +192,23 @@ export function NewTenantPage() {
     }
   }
 
+  /** O "Gerar": um subdomínio público livre agora, no rascunho; o erro do campo (o nome tomado no envio) sai. */
+  async function generatePublicSubdomain(): Promise<void> {
+    setGenerating(true);
+    setGenerateFailure(undefined);
+    try {
+      const { subdomain } = await tenantsApi.suggestPublicSubdomain();
+      setDraft((current: unknown) => ({ ...(current as Draft), publicSubdomain: subdomain }));
+      setIssues((current) => current.filter((issue) => issue.path !== 'publicSubdomain'));
+    } catch (caught) {
+      setGenerateFailure(
+        caught instanceof ApiError ? caught.message : 'Não foi possível gerar agora. Tente de novo.',
+      );
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   function resetToTable(field: ContractField): void {
     if (currentPreview?.contactUs !== false) return;
     const reference = currentPreview.reference;
@@ -197,6 +219,8 @@ export function NewTenantPage() {
   }
 
   const slug = typeof value.slug === 'string' ? value.slug : '';
+  const address =
+    typeof value.publicSubdomain === 'string' && value.publicSubdomain !== '' ? value.publicSubdomain : slug;
   const customer = hosting === 'customer';
   return (
     <div className="space-y-6">
@@ -249,9 +273,14 @@ export function NewTenantPage() {
             />
             <TextField
               path={['slug']}
-              label="Subdomínio"
+              label="Slug (id interno)"
               mono
-              hint="3 a 16 caracteres: minúsculas, números e hífen, começando por letra. Na infraestrutura da Verax, é o endereço do painel; na do cliente, identifica o cliente aqui."
+              hint="3 a 16 caracteres: minúsculas, números e hífen, começando por letra. Identifica o cliente aqui e nos nomes dos recursos; não aparece no endereço quando há subdomínio público."
+            />
+            <PublicSubdomainField
+              onGenerate={() => void generatePublicSubdomain()}
+              generating={generating}
+              {...(generateFailure === undefined ? {} : { failure: generateFailure })}
             />
           </Grid>
         </Section>
@@ -371,6 +400,10 @@ export function NewTenantPage() {
                   <dd>{value.adminEmail}</dd>
                 </div>
                 <div>
+                  <dt className="text-xs text-muted-foreground">Subdomínio público (o endereço)</dt>
+                  <dd className="font-mono">{address}</dd>
+                </div>
+                <div>
                   <dt className="text-xs text-muted-foreground">Onde o ambiente roda</dt>
                   <dd>{HOSTING_LABELS[hosting]}</dd>
                 </div>
@@ -407,7 +440,7 @@ export function NewTenantPage() {
               ) : (
                 <p>
                   Cria o nó <span className="font-mono">vx-{slug}</span> na infraestrutura da Verax (tem
-                  custo) e o painel em <span className="font-mono">{slug}</span>. Nenhuma cobrança é feita
+                  custo) e o painel em <span className="font-mono">{address}</span>. Nenhuma cobrança é feita
                   pela Stripe. O e-mail com o acesso vai para o administrador quando o ambiente ficar pronto.
                 </p>
               )}

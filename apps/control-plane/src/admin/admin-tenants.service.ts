@@ -31,6 +31,7 @@ import { type NodeFitProblem, nodeFitProblems } from '../provisioning/node-fit.j
 import { PROVISIONING_STEPS, stepsFor } from '../provisioning/provisioning-engine.js';
 import { ProvisioningStore, type StepDocument } from '../provisioning/provisioning-store.js';
 import { FIRST_PROVISIONING_STEP, isStepName } from '../queue/step-queue.js';
+import { PublicSubdomainExhaustedError, suggestPublicSubdomain } from '../tenants/public-subdomain.js';
 import {
   SlugTakenError,
   TenantAlreadyExistsError,
@@ -67,6 +68,7 @@ import {
   type ProvisioningRequestOutcome,
   type PublicSubdomainRecorded,
   publicSubdomainRequestSchema,
+  type PublicSubdomainSuggestion,
   revealAccessRequestSchema,
   type TenantAction,
   type TenantActionResult,
@@ -360,12 +362,20 @@ function slugUnavailable(): ApiError {
   });
 }
 
-function publicSubdomainUnavailable(): ApiError {
+/**
+ * O subdomínio público pedido é de outro cliente ou reservado, com o problema no campo do formulário: o do registro
+ * (`subdomain`) ou o do cadastro (`publicSubdomain`, onde o "Gerar" sorteia outro).
+ */
+function publicSubdomainUnavailable(path: 'subdomain' | 'publicSubdomain' = 'subdomain'): ApiError {
+  const message =
+    path === 'publicSubdomain'
+      ? 'Este subdomínio não está disponível. Gere outro.'
+      : 'Este subdomínio não está disponível. Escolha outro.';
   return new ApiError(
     HttpStatus.CONFLICT,
     'Este subdomínio não está disponível: é de outro cliente ou reservado.',
     'public_subdomain_unavailable',
-    { issues: [{ path: 'subdomain', message: 'Este subdomínio não está disponível. Escolha outro.' }] },
+    { issues: [{ path, message }] },
   );
 }
 
@@ -904,6 +914,35 @@ export class AdminTenantsService {
     };
   }
 
+  /**
+   * Um subdomínio público sorteado para o "Gerar" do console: fora dos reservados e dos rótulos da Verax, e livre no
+   * registro agora. Não reserva nada: o cadastro toma o nome na transação dele, e um conflito no meio volta como
+   * `public_subdomain_unavailable` no campo, para o console sortear outro.
+   */
+  async publicSubdomainSuggestion(): Promise<PublicSubdomainSuggestion> {
+    try {
+      const subdomain = await suggestPublicSubdomain(
+        async (candidate) =>
+          isPublicSubdomainAllowed(candidate, this.config) &&
+          isSlugFree(await this.tenants.getSlug(candidate), this.clock.now()),
+      );
+      return { subdomain };
+    } catch (error) {
+      if (error instanceof PublicSubdomainExhaustedError) {
+        this.logger.warn(
+          { event: 'public_subdomain_suggestion_exhausted' },
+          'nenhum subdomínio livre no sorteio',
+        );
+        throw new ApiError(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          'Nenhum subdomínio livre no sorteio. Tente de novo.',
+          'suggestion_unavailable',
+        );
+      }
+      throw error;
+    }
+  }
+
   /** O cadastro de um cliente de contrato direto (veja a classe). */
   async create(body: unknown, owner: OwnerContext): Promise<DirectTenantCreated> {
     const parsed = directTenantRequestSchema.safeParse(body ?? {});
@@ -940,6 +979,16 @@ export class AdminTenantsService {
     ) {
       await this.refuseCreate(owner, 'slug_unavailable', request.slug);
       throw slugUnavailable();
+    }
+    // O subdomínio público igual ao slug é o padrão: nada a gravar.
+    const publicSubdomain = request.publicSubdomain === request.slug ? undefined : request.publicSubdomain;
+    if (
+      publicSubdomain !== undefined &&
+      (!isPublicSubdomainAllowed(publicSubdomain, this.config) ||
+        !isSlugFree(await this.tenants.getSlug(publicSubdomain), this.clock.now()))
+    ) {
+      await this.refuseCreate(owner, 'public_subdomain_unavailable', request.slug);
+      throw publicSubdomainUnavailable('publicSubdomain');
     }
     const table = await this.currentTable();
     const outcome = quote(configurationFor(request.hosting, request.configuration), table.content);
@@ -989,6 +1038,7 @@ export class AdminTenantsService {
       tenant = await this.tenants.create(
         {
           slug: request.slug,
+          ...(publicSubdomain === undefined ? {} : { publicSubdomain }),
           configuration: quoted.configuration,
           limits: quoted.limits,
           pricing: {
@@ -1016,6 +1066,15 @@ export class AdminTenantsService {
         // Dois envios da mesma chave ao mesmo tempo: o outro criou; este responde como a repetição.
         const raced = await this.tenants.get(request.idempotencyKey);
         if (raced !== undefined) return this.replay(raced, request, owner);
+      }
+      // Outro cadastro tomou o nome entre a conferência e a transação: o subdomínio público ou o slug.
+      if (
+        error instanceof SlugTakenError &&
+        publicSubdomain !== undefined &&
+        error.slug === publicSubdomain
+      ) {
+        await this.refuseCreate(owner, 'public_subdomain_unavailable', request.slug);
+        throw publicSubdomainUnavailable('publicSubdomain');
       }
       if (error instanceof SlugTakenError) {
         await this.refuseCreate(owner, 'slug_unavailable', request.slug);
@@ -1371,6 +1430,7 @@ export class AdminTenantsService {
       billingModeOf(existing) !== 'contract' ||
       hostingOf(existing) !== request.hosting ||
       existing.slug !== request.slug ||
+      publicSubdomainOf(existing) !== (request.publicSubdomain ?? request.slug) ||
       existing.company.legalName !== request.companyName ||
       existing.company.cnpj !== request.cnpj ||
       existing.adminEmail !== request.adminEmail

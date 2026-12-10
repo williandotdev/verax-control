@@ -8,6 +8,7 @@ import type {
   DirectTenantPreview,
   EnrollmentCodeIssued,
   PublicSubdomainRecorded,
+  PublicSubdomainSuggestion,
   TenantActionResult,
   TenantDetail,
   TenantInstallation,
@@ -25,7 +26,8 @@ import { type OwnerRequest, ownerOf } from './owner.guard.js';
  * código de instalação de uso único (`enrollment-code`). A revelação única da senha inicial (`reveal-access`), para o
  * responsável copiar e mandar ao cliente. O aditivo de um contrato direto (`amend`): o plano, o volume,
  * onde o ambiente roda (só antes de qualquer instalação) e os valores, com o subdomínio digitado. O registro do
- * subdomínio público (`public-subdomain`), depois de a infraestrutura já atender o endereço novo.
+ * subdomínio público (`public-subdomain`), depois de a infraestrutura já atender o endereço novo, e o sorteio de um
+ * livre para o cadastro (`public-subdomain/suggestion`).
  */
 @Controller('admin/tenants')
 export class AdminTenantsController {
@@ -45,6 +47,12 @@ export class AdminTenantsController {
   @Post()
   create(@Body() body: unknown, @Req() req: OwnerRequest): Promise<DirectTenantCreated> {
     return this.service.create(body, ownerOf(req));
+  }
+
+  /** O "Gerar" do cadastro: um subdomínio público sorteado e livre agora (antes de `:tenantId`). */
+  @Get('public-subdomain/suggestion')
+  publicSubdomainSuggestion(): Promise<PublicSubdomainSuggestion> {
+    return this.service.publicSubdomainSuggestion();
   }
 
   @Get(':tenantId')

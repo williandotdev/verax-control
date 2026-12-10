@@ -87,7 +87,7 @@ describe('clientes', () => {
       screen.getByLabelText('E-mail do administrador do cliente'),
       'admin@cliente-demo-d.example',
     );
-    await user.type(screen.getByLabelText('Subdomínio'), 'cliente-demo-d');
+    await user.type(screen.getByLabelText('Slug (id interno)'), 'cliente-demo-d');
     expect(screen.getByRole('button', { name: 'Revisar e confirmar…' })).toBeDisabled();
 
     // Onde o ambiente roda é obrigatório e começa sem escolha: calcular sem ele aponta o grupo.
@@ -143,7 +143,7 @@ describe('clientes', () => {
       screen.getByLabelText('E-mail do administrador do cliente'),
       'admin@cliente-demo-h.example',
     );
-    await user.type(screen.getByLabelText('Subdomínio'), 'cliente-demo-h');
+    await user.type(screen.getByLabelText('Slug (id interno)'), 'cliente-demo-h');
     await user.click(screen.getByRole('radio', { name: 'Infraestrutura do cliente' }));
     // Antes da cotação, nada de valores do contrato.
     expect(screen.queryByRole('region', { name: 'Valores do contrato' })).not.toBeInTheDocument();
@@ -258,7 +258,7 @@ describe('clientes', () => {
       screen.getByLabelText('E-mail do administrador do cliente'),
       'admin@cliente-demo-e.example',
     );
-    await user.type(screen.getByLabelText('Subdomínio'), 'cliente-demo-b');
+    await user.type(screen.getByLabelText('Slug (id interno)'), 'cliente-demo-b');
     await user.click(screen.getByRole('radio', { name: 'Infraestrutura da Verax' }));
     await user.click(screen.getByRole('button', { name: 'Calcular a cotação' }));
     await screen.findByRole('region', { name: 'Cotação de referência' });
@@ -267,8 +267,8 @@ describe('clientes', () => {
     await user.click(screen.getByRole('button', { name: 'Criar e provisionar' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('slug');
-    expect(screen.getByLabelText('Subdomínio')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByLabelText('Subdomínio')).toHaveAccessibleDescription(
+    expect(screen.getByLabelText('Slug (id interno)')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Slug (id interno)')).toHaveAccessibleDescription(
       /Este subdomínio não está disponível\. Escolha outro\./,
     );
   });
@@ -284,7 +284,7 @@ describe('clientes', () => {
       screen.getByLabelText('E-mail do administrador do cliente'),
       'admin@cliente-demo-f.example',
     );
-    await user.type(screen.getByLabelText('Subdomínio'), 'cliente-demo-f');
+    await user.type(screen.getByLabelText('Slug (id interno)'), 'cliente-demo-f');
     await user.click(screen.getByRole('radio', { name: 'Infraestrutura da Verax' }));
     await user.click(screen.getByRole('button', { name: 'Calcular a cotação' }));
     await screen.findByRole('region', { name: 'Cotação de referência' });
@@ -447,7 +447,7 @@ describe('clientes', () => {
       screen.getByLabelText('E-mail do administrador do cliente'),
       'admin@cliente-demo-g.example',
     );
-    await user.type(screen.getByLabelText('Subdomínio'), 'cliente-demo-g');
+    await user.type(screen.getByLabelText('Slug (id interno)'), 'cliente-demo-g');
     await user.click(screen.getByRole('radio', { name: 'Infraestrutura do cliente' }));
     await user.click(screen.getByRole('button', { name: 'Calcular a cotação' }));
     const quote = await screen.findByRole('region', { name: 'Cotação de referência' });

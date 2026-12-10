@@ -34,17 +34,16 @@ passos abaixo são à mão.
 
 ## Escolher o rótulo
 
-- 8 caracteres, de `a` a `z` e de `0` a `9`, começando por letra, sorteado. Nunca o nome do cliente nem algo que lembre
-  ele. Para sortear um:
-
-  ```bash
-  node -e "const c=require('node:crypto'),l='abcdefghijklmnopqrstuvwxyz',a=l+'0123456789';let s=l[c.randomInt(26)];for(let i=0;i<7;i++)s+=a[c.randomInt(36)];console.log(s)"
-  ```
-
+- Use o **Gerar** do console: no **Registrar subdomínio público…** do detalhe (só preenche o campo; nada é gravado até a
+  confirmação) ou no campo **Subdomínio público** do cadastro. São 8 caracteres, de `a` a `z` e de `0` a `9`, começando
+  por letra, sorteados no plano de controle e conferidos no registro na hora. Nunca o nome do cliente nem algo que
+  lembre ele.
+- A sugestão não reserva o nome. Com a troca de um cliente no ar, gere, anote e use o mesmo rótulo nos passos abaixo; se
+  outro cliente o tomar no meio (raro), o registro recusa e é só gerar outro.
 - O console recusa (409 `public_subdomain_unavailable`, "Este subdomínio não está disponível") o nome reservado
   (`admin`, `api`, `control`, `www` e os outros de `RESERVED_SLUGS`), os rótulos da própria Verax que o plano de
   controle conhece pela configuração (o console, o site, a demonstração, o slug do nó da Verax) e o slug ou o
-  subdomínio, de agora ou de antes, de outro cliente. Recusado: sorteie outro.
+  subdomínio, de agora ou de antes, de outro cliente. Recusado: gere outro.
 - Um rótulo registrado fica do cliente para sempre (também depois de trocado): nenhum outro cliente o recebe.
 
 ## Trocar o endereço de um cliente no ar (nó na AWS)
@@ -82,6 +81,19 @@ Nos comandos, `ANTIGO` é o endereço de hoje (o slug, para quem nunca trocou), 
 
 Antes do registro (passo 6), a rodada da frota ainda publicaria o painel em `sites/ANTIGO/` e conferiria a saúde em
 `api-ANTIGO`: não rode a frota no meio da troca.
+
+## Cliente novo
+
+No cadastro (console → Clientes → Novo cliente), **Gerar** no campo **Subdomínio público**. O cliente nasce com ele, e
+o endereço é esse desde o começo:
+
+- **Na GCP**, o provisionamento cria o DNS, o túnel e o domínio do site pelo subdomínio público (o nome dos recursos
+  continua `vx-<slug>`).
+- **Na AWS**, a instalação é à mão: use o subdomínio público em `config/web-origin` e `config/api-origin` do SSM
+  (`no-na-aws.md`), na pasta do painel (`--tenant <subdomínio>`), no DNS, no hostname do túnel e no retorno da
+  `SSO_REDIRECT_URIS`. Não grave `config/mail-from`: o instalador deriva o remetente do `web-origin`.
+
+Campo vazio: o endereço é o slug, como antes.
 
 ## Voltar ao endereço anterior
 
