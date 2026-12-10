@@ -19,10 +19,10 @@ import { headerRulesLine } from './s3-site.js';
 const RELEASE = 'node-v1.8.0';
 const HOSTS = { apiDomainPrefix: 'api-', zoneName: 'veraxsistemas.com.br' };
 const SETTINGS: AwsFleetSettings = {
-  panelBucket: 'verax-panel-451997581895',
-  panelDistribution: 'E3RGEE4JDRO3DJ',
+  panelBucket: 'verax-panel-111122223333',
+  panelDistribution: 'E1EXEMPLO0000',
   panelFunction: 'verax-panel-viewer-response',
-  demoBucket: 'verax-demo-451997581895',
+  demoBucket: 'verax-demo-111122223333',
   demoDistribution: 'EFYNCMAF44O2E',
   demoOrigin: 'https://control.veraxsistemas.com.br',
   updateDocument: 'verax-node-update',
@@ -52,7 +52,7 @@ class FakeAws implements AwsApi {
     [];
   functionCode = `var X = 1;\n${headerRulesLine(hostingTemplate())}\n`;
   tagged = [
-    { id: 'i-0aaaaaaaaaaaaaaaa', slug: 'meubilhete' },
+    { id: 'i-0aaaaaaaaaaaaaaaa', slug: 'cliente-aws' },
     { id: 'i-0bbbbbbbbbbbbbbbb', slug: 'verax' },
     { id: 'i-0cccccccccccccccc', slug: 'parado' },
   ];
@@ -193,11 +193,11 @@ describe('frota na AWS', () => {
     const plan = await cloud.discoverPlan(HOSTS);
     expect(plan.nodes.map((node) => [node.key, node.wave, node.label, node.kind])).toEqual([
       ['aws-verax', 0, 'Verax', 'dedicated'],
-      ['aws-meubilhete', 2, 'meubilhete', 'dedicated'],
+      ['aws-cliente-aws', 2, 'cliente-aws', 'dedicated'],
       ['demo', 1, 'Demonstração', 'demo'],
     ]);
-    expect(plan.nodes[1]?.apiOrigin).toBe('https://api-meubilhete.veraxsistemas.com.br');
-    expect(plan.nodes[1]?.panels).toEqual([{ platform: 'aws', slug: 'meubilhete' }]);
+    expect(plan.nodes[1]?.apiOrigin).toBe('https://api-cliente-aws.veraxsistemas.com.br');
+    expect(plan.nodes[1]?.panels).toEqual([{ platform: 'aws', slug: 'cliente-aws' }]);
     expect(plan.excluded).toEqual([
       { key: 'aws-parado', label: 'parado', kind: 'dedicated', reason: 'node_not_running' },
     ]);
@@ -223,8 +223,8 @@ describe('frota na AWS', () => {
 
   it('pede a versão ao nó pelo SSM e acompanha o comando', async () => {
     const { aws, cloud } = harness();
-    const target = { platform: 'aws' as const, slug: 'meubilhete', instanceId: 'i-0aaaaaaaaaaaaaaaa' };
-    aws.parameters.set('/verax/nodes/meubilhete/config/release', 'node-v1.7.0');
+    const target = { platform: 'aws' as const, slug: 'cliente-aws', instanceId: 'i-0aaaaaaaaaaaaaaaa' };
+    aws.parameters.set('/verax/nodes/cliente-aws/config/release', 'node-v1.7.0');
     expect((await cloud.guestAttributes(target)).get('ready')).toBe('node-v1.7.0');
     const release = await cloud.readRelease(RELEASE);
     expect(release.installerSha256).toBe('f'.repeat(64));
@@ -235,7 +235,7 @@ describe('frota na AWS', () => {
       request: 'R1-1',
       intent: 'upgrade',
     });
-    expect(aws.parameters.get('/verax/nodes/meubilhete/config/release')).toBe(RELEASE);
+    expect(aws.parameters.get('/verax/nodes/cliente-aws/config/release')).toBe(RELEASE);
     let attributes = await cloud.guestAttributes(target);
     expect(attributes.get('update-request')).toBe('R1-1');
     expect(attributes.get('update-state')).toBe('installing');
@@ -278,7 +278,7 @@ describe('frota na AWS', () => {
 
   it('recusa voltar de versão, janela e versão sem instalador no nó da AWS', async () => {
     const { cloud } = harness();
-    const target = { platform: 'aws' as const, slug: 'meubilhete', instanceId: 'i-0aaaaaaaaaaaaaaaa' };
+    const target = { platform: 'aws' as const, slug: 'cliente-aws', instanceId: 'i-0aaaaaaaaaaaaaaaa' };
     const base = { release: RELEASE, packageSha256: 'a'.repeat(64), request: 'R1-1' };
     await expect(cloud.requestRelease(target, { ...base, intent: 'rollback' })).rejects.toThrow(
       new DefinitiveStepError('aws_rollback_unsupported'),
@@ -308,8 +308,8 @@ describe('frota na AWS', () => {
       },
     );
     expect(aws.calls.filter((call) => call.startsWith('put:'))).toEqual([
-      'put:verax-demo-451997581895/assets/demo-1.js:public, max-age=31536000, immutable',
-      'put:verax-demo-451997581895/index.html:no-cache',
+      'put:verax-demo-111122223333/assets/demo-1.js:public, max-age=31536000, immutable',
+      'put:verax-demo-111122223333/index.html:no-cache',
     ]);
     expect(aws.calls).toContain('invalidate:EFYNCMAF44O2E:/,/index.html');
     const attributes = await cloud.guestAttributes({ platform: 'demo' });
@@ -335,16 +335,16 @@ describe('frota na AWS', () => {
 
   it('publica o painel do cliente na pasta dele, apaga o que sobrou e não repete a mesma versão', async () => {
     const { aws, cloud } = harness();
-    aws.objects.set('verax-panel-451997581895/sites/meubilhete/assets/velho.js', {
+    aws.objects.set('verax-panel-111122223333/sites/cliente-aws/assets/velho.js', {
       body: Buffer.from('x'),
       metadata: {},
     });
     const release = await cloud.readRelease(RELEASE);
-    const site = { platform: 'aws' as const, slug: 'meubilhete' };
-    const origin = 'https://api-meubilhete.veraxsistemas.com.br';
+    const site = { platform: 'aws' as const, slug: 'cliente-aws' };
+    const origin = 'https://api-cliente-aws.veraxsistemas.com.br';
     expect(await cloud.publishPanel(site, origin, release, cloud.panelBundle(release))).toBe(true);
-    expect(aws.calls).toContain('delete:verax-panel-451997581895/sites/meubilhete/assets/velho.js');
-    expect(aws.calls).toContain('invalidate:E3RGEE4JDRO3DJ:/,/index.html,/sites/meubilhete/index.html');
+    expect(aws.calls).toContain('delete:verax-panel-111122223333/sites/cliente-aws/assets/velho.js');
+    expect(aws.calls).toContain('invalidate:E1EXEMPLO0000:/,/index.html,/sites/cliente-aws/index.html');
     expect(await cloud.siteRelease(site)).toBe(RELEASE);
     expect(await cloud.publishPanel(site, origin, release, cloud.panelBundle(release))).toBe(false);
   });
@@ -355,8 +355,8 @@ describe('frota na AWS', () => {
     const release = await cloud.readRelease(RELEASE);
     await expect(
       cloud.publishPanel(
-        { platform: 'aws', slug: 'meubilhete' },
-        'https://api-meubilhete.veraxsistemas.com.br',
+        { platform: 'aws', slug: 'cliente-aws' },
+        'https://api-cliente-aws.veraxsistemas.com.br',
         release,
         cloud.panelBundle(release),
       ),

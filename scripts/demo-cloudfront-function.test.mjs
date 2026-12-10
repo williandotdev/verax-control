@@ -65,7 +65,7 @@ describe('viewer-request da demonstração', () => {
     for (const host of [
       null,
       'd1xdv4izopxqsg.cloudfront.net',
-      'meubilhete.control.veraxsistemas.com.br',
+      'cliente-a.control.veraxsistemas.com.br',
       'CONTROL.veraxsistemas.com.br',
       `${DEMO}:443`,
     ]) {
