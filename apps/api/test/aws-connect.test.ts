@@ -190,9 +190,12 @@ describe('Conectar AWS: papel de leitura sem chave, "Verificar" e a tarefa aws-c
         webIdentityAudience: AUDIENCE,
         egressIps: [EGRESS],
       });
+      // O nó na GCP não tem o papel nem o ExternalId do nó na AWS: os campos nem vêm (aws-connect-no-na-aws.test.ts).
+      expect(account).not.toHaveProperty('nodeRoleArn');
+      expect(account).not.toHaveProperty('externalId');
     });
 
-    it('nenhum ExternalId sai em resposta nenhuma, nem o que sobrou no banco de antes da migration', async () => {
+    it('no nó fora da AWS, nenhum ExternalId sai em resposta nenhuma, nem o que sobrou no banco de antes da migration', async () => {
       const account = await awsAccount(adminA);
       // Um valor que tivesse escapado da limpeza da migration (a coluna fica, sem uso, para a volta de versão).
       const leftover = 'externo-de-antes-0123456789abcdefghijklmnopqrstu';

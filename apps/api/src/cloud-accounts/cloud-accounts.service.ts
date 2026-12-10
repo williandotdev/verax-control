@@ -28,6 +28,7 @@ import { PlanService } from '../plan/plan.service.js';
 import {
   type AccountRow,
   accountSelect,
+  awsNodeIdentityOf,
   bucketData,
   bucketsOf,
   type NodeFacts,
@@ -89,9 +90,9 @@ function consoleManaged(): ApiError {
 /**
  * Contas cloud dos clientes (T3.3): AWS, GCP e Cloudflare, pelo escopo da sessão. Nenhuma credencial entra pelo
  * cadastro: o schema é estrito; na AWS, o nó entra no papel de leitura sem chave que o cliente cria com o template
- * (o ARN é derivado do ID da conta, sem chave nem ExternalId), e o "Verificar" pede ao worker que confira. A
- * credencial de leitura do Cloudflare (o token) tem rota própria e vai cifrada para o cofre
- * (`credentials/credential-intake.service.ts`); a conta mostra só os metadados dela (`keyStatus`).
+ * (o ARN é derivado do ID da conta, sem chave; o ExternalId, só no nó na AWS, é o do nó, nunca digitado), e o
+ * "Verificar" pede ao worker que confira. A credencial de leitura do Cloudflare (o token) tem rota própria e vai
+ * cifrada para o cofre (`credentials/credential-intake.service.ts`); a conta mostra só os metadados dela (`keyStatus`).
  *
  * Duas garantias que vinculam os alertas ao cliente certo (T5.2): o ID da conta é único por provedor, e cada
  * origem de log (bucket, assinatura do Pub/Sub, identidade do sink, zona do Cloudflare) pertence a um só cliente.
@@ -112,7 +113,14 @@ export class CloudAccountsService {
     @Inject(APP_CONFIG)
     config: Pick<
       AppConfig,
-      'GCP_SINK_TOPIC_PREFIX' | 'NODE_EGRESS_IPS' | 'NODE_SA_UNIQUE_ID' | 'AWS_WEB_IDENTITY_AUDIENCE' | 'cell'
+      | 'GCP_SINK_TOPIC_PREFIX'
+      | 'NODE_EGRESS_IPS'
+      | 'NODE_SA_UNIQUE_ID'
+      | 'AWS_WEB_IDENTITY_AUDIENCE'
+      | 'NODE_PLATFORM'
+      | 'AWS_NODE_ROLE_ARN'
+      | 'AWS_READER_EXTERNAL_ID'
+      | 'cell'
     >,
   ) {
     this.sharedCell = config.cell !== null;
@@ -121,6 +129,8 @@ export class CloudAccountsService {
       egressIps: config.NODE_EGRESS_IPS ?? [],
       serviceAccountId: config.NODE_SA_UNIQUE_ID ?? null,
       audience: config.AWS_WEB_IDENTITY_AUDIENCE ?? AWS_READER_AUDIENCE,
+      // No nó na AWS, o papel da instância e o ExternalId, que a pilha do cliente pede no lugar da conta de serviço.
+      awsNode: awsNodeIdentityOf(config),
     };
   }
 

@@ -689,6 +689,55 @@ describe('Contas cloud (T7.3)', { timeout: FORM_TIMEOUT }, () => {
     ).not.toHaveAttribute('open');
   });
 
+  it('AWS no nó na AWS: com o papel do nó e o ExternalId, o "Conectar com AWS" sai ligado, sem pedir à Verax', async () => {
+    const created = '2026-11-01T00:00:00.000Z';
+    // Valores fictícios: a conta de documentação no papel do nó e um ExternalId de exemplo.
+    const onAws = cloudAccountSchema.parse({
+      id: '018f2c1e-0000-7000-8000-0000000c0ffe',
+      provider: 'aws',
+      accountId: '999988887766',
+      regions: ['us-east-1'],
+      readerRoleArn: awsReaderRoleArn('999988887766'),
+      nodeServiceAccountId: null,
+      nodeRoleArn: 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a',
+      externalId: 'verax-cliente-a-0000000001',
+      webIdentityAudience: AWS_READER_AUDIENCE,
+      buckets: { cloudtrail: null, guardduty: null, waf: null },
+      pubsubSubscription: null,
+      sinkTopic: null,
+      sinkWriterIdentity: null,
+      zones: [],
+      keyStatus: null,
+      egressIps: ['203.0.113.10/32'],
+      status: 'active',
+      connection: 'waiting',
+      connectionError: null,
+      checkRequestedAt: null,
+      ingestFrom: null,
+      lastCollectedAt: null,
+      lastEventAt: null,
+      createdAt: created,
+      updatedAt: created,
+    });
+    renderAt(`/cadastros/contas?conta=${onAws.id}`, undefined, undefined, [
+      http.get(`${API_URL}/v1/cloud-accounts`, () =>
+        HttpResponse.json({ items: [onAws], page: 1, pageSize: 20, total: 1 }),
+      ),
+      ...onboardingApi(onAws, onboardingFixture(onAws.id, 'not_started')).handlers,
+    ]);
+    const sheet = await screen.findByRole('dialog', { name: 'Conta AWS 999988887766' });
+    const connect = await within(sheet).findByRole('region', { name: 'Conectar a conta 999988887766' });
+    await waitFor(() =>
+      expect(within(connect).getByRole('button', { name: 'Conectar com AWS' })).toBeEnabled(),
+    );
+    expect(within(connect).queryByRole('alert')).not.toBeInTheDocument();
+    expect(connect).not.toHaveTextContent('Peça à Verax antes de criar a pilha.');
+    expect(connect).not.toHaveTextContent('conta de serviço');
+    const command = within(connect).getByText(/^aws cloudformation deploy/);
+    expect(command).toHaveTextContent(`NodeRoleArn=${onAws.nodeRoleArn}`);
+    expect(command).toHaveTextContent(`ExternalId=${onAws.externalId}`);
+  });
+
   describe('AWS (PR-V5): avisos e erros da conferência do worker', () => {
     const created = '2026-11-01T00:00:00.000Z';
     /** Uma conta AWS já verificada, com o estado da conexão dado. */

@@ -118,8 +118,23 @@ export function authorizationMismatch(onboarding: ChoiceFacts): AwsAuthorization
 /** O que a conta diz do nó e dos buckets cadastrados: o que entra na pilha. */
 export type AwsStackAccount = Pick<
   CloudAccount,
-  'accountId' | 'nodeServiceAccountId' | 'egressIps' | 'webIdentityAudience' | 'buckets' | 'regions'
+  | 'accountId'
+  | 'nodeServiceAccountId'
+  | 'nodeRoleArn'
+  | 'externalId'
+  | 'egressIps'
+  | 'webIdentityAudience'
+  | 'buckets'
+  | 'regions'
 >;
+
+/**
+ * O nó na AWS (modelo 4 do papel): a conta traz o papel do nó ou o ExternalId dele (a API manda os dois juntos). Sem
+ * nenhum (o nó na GCP, ou o nó de antes dos campos), a pilha leva a conta de serviço do Google, como antes.
+ */
+export function onAwsNode(account: Pick<CloudAccount, 'nodeRoleArn' | 'externalId'>): boolean {
+  return (account.nodeRoleArn ?? null) !== null || (account.externalId ?? null) !== null;
+}
 
 /** Os valores da pilha desta conta, com as autorizações escolhidas. */
 export function awsStackValues(
@@ -129,6 +144,9 @@ export function awsStackValues(
 ): AwsReaderStackValues {
   return {
     nodeServiceAccountId: account.nodeServiceAccountId,
+    // No nó na AWS, o papel do nó e o ExternalId entram no arquivo e no comando no lugar da conta de serviço.
+    nodeRoleArn: account.nodeRoleArn ?? null,
+    externalId: account.externalId ?? null,
     egressIps: account.egressIps,
     audience: account.webIdentityAudience ?? AWS_READER_AUDIENCE,
     buckets: logBucketNames(account.buckets),

@@ -28,6 +28,16 @@ import { AWS_ONBOARDING_ERROR_TEXTS, AWS_ONBOARDING_STATE_TEXTS } from './aws-on
 /** A releitura a cada 5 s precisa de folga sobre os 15 s padrão quando a suíte inteira roda em paralelo. */
 const POLL_TIMEOUT = 30_000;
 
+/**
+ * A conta no nó na AWS (modelo 4): o papel do nó e o ExternalId no lugar da conta de serviço do Google. Valores
+ * fictícios: a conta de documentação no papel e um ExternalId de exemplo.
+ */
+const AWS_NODE = {
+  nodeServiceAccountId: null,
+  nodeRoleArn: 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a',
+  externalId: 'verax-cliente-a-0000000001',
+} satisfies Partial<CloudAccount>;
+
 const server = setupServer();
 beforeAll(() => server.listen());
 let objectUrls: ReturnType<typeof stubObjectUrls> | undefined;
@@ -262,7 +272,7 @@ describe('Conectar com AWS', () => {
     const { fake } = open(state('not_started'), { account: { nodeServiceAccountId: null, egressIps: [] } });
     const panel = await screen.findByRole('region', { name: 'Conectar a conta 111111111111' });
     expect(await within(panel).findByRole('alert')).toHaveTextContent(
-      'Este ambiente ainda não informa o ID da conta de serviço dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
+      'Este ambiente ainda não informa a identidade dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
     );
     expect(within(panel).queryByRole('button', { name: 'Conectar com AWS' })).not.toBeInTheDocument();
     expect(
@@ -276,6 +286,62 @@ describe('Conectar com AWS', () => {
     expect(command).toHaveTextContent('NodeEgressIps=IP_DE_SAIDA_DO_NO/32');
     expect(browser.events).toEqual([]);
     expect(fake.calls).toEqual([]);
+  });
+
+  it('nó na AWS: o "Conectar" baixa o arquivo com o papel do nó e o ExternalId, sem aviso; a CLI e a alternativa manual levam os dois', async () => {
+    const user = userEvent.setup();
+    const browser = watchBrowser();
+    const { account, fake } = open(state('not_started'), { account: AWS_NODE });
+    fake.on('connect', (call) =>
+      onboardingFixture(account.id, 'awaiting_authorization', {
+        connect: {
+          requestedAt: new Date().toISOString(),
+          waitingUntil: new Date(Date.now() + 45 * 60_000).toISOString(),
+          capabilities: (call.body as { capabilities: Authorization[] }).capabilities,
+        },
+        checks: checksFixture({ assume_role: { status: 'pending', code: 'awaiting_stack' } }),
+      }),
+    );
+    const panel = await screen.findByRole('region', { name: 'Conectar a conta 111111111111' });
+    const button = await within(panel).findByRole('button', { name: 'Conectar com AWS' });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument();
+    expect(panel).not.toHaveTextContent('não pode ser preparado');
+
+    // A alternativa manual mostra o papel do nó e o ExternalId (com cópia), sem a conta de serviço nem o audience.
+    expect(panel).not.toHaveTextContent('conta de serviço');
+    expect(panel).not.toHaveTextContent('Audience');
+    await user.click(within(panel).getByRole('button', { name: 'Copiar: ExternalId do nó' }));
+    expect(await navigator.clipboard.readText()).toBe(AWS_NODE.externalId);
+    await user.click(within(panel).getByRole('button', { name: 'Copiar: Papel do nó na AWS' }));
+    expect(await navigator.clipboard.readText()).toBe(AWS_NODE.nodeRoleArn);
+    const manual = within(panel).getByText(/^aws cloudformation deploy/);
+    expect(manual).toHaveTextContent(`NodeRoleArn=${AWS_NODE.nodeRoleArn}`);
+    expect(manual).toHaveTextContent(`ExternalId=${AWS_NODE.externalId}`);
+    expect(manual).not.toHaveTextContent('NodeServiceAccountId');
+
+    await user.click(button);
+    await waitFor(() => expect(browser.downloads).toHaveLength(1));
+    const text = (await browser.downloads[0]?.blob.text()) ?? '';
+    expect(changedLines(text)).toEqual(
+      expect.arrayContaining([
+        `    Default: '${AWS_NODE.nodeRoleArn}'`,
+        `    Default: '${AWS_NODE.externalId}'`,
+        "    Default: '203.0.113.10/32'",
+      ]),
+    );
+    // A conta de serviço do Google fica como no template (vazia): o nó na AWS não tem.
+    expect(changedLines(text)).not.toContain("    Default: '123456789012345678901'");
+
+    // A espera: o mesmo arquivo e a CLI que o lê, com o papel do nó e o ExternalId.
+    const waiting = await screen.findByRole('region', { name: 'Crie a pilha na AWS' });
+    const cli = within(waiting).getByText(/^aws cloudformation deploy/);
+    expect(templateFileOf(cli)).toBe('verax-control-reader-111111111111.yaml');
+    expect(cli).toHaveTextContent(`NodeRoleArn=${AWS_NODE.nodeRoleArn}`);
+    expect(cli).toHaveTextContent(`ExternalId=${AWS_NODE.externalId}`);
+    expect(cli).toHaveTextContent('NodeEgressIps=203.0.113.10/32');
+    expect(cli).not.toHaveTextContent('NodeServiceAccountId');
+    expect(cli).not.toHaveTextContent('Audience=');
   });
 
   it('o modelo que não carrega pede para tentar de novo, e o botão só aparece com o arquivo pronto', async () => {
@@ -1536,6 +1602,46 @@ describe('pilha na AWS: a versão do modelo e as autorizações', () => {
     expect(templateFileOf(command)).toBe(browser.downloads[0]?.name);
     expect(command).toHaveTextContent('ReadLogGroups=false');
     expect(command).toHaveTextContent('LogBucketArns=arn:aws:s3:::exemplo-trilha');
+  });
+
+  it('nó na AWS, pilha do modelo anterior: "Baixar o arquivo da pilha" ligado, com os valores do nó nos parâmetros e na CLI', async () => {
+    const user = userEvent.setup();
+    const browser = watchBrowser();
+    open(
+      state('awaiting_sources', {
+        template: {
+          version: 3,
+          capabilities: ['discovery', 'service-logs', 'findings', 'log-groups'],
+          outdated: true,
+          checkedAt: '2026-11-23T11:00:00.000Z',
+        },
+      }),
+      { account: AWS_NODE },
+    );
+    const stack = await screen.findByRole('region', { name: 'Pilha na AWS' });
+    expect(stack).toHaveTextContent('Atualize a pilha');
+    const download = within(stack).getByRole('button', { name: 'Baixar o arquivo da pilha' });
+    await waitFor(() => expect(download).toBeEnabled());
+    expect(stack).not.toHaveTextContent('O arquivo da pilha não pode ser preparado agora.');
+    expect(stack).not.toHaveTextContent('conta de serviço');
+    // O console mantém os valores anteriores da pilha: o passo dos parâmetros diz os do nó, além das autorizações.
+    expect(stack).toHaveTextContent('deixe os valores do nó e as autorizações assim');
+    expect(stack).toHaveTextContent(`Papel do nó na AWS (NodeRoleArn): ${AWS_NODE.nodeRoleArn}`);
+    expect(stack).toHaveTextContent(`ExternalId do nó (ExternalId): ${AWS_NODE.externalId}`);
+    expect(stack).toHaveTextContent('IP de saída do nó (NodeEgressIps): 203.0.113.10/32');
+    await user.click(download);
+    const text = (await browser.downloads[0]?.blob.text()) ?? '';
+    expect(changedLines(text)).toEqual(
+      expect.arrayContaining([
+        `    Default: '${AWS_NODE.nodeRoleArn}'`,
+        `    Default: '${AWS_NODE.externalId}'`,
+      ]),
+    );
+    const command = within(stack).getByText(/^aws cloudformation deploy/);
+    expect(templateFileOf(command)).toBe(browser.downloads[0]?.name);
+    expect(command).toHaveTextContent(`NodeRoleArn=${AWS_NODE.nodeRoleArn}`);
+    expect(command).toHaveTextContent(`ExternalId=${AWS_NODE.externalId}`);
+    expect(command).not.toHaveTextContent('NodeServiceAccountId');
   });
 
   it('sem arquivo para baixar (falta um valor do ambiente), não há comando apontando para um arquivo que não existe', async () => {
