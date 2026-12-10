@@ -186,8 +186,8 @@ export function ReportTable<Row>({
 /** Os tamanhos de página da tabela de relatório (a maior lista do relatório tem 50 linhas). */
 const REPORT_PAGE_SIZES = [10, 25, 50] as const;
 
-/** A tabela atrás de um trecho que abre e fecha, ou à vista (sem rótulo). */
-function Collapsible({ label, children }: { label: string | undefined; children: ReactNode }) {
+/** A tabela atrás de um trecho que abre e fecha, ou à vista (sem rótulo). Também na cobertura do MITRE. */
+export function Collapsible({ label, children }: { label: string | undefined; children: ReactNode }) {
   if (label === undefined) return children;
   return (
     <details className="group">
