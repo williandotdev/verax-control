@@ -74,6 +74,11 @@ export interface CreateAppOptions {
   casesMode?: AppConfig['CASES_MODE'];
   /** Onde o nó roda (`NODE_PLATFORM`): `vm`, a VM própria do cliente; sem informar, `gcp` (como sem a linha). */
   nodePlatform?: 'gcp' | 'vm';
+  /**
+   * O nó na AWS (`NODE_PLATFORM=aws`): o papel da instância (`AWS_NODE_ROLE_ARN`) e o ExternalId do nó
+   * (`AWS_READER_EXTERNAL_ID`), as duas linhas que o `start.sh` passa à API. Sem informar, o nó fora da AWS.
+   */
+  awsNode?: { roleArn: string; externalId: string };
   /** Ataques web pelos logs do ALB (`AWS_WEB_LOGS_ENABLED`); sem informar, desligados (o padrão da versão é ligado). */
   awsWebLogs?: boolean;
   /** Bloqueio no WAF com aprovação (`WAF_BLOCKING` e os ajustes); sem informar, desligado (como o padrão da versão). */
@@ -109,6 +114,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<NestExp
     }),
     ...(options.nodeEgressIps !== undefined && { NODE_EGRESS_IPS: options.nodeEgressIps }),
     ...(options.nodePlatform !== undefined && { NODE_PLATFORM: options.nodePlatform }),
+    ...(options.awsNode !== undefined && {
+      NODE_PLATFORM: 'aws',
+      AWS_NODE_ROLE_ARN: options.awsNode.roleArn,
+      AWS_READER_EXTERNAL_ID: options.awsNode.externalId,
+    }),
     CASES_MODE: options.casesMode ?? 'off',
     AWS_WEB_LOGS_ENABLED: String(options.awsWebLogs ?? false),
     ...(options.wafBlocking !== undefined && {

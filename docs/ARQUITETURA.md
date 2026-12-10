@@ -1405,9 +1405,10 @@ caminho manual, que continua valendo (a pilha criada pela CLI, ou com o template
    `AWSLogs/`). Em "Alternativa manual", o detalhe da conta em Contas cloud mostra o link "Baixar o template" e os
    valores da pilha, com cópia: o ID único da conta de serviço do nó (`NODE_SA_UNIQUE_ID`), o IP de saída
    (`NODE_EGRESS_IPS`), o audience e as autorizações. Os dois primeiros vêm do `node.conf`, que o `start.sh`
-   passa à API só quando têm a linha; sem eles, a tela os pede à Verax. Mostra também os ARNs dos buckets cadastrados
-   (`LogBucketArns`), o link do console do CloudFormation e o comando da CLI. Nenhum valor é segredo, e quem só lê vê
-   o mesmo, sem o botão.
+   passa à API só quando têm a linha; sem eles, a tela os pede à Verax. No nó na AWS (modelo 4), no lugar da conta de
+   serviço e do audience, o papel do nó (`NodeRoleArn`) e o ExternalId dele (`ExternalId`), seção "O modelo 4".
+   Mostra também os ARNs dos buckets cadastrados (`LogBucketArns`), o link do console do CloudFormation e o comando da
+   CLI. Nenhum valor é segredo, e quem só lê vê o mesmo, sem o botão.
    - **O template é servido pelo painel:** o arquivo do repositório entra no build como recurso (`?url` do Vite),
      copiado byte a byte para `assets/` com o hash do conteúdo no nome, e é baixado da mesma origem, com o nome
      `verax-control-reader.yaml`. É o template revisado no commit do painel; o link da alternativa manual o baixa sem
@@ -1846,7 +1847,8 @@ atualizada com ele continua lendo o que lia. O que mudou:
 
 **O arquivo preenchido (`prefillReaderTemplate`, em `packages/shared/src/aws-reader.ts`).** Uma função pura, que roda
 no navegador: grava como `Default` de sete parâmetros os valores do nó (`NodeServiceAccountId`, `NodeEgressIps` e
-`Audience`), as três autorizações escolhidas e, na conta que tem buckets do cadastro, `LogBucketArns`. Cada valor
+`Audience`; no nó na AWS, `NodeRoleArn`, `ExternalId` e `NodeEgressIps`), as três autorizações escolhidas e, na conta
+que tem buckets do cadastro, `LogBucketArns`. Cada valor
 passa pelos validadores de sempre antes de ser escrito (um valor fora do formato recusa o arquivo inteiro, e a tela
 diz o que pedir à Verax), e nenhuma outra linha muda: um teste compara a saída com o arquivo do repositório linha a
 linha. O arquivo sai com o nome `verax-control-reader-<conta>.yaml` e não tem segredo.
@@ -1885,6 +1887,19 @@ pilha uma vez só, já com as leituras da saúde da operação (o passo a passo 
   um papel recriado com o mesmo nome não entra até a pilha ser atualizada de novo (como a conta de serviço do Google).
 - **O ExternalId não é segredo:** amarra a entrada do nó a esta conta, e outro cliente da Verax não aponta o nó para
   ela (o confused deputy).
+- **Os valores no painel (10/12/2026):** no nó na AWS, a conta AWS sai da API com `nodeRoleArn` e `externalId`
+  (`CloudAccount`, os dois opcionais), lidos do `AWS_NODE_ROLE_ARN` e do `AWS_READER_EXTERNAL_ID` que o `start.sh`
+  passa à API (`awsNodeIdentityOf`, em `cloud-account-data.ts`), e `nodeServiceAccountId` null. O painel os passa ao
+  arquivo preenchido, ao comando da CLI, à alternativa manual e ao passo dos parâmetros de "Atualize a pilha" (o
+  console mantém o valor anterior de cada parâmetro: uma pilha feita com o nó na GCP tem o papel e o ExternalId
+  vazios e outro IP). O IP de saída vem do `config/egress-ips` do SSM (`NODE_EGRESS_IPS`); sem ele, o arquivo não sai
+  e a tela pede o IP à Verax. Fora do nó na AWS, e no nó de antes, os campos nem vêm, e o painel segue como antes.
+  - **Isolamento:** o ExternalId é o do nó, nunca a coluna `externalId` do conector antigo (fora do `accountSelect`).
+    Sai só nas respostas das contas do cliente da sessão (a leitura é pelo escopo dele; quem só lê, no mesmo cliente,
+    vê o mesmo); o nó na AWS é sempre dedicado (a configuração recusa a célula), e `awsNodeIdentityOf` devolve null na
+    célula. Na trilha e no log, a chave `externalId` é ocultada pela limpeza de sempre (`sanitize.ts`).
+  - **Sem identidade nenhuma** (o nó de antes dos campos), o aviso do arquivo diz só que o ambiente ainda não informa a
+    identidade dele: o painel não distingue o nó na AWS de antes do nó na GCP.
 - **Sem VPC endpoint no caminho do nó:** a confiança e a negação `SoDoNoDaVerax` exigem o `aws:SourceIp` do Elastic IP
   do nó. Pelo endpoint de interface do STS com DNS privado, ou pelo gateway do S3 na tabela de rotas da subnet do nó,
   a chamada chega sem `aws:SourceIp`: a entrada no papel é recusada, e toda leitura, negada.

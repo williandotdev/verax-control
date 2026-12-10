@@ -26,6 +26,7 @@ import {
   capabilitiesOfChoice,
   chosenAuthorizations,
   downloadTextFile,
+  onAwsNode,
   storedAuthorizationChoice,
 } from '@/features/admin/aws-connect';
 import {
@@ -117,7 +118,8 @@ function VerifyAfterUpdate({
 /**
  * "Atualize a pilha": o arquivo do modelo atual com as autorizações escolhidas (as que a pilha já tem, mais as que o
  * cliente quer ligar) e os passos para atualizar a pilha que já existe. O console do CloudFormation mantém, na
- * atualização, os valores que a pilha já tinha: por isso o passo dos parâmetros diz como cada autorização deve ficar.
+ * atualização, os valores que a pilha já tinha: por isso o passo dos parâmetros diz como cada autorização deve ficar
+ * (e, no nó na AWS, o papel do nó, o ExternalId e o IP de saída dele).
  */
 function UpdateStack({
   account,
@@ -132,6 +134,19 @@ function UpdateStack({
   const stack = useAwsStackFile(account, choice);
   const waiting = onboarding.state === 'awaiting_authorization';
   const bucketArns = awsLogBucketArns(logBucketNames(account.buckets)).join(',');
+  // No nó na AWS, a pilha feita antes dele (com a conta de serviço do Google e outro IP) precisa também da identidade
+  // deste nó: o console mantém o valor anterior de cada parâmetro, e o papel do nó e o ExternalId ficariam vazios.
+  const nodeValues = onAwsNode(account)
+    ? [
+        { label: 'Papel do nó na AWS', parameter: 'NodeRoleArn', value: account.nodeRoleArn ?? null },
+        { label: 'ExternalId do nó', parameter: 'ExternalId', value: account.externalId ?? null },
+        {
+          label: 'IP de saída do nó',
+          parameter: 'NodeEgressIps',
+          value: account.egressIps.length > 0 ? account.egressIps.join(',') : null,
+        },
+      ]
+    : [];
   const download = () => {
     if (stack.file !== null && stack.file.ok) downloadTextFile(stack.file.fileName, stack.file.text);
   };
@@ -164,10 +179,16 @@ function UpdateStack({
         </li>
         <li className="space-y-1">
           <p>
-            Na tela dos parâmetros, deixe as autorizações assim (o console mantém os valores que a pilha já
-            tinha: mude só o que estiver diferente):
+            Na tela dos parâmetros, deixe {nodeValues.length > 0 ? 'os valores do nó e ' : ''}as autorizações
+            assim (o console mantém os valores que a pilha já tinha: mude só o que estiver diferente):
           </p>
           <ul className="list-disc space-y-0.5 pl-5 text-xs">
+            {nodeValues.map(({ label, parameter, value }) => (
+              <li key={parameter}>
+                {label} (<code className="font-mono">{parameter}</code>):{' '}
+                {value === null ? 'não informado' : <code className="break-all font-mono">{value}</code>}
+              </li>
+            ))}
             {authorizationParameters(choice).map(({ authorization, parameter, value }) => (
               <li key={authorization}>
                 {AWS_AUTHORIZATION_TEXTS[authorization].label} (<code className="font-mono">{parameter}</code>

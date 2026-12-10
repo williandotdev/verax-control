@@ -929,10 +929,14 @@ export const AWS_DISCOVERY_AUTHORIZATION_TEXT: AuthorizationText = {
 export const AWS_AUTHORIZATION_FOOTNOTE =
   'Nada é criado nem alterado na sua conta AWS: o Verax só lê. Para tirar o acesso, desligue uma autorização (atualizando a pilha) ou apague a pilha verax-control-reader: vale na hora.';
 
-/** Por que o arquivo preenchido não pôde ser montado, e o que fazer. */
+/**
+ * Por que o arquivo preenchido não pôde ser montado, e o que fazer. O `service_account` é o ambiente sem identidade
+ * nenhuma (nem a conta de serviço do Google, nem o papel do nó na AWS com o ExternalId): o texto não diz qual falta,
+ * porque o nó na AWS de antes dos dois campos não manda nada que o distinga do nó na GCP.
+ */
 export const AWS_PREFILL_PROBLEM_TEXTS: Readonly<Record<AwsReaderPrefillProblem, string>> = {
   service_account:
-    'Este ambiente ainda não informa o ID da conta de serviço dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
+    'Este ambiente ainda não informa a identidade dele, que vai na pilha. Peça à Verax antes de criar a pilha.',
   node_role:
     'Este ambiente não informa o papel dele na AWS num formato que a pilha aceita (ou falta o papel ao lado do ExternalId). Peça à Verax antes de criar a pilha.',
   external_id:

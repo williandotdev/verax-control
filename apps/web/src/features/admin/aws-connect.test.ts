@@ -20,11 +20,15 @@ import {
   capabilitiesOfChoice,
   DOWNLOAD_REVOKE_DELAY_MS,
   downloadTextFile,
+  onAwsNode,
   openInNewTab,
   prefilledReaderTemplate,
 } from './aws-connect';
 
 const NODE_ID = '123456789012345678901';
+// O nó na AWS (modelo 4), fictício: a conta de documentação no papel do nó e um ExternalId de exemplo.
+const NODE_ROLE = 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a';
+const EXTERNAL_ID = 'verax-cliente-a-0000000001';
 
 function account(overrides: Partial<CloudAccount> = {}): CloudAccount {
   return cloudAccountSchema.parse({
@@ -127,6 +131,8 @@ describe('escolha das autorizações', () => {
     const withBucket = account({ buckets: { cloudtrail: 'exemplo-trilha', guardduty: null, waf: null } });
     expect(awsStackValues(withBucket, choice)).toEqual({
       nodeServiceAccountId: NODE_ID,
+      nodeRoleArn: null,
+      externalId: null,
       egressIps: ['203.0.113.10/32'],
       audience: AWS_READER_AUDIENCE,
       buckets: ['exemplo-trilha'],
@@ -235,6 +241,64 @@ describe('arquivo preenchido do "Conectar com AWS"', () => {
     expect(prefilledReaderTemplate('Parameters:\n  Outro:\n    Type: String\n', account(), choice)).toEqual({
       ok: false,
       problem: 'template',
+    });
+  });
+});
+
+describe('nó na AWS (modelo 4): o papel do nó e o ExternalId no lugar da conta de serviço', () => {
+  const onAws = (overrides: Partial<CloudAccount> = {}) =>
+    account({ nodeServiceAccountId: null, nodeRoleArn: NODE_ROLE, externalId: EXTERNAL_ID, ...overrides });
+
+  it('o arquivo, o comando da CLI e os valores da pilha levam os dois, sem a conta de serviço nem o audience', () => {
+    const choice = ALL_AWS_AUTHORIZATIONS;
+    expect(onAwsNode(onAws())).toBe(true);
+    expect(onAwsNode(account())).toBe(false);
+    expect(awsStackValues(onAws(), choice)).toMatchObject({
+      nodeServiceAccountId: null,
+      nodeRoleArn: NODE_ROLE,
+      externalId: EXTERNAL_ID,
+      egressIps: ['203.0.113.10/32'],
+    });
+    const filled = prefilledReaderTemplate(READER_TEMPLATE_TEXT, onAws(), choice);
+    if (!filled.ok) throw new Error(`o template não foi preenchido: ${filled.problem}`);
+    expect(changedLines(READER_TEMPLATE_TEXT, filled.text)).toEqual(
+      expect.arrayContaining([
+        `    Default: '${NODE_ROLE}'`,
+        `    Default: '${EXTERNAL_ID}'`,
+        "    Default: '203.0.113.10/32'",
+      ]),
+    );
+    const command = awsDeployCommand(onAws(), choice, awsStackFileName(onAws()));
+    expect(command).toContain(' --template-file verax-control-reader-111111111111.yaml ');
+    expect(command).toContain(`NodeRoleArn=${NODE_ROLE}`);
+    expect(command).toContain(`ExternalId=${EXTERNAL_ID}`);
+    expect(command).toContain('NodeEgressIps=203.0.113.10/32');
+    expect(command).not.toContain('NodeServiceAccountId');
+    expect(command).not.toContain('Audience=');
+  });
+
+  it('sem a identidade inteira, nenhum arquivo; o nó de antes dos campos segue como hoje', () => {
+    const choice = ALL_AWS_AUTHORIZATIONS;
+    // O nó de antes dos campos (na AWS ou na GCP) não os manda: o motivo de sempre.
+    const before = account({ nodeServiceAccountId: null });
+    expect(before).not.toHaveProperty('nodeRoleArn');
+    expect(onAwsNode(before)).toBe(false);
+    expect(prefilledReaderTemplate(READER_TEMPLATE_TEXT, before, choice)).toEqual({
+      ok: false,
+      problem: 'service_account',
+    });
+    expect(prefilledReaderTemplate(READER_TEMPLATE_TEXT, onAws({ externalId: null }), choice)).toEqual({
+      ok: false,
+      problem: 'external_id',
+    });
+    expect(prefilledReaderTemplate(READER_TEMPLATE_TEXT, onAws({ nodeRoleArn: null }), choice)).toEqual({
+      ok: false,
+      problem: 'node_role',
+    });
+    // O nó na AWS sem o IP de saída (sem o `config/egress-ips` no SSM): o motivo do IP.
+    expect(prefilledReaderTemplate(READER_TEMPLATE_TEXT, onAws({ egressIps: [] }), choice)).toEqual({
+      ok: false,
+      problem: 'egress_ips',
     });
   });
 });
