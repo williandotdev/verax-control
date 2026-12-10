@@ -13,8 +13,12 @@ import { LOGIN_STRONG_WORDS, LOGIN_WEAK_WORDS } from '../weblogs/login-paths.js'
  *   impressão, rota mascarada na própria consulta (o identificador vira `0`), ação, primeira palavra do User-Agent e regra
  *   gerenciada; com os identificadores distintos de cada rota.
  *
+ * - **Barradas** (`blockedQuery`, desde 10/12/2026): a terceira, só quando a conta e a região do grupo têm IP em lista de
+ *   bloqueio, e até um terço do teto do dia (`blocked-counts.ts`). As requisições com a ação BLOCK, por endereço e regra
+ *   que barrou (`terminatingRuleId`). O nó guarda só as dos endereços das listas; o resto da resposta é descartado.
+ *
  * Nada do cliente entra no texto da consulta: o grupo vai no parâmetro da chamada, e a janela são dois números. O texto é
- * fixo e conferido por teste.
+ * fixo e conferido por teste. Os endereços das listas também não: a consulta das barradas traz todos, e o nó escolhe.
  *
  * - **Sinais da 990406** (`loginSignalQuery`, desde 09/12/2026): fora das janelas, só quando há falhas de login seguidas de
  *   sucesso à espera da conferência (`weblogs/collect/login-checks.ts`). Por endereço, impressão, método e rota mascarada,
@@ -40,6 +44,7 @@ export const WAF_SETTLE_MS = 10 * 60 * 1000;
 export const JA4_QUERY_ROWS = 10_000;
 export const ROUTES_QUERY_ROWS = 10_000;
 export const LOGIN_SIGNAL_ROWS = 10_000;
+export const BLOCKED_QUERY_ROWS = 10_000;
 /** O tamanho máximo do User-Agent lido do cabeçalho (o resto não entra na contagem). */
 const UA_MAX = 200;
 
@@ -304,6 +309,21 @@ export function routesQuery(window: QueryWindow): string {
     'stats count(*) as requests, count_distinct(ip) as clients, count_distinct(rid) as identifiers, min(@timestamp) as first_at, max(@timestamp) as last_at, latest(ip) as ip_sample, latest(ua) as ua_sample by ja4, route, action, agent, rule',
     'sort requests desc',
     `limit ${ROUTES_QUERY_ROWS}`,
+  ].join('\n| ');
+}
+
+/**
+ * A consulta das requisições barradas de uma janela: por endereço e regra que barrou, as requisições e a última. Chegou no
+ * teto de linhas, a janela conta como parcial (os endereços das listas podem estar na cauda cortada).
+ */
+export function blockedQuery(window: QueryWindow): string {
+  return [
+    'fields httpRequest.clientIp as ip, terminatingRuleId as rule',
+    windowFilter(window),
+    'filter action = "BLOCK"',
+    'stats count(*) as requests, max(@timestamp) as last_at by ip, rule',
+    'sort requests desc',
+    `limit ${BLOCKED_QUERY_ROWS}`,
   ].join('\n| ');
 }
 

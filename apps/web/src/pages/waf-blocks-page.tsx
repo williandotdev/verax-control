@@ -9,7 +9,8 @@ import { Explainer } from '@/components/ui/explainer';
 import { Field } from '@/components/ui/field';
 import { SelectField } from '@/components/ui/select-field';
 import { Notice, Tag } from '@/components/ui/status';
-import { WAF_KIND_LABELS, WAF_ORIGIN_LABELS, WAF_READ_STATE_LABELS } from '@/features/waf-blocks/labels';
+import { BlockLocation, BlockMotive, BlockOperator, DbIpCredit } from '@/features/waf-blocks/block-motive';
+import { WAF_KIND_LABELS, WAF_READ_STATE_LABELS } from '@/features/waf-blocks/labels';
 import { useWafBlocks, useWafOverview } from '@/features/waf-blocks/waf-blocks-api';
 import { ApiRequestError } from '@/lib/api-client';
 import { formatRelative, formatTimestamp } from '@/lib/format';
@@ -64,8 +65,10 @@ function listLabel(list: WafListSummary, lists: readonly WafListSummary[], manyA
 
 /**
  * Bloqueios: as listas de bloqueio que já existem no WAF do cliente, lidas pelo papel de leitura (só leitura). Os IPs e
- * as impressões digitais de TLS (JA4/JA3) das listas e regras que as regras Block das Web ACLs usam, de quem é cada
- * lista e desde quando cada valor está nela. A Verax nunca altera as regras nem as listas do cliente.
+ * as impressões digitais de TLS (JA4/JA3) das listas e regras que as regras Block das Web ACLs usam, desde quando cada
+ * valor está nela e, desde 10/12/2026, o local, a operadora e o motivo de cada IP (a lista e a regra, o último alerta da
+ * Verax e as requisições barradas pelo log do WAF). Num nó de antes, o que ele não manda fica como traço. A Verax nunca
+ * altera as regras nem as listas do cliente.
  */
 export function WafBlocksPage() {
   const [params, setParams] = useSearchParams();
@@ -136,7 +139,7 @@ export function WafBlocksPage() {
     {
       key: 'valor',
       card: 'title',
-      header: 'IP ou impressão digital',
+      header: 'IP',
       cell: (row) => (
         <span className="break-all font-mono text-xs">
           {row.value}
@@ -149,22 +152,19 @@ export function WafBlocksPage() {
       ),
     },
     {
-      key: 'lista',
-      header: 'Lista',
-      cell: (row) => (
-        <span>
-          <span className="font-medium">{row.listName}</span>
-          {row.usedBy.length > 0 && (
-            <span className="block text-xs text-muted-foreground">{row.usedBy.join(', ')}</span>
-          )}
-        </span>
-      ),
+      key: 'local',
+      header: 'Local',
+      cell: (row) => <BlockLocation row={row} />,
     },
     {
-      key: 'origem',
-      card: 'status',
-      header: 'Origem',
-      cell: (row) => WAF_ORIGIN_LABELS[row.origin],
+      key: 'operadora',
+      header: 'Operadora',
+      cell: (row) => <BlockOperator row={row} />,
+    },
+    {
+      key: 'motivo',
+      header: 'Motivo',
+      cell: (row) => <BlockMotive row={row} />,
     },
     {
       key: 'desde',
@@ -176,16 +176,24 @@ export function WafBlocksPage() {
         </time>
       ),
     },
-    {
-      key: 'conta',
-      header: 'Conta',
-      cell: (row) => (
-        <span className="text-xs text-muted-foreground">
-          {row.accountId} · {row.region}
-        </span>
-      ),
-    },
+    ...(manyAccounts
+      ? [
+          {
+            key: 'conta',
+            header: 'Conta',
+            cell: (row: WafBlockEntry) => (
+              <span className="text-xs text-muted-foreground">
+                {row.accountId} · {row.region}
+              </span>
+            ),
+          },
+        ]
+      : []),
   ];
+  // A licença da base de cidades (CC BY 4.0) pede o crédito na página que mostra a cidade ou o estado.
+  const showsPlace = (entries.data?.items ?? []).some(
+    (row) => (row.location?.city ?? null) !== null || (row.location?.state ?? null) !== null,
+  );
 
   return (
     <section className="space-y-4">
@@ -198,6 +206,11 @@ export function WafBlocksPage() {
           <p>
             Os IPs e as impressões digitais de TLS (JA4/JA3) que as regras de bloqueio das suas Web ACLs usam,
             lidos a cada 10 minutos. A Verax não altera as suas regras nem as suas listas.
+          </p>
+          <p>
+            Local e operadora vêm de bases públicas guardadas no servidor: nenhum IP sai dele. O motivo junta
+            a lista e a regra, o último alerta da Verax com o IP e, com o log do WAF lido, as requisições
+            barradas nos últimos 7 dias.
           </p>
         </Explainer>
       </header>
@@ -280,7 +293,13 @@ export function WafBlocksPage() {
           </>
         }
       />
-      {readLine && <p className="text-xs text-muted-foreground">{readLine}</p>}
+      {(readLine || showsPlace) && (
+        <p className="text-xs text-muted-foreground">
+          {readLine}
+          {readLine && showsPlace && ' · '}
+          {showsPlace && <DbIpCredit />}
+        </p>
+      )}
     </section>
   );
 }

@@ -3,7 +3,10 @@ import {
   type IpContainment,
   type IpContainmentMatch,
   type WafAccountRead,
+  type WafBlockAlert,
+  type WafBlockedCount,
   type WafBlockEntry,
+  type WafBlockLocation,
   wafBlockCreateSchema,
   wafBlocksQuerySchema,
   type WafBlockGuardResult,
@@ -131,6 +134,70 @@ function demoLists(): DemoList[] {
   ];
 }
 
+/**
+ * O motivo de cada valor na demonstração (fictício): o lugar e a rede (ASNs de documentação, RFC 5398) e as barradas
+ * pelo log do WAF nos últimos 7 dias. O último alerta sai dos alertas da demonstração com o mesmo IP.
+ */
+const DEMO_MOTIVES: Readonly<
+  Record<string, { location: WafBlockLocation | null; blocked: Omit<WafBlockedCount, 'since'> | null }>
+> = {
+  '203.0.113.99/32': {
+    location: {
+      country: 'BR',
+      state: 'São Paulo',
+      city: 'Campinas',
+      asn: 64500,
+      org: 'Provedor Demo Residencial',
+      network: 'residential',
+    },
+    blocked: {
+      requests: 1240,
+      lastAt: new Date(Date.now() - 3 * HOUR).toISOString(),
+      complete: true,
+      rules: [{ rule: 'Bloquear-Manual', requests: 1240 }],
+    },
+  },
+  '198.51.100.23/32': {
+    location: {
+      country: 'US',
+      state: 'Virginia',
+      city: 'Ashburn',
+      asn: 64501,
+      org: 'Nuvem Demo',
+      network: 'hosting',
+    },
+    blocked: {
+      requests: 18320,
+      lastAt: new Date(Date.now() - 0.5 * HOUR).toISOString(),
+      complete: false,
+      rules: [
+        { rule: 'Bloquear-Auto', requests: 18000 },
+        { rule: 'AWS-Common', requests: 320 },
+      ],
+    },
+  },
+  '192.0.2.200/32': {
+    location: {
+      country: 'DE',
+      state: 'Hesse',
+      city: 'Frankfurt am Main',
+      asn: 64502,
+      org: 'Hospedagem Demo',
+      network: 'hosting',
+    },
+    blocked: { requests: 0, lastAt: null, complete: true, rules: [] },
+  },
+  '192.0.2.0/28': {
+    location: null,
+    blocked: {
+      requests: 75,
+      lastAt: new Date(Date.now() - 30 * HOUR).toISOString(),
+      complete: true,
+      rules: [{ rule: 'Bloquear-Manual', requests: 75 }],
+    },
+  },
+};
+
 function ipv4(text: string): number | null {
   const parts = text.split('.');
   if (parts.length !== 4) return null;
@@ -164,6 +231,36 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
   };
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * HOUR).toISOString();
   const listsOf = (tenantId: string) => (tenantId === alfa ? demoLists() : []);
+  /** O alerta mais recente do cliente com o endereço como origem (só o endereço único). */
+  const lastAlertOf = (tenantId: string, value: string): WafBlockAlert | null => {
+    if (!value.endsWith('/32')) return null;
+    const ip = value.slice(0, -3);
+    const finding = (findings.get(tenantId) ?? []).find((candidate) => candidate.actor.ip === ip);
+    return finding === undefined
+      ? null
+      : {
+          findingId: finding.id,
+          ruleId: finding.ruleId,
+          title: finding.title,
+          occurredAt: finding.occurredAt,
+        };
+  };
+  /** O lugar, o último alerta e as barradas do valor (só nas listas de bloqueio da demonstração). */
+  const motiveOf = (
+    tenantId: string,
+    value: string,
+  ): Pick<WafBlockEntry, 'blockedRequests' | 'location' | 'lastAlert' | 'blocked'> => {
+    const motive = DEMO_MOTIVES[value];
+    const counted = motive?.blocked ?? null;
+    const blocked: WafBlockedCount | null =
+      counted === null ? null : { ...counted, since: new Date(Date.now() - 7 * 24 * HOUR).toISOString() };
+    return {
+      blockedRequests: blocked?.requests ?? null,
+      location: motive?.location ?? null,
+      lastAlert: lastAlertOf(tenantId, value),
+      blocked,
+    };
+  };
   const blockingLists = (tenantId: string) =>
     listsOf(tenantId).filter((list) => list.summary.usage === 'block');
   /** As entradas da Verax e o interruptor de cada cliente, na memória da demonstração. */
@@ -287,7 +384,7 @@ export function createWafBlocksHandlers(state: MockState, findings: ReturnType<t
             usedBy: list.summary.usedBy,
             since: at(entry.hoursAgo),
             removedAt: entry.removedHoursAgo === undefined ? null : at(entry.removedHoursAgo),
-            blockedRequests: null,
+            ...motiveOf(scope.tenantId, entry.value),
           })),
         )
         .filter((item) => (query.state === 'active' ? item.removedAt === null : item.removedAt !== null))

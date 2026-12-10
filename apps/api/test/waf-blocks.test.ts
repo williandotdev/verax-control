@@ -10,6 +10,7 @@ import {
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaService } from '../src/common/prisma/prisma.service.js';
+import { usageDay } from '../src/usage/usage-meter.js';
 import { ipContainment, ipContainmentMany } from '../src/waf-blocks/ip-containment.js';
 import { WAF_BLOCKS_STREAM, WafBlocksSync } from '../src/waf-blocks/waf-blocks-job.js';
 import { awsError } from './inventory/fake-aws.js';
@@ -398,5 +399,182 @@ describe('bloqueios do WAF: a leitura e a tela', () => {
     expect(badgeB).toMatchObject({ contained: false, blocked: [], readAt: null });
     // Sem sessão, nada.
     await request(server).get('/v1/waf-blocks').expect(401);
+  });
+
+  /** O grupo do log do WAF da conta, autorizado e lido (`waf-insights`). */
+  function wafLogSource(tenantId: string, cloudAccountId: string) {
+    const group = `aws-waf-logs-${randomInt(1e6, 9e6)}`;
+    return prisma.awsSource.create({
+      data: {
+        tenantId,
+        cloudAccountId,
+        kind: 'cloudwatch_log_group',
+        region: 'us-east-1',
+        resourceId: group,
+        name: group,
+        details: { destinationType: 'cloudwatch', logGroup: group, category: 'waf' },
+        method: 'cloudwatch',
+        availability: 'available',
+        loggingState: null,
+        permission: 'granted',
+        origin: 'discovered',
+        authorizedAt: START,
+        authorizedBy: 'usuario-de-teste',
+        collectFrom: START,
+        state: 'authorized',
+        stateCode: 'awaiting_collector',
+      },
+      select: { id: true },
+    });
+  }
+
+  it('o motivo na tela: o último alerta e as barradas, só do cliente da sessão, e sem log do WAF só a lista', async () => {
+    const tenantA = await createTenant(app, 'Cliente Demo A (WAF, motivo)');
+    const tenantB = await createTenant(app, 'Cliente Demo B (WAF, motivo)');
+    const rowA = await account(tenantA);
+    const rowB = await account(tenantB);
+    // Os dois clientes têm o mesmo IP na lista da automação.
+    await setup([tenantA], { scopes: { 'REGIONAL:us-east-1': customerWaf() } }).sync.runOnce();
+    await setup([tenantB], { scopes: { 'REGIONAL:us-east-1': customerWaf() } }).sync.runOnce();
+    const cookieA = await signedIn(tenantA);
+    const cookieB = await signedIn(tenantB);
+    const server = app.getHttpServer();
+    const entry = async (cookie: string, value: string) => {
+      const page = entriesSchema.parse(
+        (
+          await request(server)
+            .get(`/v1/waf-blocks?q=${encodeURIComponent(value.split('/')[0] ?? '')}`)
+            .set('Cookie', cookie)
+            .expect(200)
+        ).body,
+      );
+      const found = page.items.find((item) => item.value === value);
+      expect(found).toBeDefined();
+      return found;
+    };
+
+    // Sem log do WAF lido na conta: o motivo fica só com a lista (e o alerta, quando há).
+    const before = await entry(cookieA, '192.0.2.10/32');
+    expect(before).toMatchObject({ blockedRequests: null, blocked: null, lastAlert: null });
+
+    const sourceA = await wafLogSource(tenantA, rowA.id);
+    const sourceB = await wafLogSource(tenantB, rowB.id);
+    const today = usageDay(new Date());
+    const daysAgo = (days: number) => new Date(today.getTime() - days * 24 * 60 * MINUTE);
+    const analyzed = (tenantId: string, sourceId: string, windows: number, counted: number) =>
+      prisma.analyzedUsageDay.create({
+        data: {
+          tenantId,
+          sourceId,
+          day: today,
+          bytesScanned: 1_000_000n,
+          records: 1_000n,
+          queries: windows * 3,
+          windows,
+          skipped: 0,
+          countedWindows: counted,
+        },
+      });
+    await analyzed(tenantA, sourceA.id, 100, 100);
+    await analyzed(tenantB, sourceB.id, 100, 40);
+    const lastAt = new Date(Date.now() - 2 * 60 * MINUTE);
+    await prisma.wafBlockedCount.createMany({
+      data: [
+        {
+          tenantId: tenantA,
+          sourceId: sourceA.id,
+          day: today,
+          value: '192.0.2.10/32',
+          rule: 'BloquearAuto',
+          requests: 500n,
+          lastAt,
+        },
+        {
+          tenantId: tenantA,
+          sourceId: sourceA.id,
+          day: daysAgo(2),
+          value: '192.0.2.10/32',
+          rule: 'AWS-Common',
+          requests: 7n,
+          lastAt: daysAgo(2),
+        },
+        // Fora do período (7 dias): não soma.
+        {
+          tenantId: tenantA,
+          sourceId: sourceA.id,
+          day: daysAgo(7),
+          value: '192.0.2.10/32',
+          rule: 'BloquearAuto',
+          requests: 9999n,
+          lastAt: daysAgo(7),
+        },
+        {
+          tenantId: tenantA,
+          sourceId: sourceA.id,
+          day: today,
+          value: '203.0.113.0/24',
+          rule: 'BloquearIPs',
+          requests: 30n,
+          lastAt,
+        },
+        {
+          tenantId: tenantB,
+          sourceId: sourceB.id,
+          day: today,
+          value: '192.0.2.10/32',
+          rule: 'BloquearAuto',
+          requests: 3n,
+          lastAt,
+        },
+      ],
+    });
+    const alertA = await finding(tenantA, '192.0.2.10');
+    // O alerta do B é o mais recente de todos: o A não o vê.
+    const alertB = await prisma.finding.create({
+      data: {
+        tenantId: tenantB,
+        accountId: '222222222222',
+        source: 'wazuh',
+        sourceEventId: `waf-${randomInt(1e9, 9e9)}`,
+        logSource: 'cloudtrail',
+        occurredAt: new Date(START.getTime() + 60 * MINUTE),
+        severity: 'high',
+        ruleId: '100300',
+        ruleLevel: 10,
+        title: 'Login no console',
+        mitreTactics: [],
+        mitreTechniques: [],
+        sourceIp: '192.0.2.10',
+      },
+      select: { id: true },
+    });
+
+    const seenByA = await entry(cookieA, '192.0.2.10/32');
+    expect(seenByA?.lastAlert).toEqual({
+      findingId: alertA,
+      ruleId: '990405',
+      title: 'Força bruta numa rota de login',
+      occurredAt: START.toISOString(),
+    });
+    expect(seenByA?.blockedRequests).toBe(507);
+    expect(seenByA?.blocked).toMatchObject({
+      requests: 507,
+      complete: true,
+      lastAt: lastAt.toISOString(),
+      rules: [
+        { rule: 'BloquearAuto', requests: 500 },
+        { rule: 'AWS-Common', requests: 7 },
+      ],
+    });
+    // O IP da lista sem barrada no período: zero, contado inteiro.
+    expect((await entry(cookieA, '192.0.2.11/32'))?.blocked).toMatchObject({ requests: 0, rules: [] });
+    // A faixa: as barradas dela, sem alerta nem lugar.
+    const range = await entry(cookieA, '203.0.113.0/24');
+    expect(range).toMatchObject({ blockedRequests: 30, lastAlert: null, location: null });
+
+    // O B: só o alerta e a contagem dele, e a contagem dele é piso (janelas sem contar).
+    const seenByB = await entry(cookieB, '192.0.2.10/32');
+    expect(seenByB?.lastAlert?.findingId).toBe(alertB.id);
+    expect(seenByB?.blocked).toMatchObject({ requests: 3, complete: false });
   });
 });

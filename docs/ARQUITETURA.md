@@ -5140,7 +5140,7 @@ histórico). Atrasada mais de 6 h, a fonte pula para agora, e as janelas do meio
 janela está na própria consulta (o `StartQuery` pede segundos inteiros, com o fim incluído): nenhuma requisição conta duas vezes.
 
 **As consultas** (`queries.ts`, texto fixo, sem nada do cliente: o grupo vai no parâmetro e a janela são dois números), duas
-por janela, ao mesmo tempo:
+por janela, ao mesmo tempo (e, desde 10/12/2026, a das barradas, quando há o que contar: abaixo):
 
 | Consulta                | Agrupa por                                                                    | Devolve                                                                                                                       |
 | ----------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -5171,6 +5171,24 @@ User-Agent.
     qualquer chamada.
   - **O que sai:** o valor não sai da AWS; a consulta devolve só `count(vh)`, quantas tentativas o tinham.
   - **Testes:** `login-signal.test.ts` tenta a injeção (aspas, barra, `|`, quebra de linha, espaço...).
+
+**As barradas dos IPs bloqueados** (`blockedQuery` e `blocked-counts.ts`, desde 10/12/2026): a parte do log do WAF no
+motivo de cada bloqueio da tela Bloqueios (seção "Bloqueios do WAF").
+
+- **A consulta:** `filter action = "BLOCK"` e `stats count(*), max(@timestamp) by httpRequest.clientIp, terminatingRuleId`
+  na janela, até 10.000 linhas, das que mais barraram para as que menos. Texto fixo: nenhum endereço do cliente entra
+  nele. A resposta é cruzada no nó com os valores das listas de bloqueio ativas da conta e da região do grupo
+  (`BlockedMatcher`: o endereço único direto, a faixa pelos prefixos que existem nas listas); o resto é descartado.
+- **Quando roda:** só com algum IP em lista de bloqueio da conta e da região (sem candidato, nenhuma consulta) e só
+  enquanto a fonte varreu menos de um terço do teto do dia (`BLOCKED_SCAN_SHARE`). Melhor possível: a falha dela não
+  segura a janela nem as detecções; a janela fica sem contar.
+- **O que grava:** `WafBlockedCount`, por fonte, dia de Brasília, valor da lista e regra: as requisições e a última.
+  Na transação que avança o cursor (uma vez por janela), até 2.000 linhas por janela (`BLOCKED_COUNTS_PER_WINDOW`), e
+  fica 8 dias (o período da tela, 7, e mais um). `AnalyzedUsageDay.countedWindows` conta as janelas contadas inteiras
+  (ou sem candidato): abaixo de `windows + skipped`, o total do período é piso. Nenhuma linha de log.
+- **Memória do worker:** os valores de cada conta e região, lidos uma vez por execução (até 50.000, `BLOCKED_CANDIDATES_MAX`):
+  0,1 MB com 1.000 valores, 0,9 MB com 10.000 e 3,8 MB com 50.000; a resposta de 10.000 linhas, uns 1,5 MB e 35 ms,
+  soltos no fim da janela. A tabela de cidades não entra no worker.
 
 **A trava.** O cliente das consultas (`insights-client.ts`) só deixa passar `StartQuery`, `GetQueryResults` e `StopQuery`
 (esta só para parar a consulta da Verax que passou de 90 s, ou que ficou para trás quando a execução foi cancelada no meio:
@@ -5217,7 +5235,7 @@ até 5 ponteiros (o grupo e o minuto, na conta do cliente), o volume varrido e a
 amostra do User-Agent saem em 30 dias pelo mesmo expurgo do ALB; as contagens ficam com o achado.
 
 **O volume analisado** (`AnalyzedUsageDay`, `analyzed-usage.ts`): por fonte e dia de Brasília, os bytes varridos, os eventos
-analisados, as consultas e as janelas (e as puladas). O volume varrido entra logo depois das consultas, numa transação
+analisados, as consultas e as janelas (e as puladas e as de barradas contadas). O volume varrido entra logo depois das consultas, numa transação
 própria, com ou sem resultado (a consulta que falhou, a que passou do tempo, a cancelada no meio, a janela cujas detecções
 falharam): foi cobrado, e conta no teto do dia. A janela conta na transação que avança o cursor (uma vez só). **Não entra no
 `IngestUsage` nem no `IngestUsageDay`** (decisão do responsável): não conta no volume do plano nem na franquia. Fica 400 dias.
@@ -5226,7 +5244,9 @@ terminar); depois do cancelamento, a gravação é a melhor possível (2 s e 5 s
 
 **O custo é do cliente.** A AWS cobra US$ 0,005 por GB varrido, na conta dele. Com duas consultas por janela, cada GB de log do
 WAF custa umas duas varreduras: 20 GB/dia são uns US$ 0,20 por dia (uns US$ 6 por mês); o pico de 168 GB, US$ 1,68 naquele
-dia. **Teto:** 400 GB varridos por fonte e dia (uns US$ 2), para caber o pico (uns 336 GB varridos): o dia do ataque é o que
+dia. A consulta das barradas soma a terceira varredura (50% a mais: com 20 GB/dia, mais US$ 0,10 por dia, uns US$ 3 por
+mês), só com IP em lista de bloqueio e só até a fonte varrer um terço do teto (uns 133 GB, US$ 0,67) no dia; passado
+disso, o dia segue com as duas e a contagem do período vira piso. **Teto:** 400 GB varridos por fonte e dia (uns US$ 2), para caber o pico (uns 336 GB varridos): o dia do ataque é o que
 mais importa ver. Passado dele, as janelas do resto do dia são puladas, contadas, e a fonte fica com o código
 `waf_scan_budget`. O painel mostra o volume e a estimativa em "Plano e uso" (`GET /v1/plan/analyzed`, quadro "Analisado de
 passagem") e em cada evidência.
@@ -5411,14 +5431,39 @@ do cliente.
   `GET /v1/findings/:id/containment` (o selo; à parte do detalhe, que é estrito). O painel novo num nó de antes recebe
   404: a tela diz que chega com a versão nova, e o selo não aparece. A permissão é a dos alertas: uma nova iria no
   `/v1/me`, que o painel de antes recusaria.
-- **Requisições barradas por IP:** o contrato já tem `blockedRequests`, sempre `null` por ora. Somar exige o log do WAF
-  coletado e uma contagem por IP e `terminatingRuleId` com a ação BLOCK; o log hoje vai para o Wazuh, sem essa
-  agregação. Fica para o passo seguinte (a tela não mostra a coluna enquanto isso).
+- **O lugar e o motivo de cada valor (`block-motive.ts`, 10/12/2026):** `GET /v1/waf-blocks` traz, além da lista,
+  três campos opcionais, todos do cliente da sessão:
+  - `location` (só o endereço único, `/32` e `/128`): o país do `user-country`, o estado e a cidade da DB-IP Lite (seção
+    "Cidade e estado de um endereço IP"; com país divergente, vence o `user-country` e a cidade some) e a operadora
+    (a organização do ASN), o número do AS e o tipo de rede da reputação (`origin-asn`, `network-type.ts`). Tudo das
+    tabelas embutidas: nenhum endereço sai do nó.
+  - `lastAlert`: o alerta mais recente com o endereço como origem (regra, título e data), do cliente da sessão (índice
+    parcial `Finding_tenantId_sourceIp_occurredAt_idx`).
+  - `blocked` (só nas listas de bloqueio): as requisições barradas nos últimos 7 dias, as 3 regras que mais barraram e a
+    última, somadas de `WafBlockedCount` (a consulta das barradas do log do WAF, seção "Log do WAF de passagem").
+    `complete: false` quando alguma janela do período não foi contada (o teto, uma falha, a versão nova): a tela diz "Pelo
+    menos". Sem log do WAF lido na conta e na região da lista, `null`: o motivo fica com a lista e o alerta.
+    `blockedRequests` passa a ser `blocked.requests`.
+  - A falha do motivo não derruba a página: os campos vêm `null`. **Memória da API:** a tabela de cidades (36 MB de
+    arrays) e a de países (4,8 MB) entram na primeira página com endereço; a reputação (9,8 MB) já era da API. Medido no
+    executor de testes: até 81 MB a mais de RSS no pico da carga (a descompressão), uns 40 MB depois de assentar
+    (`scripts/bench-ip-city.mjs`); `locationOf` leva 1,5 µs e não acumula heap.
 - **A tela (08/12/2026, a pedido do responsável):** só a leitura das listas de bloqueio que já existem no WAF do
   cliente: os valores das listas usadas por regra Block, na lista agora, com o filtro por lista e a busca pelo começo do
   IP ou da impressão digital, o aviso da pilha anterior ao modelo 5 e a hora da última leitura de cada conta. O bloqueio
   com aprovação saiu da tela (as entradas da Verax, "Desfazer", o interruptor do cliente e "Como ligar"); o backend
-  continua no código, desligado.
+  continua no código, desligado. Desde 10/12/2026, as colunas IP, Local (cidade e estado, país embaixo), Operadora (com
+  o AS e o tipo de rede), Motivo (a lista e a origem, o último alerta com link e as barradas em 7 dias) e "Na lista
+  desde"; com alguma cidade na página, o crédito "IP Geolocation by DB-IP" com o link para `https://db-ip.com` (a
+  licença CC BY 4.0). Continua só leitura.
+- **Migration `20261212090000_waf_blocked_counts`** (só acrescenta): a tabela `WafBlockedCount` (com o cliente, a fonte
+  na chave estrangeira composta e os CHECK do valor e da regra), a coluna `AnalyzedUsageDay.countedWindows` (padrão 0) e o
+  índice parcial dos alertas por endereço.
+- **Diferença de versão:** o painel novo num nó de antes não recebe os três campos e mostra só a lista (sem Local,
+  Operadora nem as outras partes do motivo; o crédito some). O painel de antes (a aba aberta) num nó novo recusa a página
+  pelo schema estrito até a aba ser recarregada (fora dela, o painel sai junto com o nó). A imagem anterior do nó não
+  grava nem expurga `WafBlockedCount` e ignora `countedWindows`; voltando à nova, as janelas daquele período contam como
+  não contadas (piso).
 
 ### Bloqueio de IP com aprovação (degraus 1 e 2)
 

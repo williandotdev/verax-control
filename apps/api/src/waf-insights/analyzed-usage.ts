@@ -20,6 +20,8 @@ export interface AnalyzedWindow {
   /** 1 pela janela analisada; 0 pelo volume das consultas e pela janela pulada (o teto do dia), que soma em `skipped`. */
   windows: number;
   skipped: number;
+  /** 1 pela janela analisada em que as barradas dos IPs das listas foram contadas inteiras (ou não havia o que contar). */
+  countedWindows?: number;
 }
 
 /** Quanto tempo as linhas ficam. */
@@ -33,11 +35,12 @@ export async function addAnalyzed(tx: Prisma.TransactionClient, window: Analyzed
   const day = usageDay(window.at);
   await tx.$executeRaw`
     INSERT INTO "AnalyzedUsageDay" AS held
-      ("tenantId", "sourceId", "day", "bytesScanned", "records", "queries", "windows", "skipped", "updatedAt")
+      ("tenantId", "sourceId", "day", "bytesScanned", "records", "queries", "windows", "skipped", "countedWindows",
+       "updatedAt")
     VALUES (
       ${window.tenantId}::uuid, ${window.sourceId}::uuid, ${day}::date, ${whole(window.bytesScanned)},
       ${whole(window.records)}, ${Math.max(0, window.queries)}, ${Math.max(0, window.windows)},
-      ${Math.max(0, window.skipped)}, now()
+      ${Math.max(0, window.skipped)}, ${Math.max(0, window.countedWindows ?? 0)}, now()
     )
     ON CONFLICT ("tenantId", "sourceId", "day") DO UPDATE SET
       "bytesScanned" = held."bytesScanned" + EXCLUDED."bytesScanned",
@@ -45,6 +48,7 @@ export async function addAnalyzed(tx: Prisma.TransactionClient, window: Analyzed
       "queries" = held."queries" + EXCLUDED."queries",
       "windows" = held."windows" + EXCLUDED."windows",
       "skipped" = held."skipped" + EXCLUDED."skipped",
+      "countedWindows" = held."countedWindows" + EXCLUDED."countedWindows",
       "updatedAt" = now()`;
 }
 

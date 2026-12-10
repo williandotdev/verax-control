@@ -100,8 +100,10 @@ export const TENANT_SCOPED_MODELS = [
   'remediationAction',
   'remediationEvent',
   'riskAcceptance',
-  // O log do WAF lido de passagem: o volume varrido por dia. Só o sistema grava (`SYSTEM_WRITTEN_MODELS`).
+  // O log do WAF lido de passagem: o volume varrido por dia e as requisições barradas dos IPs das listas de bloqueio. Só o
+  // sistema grava (`SYSTEM_WRITTEN_MODELS`).
   'analyzedUsageDay',
+  'wafBlockedCount',
   // A 990406 à espera do log do WAF (o achado pronto até a conferência, e depois só a decisão, por 24 h). Só o sistema
   // grava (`SYSTEM_WRITTEN_MODELS`, `weblogs/collect/login-checks.ts`).
   'webLoginCheck',
@@ -134,7 +136,8 @@ const SCOPED = new Set<string>(TENANT_SCOPED_MODELS);
  * país e as origens suspeitas (`weblogs/store/`), a evidência do achado (`alerts/finding-evidence.ts`) e o resumo do dia.
  * E as zonas do
  * Cloudflare (`CloudflareZone`, o que o worker leu de cada uma). E o histórico do cliente (`baseline/`), que sai dos alertas
- * gravados. E a 990406 à espera do log do WAF (`WebLoginCheck`, `weblogs/collect/login-checks.ts`). No escopo do cliente, só
+ * gravados. E a 990406 à espera do log do WAF (`WebLoginCheck`, `weblogs/collect/login-checks.ts`). E as requisições
+ * barradas que a tarefa do log do WAF conta (`WafBlockedCount`, `waf-insights/blocked-counts.ts`). No escopo do cliente, só
  * a leitura passa; a gravação é recusada mesmo que um service a tente, e quem grava usa o cliente base, fora do escopo
  * (`tenants/tenant-host.ts`, `plan/tenant-plan.ts`, `retention/`, `cell/`, `usage/`, `control-plane-sync/`, `cases/`,
  * `weblogs/store/`, `alerts/finding-evidence.ts`, `cloudflare/`, `baseline/`).
@@ -165,6 +168,7 @@ export const SYSTEM_WRITTEN_MODELS = [
   'tenantBaselineTrack',
   'tenantBaseline',
   'analyzedUsageDay',
+  'wafBlockedCount',
   'webLoginCheck',
 ] as const;
 const SYSTEM_WRITTEN = new Set<string>(SYSTEM_WRITTEN_MODELS);

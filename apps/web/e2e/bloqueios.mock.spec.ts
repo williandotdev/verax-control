@@ -4,8 +4,9 @@ import { skipDemoTour } from './demo-tour';
 
 /**
  * Bloqueios do WAF sobre a demonstração (`dev:mock`): a tela, só a leitura das listas de bloqueio que já existem no WAF
- * (o que a automação e o cliente já barram, o filtro por lista, a busca, a conta com a pilha anterior ao modelo 5), e o
- * selo "IP já bloqueado no WAF" no detalhe do alerta. Sem violação de acessibilidade e sem rolagem de lado a 360 px.
+ * (o que a automação e o cliente já barram, o local, a operadora e o motivo de cada IP, o filtro por lista, a busca, a
+ * conta com a pilha anterior ao modelo 5), e o selo "IP já bloqueado no WAF" no detalhe do alerta. Sem violação de
+ * acessibilidade e sem rolagem de lado a 360 px.
  */
 
 /** "Tentativa de desligar a trilha do CloudTrail": o IP de origem está na lista da automação. */
@@ -49,6 +50,19 @@ test.describe('Bloqueios do WAF (modo mock)', () => {
     }
     await expect(page.getByRole('region', { name: 'Bloqueios aprovados na Verax' })).toHaveCount(0);
     await expect(page.getByText('verax-control-blocker')).toHaveCount(0);
+    // O local, a operadora e o motivo: a lista, o último alerta (com o link) e as barradas pelo log do WAF.
+    const manual = table.getByRole('row', { name: /203\.0\.113\.99\/32/ });
+    await expect(manual).toContainText('Campinas, São Paulo');
+    await expect(manual).toContainText('Provedor Demo Residencial');
+    await expect(manual).toContainText('1.240 barradas em 7 dias');
+    await expect(table.getByRole('row', { name: /198\.51\.100\.23\/32/ })).toContainText('Pelo menos 18.320');
+    await expect(page.getByRole('link', { name: 'IP Geolocation by DB-IP' })).toHaveAttribute(
+      'href',
+      'https://db-ip.com',
+    );
+    await manual.getByRole('link', { name: 'Alerta 80250' }).click();
+    await expect(page.getByRole('region', { name: 'O que aconteceu' })).toBeVisible();
+    await page.goBack();
     // Uma lista só.
     await page.getByLabel('Lista', { exact: true }).selectOption({ label: 'Bloquear-JA4-Auto (1)' });
     await expect(page.getByText('1–1 de 1')).toBeVisible();
@@ -85,10 +99,15 @@ test.describe('Bloqueios do WAF (modo mock)', () => {
     ).toBeLessThanOrEqual(1);
     await badge.getByRole('link').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Bloqueios' })).toBeVisible();
-    // A 360 px, a tabela vira uma lista de cartões.
-    await expect(page.getByRole('list', { name: 'Valores das listas do WAF' })).toContainText(
-      '198.51.100.23/32',
-    );
+    // A 360 px, a tabela vira uma lista de cartões, com o motivo, sem rolagem de lado.
+    const cards = page.getByRole('list', { name: 'Valores das listas do WAF' });
+    await expect(cards).toContainText('198.51.100.23/32');
+    await expect(cards).toContainText('Ashburn, Virginia');
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    expect(await violations(page)).toEqual([]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(1);
   });
 
   test('o alerta de um IP fora das listas não tem selo', async ({ page }) => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { IP_NETWORK_TYPES, MAX_IP_ORG_LENGTH } from './ip-reputation.js';
 import { withPagination } from './pagination.js';
 
 /**
@@ -149,6 +150,57 @@ export const wafBlocksQuerySchema = withPagination({
 });
 export type WafBlocksQuery = z.infer<typeof wafBlocksQuerySchema>;
 
+/** Quantos dias a contagem das requisições barradas cobre (a tela soma o período; o banco guarda um dia a mais). */
+export const WAF_BLOCKED_DAYS = 7;
+
+/**
+ * O lugar e a rede de um endereço bloqueado (10/12/2026), calculados no nó com as tabelas embutidas na versão (nenhum
+ * endereço sai dele). Só para o endereço único (`/32`, `/128`); a faixa fica sem.
+ * - `country`: do `user-country` (o país de todas as telas); sem ele, o da DB-IP.
+ * - `state` e `city`: da base DB-IP Lite (CC BY 4.0: a tela leva o crédito "IP Geolocation by DB-IP" com o link). Só
+ *   quando o país da DB-IP é o mesmo mostrado.
+ * - `asn`, `org` e `network`: o sistema autônomo, a operadora e o tipo de rede (`ip-reputation.ts`).
+ */
+export const wafBlockLocationSchema = z.strictObject({
+  country: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .nullable(),
+  state: z.string().min(1).max(200).nullable(),
+  city: z.string().min(1).max(200).nullable(),
+  asn: z.number().int().min(1).max(4_294_967_295).nullable(),
+  org: z.string().min(1).max(MAX_IP_ORG_LENGTH).nullable(),
+  network: z.enum(IP_NETWORK_TYPES).nullable(),
+});
+export type WafBlockLocation = z.infer<typeof wafBlockLocationSchema>;
+
+/** O alerta mais recente da Verax com o endereço como origem, do cliente da sessão. */
+export const wafBlockAlertSchema = z.strictObject({
+  findingId: z.uuid(),
+  ruleId: z.string().min(1).max(16),
+  title: z.string().max(500),
+  occurredAt: isoDate,
+});
+export type WafBlockAlert = z.infer<typeof wafBlockAlertSchema>;
+
+/**
+ * As requisições do endereço que o WAF barrou nos últimos `WAF_BLOCKED_DAYS` dias, pelo log do WAF que a Verax lê (a
+ * contagem agregada por IP e regra, `terminatingRuleId` com a ação BLOCK; nenhuma linha de log). Só nas listas de
+ * bloqueio, e só onde há log do WAF lido na conta e na região da lista.
+ */
+export const wafBlockedCountSchema = z.strictObject({
+  requests: z.number().int().min(0),
+  /** O começo do período somado. */
+  since: isoDate,
+  /** A última requisição barrada contada; null sem nenhuma. */
+  lastAt: isoDate.nullable(),
+  /** false: alguma janela do período não foi contada (o teto do dia, uma falha, a versão nova): o total é piso. */
+  complete: z.boolean(),
+  /** As regras que mais barraram (até 3), da que mais barrou para a que menos. */
+  rules: z.array(z.strictObject({ rule: wafName, requests: z.number().int().min(0) })).max(3),
+});
+export type WafBlockedCount = z.infer<typeof wafBlockedCountSchema>;
+
 export const wafBlockEntrySchema = z.strictObject({
   id: z.uuid(),
   kind: z.enum(WAF_ENTRY_KINDS),
@@ -165,11 +217,12 @@ export const wafBlockEntrySchema = z.strictObject({
   since: isoDate,
   /** Saiu da lista em (a primeira leitura que não a viu mais). */
   removedAt: isoDate.nullable(),
-  /**
-   * Requisições barradas por esta entrada. Ainda não somadas (null): precisam do log do WAF coletado e de uma contagem
-   * por IP e regra (`terminatingRuleId` com a ação BLOCK), que fica para o passo seguinte.
-   */
+  /** Requisições barradas nos últimos 7 dias (`blocked.requests`); null sem a contagem (sem log do WAF, lista que não bloqueia). */
   blockedRequests: z.number().int().min(0).nullable(),
+  /** Desde 10/12/2026; o nó de antes não manda, e a tela esconde o que falta. null: não se aplica (faixa, impressão). */
+  location: wafBlockLocationSchema.nullable().optional(),
+  lastAlert: wafBlockAlertSchema.nullable().optional(),
+  blocked: wafBlockedCountSchema.nullable().optional(),
 });
 export type WafBlockEntry = z.infer<typeof wafBlockEntrySchema>;
 

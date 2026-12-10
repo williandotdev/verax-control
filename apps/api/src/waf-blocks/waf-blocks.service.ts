@@ -16,8 +16,10 @@ import {
 } from '@verax/shared';
 import { z } from 'zod';
 import { toPaginated, toPrismaPage } from '../common/http/pagination.js';
+import { errorKind } from '../common/logger/error-kind.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import { blockMotives } from './block-motive.js';
 
 const usedBySchema = z.array(z.object({ webAcl: z.string(), rule: z.string() }).loose());
 
@@ -30,7 +32,8 @@ function usedByOf(json: unknown): string[] {
 
 /**
  * A tela Bloqueios (só leitura): as listas do WAF do cliente da sessão e os valores delas, como a tarefa `waf-blocks`
- * os guardou. Tudo pelo escopo do cliente (`prisma.scoped()`).
+ * os guardou, e, desde 10/12/2026, o motivo de cada valor da página (`block-motive.ts`: o lugar e a rede do endereço, o
+ * último alerta e as barradas pelo log do WAF). Tudo pelo escopo do cliente (`prisma.scoped()` e o `tenantId` da sessão).
  */
 @Injectable()
 export class WafBlocksService {
@@ -140,6 +143,7 @@ export class WafBlocksService {
               origin: true,
               region: true,
               usedBy: true,
+              cloudAccountId: true,
               cloudAccount: { select: { accountId: true } },
             },
           },
@@ -152,6 +156,7 @@ export class WafBlocksService {
       }),
       db.wafListEntry.count({ where }),
     ]);
+    const motives = await this.motivesOf(rows);
     return toPaginated(
       rows.map((row) => ({
         id: row.id,
@@ -167,10 +172,42 @@ export class WafBlocksService {
         usedBy: usedByOf(row.list.usedBy),
         since: row.firstSeenAt.toISOString(),
         removedAt: row.removedAt?.toISOString() ?? null,
-        blockedRequests: null,
+        blockedRequests: motives.get(row.id)?.blocked?.requests ?? null,
+        location: motives.get(row.id)?.location ?? null,
+        lastAlert: motives.get(row.id)?.lastAlert ?? null,
+        blocked: motives.get(row.id)?.blocked ?? null,
       })),
       total,
       query,
     );
+  }
+
+  /** O motivo dos valores da página; a falha (o banco) não derruba a tela, que segue só com a lista. */
+  private async motivesOf(
+    rows: readonly {
+      id: string;
+      kind: string;
+      value: string;
+      list: { usage: string; region: string; cloudAccountId: string };
+    }[],
+  ): Promise<Awaited<ReturnType<typeof blockMotives>>> {
+    try {
+      return await blockMotives(
+        this.prisma.db(),
+        this.prisma.scopeTenantId(),
+        rows.map((row) => ({
+          id: row.id,
+          kind: row.kind as WafEntryKind,
+          value: row.value,
+          usage: row.list.usage as WafListUsage,
+          cloudAccountId: row.list.cloudAccountId,
+          region: row.list.region,
+        })),
+        new Date(),
+      );
+    } catch (error) {
+      this.logger.warn(`motivo dos bloqueios indisponível (${errorKind(error)})`);
+      return new Map();
+    }
   }
 }

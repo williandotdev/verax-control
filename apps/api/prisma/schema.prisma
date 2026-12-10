@@ -189,6 +189,8 @@ model Tenant {
   wafReads                 WafRead[]
   wafLists                 WafList[]
   wafListEntries           WafListEntry[]
+  /// As requisições barradas dos IPs das listas de bloqueio, contadas no log do WAF (por fonte, dia, valor e regra).
+  wafBlockedCounts         WafBlockedCount[]
   /// Bloqueio de IP no WAF com aprovação: o interruptor, a pilha de cada conta e os IPs que a Verax pôs nas listas dela.
   wafBlockSettings         WafBlockSettings?
   wafBlockers              WafBlocker[]
@@ -720,8 +722,9 @@ model AwsSource {
   webSuspectOrigins WebSuspectOrigin[]
   webAddressHours   WebAddressHour[]
   webLoginChecks    WebLoginCheck[]
-  /// O log do WAF lido de passagem: o volume varrido por dia.
+  /// O log do WAF lido de passagem: o volume varrido por dia e as requisições barradas dos IPs das listas de bloqueio.
   analyzedUsageDays AnalyzedUsageDay[]
+  wafBlockedCounts  WafBlockedCount[]
 
   @@unique([cloudAccountId, kind, region, resourceId])
   /// Alvo das chaves compostas do que é por fonte (`Web*`): a linha é sempre do mesmo cliente da fonte.
@@ -2512,22 +2515,49 @@ model WebAddressHour {
 /// `IngestUsage` nem no `IngestUsageDay`), e o custo das consultas é da AWS, na conta do cliente. Só contagens; só o
 /// sistema grava; sai com a fonte, o cliente, ou depois de 400 dias.
 model AnalyzedUsageDay {
-  tenantId     String    @db.Uuid
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sourceId     String    @db.Uuid
-  source       AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  tenantId       String    @db.Uuid
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId       String    @db.Uuid
+  source         AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
   /// O dia no calendário de Brasília (a virada é às 03:00 UTC).
-  day          DateTime  @db.Date
+  day            DateTime  @db.Date
   /// Bytes varridos (`bytesScanned` das consultas), eventos analisados (`recordsScanned`) e consultas feitas.
-  bytesScanned BigInt
-  records      BigInt
-  queries      Int
+  bytesScanned   BigInt
+  records        BigInt
+  queries        Int
   /// Janelas de 5 minutos analisadas e as puladas pelo teto do dia.
-  windows      Int
-  skipped      Int       @default(0)
-  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  windows        Int
+  skipped        Int       @default(0)
+  /// Janelas em que as requisições barradas dos IPs das listas de bloqueio foram contadas inteiras (ou não havia IP a
+  /// contar). Abaixo de `windows + skipped`, a contagem do período é piso (`WafBlockedCount`).
+  countedWindows Int       @default(0)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
 
   @@id([tenantId, sourceId, day])
+  @@index([tenantId, day])
+}
+
+/// As requisições que o WAF barrou (`terminatingRuleId` com a ação BLOCK) de cada endereço ou faixa das listas de bloqueio
+/// do cliente, por fonte (o grupo do log do WAF), dia (calendário de Brasília), valor da lista e regra. Só a contagem
+/// agregada pela consulta `stats` do log do WAF (`waf-insights`), gravada uma vez por janela; nenhuma linha de log. A tela
+/// Bloqueios soma os 7 últimos dias. Só o sistema grava; fica 8 dias.
+model WafBlockedCount {
+  tenantId  String    @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sourceId  String    @db.Uuid
+  source    AwsSource @relation(fields: [sourceId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict)
+  /// O dia da janela, no calendário de Brasília.
+  day       DateTime  @db.Date
+  /// O valor da lista que contém o endereço, como a lista o guarda (`203.0.113.7/32`, ou a faixa).
+  value     String    @db.VarChar(64)
+  /// O nome da regra que barrou (`terminatingRuleId`), ou `-` fora do formato de nome do WAF.
+  rule      String    @db.VarChar(128)
+  requests  BigInt
+  /// A última requisição barrada contada.
+  lastAt    DateTime  @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@id([tenantId, sourceId, day, value, rule])
   @@index([tenantId, day])
 }
 

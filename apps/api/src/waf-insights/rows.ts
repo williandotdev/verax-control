@@ -162,6 +162,43 @@ export function parseRouteRow(row: readonly ResultField[]): RouteRow | null {
   };
 }
 
+/** Uma linha da consulta das barradas (`blockedQuery`). */
+export interface BlockedRow {
+  /** O endereço como veio (minúsculo, já conferido como IP). */
+  ip: string;
+  /** O nome da regra que barrou, ou `-` fora do formato de nome do WAF. */
+  rule: string;
+  requests: number;
+  lastMs: number;
+}
+
+/** O nome de uma regra do WAF (`terminatingRuleId`): letras, números, `_` e `-`, até 128. */
+function wafRuleOf(text: string | undefined): string {
+  const value = text?.trim() ?? '';
+  if (value.length === 0 || value.length > 128) return '-';
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    const word =
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 95 ||
+      code === 45;
+    if (!word) return '-';
+  }
+  return value;
+}
+
+/** Uma linha da consulta das barradas; null se faltar o endereço ou a contagem. */
+export function parseBlockedRow(row: readonly ResultField[]): BlockedRow | null {
+  const fields = fieldsOf(row);
+  const ip = addressOf(fields.get('ip'));
+  const requests = counter(fields.get('requests'));
+  const lastMs = insightsTime(fields.get('last_at'));
+  if (ip === null || requests === null || requests === 0 || lastMs === null) return null;
+  return { ip, rule: wafRuleOf(fields.get('rule')), requests, lastMs };
+}
+
 /** Uma linha da consulta dos sinais da 990406 (`loginSignalQuery`). */
 export interface LoginSignalRow {
   /** O cliente como o motor do ALB o conta (`weblogs/ip.ts`): o IPv4, ou o /64 do IPv6. */
