@@ -86,6 +86,78 @@ describe('Bloqueios', () => {
     expect(await table()).not.toHaveTextContent('198.51.100.23/32');
   });
 
+  it('o local, a operadora e o motivo de cada IP, com o crédito da base de cidades', async () => {
+    renderAt('/bloqueios');
+    await waitFor(async () => expect(await table()).toHaveTextContent('203.0.113.99/32'));
+    const headers = within(await table())
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent);
+    // Uma conta só: sem a coluna da conta.
+    expect(headers).toEqual(['IP', 'Local', 'Operadora', 'Motivo', 'Na lista desde']);
+    const manual = within(await table()).getByRole('row', { name: /203\.0\.113\.99\/32/ });
+    expect(manual).toHaveTextContent('Campinas, São Paulo');
+    expect(manual).toHaveTextContent('Brasil');
+    expect(manual).toHaveTextContent('Provedor Demo Residencial');
+    expect(manual).toHaveTextContent('AS64500 · Provedor residencial');
+    expect(manual).toHaveTextContent('Bloqueio-Manual');
+    expect(manual).toHaveTextContent('1.240 barradas em 7 dias · Bloquear-Manual');
+    expect(within(manual).getByRole('link', { name: 'Alerta 80250' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/\?alerta=[0-9a-f-]{36}$/),
+    );
+    // Alguma janela não foi contada: o total é piso.
+    const auto = within(await table()).getByRole('row', { name: /198\.51\.100\.23\/32/ });
+    expect(auto).toHaveTextContent('Pelo menos 18.320 barradas em 7 dias · Bloquear-Auto, AWS-Common');
+    expect(auto).toHaveTextContent('Ashburn, Virginia');
+    // Nada barrado no período.
+    const quiet = within(await table()).getByRole('row', { name: /192\.0\.2\.200\/32/ });
+    expect(quiet).toHaveTextContent('Nenhuma requisição barrada em 7 dias');
+    // A faixa: sem local nem operadora, com as barradas.
+    const range = within(await table()).getByRole('row', { name: /192\.0\.2\.0\/28/ });
+    expect(range).toHaveTextContent('75 barradas em 7 dias');
+    expect(within(range).queryByRole('link')).toBeNull();
+    expect(screen.getByRole('link', { name: 'IP Geolocation by DB-IP' })).toHaveAttribute(
+      'href',
+      'https://db-ip.com',
+    );
+  });
+
+  it('num nó de antes, sem o motivo: os campos novos somem, e o crédito também', async () => {
+    renderAt('/bloqueios', [
+      http.get(`${API_URL}/v1/waf-blocks`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: '018f2c1e-0000-7000-8000-00000000a001',
+              kind: 'ip',
+              value: '203.0.113.99/32',
+              listId: '018f2c1e-0000-7000-8000-00000000f002',
+              listName: 'Bloqueio-Manual',
+              listKind: 'ip_set',
+              usage: 'block',
+              origin: 'customer_manual',
+              accountId: '111122223333',
+              region: 'sa-east-1',
+              usedBy: ['api-loja-acl/Bloquear-Manual'],
+              since: new Date(Date.now() - 3_600_000).toISOString(),
+              removedAt: null,
+              blockedRequests: null,
+            },
+          ],
+          page: 1,
+          pageSize: 25,
+          total: 1,
+        }),
+      ),
+    ]);
+    await waitFor(async () => expect(await table()).toHaveTextContent('203.0.113.99/32'));
+    const row = within(await table()).getByRole('row', { name: /203\.0\.113\.99\/32/ });
+    expect(row).toHaveTextContent('Bloqueio-Manual');
+    expect(row).not.toHaveTextContent('barrada');
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'IP Geolocation by DB-IP' })).toBeNull();
+  });
+
   it('num nó de antes, o filtro por lista é recusado (400): a tela diz, sem erro', async () => {
     renderAt(`/bloqueios?lista=${JA4_LIST}`, [
       http.get(`${API_URL}/v1/waf-blocks`, ({ request }) =>

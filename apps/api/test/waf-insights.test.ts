@@ -31,16 +31,17 @@ const JA4_BROWSER = 't13d1516h2_8daaf6152771_02713d6af862';
 
 type Row = Record<string, string>;
 
-/** O CloudWatch Logs falso: responde às duas consultas pelo texto, e anota o que chegou. */
+/** O CloudWatch Logs falso: responde às consultas pelo texto, e anota o que chegou. */
 class FakeInsights {
   readonly started: { logGroup: string; query: string; startTime: number; endTime: number }[] = [];
   ja4Rows: Row[] = [];
   routeRows: Row[] = [];
+  blockedRows: Row[] = [];
   bytesPerQuery = 50_000_000;
   failWith: string | null = null;
   /** O erro da AWS por grupo (os outros grupos respondem). */
   readonly failGroups = new Map<string, string>();
-  private readonly queries = new Map<string, 'ja4' | 'routes'>();
+  private readonly queries = new Map<string, 'ja4' | 'routes' | 'blocked'>();
 
   send(command: unknown): Promise<unknown> {
     if (command instanceof StartQueryCommand) {
@@ -56,12 +57,15 @@ class FakeInsights {
         endTime: command.input.endTime ?? 0,
       });
       const queryId = randomUUID();
-      this.queries.set(queryId, query.includes('by ja4, route') ? 'routes' : 'ja4');
+      this.queries.set(
+        queryId,
+        query.includes('by ja4, route') ? 'routes' : query.includes('by ip, rule') ? 'blocked' : 'ja4',
+      );
       return Promise.resolve({ queryId });
     }
     if (command instanceof GetQueryResultsCommand) {
       const kind = this.queries.get(command.input.queryId ?? '');
-      const rows = kind === 'routes' ? this.routeRows : this.ja4Rows;
+      const rows = kind === 'routes' ? this.routeRows : kind === 'blocked' ? this.blockedRows : this.ja4Rows;
       return Promise.resolve({
         status: 'Complete',
         statistics: { bytesScanned: this.bytesPerQuery, recordsScanned: 100_000 },
@@ -249,7 +253,8 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
     // O volume analisado: as duas consultas da janela, fora do medidor do plano.
     const analyzed = await prisma.analyzedUsageDay.findMany({ where: { tenantId: site.tenantId } });
     expect(analyzed).toHaveLength(1);
-    expect(analyzed[0]).toMatchObject({ queries: 6, windows: 3, skipped: 0 });
+    // Sem IP nas listas de bloqueio: nada a contar, e as janelas contam como contadas inteiras.
+    expect(analyzed[0]).toMatchObject({ queries: 6, windows: 3, skipped: 0, countedWindows: 3 });
     expect(Number(analyzed[0]?.bytesScanned)).toBe(6 * fake.bytesPerQuery);
     expect(await prisma.ingestUsage.count({ where: { tenantId: site.tenantId } })).toBe(0);
     expect(await prisma.ingestUsageDay.count({ where: { tenantId: site.tenantId } })).toBe(0);
@@ -428,6 +433,129 @@ describe('o log do WAF de passagem (tarefa waf-insights)', () => {
     expect(
       await prisma.awsSource.findUniqueOrThrow({ where: { id: site.sourceId }, select: { stateCode: true } }),
     ).toEqual({ stateCode: 'waf_scan_budget' });
+  });
+
+  /** Uma lista do WAF da conta, com os valores, como a tarefa `waf-blocks` a guarda. */
+  async function wafList(
+    site: { tenantId: string; accountRow: string },
+    name: string,
+    usage: 'block' | 'allow',
+    values: string[],
+  ) {
+    const list = await prisma.wafList.create({
+      data: {
+        tenantId: site.tenantId,
+        cloudAccountId: site.accountRow,
+        kind: 'ip_set',
+        key: `arn:aws:wafv2:${REGION}:111111111111:regional/ipset/${name}/${randomUUID()}`,
+        name,
+        region: REGION,
+        scope: 'REGIONAL',
+        usage,
+        origin: 'customer_automation',
+        entryCount: values.length,
+        firstSeenAt: new Date(NOW - 24 * HOUR),
+        lastSeenAt: new Date(NOW - 5 * MINUTE),
+      },
+      select: { id: true },
+    });
+    await prisma.wafListEntry.createMany({
+      data: values.map((value) => ({
+        tenantId: site.tenantId,
+        listId: list.id,
+        kind: 'ip',
+        value,
+        firstSeenAt: new Date(NOW - 24 * HOUR),
+      })),
+    });
+  }
+
+  /** A resposta da consulta das barradas: os IPs das listas, um de liberação e um de fora. */
+  function blockedRows(fake: FakeInsights): void {
+    const row = (ip: string, rule: string, requests: number) => ({
+      ip,
+      rule,
+      requests: String(requests),
+      last_at: insightsTime(WINDOW_START + 2 * MINUTE),
+    });
+    fake.blockedRows = [
+      row('198.51.100.7', 'BloquearAuto', 40),
+      row('198.51.100.7', 'AWS-AWSManagedRulesCommonRuleSet', 2),
+      row('203.0.113.80', 'BloquearNaApi', 10),
+      row('192.0.2.5', 'Limite-Por-IP', 5),
+      row('192.0.2.99', 'Default_Action', 100),
+    ];
+  }
+
+  it('as barradas dos IPs das listas de bloqueio: a terceira consulta, sem IP no texto, gravada uma vez por janela', async () => {
+    const site = await newSource('barradas');
+    await wafList(site, 'BloquearAuto', 'block', ['198.51.100.7/32', '203.0.113.0/24']);
+    await wafList(site, 'Escritorio', 'allow', ['192.0.2.5/32']);
+    const { fake, task } = newTask([site.tenantId]);
+    attackRows(fake);
+    blockedRows(fake);
+    const report = await task.runOnce();
+    expect(report).toMatchObject({ windows: 3, queries: 9, counted: 3, failed: 0 });
+    const blockedQueries = fake.started.filter((query) => query.query.includes('by ip, rule'));
+    expect(blockedQueries).toHaveLength(3);
+    // Nada do cliente no texto: nem os endereços das listas, nem o grupo.
+    for (const { query } of fake.started) {
+      for (const text of ['198.51.100', '203.0.113', '192.0.2', GROUP]) expect(query).not.toContain(text);
+    }
+    const counts = await prisma.wafBlockedCount.findMany({
+      where: { tenantId: site.tenantId },
+      select: { sourceId: true, value: true, rule: true, requests: true, lastAt: true },
+      orderBy: [{ value: 'asc' }, { rule: 'asc' }],
+    });
+    // As três janelas somam no mesmo dia; o IP da lista de liberação e o de fora não entram.
+    expect(counts.map(({ value, rule, requests }) => [value, rule, Number(requests)])).toEqual([
+      ['198.51.100.7/32', 'AWS-AWSManagedRulesCommonRuleSet', 6],
+      ['198.51.100.7/32', 'BloquearAuto', 120],
+      ['203.0.113.0/24', 'BloquearNaApi', 30],
+    ]);
+    expect(counts.every((count) => count.sourceId === site.sourceId)).toBe(true);
+    expect(counts[0]?.lastAt.toISOString()).toBe(new Date(WINDOW_START + 2 * MINUTE).toISOString());
+    const analyzed = await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: site.tenantId } });
+    expect(analyzed).toMatchObject({ queries: 9, windows: 3, countedWindows: 3 });
+    expect(Number(analyzed.bytesScanned)).toBe(9 * fake.bytesPerQuery);
+    // A próxima execução não chega antes da hora: nada soma de novo.
+    expect(await task.runOnce()).toMatchObject({ notDue: 1, queries: 0 });
+    expect(await prisma.wafBlockedCount.count({ where: { tenantId: site.tenantId } })).toBe(3);
+  });
+
+  it('as barradas param num terço do teto do dia, e a falha da consulta delas não para a janela', async () => {
+    const site = await newSource('barradas no teto');
+    await wafList(site, 'BloquearAuto', 'block', ['198.51.100.7/32']);
+    // 400 MB por dia (50 MB por consulta): a primeira janela (150 MB) conta; dali em diante, só as duas de sempre.
+    const { fake, task } = newTask([site.tenantId], { dailyScanBytes: 400_000_000 });
+    attackRows(fake);
+    blockedRows(fake);
+    const report = await task.runOnce();
+    expect(report).toMatchObject({ windows: 3, queries: 7, counted: 1 });
+    const analyzed = await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: site.tenantId } });
+    expect(analyzed).toMatchObject({ windows: 3, countedWindows: 1 });
+    const auto = await prisma.wafBlockedCount.findFirstOrThrow({
+      where: { tenantId: site.tenantId, rule: 'BloquearAuto' },
+    });
+    expect(Number(auto.requests)).toBe(40);
+
+    // A consulta das barradas recusada: as detecções e o cursor seguem, a janela fica sem a contagem.
+    const other = await newSource('barradas com falha');
+    await wafList(other, 'BloquearAuto', 'block', ['198.51.100.7/32']);
+    const failing = newTask([other.tenantId]);
+    attackRows(failing.fake);
+    const send = failing.fake.send.bind(failing.fake);
+    failing.fake.send = (command: unknown) =>
+      command instanceof StartQueryCommand && (command.input.queryString ?? '').includes('by ip, rule')
+        ? Promise.reject(
+            Object.assign(new Error('MalformedQueryException'), { name: 'MalformedQueryException' }),
+          )
+        : send(command);
+    expect(await failing.task.runOnce()).toMatchObject({ windows: 3, counted: 0, failed: 0 });
+    expect(
+      await prisma.analyzedUsageDay.findFirstOrThrow({ where: { tenantId: other.tenantId } }),
+    ).toMatchObject({ windows: 3, countedWindows: 0 });
+    expect(await prisma.wafBlockedCount.count({ where: { tenantId: other.tenantId } })).toBe(0);
   });
 
   it('a lista de IOCs com impressões JA4 vale no log do WAF (990603), com a regra do cliente no recurso', async () => {

@@ -33,6 +33,15 @@ import type { Prisma } from '../generated/prisma/client.js';
 import type { AlertNotices } from '../notifications/finding-notices.js';
 import { COLLECTING_TENANT } from '../tenants/tenant-status.js';
 import { addAnalyzed, purgeAnalyzed, scannedToday } from './analyzed-usage.js';
+import {
+  addBlocked,
+  BLOCKED_SCAN_SHARE,
+  type BlockedMatcher,
+  type BlockedTally,
+  loadBlockedMatcher,
+  purgeBlocked,
+  tallyBlocked,
+} from './blocked-counts.js';
 import { detectWafWindow, type Ja4Ioc, type WafHit } from './detections.js';
 import { toWafFindingDraft, type WafSource } from './draft.js';
 import {
@@ -47,6 +56,8 @@ import {
 } from './insights-client.js';
 import { Ja4Baseline } from './ja4-baseline.js';
 import {
+  BLOCKED_QUERY_ROWS,
+  blockedQuery,
   JA4_QUERY_ROWS,
   ja4Query,
   type QueryWindow,
@@ -56,7 +67,7 @@ import {
   WAF_SETTLE_MS,
   WAF_WINDOW_MS,
 } from './queries.js';
-import { type Ja4Row, parseJa4Row, parseRouteRow, type RouteRow } from './rows.js';
+import { type Ja4Row, parseBlockedRow, parseJa4Row, parseRouteRow, type RouteRow } from './rows.js';
 
 /** Nome da concessão em `SyncState`: um worker por vez na tarefa. */
 export const WAF_INSIGHTS_SYNC = 'waf-insights';
@@ -121,6 +132,8 @@ export interface WafInsightsReport {
   skipped: number;
   /** Janelas em que uma consulta chegou ao teto de linhas (as contagens são piso). */
   truncated: number;
+  /** Janelas em que as barradas dos IPs das listas de bloqueio foram consultadas (a terceira consulta). */
+  counted: number;
   queries: number;
   bytesScanned: number;
   records: number;
@@ -210,12 +223,28 @@ interface RunContext {
   report: WafInsightsReport;
   exceptions: ReadonlyMap<string, ActiveException[]>;
   iocs: Map<string, Promise<Ja4Ioc[]>>;
+  /** Os IPs das listas de bloqueio por conta e região, uma leitura por execução; null: a leitura falhou. */
+  matchers: Map<string, Promise<BlockedMatcher | null>>;
   exhausted: () => boolean;
   /** O primeiro erro da execução (o tipo), para o `SyncState`. */
   firstError: string | null;
 }
 
-/** O que as duas consultas de uma janela já custaram, em qualquer saída (o resultado, a falha, o cancelamento). */
+/** A contagem das barradas de uma janela, gravada com o cursor: as linhas e se a janela foi contada inteira. */
+interface WindowBlocked {
+  windowStart: Date;
+  counts: BlockedTally[];
+  covered: boolean;
+}
+
+/** As consultas de uma janela (a das barradas, só quando há o que contar; null se não rodou ou falhou). */
+interface WindowResults {
+  ja4s: InsightsResult;
+  routes: InsightsResult;
+  blocked: InsightsResult | null;
+}
+
+/** O que as consultas de uma janela já custaram, em qualquer saída (o resultado, a falha, o cancelamento). */
 class WindowMeter {
   /** Consultas que começaram na AWS. */
   queries = 0;
@@ -255,7 +284,9 @@ class WindowMeter {
  *    do cursor da fonte (`CollectorCursor`, um fluxo por grupo); a primeira, no máximo 1 h antes; até 3 por execução.
  *    Atrasada mais de 6 h, a fonte pula para a janela de agora, e as do meio são contadas como puladas.
  * 3. **As consultas:** duas por janela (`queries.ts`), ao mesmo tempo, com a trava que só deixa passar as chamadas das
- *    consultas (`insights-client.ts`). Nenhuma devolve linha de log.
+ *    consultas (`insights-client.ts`). Nenhuma devolve linha de log. Uma terceira, a das barradas, só quando a conta e a
+ *    região têm IP em lista de bloqueio e até um terço do teto do dia (`blocked-counts.ts`); a falha dela não para a
+ *    janela, e as contagens dos IPs das listas entram com o cursor, uma vez só.
  * 4. **O volume analisado** (`AnalyzedUsageDay`): o que as consultas varreram entra logo depois delas, numa transação
  *    própria, com ou sem resultado (a AWS já cobrou). O volume do plano não muda.
  * 5. **As detecções** (`detections.ts`), com a linha de base das impressões JA4 do cliente antes da janela; os achados pelo
@@ -338,6 +369,7 @@ export class WafInsights {
       windows: 0,
       skipped: 0,
       truncated: 0,
+      counted: 0,
       queries: 0,
       bytesScanned: 0,
       records: 0,
@@ -383,6 +415,7 @@ export class WafInsights {
         report,
         exceptions: sources.length === 0 ? new Map() : await this.store.activeExceptions(startedAt),
         iocs: new Map(),
+        matchers: new Map(),
         exhausted: () => this.elapsed() - startedClock >= this.runBudgetMs,
         firstError: null,
       };
@@ -496,6 +529,48 @@ export class WafInsights {
     return loaded;
   }
 
+  /**
+   * Os IPs das listas de bloqueio da conta e da região do grupo (pelo escopo do cliente), uma leitura por execução. A
+   * falha não para a janela: só a contagem das barradas fica de fora (e a janela conta como parcial).
+   */
+  private matcherOf(
+    account: AccountRow,
+    region: string,
+    context: RunContext,
+  ): Promise<BlockedMatcher | null> {
+    const key = `${account.id}|${region}`;
+    const known = context.matchers.get(key);
+    if (known !== undefined) return known;
+    const loaded = loadBlockedMatcher(this.prisma.forTenant(account.tenantId), account.id, region).catch(
+      () => null,
+    );
+    context.matchers.set(key, loaded);
+    return loaded;
+  }
+
+  /**
+   * As barradas da janela, só dos IPs das listas: as linhas a gravar e se a janela foi contada inteira. Inteira também
+   * quando não há IP a contar; parcial quando a contagem não rodou (o terço do teto do dia, a leitura das listas ou a
+   * consulta que falhou) ou chegou num teto de linhas.
+   */
+  private blockedOf(
+    window: QueryWindow,
+    matcher: BlockedMatcher | null,
+    asked: boolean,
+    result: InsightsResult | null,
+  ): WindowBlocked {
+    const windowStart = new Date(window.fromMs);
+    if (matcher !== null && matcher.size === 0) return { windowStart, counts: [], covered: true };
+    if (matcher === null || !asked || result === null) return { windowStart, counts: [], covered: false };
+    const rows = result.rows.flatMap((row) => parseBlockedRow(row) ?? []);
+    const tally = tallyBlocked(rows, matcher);
+    return {
+      windowStart,
+      counts: tally.counts,
+      covered: result.rows.length < BLOCKED_QUERY_ROWS && !tally.truncated,
+    };
+  }
+
   /** As janelas de uma fonte, até o teto da execução. */
   private async collectSource(account: AccountRow, source: SourceRow, context: RunContext): Promise<void> {
     const { report, signal } = context;
@@ -600,11 +675,13 @@ export class WafInsights {
       firstWindow = false;
       signal.throwIfAborted();
       const at = this.now();
+      const scanned = await scannedToday(
+        this.prisma,
+        { tenantId: account.tenantId, sourceId: source.id },
+        at,
+      );
       // O teto do dia: a janela é pulada (contada) e o cursor anda, sem consulta.
-      if (
-        (await scannedToday(this.prisma, { tenantId: account.tenantId, sourceId: source.id }, at)) >=
-        this.dailyScanBytes
-      ) {
+      if (scanned >= this.dailyScanBytes) {
         budgetHit = true;
         await this.advance(
           account,
@@ -618,10 +695,14 @@ export class WafInsights {
         fromMs = window.toMs;
         continue;
       }
+      // As barradas só com IP nas listas da conta e da região, e até um terço do teto do dia (`blocked-counts.ts`).
+      const matcher = await this.matcherOf(account, source.region, context);
+      const countBlocked =
+        matcher !== null && matcher.size > 0 && scanned < this.dailyScanBytes * BLOCKED_SCAN_SHARE;
       const meter = new WindowMeter();
-      let results: [InsightsResult, InsightsResult];
+      let results: WindowResults;
       try {
-        results = await this.queryWindow(client, logGroup, window, signal, meter);
+        results = await this.queryWindow(client, logGroup, window, signal, meter, countBlocked);
       } catch (error) {
         // O que a AWS já varreu foi cobrado: entra no volume antes de tudo (a janela será consultada de novo).
         await this.chargeScan(account, source, meter, at, context, signal.aborted);
@@ -630,12 +711,14 @@ export class WafInsights {
         return;
       }
       const statistics = meter.total();
-      const ja4Rows = results[0].rows.flatMap((row) => parseJa4Row(row) ?? []);
-      const routeRows = results[1].rows.flatMap((row) => parseRouteRow(row) ?? []);
+      const ja4Rows = results.ja4s.rows.flatMap((row) => parseJa4Row(row) ?? []);
+      const routeRows = results.routes.rows.flatMap((row) => parseRouteRow(row) ?? []);
       const truncated = {
-        ja4s: results[0].rows.length >= JA4_QUERY_ROWS,
-        routes: results[1].rows.length >= ROUTES_QUERY_ROWS,
+        ja4s: results.ja4s.rows.length >= JA4_QUERY_ROWS,
+        routes: results.routes.rows.length >= ROUTES_QUERY_ROWS,
       };
+      const blocked = this.blockedOf(window, matcher, countBlocked, results.blocked);
+      if (results.blocked !== null) report.counted += 1;
       // Até 20 mil linhas: o maior sem espalhar a lista nos argumentos.
       const latest = [...ja4Rows, ...routeRows].reduce((max, row) => Math.max(max, row.lastMs), 0);
       try {
@@ -657,7 +740,7 @@ export class WafInsights {
           source,
           key,
           window,
-          { skipped: 0, statistics: NO_STATISTICS, queries: 0, hours, windows: 1 },
+          { skipped: 0, statistics: NO_STATISTICS, queries: 0, hours, windows: 1, blocked },
           at,
         );
         if (!advanced) return;
@@ -729,14 +812,18 @@ export class WafInsights {
     await write.catch(() => undefined);
   }
 
-  /** As duas consultas da janela, ao mesmo tempo; o medidor sabe o que cada uma varreu, em qualquer saída. */
+  /**
+   * As consultas da janela, ao mesmo tempo; o medidor sabe o que cada uma varreu, em qualquer saída. A das barradas
+   * (`countBlocked`) é de melhor esforço: a falha dela só deixa a contagem de fora; a das outras duas falha a janela.
+   */
   private async queryWindow(
     client: LogsSender,
     logGroup: string,
     window: QueryWindow,
     signal: AbortSignal,
     meter: WindowMeter,
-  ): Promise<[InsightsResult, InsightsResult]> {
+    countBlocked: boolean,
+  ): Promise<WindowResults> {
     const range = queryRange(window);
     const options = (index: number) => ({
       signal,
@@ -749,11 +836,21 @@ export class WafInsights {
     const settled = await Promise.allSettled([
       runInsightsQuery(client, { logGroup, ...range, queryString: ja4Query(window) }, options(0)),
       runInsightsQuery(client, { logGroup, ...range, queryString: routesQuery(window) }, options(1)),
+      countBlocked
+        ? runInsightsQuery(client, { logGroup, ...range, queryString: blockedQuery(window) }, options(2))
+        : Promise.resolve(null),
     ]);
-    const [ja4s, routes] = settled;
-    if (ja4s.status === 'fulfilled' && routes.status === 'fulfilled') return [ja4s.value, routes.value];
+    const [ja4s, routes, blocked] = settled;
+    if (ja4s.status === 'fulfilled' && routes.status === 'fulfilled') {
+      signal.throwIfAborted();
+      return {
+        ja4s: ja4s.value,
+        routes: routes.value,
+        blocked: blocked.status === 'fulfilled' ? blocked.value : null,
+      };
+    }
     // O erro que não é da consulta (o cancelamento, a sessão que caiu) vale antes do da AWS.
-    const reasons = settled.flatMap((result) =>
+    const reasons = [ja4s, routes].flatMap((result) =>
       result.status === 'rejected' ? [result.reason as unknown] : [],
     );
     throw reasons.find((reason) => !(reason instanceof InsightsQueryError)) ?? reasons[0];
@@ -869,7 +966,8 @@ export class WafInsights {
   /**
    * O cursor anda e a janela conta (analisada ou pulada) no volume analisado, na mesma transação e só se o cursor ainda
    * estiver antes do fim da janela (outra réplica, ou esta mesma numa execução anterior, não conta de novo). O volume
-   * varrido já entrou antes (`chargeScan`). Sob o lock da conta, só com a fonte ainda na coleta. Devolve se andou.
+   * varrido já entrou antes (`chargeScan`). As barradas da janela também entram aqui, uma vez só. Sob o lock da conta, só
+   * com a fonte ainda na coleta. Devolve se andou.
    */
   private async advance(
     account: AccountRow,
@@ -882,6 +980,8 @@ export class WafInsights {
       queries: number;
       windows: number;
       hours: ReturnType<typeof decodeCursorState>['hours'];
+      /** Só na janela analisada; a pulada não é contada. */
+      blocked?: WindowBlocked;
     },
     now: Date,
   ): Promise<boolean> {
@@ -911,6 +1011,14 @@ export class WafInsights {
         },
       });
       if (count === 0) return false;
+      const blocked = tally.blocked;
+      if (blocked !== undefined) {
+        await addBlocked(
+          tx,
+          { tenantId: account.tenantId, sourceId: source.id, windowStart: blocked.windowStart },
+          blocked.counts,
+        );
+      }
       await addAnalyzed(tx, {
         tenantId: account.tenantId,
         sourceId: source.id,
@@ -920,8 +1028,10 @@ export class WafInsights {
         queries: tally.queries,
         windows: tally.windows,
         skipped: tally.skipped,
+        countedWindows: blocked?.covered === true ? 1 : 0,
       });
       await purgeAnalyzed(tx, account.tenantId, now);
+      await purgeBlocked(tx, account.tenantId, now);
       return true;
     }, PAID_TRANSACTION);
   }

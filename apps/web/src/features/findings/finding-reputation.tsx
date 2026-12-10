@@ -1,8 +1,9 @@
-import type { FindingDetail, IpNetworkType, IpReputation, IpReputationList } from '@verax/shared';
+import type { FindingDetail, IpReputation, IpReputationList } from '@verax/shared';
 import { Users } from 'lucide-react';
 import { useId } from 'react';
 import { formatDate } from '@/lib/format';
 import { useFindingAssessment } from './findings-api';
+import { IP_NETWORK_LABELS } from './ip-network-labels';
 
 /**
  * A reputação do IP de origem do alerta (03/12/2026): as listas públicas em que ele aparece, o sistema autônomo e a operadora,
@@ -18,13 +19,6 @@ const IP_LIST_LABELS: Readonly<Record<IpReputationList, { label: string; detail:
     detail: 'redes sequestradas ou de operadores criminosos',
   },
   tor_exit: { label: 'Saída do Tor', detail: 'quem está atrás do endereço não se identifica' },
-};
-
-const IP_NETWORK_LABELS: Readonly<Record<IpNetworkType, string>> = {
-  hosting: 'Nuvem ou hospedagem',
-  residential: 'Provedor residencial',
-  mobile: 'Operadora móvel',
-  unknown: 'Não identificado',
 };
 
 function operator(reputation: IpReputation): string | null {
