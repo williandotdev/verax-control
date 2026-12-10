@@ -521,14 +521,12 @@ function labelTaken(state: FakeTenantsState, label: string): boolean {
   );
 }
 
-/** Um sorteio no formato do cp-admin (uma letra e sete letras ou dígitos), com o gerador do navegador. */
+/**
+ * Um rótulo no formato do cp-admin (uma letra e sete letras ou dígitos) para a API simulada: só o formato importa aqui
+ * (o sorteio de verdade é o do cp-admin), então sai de um UUID, em hexadecimal, depois de uma letra fixa.
+ */
 function drawPublicSubdomain(): string {
-  const letters = 'abcdefghijklmnopqrstuvwxyz';
-  const alphabet = `${letters}0123456789`;
-  const values = crypto.getRandomValues(new Uint32Array(8));
-  return [...values]
-    .map((value, index) => (index === 0 ? letters : alphabet).charAt(value % (index === 0 ? 26 : 36)))
-    .join('');
+  return `k${crypto.randomUUID().replaceAll('-', '').slice(0, 7)}`;
 }
 
 /** `GET .../public-subdomain/suggestion`: o "Gerar" do cadastro, um nome livre e fora da lista reservada. */
