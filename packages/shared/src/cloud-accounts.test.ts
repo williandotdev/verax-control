@@ -18,7 +18,7 @@ import {
   qualifyPubsubSubscription,
   sinkWriterIdentitySchema,
 } from './cloud-accounts.js';
-import { AWS_READER_AUDIENCE, awsReaderRoleArn } from './aws-reader.js';
+import { AWS_READER_AUDIENCE, awsReaderRoleArn, isNodeRoleArn, isReaderExternalId } from './aws-reader.js';
 
 describe('contas cloud (T3.3)', () => {
   it.each(['sa-east-1', 'us-east-1', 'ap-southeast-4', 'us-gov-west-1', 'us-isob-east-1'])(
@@ -110,7 +110,7 @@ describe('estado da conexão (T7.3 e fase 2)', () => {
     ).toBe(false);
   });
 
-  it('AWS sem chave: verificação pendente e data de início da coleta; nada de ExternalId nem de papel antigo', () => {
+  it('AWS sem chave: verificação pendente e data de início da coleta; nada do papel do conector antigo', () => {
     expect(
       cloudAccountSchema.safeParse({
         ...account,
@@ -122,14 +122,57 @@ describe('estado da conexão (T7.3 e fase 2)', () => {
       false,
     );
     expect(cloudAccountSchema.safeParse({ ...account, nodeServiceAccountId: '12345' }).success).toBe(false);
-    // O contrato é estrito: o ExternalId e o `roleArn` do conector antigo não voltam.
-    expect(cloudAccountSchema.safeParse({ ...account, externalId: null }).success).toBe(false);
+    // O contrato é estrito: o `roleArn` do conector antigo não volta.
     expect(
       cloudAccountSchema.safeParse({
         ...account,
         roleArn: 'arn:aws:iam::111122223333:role/VeraxControlReadOnly',
       }).success,
     ).toBe(false);
+  });
+
+  it('nó na AWS (modelo 4): o papel do nó e o ExternalId dele, opcionais (o nó de antes não os manda)', () => {
+    const role = 'arn:aws:iam::222222222222:role/verax/nodes/verax-node-cliente-a';
+    const externalId = 'verax-cliente-a-0000000001';
+    const onAws = { ...account, nodeServiceAccountId: null, nodeRoleArn: role, externalId };
+    expect(cloudAccountSchema.parse(onAws)).toMatchObject({ nodeRoleArn: role, externalId });
+    // O nó de antes (e o nó fora da AWS) não manda os campos; null também vale.
+    expect(cloudAccountSchema.safeParse(account).success).toBe(true);
+    expect(cloudAccountSchema.safeParse({ ...account, nodeRoleArn: null, externalId: null }).success).toBe(
+      true,
+    );
+    // O mesmo formato que o template aceita: o esquema e os validadores da pilha dizem a mesma coisa.
+    for (const value of [
+      role,
+      'arn:aws:iam::222222222222:role/verax/nodes/verax-node-0',
+      `arn:aws:iam::222222222222:role/verax/nodes/verax-node-${'a'.repeat(40)}`,
+      `arn:aws:iam::222222222222:role/verax/nodes/verax-node-${'a'.repeat(41)}`,
+      'arn:aws:iam::*:role/verax/nodes/verax-node-a',
+      'arn:aws:iam::222222222222:role/verax/nodes/verax-node-Cliente',
+      'arn:aws:iam::222222222222:role/admin',
+      'arn:aws:iam::222222222222:root',
+      `${role}\n`,
+    ]) {
+      expect(cloudAccountSchema.safeParse({ ...onAws, nodeRoleArn: value }).success, value).toBe(
+        isNodeRoleArn(value),
+      );
+    }
+    for (const value of [
+      externalId,
+      'a'.repeat(16),
+      'e'.repeat(64),
+      'e'.repeat(65),
+      'curto-x',
+      `-${externalId}`,
+      `${externalId} `,
+      `${externalId}*`,
+      "verax-cliente-a-'0001",
+      `${externalId}\n`,
+    ]) {
+      expect(cloudAccountSchema.safeParse({ ...onAws, externalId: value }).success, value).toBe(
+        isReaderExternalId(value),
+      );
+    }
   });
 
   it("aviso da coleta do nó (PR-V4'): só os códigos da coleta, à parte da conexão, e opcional (um nó de antes)", () => {

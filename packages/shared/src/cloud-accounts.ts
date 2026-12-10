@@ -447,6 +447,29 @@ export const cloudAccountSchema = z.strictObject({
     .nullable(),
   /** AWS: o audience do token do nó (`Audience` da pilha). Null nos demais. */
   webIdentityAudience: z.string().max(256).nullable(),
+  /**
+   * AWS, no nó na AWS (`NODE_PLATFORM=aws`, modelo 4 do papel): o papel da instância do nó (`NodeRoleArn` da pilha, o
+   * `AWS_NODE_ROLE_ARN` do `node.conf`), que entra no papel de leitura no lugar da conta de serviço do Google. Não é
+   * segredo. O formato é o `AllowedPattern` do template (`isNodeRoleArn`). Só vem na conta AWS de um nó na AWS: fora
+   * dele, e no nó de antes do campo, ele não vem, e o painel continua como antes.
+   */
+  nodeRoleArn: z
+    .string()
+    .regex(/^arn:aws:iam::\d{12}:role\/verax\/nodes\/verax-node-[a-z0-9-]{1,40}$/)
+    .nullable()
+    .optional(),
+  /**
+   * AWS, no nó na AWS: o ExternalId do nó (`ExternalId` da pilha, o `AWS_READER_EXTERNAL_ID` do `node.conf`), que a
+   * confiança do papel exige junto do papel do nó. Não é segredo (é o padrão da AWS para o acesso entre contas), mas é
+   * de um nó só, de um cliente só: sai só na resposta a quem lê as contas desse cliente, nunca no log nem na trilha (o
+   * nome `externalId` está entre as chaves que a limpeza da API oculta). O formato é o `AllowedPattern` do template
+   * (`isReaderExternalId`). Vem junto com o `nodeRoleArn`, ou nenhum dos dois.
+   */
+  externalId: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9-]{15,63}$/)
+    .nullable()
+    .optional(),
   /** AWS: buckets de log por fonte. Todos null nos demais. */
   buckets: z.strictObject({
     cloudtrail: z.string().nullable(),

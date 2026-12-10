@@ -21,6 +21,7 @@ import {
   awsDeployCommand,
   awsStackFileName,
   downloadTextFile,
+  onAwsNode,
   openInNewTab,
 } from '@/features/admin/aws-connect';
 import { type AwsStackFile, useAwsStackFile, useNow } from '@/features/admin/aws-hooks';
@@ -316,6 +317,8 @@ function AwsManualAlternative({
 }) {
   const bucketArns = awsLogBucketArns(logBucketNames(account.buckets)).join(',');
   const egressIps = account.egressIps.length > 0 ? account.egressIps.join(',') : null;
+  // No nó na AWS, a pilha confia no papel do nó com o ExternalId dele: sem conta de serviço do Google nem audience.
+  const onAws = onAwsNode(account);
   return (
     <details className="space-y-3 text-sm">
       <summary className="cursor-pointer font-medium">Alternativa manual (sem o arquivo preenchido)</summary>
@@ -343,25 +346,44 @@ function AwsManualAlternative({
             preencha estes valores (nenhum é segredo):
           </p>
           <dl className="grid grid-cols-1 gap-y-1.5">
-            <StackValue
-              label="ID da conta de serviço do nó"
-              parameter="NodeServiceAccountId"
-              value={account.nodeServiceAccountId}
-              missing="Este nó ainda não informa o ID. Peça à Verax antes de criar a pilha."
-            />
+            {onAws ? (
+              <>
+                <StackValue
+                  label="Papel do nó na AWS"
+                  parameter="NodeRoleArn"
+                  value={account.nodeRoleArn ?? null}
+                  missing="Este nó ainda não informa o papel. Peça à Verax antes de criar a pilha."
+                />
+                <StackValue
+                  label="ExternalId do nó"
+                  parameter="ExternalId"
+                  value={account.externalId ?? null}
+                  missing="Este nó ainda não informa o ExternalId. Peça à Verax antes de criar a pilha."
+                />
+              </>
+            ) : (
+              <StackValue
+                label="ID da conta de serviço do nó"
+                parameter="NodeServiceAccountId"
+                value={account.nodeServiceAccountId}
+                missing="Este nó ainda não informa o ID. Peça à Verax antes de criar a pilha."
+              />
+            )}
             <StackValue
               label="IP de saída do nó"
               parameter="NodeEgressIps"
               value={egressIps}
               missing="Este nó ainda não informa o IP. Peça à Verax antes de criar a pilha."
             />
-            <StackValue
-              label="Audience"
-              parameter="Audience"
-              value={account.webIdentityAudience ?? AWS_READER_AUDIENCE}
-              missing=""
-              hint="Já vem preenchido no template: só confira."
-            />
+            {!onAws && (
+              <StackValue
+                label="Audience"
+                parameter="Audience"
+                value={account.webIdentityAudience ?? AWS_READER_AUDIENCE}
+                missing=""
+                hint="Já vem preenchido no template: só confira."
+              />
+            )}
             {authorizationParameters(choice).map(({ authorization, parameter, value }) => (
               <StackValue
                 key={authorization}

@@ -563,6 +563,8 @@ describe('textos do onboarding da AWS: todo código do contrato tem o texto dele
     expect(AWS_AUTHORIZATION_FOOTNOTE).toMatch(/desligue uma autorização .* ou apague a pilha/);
     expectTexts(AWS_READER_PREFILL_PROBLEMS, AWS_PREFILL_PROBLEM_TEXTS);
     expect(AWS_PREFILL_PROBLEM_TEXTS.service_account).toMatch(/Peça à Verax antes de criar a pilha/);
+    // O ambiente sem identidade nenhuma pode ser o nó na AWS de antes dos campos: o texto não fala de conta de serviço.
+    expect(AWS_PREFILL_PROBLEM_TEXTS.service_account).not.toMatch(/conta de serviço/);
     expect(AWS_PREFILL_PROBLEM_TEXTS.egress_ips).toMatch(/Peça à Verax antes de criar a pilha/);
   });
 
