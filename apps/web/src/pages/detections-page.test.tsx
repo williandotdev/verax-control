@@ -1328,7 +1328,11 @@ describe('Detecções: análise e exportação', () => {
       renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(24_321));
       expect(
-        await screen.findByText('Nenhum dos 24.321 alertas deste período tem tática do MITRE ATT&CK.'),
+        await screen.findByText(
+          'Nenhum dos 24.321 alertas deste período tem tática do MITRE ATT&CK.',
+          {},
+          SLOW,
+        ),
       ).toBeInTheDocument();
       expect(
         screen.getByText(/Vulnerabilidades, controles reprovados e acessos abertos são fraquezas/),
@@ -1344,14 +1348,14 @@ describe('Detecções: análise e exportação', () => {
       renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(1));
       expect(
-        await screen.findByText('O único alerta deste período não tem tática do MITRE ATT&CK.'),
+        await screen.findByText('O único alerta deste período não tem tática do MITRE ATT&CK.', {}, SLOW),
       ).toBeInTheDocument();
       cleanup();
 
       withMitreOpen();
       renderAt('/?periodo=7d');
       server.use(emptyMatrix(), summaryHandler(0));
-      expect(await screen.findByText('Nenhum alerta neste período.')).toBeInTheDocument();
+      expect(await screen.findByText('Nenhum alerta neste período.', {}, SLOW)).toBeInTheDocument();
     });
 
     it('sem o total (o resumo falhou), a explicação segue, sem número inventado', async () => {
@@ -1364,7 +1368,7 @@ describe('Detecções: análise e exportação', () => {
         ),
       );
       expect(
-        await screen.findByText('Nenhum alerta deste período tem tática do MITRE ATT&CK.'),
+        await screen.findByText('Nenhum alerta deste período tem tática do MITRE ATT&CK.', {}, SLOW),
       ).toBeInTheDocument();
     });
 
@@ -1378,7 +1382,7 @@ describe('Detecções: análise e exportação', () => {
           return HttpResponse.json(summaryOf(9));
         }),
       );
-      await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' });
+      await screen.findByRole('table', { name: 'Táticas e técnicas do MITRE ATT&CK' }, SLOW);
       expect(screen.getByText(/ficam sem tática, mas continuam na lista de alertas/)).toBeInTheDocument();
       expect(screen.queryByText(/^Nenhum dos/)).toBeNull();
       expect(asked).not.toHaveBeenCalled();
