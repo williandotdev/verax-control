@@ -149,6 +149,10 @@ expect "processo sem root" 1000 "$(docker exec "$api" id -u)"
 expect "catálogo da cobertura de detecção na imagem" ok \
   "$(docker exec "$api" node -e "const a = JSON.parse(require('fs').readFileSync('dist/detection-coverage/catalog.json', 'utf8')); console.log(a.version === 1 && a.scenarios.length > 0 && Object.keys(a.fingerprints).length > 0 ? 'ok' : 'vazio')" 2>/dev/null || echo ausente)"
 expect "raiz só leitura" 1 "$(docker exec "$api" sh -c 'touch /app/x 2>/dev/null && echo 0 || echo 1')"
+# A cidade e o estado por endereço IP (DB-IP Lite) vêm do release de dados, baixados na montagem: a tabela tem de abrir (a
+# API confere o SHA-256 de novo) e responder, e ficar só leitura.
+expect "tabela de cidade por endereço IP na imagem" 'ok 444' \
+  "$(docker exec "$api" node --input-type=module -e "const { loadIpCity } = await import('/app/dist/geo/ip-city.js'); console.log(loadIpCity().placeOf('8.8.8.8')?.country === 'US' ? 'ok' : 'errada')" 2>/dev/null || echo ausente) $(docker exec "$api" stat -c %a /app/dist/geo/data/ip-city.bin.gz 2>/dev/null)"
 # No nó, o arquivo das chaves do cofre é 0400 do WORKER_UID que o start.sh escreve, numa pasta do grupo dele: o usuário
 # da imagem (que roda a API e o worker) tem de ser esse uid e esse gid, senão o worker não lê as chaves.
 worker_uid=$(sed -n 's/^WORKER_UID=//p' "$(dirname "$0")/../infra/node/bin/start.sh")

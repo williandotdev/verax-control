@@ -3641,6 +3641,38 @@ nenhum endereço sai do nó.
 - **Atualização:** a cada versão do nó, com `scripts/update-ip-country.mjs` (offline, lê os CSV já baixados; os mesmos CSV
   dão os mesmos bytes). `generatedAt`, `ageDays` e `isStale` (mais de 180 dias) são para o aviso honesto na tela.
 
+## Cidade e estado de um endereço IP (`apps/api/src/geo/ip-city.ts`)
+
+_(decisão de 10/12/2026: a tela Bloqueios mostra a cidade e o estado de cada IP bloqueado, sem que nenhum IP saia do nó.)_
+
+Uma segunda tabela embutida, na mesma linha da de países: busca síncrona em memória, sem rede.
+
+- **Fonte:** a base `dbip-city` (DB-IP Lite), republicada pelo sapics/ip-location-db, sob **CC BY 4.0**. A licença pede o
+  crédito com link em toda página que mostra o resultado: **"IP Geolocation by DB-IP"**, com link para `https://db-ip.com`.
+  Fonte, licença, o que adaptamos e a atualização: `apps/api/src/geo/data/README.md`.
+- **Fora do git:** são 13,6 MB a cada mês (34,2 MB sem o gzip). O arquivo `ip-city.bin.gz` sobe para um release de dados
+  do repositório (`dados-ip-city-AAAA-MM`, pré-release) e o `apps/api/Dockerfile` o baixa só no alvo `api`, com
+  `ADD --checksum=sha256:...` (a montagem falha se os bytes forem outros) e só leitura. O `ip-city-meta.ts`, no git, tem o
+  mesmo SHA-256, e um teste confere que o Dockerfile e os metadados dizem o mesmo arquivo; `scripts/test-api-image.sh`
+  confere que a imagem a abre. Fora da imagem (desenvolvimento e testes do CI), a tabela só existe se alguém a gerou.
+- **Formato** (`ip-city-format.ts`): os nomes (país, estado, cidade) uma vez só, e as fronteiras de cada família em varint
+  (a distância até a anterior e o lugar), lidas direto do fluxo, com um índice a cada 32 fronteiras. O IPv6 vale pelo /64 e
+  os reservados ficam sem lugar, como na tabela de países (o gerador reusa a mesma montagem das fronteiras).
+- **Carga:** `sharedIpCity()`, só na API e só na primeira consulta (o worker não a carrega); nunca lança: sem o arquivo ou
+  com ele corrompido, responde null e quem usa segue sem a cidade. Confere o SHA-256 e a estrutura inteira. Medido
+  (`scripts/bench-ip-city.mjs`): 0,55 a 0,6 s, uns 36 MB de arrays fora do heap do V8 (44 MB a mais de RSS), dentro do
+  `mem_limit` da API.
+- **Consulta:** `placeOf(texto)` nunca lança; o caminho numérico (`placeOfV4`, `placeOfV6`, `placeOfWords`) não aloca
+  (medido: o heap não cresce com 33 milhões de consultas) e faz uns 2 milhões de consultas IPv4 por segundo e 5 milhões
+  IPv6. `place(indice)` dá o país, o estado e a cidade, decodificados na primeira vez e guardados (até 4096).
+- **País divergente:** o país continua sendo o do `user-country`, o de todas as outras telas. Quando a DB-IP diz outro
+  país, a cidade e o estado dela não aparecem; quando o `user-country` não sabe o país, vale o da DB-IP, com a cidade e o
+  estado.
+- **Precisão:** o lugar do **endereço**, e não da pessoa (VPN, proxy, operadora móvel e nuvem aparecem onde o endereço é
+  anunciado), e a versão gratuita é menos precisa que a paga. Serve para orientar; não serve para acusar.
+- **Atualização:** a cada versão do nó, com `scripts/update-ip-city.mjs` (offline; os mesmos CSV dão os mesmos bytes), um
+  release de dados novo e a linha do Dockerfile trocada. `isStale` avisa depois de 180 dias.
+
 ## Severidade pelo desfecho e motivo do fechamento (`apps/api/src/alerts/severity-adjust.ts`)
 
 _(decisão de 03/12/2026: alertas e casos mais certeiros. Parte 1 de 3; as outras são a reputação de IP offline e o

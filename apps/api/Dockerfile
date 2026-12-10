@@ -56,6 +56,11 @@ USER node
 CMD ["node_modules/.bin/prisma", "migrate", "deploy"]
 
 FROM runtime AS api
+# Cidade e estado por endereço IP (base DB-IP Lite, CC BY 4.0; apps/api/src/geo/data/README.md): uns 14 MB, nova todo mês,
+# fora do git. Vem do release de dados do repositório, conferida pelo SHA-256 de `ip-city-meta.ts` (um teste confere que
+# é o mesmo daqui), só leitura. Só neste alvo: as migrations não consultam endereço.
+ADD --checksum=sha256:3f8b54e248a05a64b21cf7a0335a01e88188a7e51e370475d62d404fe8f3a45f --chmod=0444 \
+  https://github.com/williandotdev/verax-control/releases/download/dados-ip-city-2026-12/ip-city.bin.gz /app/dist/geo/data/ip-city.bin.gz
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

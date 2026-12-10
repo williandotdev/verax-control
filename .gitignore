@@ -6,6 +6,9 @@ coverage/
 *.tsbuildinfo
 .vite/
 apps/api/src/generated/
+# A tabela de cidade por endereço IP (uns 14 MB, nova todo mês): fora do git; a imagem da API a baixa com o SHA-256
+# fixado (apps/api/src/geo/data/README.md).
+apps/api/src/geo/data/ip-city.bin.gz
 
 # Segredos e ambiente local (nunca versionar)
 .env
