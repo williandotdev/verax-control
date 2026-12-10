@@ -2,11 +2,12 @@
 // painel só permite scripts do próprio domínio.
 (function () {
   try {
+    // Sem escolha guardada, o claro (o padrão desde 10/12/2026); "Sistema" só quando a pessoa o escolhe.
     var stored = window.localStorage.getItem('verax.theme');
     var theme =
-      stored === 'light' || stored === 'dark'
-        ? stored
-        : window.matchMedia('(prefers-color-scheme: dark)').matches
+      stored === 'dark'
+        ? 'dark'
+        : stored === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches
           ? 'dark'
           : 'light';
     document.documentElement.dataset.theme = theme;
