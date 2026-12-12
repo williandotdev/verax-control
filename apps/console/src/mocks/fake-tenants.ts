@@ -481,6 +481,15 @@ export function createFakeTenants(now: () => Date): FakeTenantsState {
   return { tenants, workerDown: false };
 }
 
+/**
+ * A entrada única da demonstração: o plano de controle só a dá ao cliente cujo retorno está no SSO_REDIRECT_URIS; aqui,
+ * o cliente ativo na infraestrutura da Verax tem, e os outros não.
+ */
+function ssoStartOf(tenant: TenantDetail): { ssoStartUrl: string } | Record<string, never> {
+  if (tenant.state !== 'active' || tenant.hosting !== 'verax') return {};
+  return { ssoStartUrl: `${urlsOf(tenant.publicSubdomain).apiUrl}/v1/auth/sso/start` };
+}
+
 function listItem(tenant: TenantDetail): TenantListItem {
   const provisioning = tenant.state === 'provisioning' || tenant.state === 'provisioning_failed';
   return {
@@ -499,6 +508,7 @@ function listItem(tenant: TenantDetail): TenantListItem {
     ...(tenant.state === 'provisioning_failed' && tenant.provisioning?.lastError !== undefined
       ? { lastErrorCode: tenant.provisioning.lastError.code }
       : {}),
+    ...ssoStartOf(tenant),
     createdAt: tenant.createdAt,
   };
 }
