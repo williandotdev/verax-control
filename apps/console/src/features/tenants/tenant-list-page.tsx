@@ -1,4 +1,4 @@
-import { UserPlus } from 'lucide-react';
+import { LogIn, UserPlus } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from '@/components/states';
@@ -13,8 +13,9 @@ import { useTenants } from './queries';
 import { BillingBadge, HostingBadge, TenantStateBadge } from './tenant-badges';
 
 /**
- * Os clientes (os mais novos primeiro): o endereço público (o subdomínio, o painel e a API, para copiar), o estado, como
- * paga, o passo do provisionamento e, se parou, o código. A busca acha pelo nome, pelo slug ou pelo subdomínio público.
+ * Os clientes (os mais novos primeiro): o "Entrar como Admin master" de cada um, o endereço público (o subdomínio, o
+ * painel e a API, para copiar), o estado, como paga, o passo do provisionamento e, se parou, o código. A busca acha pelo
+ * nome, pelo slug ou pelo subdomínio público.
  * O cadastro de um cliente de contrato direto começa aqui.
  */
 export function TenantListPage() {
@@ -99,6 +100,45 @@ function SearchableTenants({ tenants }: { tenants: readonly TenantListItem[] }) 
   );
 }
 
+/**
+ * O botão "Entrar como Admin master" de cada cliente: a entrada única no painel dele, numa aba nova. O nó do cliente
+ * começa o login e volta ao console, que emite o código com a sessão do responsável (com o MFA dela); quem entra é o
+ * suporte da Verax daquele nó, e o cliente vê o acesso na auditoria. Quando o console não aceita o retorno do cliente
+ * (fora do SSO_REDIRECT_URIS), o botão fica desligado, com o motivo.
+ */
+function AdminMasterEntry({ tenant }: { tenant: TenantListItem }) {
+  const label = 'Entrar como Admin master';
+  const name = `${label} em ${tenant.companyName}`;
+  const hintId = `entrada-${tenant.id}`;
+  const className = buttonVariants({ variant: 'secondary', size: 'sm' });
+  return (
+    <span className="mt-2 flex flex-col items-start gap-0.5 font-normal">
+      {tenant.ssoStartUrl === undefined ? (
+        <>
+          <button type="button" disabled className={className} aria-label={name} aria-describedby={hintId}>
+            <LogIn aria-hidden />
+            {label}
+          </button>
+          <span id={hintId} className="text-xs text-muted-foreground">
+            Entrada única não ligada neste cliente.
+          </span>
+        </>
+      ) : (
+        <a
+          href={tenant.ssoStartUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={className}
+          aria-label={name}
+        >
+          <LogIn aria-hidden />
+          {label}
+        </a>
+      )}
+    </span>
+  );
+}
+
 /** A tabela dos clientes, no quadro que rola por dentro, em páginas. */
 function TenantTable({ tenants }: { tenants: readonly TenantListItem[] }) {
   return (
@@ -145,19 +185,7 @@ function TenantTable({ tenants }: { tenants: readonly TenantListItem[] }) {
                     {tenant.slug} · {tenant.plan === undefined ? 'modelo anterior' : PLAN_LABELS[tenant.plan]}{' '}
                     · porte {tenant.size}
                   </span>
-                  {tenant.ssoStartUrl !== undefined && (
-                    // A entrada única no painel do cliente: o nó dele começa o login e volta aqui para o MFA do
-                    // console; quem entra é o suporte da Verax daquele nó, e o cliente vê o acesso na auditoria.
-                    <a
-                      href={tenant.ssoStartUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 inline-block text-xs font-normal text-primary underline-offset-2 hover:underline"
-                      aria-label={`Entrar no painel de ${tenant.companyName} como o suporte da Verax`}
-                    >
-                      Entrar
-                    </a>
-                  )}
+                  <AdminMasterEntry tenant={tenant} />
                 </th>
                 <td className="px-3 py-2 text-xs">
                   <CopyValue

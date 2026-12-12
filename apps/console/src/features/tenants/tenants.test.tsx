@@ -690,6 +690,28 @@ describe('clientes', () => {
     );
   });
 
+  it('cada cliente tem o "Entrar como Admin master": na entrada única ligada, abre o login numa aba nova; sem ela, desligado com o motivo', async () => {
+    renderConsole('/clientes');
+    const table = await screen.findByRole('table', { name: /Clientes/ });
+    const active = within(table).getByRole('row', { name: /Cliente Demo Z Ltda/ });
+    const entry = within(active).getByRole('link', {
+      name: 'Entrar como Admin master em Cliente Demo Z Ltda',
+    });
+    expect(entry).toHaveAttribute(
+      'href',
+      'https://api-contrato-ativo.veraxsistemas.com.br/v1/auth/sso/start',
+    );
+    expect(entry).toHaveAttribute('target', '_blank');
+    expect(entry).toHaveAttribute('rel', 'noopener noreferrer');
+    const failed = within(table).getByRole('row', { name: /Cliente Demo A Ltda/ });
+    expect(within(failed).queryByRole('link', { name: /Entrar como Admin master/ })).toBeNull();
+    const off = within(failed).getByRole('button', {
+      name: 'Entrar como Admin master em Cliente Demo A Ltda',
+    });
+    expect(off).toBeDisabled();
+    expect(off).toHaveAccessibleDescription('Entrada única não ligada neste cliente.');
+  });
+
   it('cliente inexistente: o erro da API, com a opção de tentar de novo', async () => {
     renderConsole('/clientes/01JC0000000000000000000Z99');
     expect(await screen.findByRole('alert')).toHaveTextContent('Cliente não encontrado.');
