@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Testa a imagem do executor Terraform (CP-07) como o Job `cp-terraform` a roda: raiz só leitura, sem capabilities,
 # sem ganho de privilégio, usuário sem privilégio e, aqui, SEM REDE NENHUMA. Confere:
-# - o Terraform é o 1.17.1 e roda como o usuário `executor` (uid 10001), sem conseguir escrever na raiz;
+# - o Terraform é o 1.17.3 e roda como o usuário `executor` (uid 10001), sem conseguir escrever na raiz;
 # - o provider vem do espelho da imagem: sem rede, o `init` do envs/tenant passa com o lock só leitura, e os testes do
 #   envs/tenant (provider simulado) rodam dentro da imagem, com o módulo do nó e os arquivos de infra/node que ele lê;
 # - a imagem não leva os testes, nem estado, plano, variável ou chave privada;
@@ -33,7 +33,7 @@ sh_in() { # <comando sh>
   docker run "${hardened[@]}" --entrypoint /bin/sh "$image" -c "$1"
 }
 
-expect 'Terraform 1.17.1' 'Terraform v1\.17\.1' "$(sh_in 'terraform version | head -n 1')"
+expect 'Terraform 1.17.3' 'Terraform v1\.17\.3' "$(sh_in 'terraform version | head -n 1')"
 expect 'roda como o usuário executor (10001)' '10001' "$(sh_in 'id -u')"
 expect 'a raiz não aceita escrita' 'recusado' "$(sh_in 'touch /opt/verax/x 2>/dev/null && echo escreveu || echo recusado')"
 expect 'bash, curl e jq presentes' 'ok' "$(sh_in 'command -v bash >/dev/null && command -v curl >/dev/null && command -v jq >/dev/null && echo ok')"

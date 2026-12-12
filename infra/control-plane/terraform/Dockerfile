@@ -3,10 +3,10 @@
 # permissão de `Dockerfile.dockerignore` (só o ambiente do tenant, o módulo do nó, as partes de `infra/node` que o
 # módulo lê no `plan` e os arquivos desta pasta).
 #
-# - Base: a imagem oficial `hashicorp/terraform:1.17.1` pelo digest do índice (conferido em 05/11/2026 no Docker Hub
-#   com `docker buildx imagetools inspect`; o binário da imagem linux/amd64 tem o mesmo SHA-256 do binário do zip
-#   oficial `terraform_1.17.1_linux_amd64.zip` de releases.hashicorp.com, cujo SHA-256 está no SHA256SUMS da HashiCorp
-#   e fixado no `iac.yml`). O mesmo Terraform do CI.
+# - Base: a imagem oficial `hashicorp/terraform:1.17.3` pelo digest do índice (conferido em 11/12/2026 no registro do
+#   Docker Hub; a 1.17.3 é a primeira compilada com o Go 1.26.11 e o klauspost/compress 1.20.2, que corrigem a
+#   CVE-2026-97054 e a CVE-2026-116591). O zip oficial `terraform_1.17.3_linux_amd64.zip` de releases.hashicorp.com,
+#   com o SHA-256 do SHA256SUMS da HashiCorp, está fixado no `iac.yml`. O mesmo Terraform do CI.
 # - Providers: o `google` do `.terraform.lock.hcl` do envs/tenant, espelhado no build (`terraform providers mirror`
 #   confere os hashes do lock) e servido só pelo espelho (terraform.rc): nada é baixado em execução. Um PR do
 #   Dependabot que suba o lock sobe o espelho junto, no build seguinte.
@@ -16,7 +16,7 @@
 #   correções do mesmo ramo (`apk upgrade`). Nada mais é instalado.
 # - Roda como usuário sem privilégio, com a raiz só leitura no teste do CI (o Terraform escreve só em /tmp).
 
-ARG TERRAFORM_IMAGE=hashicorp/terraform:1.17.1@sha256:a5d5a5a892c98f60fcbfa81eac2a40fc19e7b3fa7719bccae10ff6111d22524a
+ARG TERRAFORM_IMAGE=hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
 
 FROM ${TERRAFORM_IMAGE} AS providers
 WORKDIR /src

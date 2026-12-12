@@ -33,7 +33,7 @@ variable "worker_image" {
 }
 
 variable "terraform_image" {
-  description = "Imagem do Job cp-terraform (Terraform 1.17.1 com o provider espelhado, CP-07). O padrão é a imagem de exemplo de job do Google, só para a primeira subida; o workflow troca, e o Terraform não mexe mais nela."
+  description = "Imagem do Job cp-terraform (Terraform 1.17.3 com o provider espelhado, CP-07). O padrão é a imagem de exemplo de job do Google, só para a primeira subida; o workflow troca, e o Terraform não mexe mais nela."
   type        = string
   default     = "us-docker.pkg.dev/cloudrun/container/job"
 }
