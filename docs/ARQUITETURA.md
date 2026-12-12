@@ -7512,7 +7512,7 @@ já estar instalando aquela versão; trocar pela nova só mudaria os metadados (
 `node.wait_ready` esperaria uma versão que nunca chega. Sem nenhum `apply` começado (uma parada no `preflight`, no
 túnel ou no bundle do painel), o `resume` usa a versão da configuração.
 
-**O executor (`infra/control-plane/terraform`):** a imagem oficial `hashicorp/terraform:1.17.1` pelo digest do índice,
+**O executor (`infra/control-plane/terraform`):** a imagem oficial `hashicorp/terraform:1.17.3` pelo digest do índice,
 sem `git` e `openssh`, com `bash`, `curl` e `jq` do Alpine; o provider `google` do lock do tenant espelhado no build
 (`terraform providers mirror`; o `terraform.rc` só aceita o espelho, então nada é baixado em execução); o
 `envs/tenant`, o módulo do nó e o que ele lê de `infra/node` (o instalador, o verificador e as chaves públicas de
