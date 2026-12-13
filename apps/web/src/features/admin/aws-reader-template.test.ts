@@ -27,7 +27,9 @@ describe('o template do papel de leitura embutido no painel', () => {
     expect(imported).toBe('infra/cloudformation/verax-control-reader.yaml');
     const paths = pushPaths(workflow);
     expect(paths).toContain(imported);
-    // O filtro continua cobrindo o painel e o contrato compartilhado.
-    expect(paths).toEqual(expect.arrayContaining(['apps/web/**', 'packages/shared/**', 'pnpm-lock.yaml']));
+    // O filtro continua cobrindo o painel, o contrato compartilhado e a base visual.
+    expect(paths).toEqual(
+      expect.arrayContaining(['apps/web/**', 'packages/shared/**', 'packages/ui-theme/**', 'pnpm-lock.yaml']),
+    );
   });
 });
