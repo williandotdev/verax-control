@@ -703,12 +703,15 @@ describe('clientes', () => {
     );
     expect(entry).toHaveAttribute('target', '_blank');
     expect(entry).toHaveAttribute('rel', 'noopener noreferrer');
+    // Numa linha só (o botão tem altura fixa).
+    expect(entry).toHaveClass('whitespace-nowrap');
     const failed = within(table).getByRole('row', { name: /Cliente Demo A Ltda/ });
     expect(within(failed).queryByRole('link', { name: /Entrar como Admin master/ })).toBeNull();
     const off = within(failed).getByRole('button', {
       name: 'Entrar como Admin master em Cliente Demo A Ltda',
     });
     expect(off).toBeDisabled();
+    expect(off).toHaveClass('whitespace-nowrap');
     expect(off).toHaveAccessibleDescription('Entrada única não ligada neste cliente.');
   });
 
