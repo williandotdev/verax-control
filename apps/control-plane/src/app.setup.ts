@@ -32,13 +32,14 @@ export const ADMIN_JSON_BODY_LIMIT = '256kb';
 /**
  * A sincronização do nó dedicado (`node-sync/`) leva o relato de até 500 fontes e 200 usuários: 256 KB na rota pública
  * (`NODE_SYNC_REQUEST_MAX_BYTES`, o teto do protocolo) e, no cp-worker, o mesmo corpo mais a credencial do nó que o
- * cp-public acrescenta (um token de até 4 KB). Só nessas duas rotas: as outras seguem com `JSON_BODY_LIMIT`.
+ * cp-public acrescenta (um token de até 4 KB, ou a identidade da AWS, com o token da sessão de até 8 KB). Só nessas duas rotas: as outras seguem com `JSON_BODY_LIMIT`.
  */
 export const NODE_SYNC_INTERNAL_PATHS = [
   '/internal/node-sync/managed',
   '/internal/node-sync/customer',
+  '/internal/node-sync/aws',
 ] as const;
-export const NODE_SYNC_INTERNAL_BODY_LIMIT_BYTES = NODE_SYNC_REQUEST_MAX_BYTES + 8 * 1024;
+export const NODE_SYNC_INTERNAL_BODY_LIMIT_BYTES = NODE_SYNC_REQUEST_MAX_BYTES + 16 * 1024;
 
 function pathOf(url: string | undefined): string {
   return (url ?? '').split('?', 1)[0] ?? '';

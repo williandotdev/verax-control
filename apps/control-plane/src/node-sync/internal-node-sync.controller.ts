@@ -1,5 +1,10 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { type NodeSyncResponse, nodeSyncRequestSchema } from '@verax/shared';
+import {
+  isNodeSyncAwsIdentity,
+  NODE_SYNC_AWS_MAX_SESSION_TOKEN_LENGTH,
+  type NodeSyncResponse,
+  nodeSyncRequestSchema,
+} from '@verax/shared';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError } from '../common/http/api-error.js';
@@ -20,6 +25,17 @@ export const internalManagedSyncSchema = z.strictObject({
 });
 export const internalCustomerSyncSchema = z.strictObject({
   nodeKey: z.string().regex(ENROLLMENT_SECRET_PATTERN),
+  request: nodeSyncRequestSchema,
+});
+export const internalAwsSyncSchema = z.strictObject({
+  identity: z
+    .strictObject({
+      accessKeyId: z.string().max(128),
+      amzDate: z.string().max(16),
+      signature: z.string().max(64),
+      sessionToken: z.string().max(NODE_SYNC_AWS_MAX_SESSION_TOKEN_LENGTH),
+    })
+    .refine(isNodeSyncAwsIdentity),
   request: nodeSyncRequestSchema,
 });
 
@@ -75,7 +91,8 @@ async function attempt(run: () => Promise<NodeSyncOutcome>): Promise<NodeSyncOut
  * a chamada do nó e não lê nem grava o estado. Uma rota por credencial, cada uma com a sua entrada no serviço, e nada
  * aqui lê do corpo qual credencial é:
  * - `POST /internal/node-sync/managed` `{token, request}`: o nó gerenciado (`NodeSyncService.syncManaged`);
- * - `POST /internal/node-sync/customer` `{nodeKey, request}`: a VM do cliente (`NodeSyncService.syncCustomer`).
+ * - `POST /internal/node-sync/customer` `{nodeKey, request}`: a VM do cliente (`NodeSyncService.syncCustomer`);
+ * - `POST /internal/node-sync/aws` `{identity, request}`: o nó na AWS (`NodeSyncService.syncAws`).
  *
  * 200 com a resposta do protocolo; 400 (`invalid_request` ou `clock_skew`), 401, 404, 409 `stale_sequence`, 429 com
  * `Retry-After` ou 503.
@@ -112,5 +129,22 @@ export class InternalNodeSyncController {
     if (!parsed.success) throw INVALID();
     const { nodeKey, request } = parsed.data;
     return respond(await attempt(() => this.sync.syncCustomer(nodeKey, request, requestIdOf(req))), res);
+  }
+
+  @Post('aws')
+  @HttpCode(HttpStatus.OK)
+  async aws(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<NodeSyncResponse> {
+    const identity = (body as { identity?: { sessionToken?: unknown; signature?: unknown } } | null)
+      ?.identity;
+    mask(identity?.sessionToken, res);
+    mask(identity?.signature, res);
+    const parsed = internalAwsSyncSchema.safeParse(body);
+    if (!parsed.success) throw INVALID();
+    const { identity: verified, request } = parsed.data;
+    return respond(await attempt(() => this.sync.syncAws(verified, request, requestIdOf(req))), res);
   }
 }

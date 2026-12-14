@@ -25,7 +25,8 @@ import { TENANT_ROLES, USER_STATUSES, userCreateSchema } from './users.js';
 
 /**
  * Sincronização do nó dedicado com o plano de controle: o nó chama `POST /v1/node-sync` no `cp-public` a cada 5 minutos
- * (com o token de identidade do Google, no nó da GCP, ou com a chave do nó, na VM própria do cliente), conta o que
+ * (com o token de identidade do Google, no nó da GCP; com a assinatura do papel da instância, no nó na AWS,
+ * `node-sync-aws.ts`; ou com a chave do nó, na VM própria do cliente), conta o que
  * aplicou e recebe o estado desejado: as fontes de log que o responsável cadastrou no console e os usuários que a
  * Verax criou para o cliente.
  *
@@ -64,11 +65,12 @@ export const NODE_SYNC_CAPABILITIES = [
 export type NodeSyncCapability = (typeof NODE_SYNC_CAPABILITIES)[number];
 
 /**
- * As plataformas que sincronizam (o `node.platform` do pedido): o nó da GCP, com o token do Google, e a VM própria, com
- * a chave do nó do registro. O nó na AWS (`NODE_PLATFORM=aws`) não sincroniza, porque o plano de controle não tem a
- * identidade dele: o worker recusa a sincronização lá, e o contrato continua só com as duas.
+ * As plataformas que sincronizam (o `node.platform` do pedido): o nó da GCP, com o token do Google; a VM própria, com
+ * a chave do nó do registro; e o nó na AWS (`NODE_PLATFORM=aws`, a EC2 da Verax), com a assinatura do papel da
+ * instância (`node-sync-aws.ts`). O plano de controle sobe antes de qualquer nó mandar `aws`: o anterior recusa o
+ * pedido inteiro.
  */
-export const NODE_SYNC_PLATFORMS = ['gcp', 'vm'] as const satisfies readonly NodePlatform[];
+export const NODE_SYNC_PLATFORMS = ['gcp', 'vm', 'aws'] as const satisfies readonly NodePlatform[];
 export type NodeSyncPlatform = (typeof NODE_SYNC_PLATFORMS)[number];
 
 /** Intervalo da sincronização no nó, em segundos, com uma variação aleatória de até ±30 s. */

@@ -1,6 +1,11 @@
 import { OAuth2Client } from 'google-auth-library';
 import { z } from 'zod';
-import { isNodeServiceAccountId } from '@verax/shared';
+import {
+  isNodeServiceAccountId,
+  NODE_SYNC_AWS_MAX_AUTHORIZATION_LENGTH,
+  type NodeSyncAwsIdentity,
+  parseNodeSyncAwsCredential,
+} from '@verax/shared';
 import type { Clock } from '../common/clock.js';
 import { ENROLLMENT_SECRET_PATTERN } from '../enrollment/enrollment.js';
 import {
@@ -20,14 +25,19 @@ import {
  *   pedido ao servidor de metadados com `audience=<NODE_SYNC_AUDIENCE>&format=full` (dura 1 h). O `sub` é o ID único
  *   da conta (`tenant.resources.serviceAccountUniqueId`) e o `format=full` acrescenta
  *   `google.compute_engine.{project_id, instance_name}`, conferidos com `resources.nodesProject` e `instanceName`;
+ * - `aws_identity`: no nó na AWS (`NODE_PLATFORM=aws`), a assinatura de um `sts:GetCallerIdentity` com o papel da
+ *   instância (`vxaws1.…`, `@verax/shared` `node-sync-aws.ts`), conferida pelo cp-worker no STS
+ *   (`aws-node-identity.ts`);
  * - `node_key`: na VM do cliente (`NODE_PLATFORM=vm`), a chave do nó que o registro entregou (`enrollment/`, 32 bytes
  *   em base64url), guardada no cliente só como SHA-256.
  *
- * O cliente do plano de controle sai só daqui (nunca do corpo). Os dois valores entram na máscara do logger antes de
- * qualquer `await` e nunca vão a log, auditoria nem Firestore.
+ * O cliente do plano de controle sai só daqui (nunca do corpo). Os valores (o token, a assinatura e o token da sessão
+ * da AWS, a chave) entram na máscara do logger antes de qualquer `await` e nunca vão a log, auditoria nem Firestore.
  */
 export type NodeSyncCredential =
-  { kind: 'gcp_identity'; token: string } | { kind: 'node_key'; nodeKey: string };
+  | { kind: 'gcp_identity'; token: string }
+  | { kind: 'aws_identity'; identity: NodeSyncAwsIdentity }
+  | { kind: 'node_key'; nodeKey: string };
 
 /** Um JWT assinado: três partes base64url não vazias, até 4 KB (a terceira não pode ser a assinatura removida). */
 export function isSignedJwtShape(value: string): boolean {
@@ -36,14 +46,21 @@ export function isSignedJwtShape(value: string): boolean {
   return parts.length === 3 && parts.every(isBase64Url) && parts[2] !== SIGNATURE_REMOVED;
 }
 
-/** A credencial do cabeçalho `Authorization: Bearer <JWT | nodeKey>`; fora do formato, `undefined`. */
+/** O maior `Authorization` aceito: o da identidade da AWS, que leva o token da sessão (o JWT tem até 4 KB). */
+const MAX_AUTHORIZATION_LENGTH = Math.max(MAX_CREDENTIAL_LENGTH, NODE_SYNC_AWS_MAX_AUTHORIZATION_LENGTH) + 16;
+
+/** A credencial do cabeçalho `Authorization: Bearer <JWT | vxaws1.… | nodeKey>`; fora do formato, `undefined`. */
 export function nodeSyncCredentialFromAuthorization(
   header: string | string[] | undefined,
 ): NodeSyncCredential | undefined {
-  if (typeof header !== 'string' || header.length > MAX_CREDENTIAL_LENGTH + 16) return undefined;
+  if (typeof header !== 'string' || header.length > MAX_AUTHORIZATION_LENGTH) return undefined;
   const [scheme, value, ...rest] = header.split(' ');
   if (scheme?.toLowerCase() !== 'bearer' || value === undefined || rest.length > 0) return undefined;
   if (ENROLLMENT_SECRET_PATTERN.test(value)) return { kind: 'node_key', nodeKey: value };
+  if (value.startsWith('vxaws1.')) {
+    const identity = parseNodeSyncAwsCredential(value);
+    return identity === undefined ? undefined : { kind: 'aws_identity', identity };
+  }
   return isSignedJwtShape(value) ? { kind: 'gcp_identity', token: value } : undefined;
 }
 

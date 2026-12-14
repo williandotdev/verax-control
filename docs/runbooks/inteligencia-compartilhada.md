@@ -99,5 +99,6 @@ worker do nó), sem esperar o `notAfter`. O quadro some do painel.
 
 ## O nó na AWS
 
-O nó gerenciado na AWS (`NODE_PLATFORM=aws`) ainda não sincroniza com o plano de controle: ele não manda nem recebe a
-lista até essa identidade existir (uma entrega à parte).
+O nó gerenciado na AWS (`NODE_PLATFORM=aws`) sincroniza com o plano de controle desde 14/12/2026 (a identidade do papel
+da instância, `aws_identity`): ele recebe a lista e não contribui (só o nó gerenciado na GCP contribui; o plano de
+controle descarta a contribuição de outra identidade).

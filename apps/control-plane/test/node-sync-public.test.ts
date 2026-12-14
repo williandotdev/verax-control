@@ -1,5 +1,11 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { NodeSyncRequest, NodeSyncResponse } from '@verax/shared';
+import {
+  formatNodeSyncAwsCredential,
+  type NodeSyncAwsIdentity,
+  type NodeSyncRequest,
+  type NodeSyncResponse,
+  nodeSyncAwsAmzDate,
+} from '@verax/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_NODE_SYNC_AUDIENCE } from '../src/common/config/env.schema.js';
@@ -36,6 +42,10 @@ class FakeNodeSyncGateway implements NodeSyncGateway {
 
   syncCustomer(nodeKey: string, request: NodeSyncRequest): Promise<NodeSyncResponse> {
     return this.answer({ kind: 'node_key', nodeKey }, request);
+  }
+
+  syncAws(identity: NodeSyncAwsIdentity, request: NodeSyncRequest): Promise<NodeSyncResponse> {
+    return this.answer({ kind: 'aws_identity', identity }, request);
   }
 
   /** Grava qual método (e com que credencial) o cp-public chamou e responde o que o teste mandou. */
@@ -140,6 +150,42 @@ describe('cp-public: sincronização do nó', () => {
     expect(response.status).toBe(200);
     expect(gateway.calls[0]?.credential).toEqual({ kind: 'node_key', nodeKey });
     expect(capture.text).not.toContain(nodeKey);
+  });
+
+  it('a assinatura do papel da instância vai ao cp-worker como aws_identity, com o token e a assinatura fora do log', async () => {
+    // Valores de exemplo, no formato (não são credenciais).
+    const identity = {
+      accessKeyId: 'ASIAEXEMPLO0000000000',
+      amzDate: nodeSyncAwsAmzDate(clock.now()),
+      signature: 'd'.repeat(64),
+      sessionToken: 'IQoJb3JpZ2luX2VjEXEMPLOpublico+token/AB==',
+    };
+    const response = await sync(`Bearer ${formatNodeSyncAwsCredential(identity)}`, body({ platform: 'aws' }));
+    expect(response.status).toBe(200);
+    expect(gateway.calls[0]?.credential).toEqual({ kind: 'aws_identity', identity });
+    expect(capture.text).not.toContain(identity.sessionToken);
+    expect(capture.text).not.toContain(identity.signature);
+  });
+
+  it('401 sem acordar o cp-worker: a assinatura da AWS velha ou fora do formato', async () => {
+    const fresh = {
+      accessKeyId: 'ASIAEXEMPLO0000000000',
+      amzDate: nodeSyncAwsAmzDate(clock.now()),
+      signature: 'e'.repeat(64),
+      sessionToken: 'IQoJb3JpZ2luX2VjEXEMPLOvelho+token/AB==',
+    };
+    for (const identity of [
+      { ...fresh, amzDate: nodeSyncAwsAmzDate(new Date(clock.now().getTime() - 6 * 60_000)) },
+      { ...fresh, amzDate: nodeSyncAwsAmzDate(new Date(clock.now().getTime() + 6 * 60_000)) },
+      { ...fresh, accessKeyId: 'AKIAEXEMPLO0000000000' },
+    ]) {
+      const response = await sync(
+        `Bearer ${formatNodeSyncAwsCredential(identity)}`,
+        body({ platform: 'aws' }),
+      );
+      expect(response.status, identity.amzDate).toBe(401);
+    }
+    expect(gateway.calls).toEqual([]);
   });
 
   it('401 sem acordar o cp-worker: sem credencial, fora do formato, sem assinatura, outro aud, vencido ou outro sub', async () => {

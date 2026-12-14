@@ -194,15 +194,22 @@ describe('cp-worker: sincronização do nó dedicado', () => {
   /** Como o cp-public repassa: o token do nó gerenciado em `/managed`, a chave da VM do cliente em `/customer`. */
   function call(credential: NodeSyncCredential, body: NodeSyncRequest): request.Test {
     const http = request(app.getHttpServer());
-    return credential.kind === 'gcp_identity'
-      ? http
-          .post('/internal/node-sync/managed')
-          .set('Authorization', bearer(PUBLIC_SA))
-          .send({ token: credential.token, request: body })
-      : http
-          .post('/internal/node-sync/customer')
-          .set('Authorization', bearer(PUBLIC_SA))
-          .send({ nodeKey: credential.nodeKey, request: body });
+    if (credential.kind === 'gcp_identity') {
+      return http
+        .post('/internal/node-sync/managed')
+        .set('Authorization', bearer(PUBLIC_SA))
+        .send({ token: credential.token, request: body });
+    }
+    if (credential.kind === 'aws_identity') {
+      return http
+        .post('/internal/node-sync/aws')
+        .set('Authorization', bearer(PUBLIC_SA))
+        .send({ identity: credential.identity, request: body });
+    }
+    return http
+      .post('/internal/node-sync/customer')
+      .set('Authorization', bearer(PUBLIC_SA))
+      .send({ nodeKey: credential.nodeKey, request: body });
   }
 
   /** Uma chamada do nó gerenciado, com a próxima sequência e o relógio agora. */

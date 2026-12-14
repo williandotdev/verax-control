@@ -84,3 +84,15 @@ fleet_panel_distribution_id=<distribuição dos painéis> -var fleet_demo_distri
    `/verax/nodes/<slug>/config/sso-issuer` (`https://admin.veraxsistemas.com.br`) e `config/sso-public-key` (o `x` do
    `https://admin.veraxsistemas.com.br/sso/jwks`); vale no próximo `--atualizar` do nó (a versão com esta mudança). A
    conta de suporte da Verax de cada nó precisa ter feito o primeiro acesso (senha definitiva e MFA do painel).
+
+## Sincronização do nó na AWS (`aws_identity`)
+
+O nó na AWS se identifica com o papel da instância: manda a assinatura de um `sts:GetCallerIdentity`, e o cp-worker a
+manda à STS (`sts.us-east-1.amazonaws.com`, HTTPS de saída, sem credencial nem permissão do plano de controle). Para
+ligar, um parâmetro no grupo do cp-worker e `deploy.sh <tag>`:
+
+- `/verax-cp/worker/NODE_SYNC_AWS_ACCOUNT_ID`: a conta Servidores (12 dígitos), a única aceita no ARN que a STS
+  devolve.
+
+Sem ele, o nó na AWS recebe 503 a cada chamada (no log do cp-worker, `node_sync_aws_unavailable` com `reason:
+disabled`); os nós da GCP e as VMs dos clientes não mudam.

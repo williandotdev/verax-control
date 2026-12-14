@@ -33,6 +33,7 @@ export const ACCOUNT_LABELS: Readonly<Record<LogSourceProvider, string>> = {
 export const PLATFORM_LABELS: Readonly<Record<NodePlatform, string>> = {
   gcp: 'GCP (infraestrutura da Verax)',
   vm: 'VM do cliente',
+  aws: 'AWS (infraestrutura da Verax)',
 };
 
 export const CREDENTIAL_KIND_LABELS: Readonly<Record<CredentialKind, string>> = {

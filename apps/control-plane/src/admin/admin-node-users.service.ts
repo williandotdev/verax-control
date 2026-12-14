@@ -207,7 +207,7 @@ export function nodeUserBlockOf(
   if (tenant.state === 'canceled' || tenant.state === 'deleted') return { ok: false, code: 'not_allowed' };
   if (state === undefined || state.nodeTenantId === null) return { ok: false, code: 'node_not_synced' };
   if (!usersSupportedBy(state)) return { ok: false, code: 'node_outdated' };
-  return nodeVaultOf(state, platformOf(hostingOf(tenant)));
+  return nodeVaultOf(state, platformOf(hostingOf(tenant), state));
 }
 
 /**

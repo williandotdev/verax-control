@@ -33,6 +33,8 @@ export interface CreateAppOptions {
   nodeSyncGateway?: Parameters<typeof AppModule.register>[1]['nodeSyncGateway'];
   detectionAiGateway?: Parameters<typeof AppModule.register>[1]['detectionAiGateway'];
   aiClientFactory?: Parameters<typeof AppModule.register>[1]['aiClientFactory'];
+  /** O STS da identidade do nó na AWS num dublê. */
+  awsStsFetch?: Parameters<typeof AppModule.register>[1]['awsStsFetch'];
   bootstrapSecrets?: Parameters<typeof AppModule.register>[1]['bootstrapSecrets'];
   mailSender?: Parameters<typeof AppModule.register>[1]['mailSender'];
   /** As chaves de um "Google" gerado no teste (`TestGoogleIdentity`), para os tokens das rotas internas. */
@@ -86,6 +88,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<NestExp
         nodeSyncGateway: options.nodeSyncGateway,
         detectionAiGateway: options.detectionAiGateway,
         aiClientFactory: options.aiClientFactory,
+        awsStsFetch: options.awsStsFetch,
         bootstrapSecrets: options.bootstrapSecrets,
         mailSender: options.mailSender,
         idTokenKeys: options.idTokenKeys,

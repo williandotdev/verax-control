@@ -198,7 +198,7 @@ describe('cp-admin: fontes de log do nó do cliente', () => {
   async function seedNode(
     tenant: TenantRecord,
     options: {
-      platform?: 'gcp' | 'vm';
+      platform?: 'gcp' | 'vm' | 'aws';
       nodeTenantId?: string | null;
       vault?: TestVault | null;
       fingerprint?: string;
@@ -216,7 +216,7 @@ describe('cp-admin: fontes de log do nó do cliente', () => {
       lastSeenAt: options.lastSeenAt ?? clock.now(),
       lastSentAt: options.lastSeenAt ?? clock.now(),
       sequence: 1,
-      authKind: platform === 'gcp' ? 'gcp_identity' : 'node_key',
+      authKind: platform === 'gcp' ? 'gcp_identity' : platform === 'aws' ? 'aws_identity' : 'node_key',
       platform,
       commit: 'c'.repeat(40),
       capabilities: ['log_sources', 'users'],
@@ -693,6 +693,60 @@ describe('cp-admin: fontes de log do nó do cliente', () => {
       expect(logs).not.toContain(value);
       expect(written).not.toContain(value);
     }
+  });
+
+  it('nó gerenciado na AWS (identidade da AWS): a plataforma aws, a GCP com a chave colada e sem a pilha do Google', async () => {
+    const tenant = await managed();
+    const nodeTenantId = await seedNode(tenant, { platform: 'aws', serviceAccountId: null, egressIps: [] });
+    const view = await overview(tenant);
+    expect(view).toMatchObject({
+      hosting: 'verax',
+      platform: 'aws',
+      credentialKinds: ['cloudflare_api_token', 'gcp_service_account_key'],
+      node: { platform: 'aws', platformMismatch: false, authKind: 'aws_identity' },
+    });
+
+    // A AWS do cliente é lida pelo papel da instância: nem a pilha do token do Google nem chave.
+    const aws = await create(tenant, { spec: AWS_SPEC });
+    expect(aws.source.awsStack).toBeNull();
+    expect(aws.source.readKeys).toBeNull();
+    const awsKeyRefused = await send('put', `${base(tenant)}/log-sources/${aws.source.id}/credential`, {
+      kind: 'aws_access_key',
+      ...awsKey(),
+    });
+    expect(awsKeyRefused.status).toBe(422);
+    expect(awsKeyRefused.body).toMatchObject({ code: 'credential_kind_not_allowed' });
+
+    // A GCP vale com a chave colada, cifrada para o cofre do nó.
+    const gcp = gcpKey();
+    const created = await send('post', `${base(tenant)}/log-sources`, {
+      spec: GCP_SPEC,
+      credential: { kind: 'gcp_service_account_key', ...gcp },
+    }).expect(201);
+    const gcpId = (created.body as LogSourceWriteResult).source.id;
+    const gcpSecret = await storedSecret(tenant, gcpId);
+    expect(
+      open(gcpSecret?.envelope ?? '', {
+        tenantId: nodeTenantId,
+        cloudAccountId: gcpId,
+        kind: 'gcp_service_account_key',
+        accountId: GCP_SPEC.accountId,
+      }).payload,
+    ).toEqual({ p: gcp.projectId, e: gcp.clientEmail, d: gcp.privateKeyId, k: gcp.privateKey });
+
+    // Um corpo `aws` com a identidade da GCP não vira AWS: é o nó da GCP que informou outra plataforma.
+    const other = await managed();
+    await seedNode(other, { platform: 'aws' });
+    await documents.runTransaction(async (tx) => {
+      const current = nodeSyncStateSchema.parse(
+        await tx.get(COLLECTIONS.nodeSync(other.id), NODE_SYNC_STATE_DOC),
+      );
+      tx.set(COLLECTIONS.nodeSync(other.id), NODE_SYNC_STATE_DOC, { ...current, authKind: 'gcp_identity' });
+    });
+    expect(await overview(other)).toMatchObject({ platform: 'gcp', node: { platformMismatch: true } });
+    const refused = await send('post', `${base(other)}/log-sources`, { spec: GCP_SPEC });
+    expect(refused.status).toBe(422);
+    expect(refused.body).toMatchObject({ code: 'gcp_unsupported_managed' });
   });
 
   it('remoção apaga o envelope pendente; credencial numa fonte removida é recusada', async () => {

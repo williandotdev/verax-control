@@ -939,8 +939,8 @@ export interface LegalAuditEntry {
 
 // --- Fontes de log do cliente (a sincronização com o nó) ----------------------------------------------------------
 
-/** Onde o nó roda: na GCP (o gerenciado) ou na VM própria do cliente. */
-export type NodePlatform = 'gcp' | 'vm';
+/** Onde o nó roda: na GCP ou na AWS (o gerenciado) ou na VM própria do cliente. */
+export type NodePlatform = 'gcp' | 'vm' | 'aws';
 
 /** Os provedores de uma fonte de log. */
 export type LogSourceProvider = 'aws' | 'gcp' | 'cloudflare';
@@ -1036,7 +1036,7 @@ export interface NodeSyncView {
   platformMismatch: boolean;
   commit: string;
   capabilities: string[];
-  authKind: 'gcp_identity' | 'node_key';
+  authKind: 'gcp_identity' | 'node_key' | 'aws_identity';
   nodeTenantId: string | null;
   /** O nó tem o cofre com a chave pública conferida: o console pode cifrar para ele. */
   vaultReady: boolean;

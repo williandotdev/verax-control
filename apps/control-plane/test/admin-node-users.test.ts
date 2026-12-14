@@ -239,7 +239,7 @@ describe('cp-admin e cp-worker: usuários do cliente pelo console', () => {
       nodeTenantId?: string | null;
       vault?: TestVault | null;
       fingerprint?: string;
-      platform?: 'gcp' | 'vm';
+      platform?: 'gcp' | 'vm' | 'aws';
       capabilities?: ('log_sources' | 'users')[];
     } = {},
   ): Promise<string> {
@@ -250,7 +250,7 @@ describe('cp-admin e cp-worker: usuários do cliente pelo console', () => {
       lastSeenAt: clock.now(),
       lastSentAt: clock.now(),
       sequence: 1,
-      authKind: platform === 'gcp' ? 'gcp_identity' : 'node_key',
+      authKind: platform === 'gcp' ? 'gcp_identity' : platform === 'aws' ? 'aws_identity' : 'node_key',
       platform,
       commit: 'c'.repeat(40),
       capabilities: options.capabilities ?? ['log_sources', 'users'],
@@ -525,6 +525,14 @@ describe('cp-admin e cp-worker: usuários do cliente pelo console', () => {
       message: 'O servidor do cliente precisa da versão nova para receber usuários.',
     });
     expect((await overview(outdated)).usersSupported).toBe(false);
+
+    // O nó gerenciado na AWS (identidade da AWS) recebe usuários como o da GCP: a senha cifrada para o cofre dele.
+    const onAws = await managed();
+    await seedNode(onAws, { platform: 'aws' });
+    expect((await overview(onAws)).usersBlockedBy).toBeNull();
+    const created = await post(`${base(onAws)}/users`, body).expect(201);
+    passwords.add((created.body as NodeUserCreated).temporaryPassword);
+    expect(await documents.query(COLLECTIONS.nodeUserSecrets(onAws.id))).toHaveLength(1);
   });
 
   it('cliente cancelado e cliente da célula recusados; papel, e-mail e campos fora da regra: 400', async () => {

@@ -66,9 +66,10 @@ export function contributesSharedIntel(config: Pick<ControlPlaneSyncEnv, 'NODE_P
 
 /**
  * A tarefa `control-plane-sync` do worker, ou null com a sincronização desligada (`CONTROL_PLANE_SYNC`, que a
- * configuração recusa na célula e no nó na AWS). No nó da GCP, o token do Google vem do metadata (`fetchNodeSyncToken`;
- * o módulo, com o SDK do STS, só é carregado aqui); na VM própria, a chave do nó já lida pela configuração. As
- * credenciais do console são conferidas na origem com as mesmas conferências do painel.
+ * configuração recusa na célula). No nó da GCP, o token do Google vem do metadata (`fetchNodeSyncToken`); no nó na AWS,
+ * a assinatura do papel da instância é feita a cada chamada (`signNodeSyncAwsIdentity`); os dois módulos, com o SDK do
+ * STS, só são carregados aqui. Na VM própria, a chave do nó já lida pela configuração. As credenciais do console são
+ * conferidas na origem com as mesmas conferências do painel.
  */
 export async function controlPlaneSyncTask(
   config: ControlPlaneSyncEnv,
@@ -76,11 +77,15 @@ export async function controlPlaneSyncTask(
 ): Promise<ScheduledTask | null> {
   const sync = config.controlPlaneSync;
   const platform = config.NODE_PLATFORM;
-  if (sync === null || platform === 'aws') return null;
+  if (sync === null) return null;
   let idToken = deps.idToken;
   if (idToken === undefined && sync.credential.kind === 'gcp_identity') {
     const { fetchNodeSyncToken } = await import('../aws/web-identity.js');
     idToken = (audience, signal) => fetchNodeSyncToken(audience, signal);
+  }
+  if (idToken === undefined && sync.credential.kind === 'aws_identity') {
+    const { signNodeSyncAwsIdentity } = await import('../aws/node-sync-identity.js');
+    idToken = (audience, signal) => signNodeSyncAwsIdentity(audience, signal);
   }
   const task = new ControlPlaneSync(deps.prisma, {
     config: sync,

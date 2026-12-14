@@ -16,8 +16,9 @@ import { isHttpsOrigin } from './sso.js';
  * - na VM própria do cliente (`NODE_PLATFORM=vm`), sem identidade do Google, a chave do nó que o registro deixou no
  *   cofre local, num arquivo do tmpfs montado só leitura no worker (`CONTROL_PLANE_NODE_KEY_FILE`). A chave nunca vem
  *   pelo ambiente, que o Docker grava no disco na configuração do contêiner.
- * - o nó na AWS (`NODE_PLATFORM=aws`) não sincroniza: o plano de controle não tem a identidade dele (o contrato só
- *   aceita as duas plataformas acima, `NODE_SYNC_PLATFORMS`), e o `start.sh` não liga a sincronização lá.
+ * - no nó na AWS (`NODE_PLATFORM=aws`, a EC2 da Verax), a assinatura do papel da instância numa chamada
+ *   `sts:GetCallerIdentity` que o plano de controle confere com a AWS (`aws/node-sync-identity.ts`); nenhuma variável a
+ *   mais: o papel vem do metadata da EC2.
  * - `VERAX_NODE_COMMIT`, o commit instalado (o nó o informa a cada chamada);
  * - `CONTROL_PLANE_USERS` (padrão true): os usuários do cliente que a Verax pede no console. Com false (o interruptor do
  *   cliente no `node.conf`), o nó continua anunciando a capacidade, mas recusa cada pedido com `users_disabled`, para
@@ -61,9 +62,12 @@ export class ControlPlaneNodeKey {
   }
 }
 
-/** Como o nó se identifica no plano de controle: o token do Google (nó da GCP) ou a chave do nó (VM própria). */
+/**
+ * Como o nó se identifica no plano de controle: o token do Google (nó da GCP), a assinatura do papel da instância (nó na
+ * AWS) ou a chave do nó (VM própria).
+ */
 export type ControlPlaneCredential =
-  { kind: 'gcp_identity' } | { kind: 'node_key'; key: ControlPlaneNodeKey };
+  { kind: 'gcp_identity' } | { kind: 'aws_identity' } | { kind: 'node_key'; key: ControlPlaneNodeKey };
 
 export interface ControlPlaneSyncConfig {
   /** A origem https do plano de controle (sem caminho). */
@@ -113,7 +117,8 @@ interface ControlPlaneSyncEnv {
 
 /**
  * As regras entre as variáveis: nunca na célula (ela tem o canal dela); no nó da GCP, o ID da conta de serviço (é o
- * `sub` do token que o plano de controle confere); na VM própria, o arquivo da chave (que só existe lá); e o commit.
+ * `sub` do token que o plano de controle confere); na VM própria, o arquivo da chave (que só existe lá); e o commit. O
+ * nó na AWS não precisa de nada a mais (o papel da instância vem do metadata).
  */
 export function checkControlPlaneSyncEnv(env: ControlPlaneSyncEnv, ctx: z.RefinementCtx): void {
   if (env.CONTROL_PLANE_NODE_KEY_FILE !== undefined && env.NODE_PLATFORM !== 'vm') {
@@ -124,13 +129,6 @@ export function checkControlPlaneSyncEnv(env: ControlPlaneSyncEnv, ctx: z.Refine
     });
   }
   if (!env.CONTROL_PLANE_SYNC) return;
-  if (env.NODE_PLATFORM === 'aws') {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['CONTROL_PLANE_SYNC'],
-      message: 'não existe com NODE_PLATFORM=aws (o plano de controle ainda não atende o nó na AWS)',
-    });
-  }
   if (env.NODE_MODE === 'cell') {
     ctx.addIssue({
       code: 'custom',
@@ -185,8 +183,7 @@ export function controlPlaneSyncConfigOf(
   env: ControlPlaneSyncEnv,
   ctx: z.RefinementCtx,
 ): ControlPlaneSyncConfig | null {
-  if (!env.CONTROL_PLANE_SYNC || env.VERAX_NODE_COMMIT === undefined || env.NODE_PLATFORM === 'aws')
-    return null;
+  if (!env.CONTROL_PLANE_SYNC || env.VERAX_NODE_COMMIT === undefined) return null;
   let credential: ControlPlaneCredential;
   if (env.NODE_PLATFORM === 'vm') {
     if (env.CONTROL_PLANE_NODE_KEY_FILE === undefined) return null;
@@ -201,7 +198,7 @@ export function controlPlaneSyncConfigOf(
       return null;
     }
   } else {
-    credential = { kind: 'gcp_identity' };
+    credential = { kind: env.NODE_PLATFORM === 'aws' ? 'aws_identity' : 'gcp_identity' };
   }
   return {
     origin: env.CONTROL_PLANE_ORIGIN,

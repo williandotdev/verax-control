@@ -55,7 +55,7 @@ export interface NodeSyncView {
   platformMismatch: boolean;
   commit: string;
   capabilities: string[];
-  authKind: 'gcp_identity' | 'node_key';
+  authKind: 'gcp_identity' | 'node_key' | 'aws_identity';
   /** O id do cliente no banco do nó (o do rótulo dos envelopes); null antes do primeiro cliente ou com mais de um. */
   nodeTenantId: string | null;
   /** O nó tem o cofre de credenciais com a chave pública conferida: o console pode cifrar para ele. */

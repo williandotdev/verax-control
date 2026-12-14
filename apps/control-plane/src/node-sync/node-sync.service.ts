@@ -8,6 +8,7 @@ import {
   NODE_SYNC_POLL_MIN_SECONDS,
   NODE_SYNC_PROTOCOL,
   NODE_SYNC_RESPONSE_MAX_BYTES,
+  type NodeSyncAwsIdentity,
   type NodeSyncCredentialReport,
   type NodeSyncDesiredSource,
   type NodeSyncDesiredUser,
@@ -46,6 +47,7 @@ import {
 } from '../shared-intel/shared-intel.schema.js';
 import { TenantStore } from '../tenants/tenant-store.js';
 import { hostingOf, type TenantRecord } from '../tenants/tenant.schema.js';
+import { AwsNodeIdentityUnavailableError, AwsNodeIdentityVerifier } from './aws-node-identity.js';
 import { NodeIdentityVerifier } from './node-identity.js';
 import { NODE_SYNC_ACTIVE_STATES } from './node-sync-states.js';
 import {
@@ -218,9 +220,10 @@ type Resolution = { ok: true; tenant: TenantRecord } | { ok: false; reason: 'una
  * de controle"):
  *
  * 1. a credencial é conferida de novo aqui, independente do cp-public, e o cliente sai **só** dela: o token do nó
- *    gerenciado (assinatura, `aud`, `sub` → `resources.serviceAccountUniqueId`, o projeto e o nome da VM) ou a chave do
- *    nó da VM do cliente (o hash, como no `report` do registro). Credencial de uma plataforma com o corpo da outra:
- *    401. Cliente fora dos estados com nó, da célula (`placement`) ou de outra hospedagem: 404;
+ *    gerenciado (assinatura, `aud`, `sub` → `resources.serviceAccountUniqueId`, o projeto e o nome da VM), a assinatura
+ *    do papel da instância do nó na AWS (conferida no STS: o papel `verax-node-<slug>` da conta dos nós → o cliente do
+ *    slug) ou a chave do nó da VM do cliente (o hash, como no `report` do registro). Credencial de uma plataforma com o
+ *    corpo da outra: 401. Cliente fora dos estados com nó, da célula (`placement`) ou de outra hospedagem: 404;
  * 2. o `sentAt` dentro de ±10 min do relógio do plano de controle e, na transação, a `sequence` maior que a última
  *    aceita (409 `stale_sequence`) e no máximo uma chamada a cada 20 s (429). Uma instalação nova (outro cliente no
  *    banco do nó ou outra chave do cofre, as duas identidades presentes) recomeça a sequência: é aceita com qualquer
@@ -246,6 +249,7 @@ export class NodeSyncService {
     private readonly tenants: TenantStore,
     private readonly audit: AuditService,
     private readonly verifier: NodeIdentityVerifier,
+    private readonly awsVerifier: AwsNodeIdentityVerifier,
     private readonly sharedIntel: SharedIntelPublisher,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -271,6 +275,24 @@ export class NodeSyncService {
   ): Promise<NodeSyncOutcome> {
     const resolved = await this.resolveCustomer(nodeKey, request, this.refuser('node_key', requestId));
     return this.syncResolved(resolved, 'node_key', request, requestId);
+  }
+
+  /**
+   * O nó na AWS (`POST /internal/node-sync/aws`): a assinatura do papel da instância, conferida no STS. O STS fora do ar
+   * (ou a conta dos nós sem configurar) lança `AwsNodeIdentityUnavailableError`: 503, e o nó tenta de novo.
+   */
+  async syncAws(
+    identity: NodeSyncAwsIdentity,
+    request: NodeSyncRequest,
+    requestId?: string,
+  ): Promise<NodeSyncOutcome> {
+    const resolved = await this.resolveAws(
+      identity,
+      request,
+      this.refuser('aws_identity', requestId),
+      requestId,
+    );
+    return this.syncResolved(resolved, 'aws_identity', request, requestId);
   }
 
   /** O caminho comum depois da credencial conferida: o relógio, a transação e o log. */
@@ -385,6 +407,54 @@ export class NodeSyncService {
     if (tenant.placement !== undefined || !NODE_SYNC_ACTIVE_STATES.has(tenant.state)) {
       return refuse('not_found', 'tenant_not_eligible', tenant.id);
     }
+    return { ok: true, tenant };
+  }
+
+  /**
+   * O nó na AWS: a sessão de instância do papel `verax-node-<slug>` na conta dos nós (o STS diz), e o cliente desse slug,
+   * hospedado pela Verax. O corpo tem de ser o de um nó na AWS (`platform: 'aws'`, sem conta de serviço do Google).
+   */
+  private async resolveAws(
+    identity: NodeSyncAwsIdentity,
+    request: NodeSyncRequest,
+    refuse: Refuse,
+    requestId: string | undefined,
+  ): Promise<Resolution> {
+    let verification;
+    try {
+      verification = await this.awsVerifier.verify(identity);
+    } catch (error) {
+      if (error instanceof AwsNodeIdentityUnavailableError) {
+        this.logger.warn(
+          { event: 'node_sync_aws_unavailable', reason: error.reason, requestId },
+          'sincronização do nó na AWS sem a conferência no STS',
+        );
+      }
+      throw error;
+    }
+    if (!verification.ok) {
+      const code = verification.code === undefined ? '' : `_${verification.code}`;
+      return refuse('unauthenticated', `aws_${verification.reason}${code}`);
+    }
+    const node = verification.identity;
+    if (request.node.platform !== 'aws') return refuse('unauthenticated', 'platform_mismatch');
+    if (request.node.serviceAccountId !== null) return refuse('unauthenticated', 'service_account_mismatch');
+    const tenant = await this.tenants.findBySlug(node.slug);
+    if (tenant === undefined) return refuse('not_found', 'unknown_node_role');
+    if (hostingOf(tenant) !== 'verax') return refuse('unauthenticated', 'hosting_mismatch', tenant.id);
+    if (tenant.placement !== undefined || !NODE_SYNC_ACTIVE_STATES.has(tenant.state)) {
+      return refuse('not_found', 'tenant_not_eligible', tenant.id);
+    }
+    this.logger.debug(
+      {
+        event: 'node_sync_aws_identity',
+        tenantId: tenant.id,
+        instanceId: node.instanceId,
+        roleId: node.roleId,
+        requestId,
+      },
+      'nó na AWS conferido no STS',
+    );
     return { ok: true, tenant };
   }
 

@@ -277,7 +277,9 @@ describe('sincronização do nó: pedido', () => {
   it('o que o nó informa de si', () => {
     expect(ok(nodeSyncRequestSchema, withNode({ commit: 'A'.repeat(40) }))).toBe(false);
     expect(ok(nodeSyncRequestSchema, withNode({ commit: 'a'.repeat(39) }))).toBe(false);
-    expect(ok(nodeSyncRequestSchema, withNode({ platform: 'aws' }))).toBe(false);
+    // O nó na AWS (desde a identidade do papel da instância) entra; outra plataforma, não.
+    expect(ok(nodeSyncRequestSchema, withNode({ platform: 'aws' }))).toBe(true);
+    expect(ok(nodeSyncRequestSchema, withNode({ platform: 'azure' }))).toBe(false);
     // O id do cliente vai no rótulo dos envelopes: UUID em minúsculas.
     expect(ok(nodeSyncRequestSchema, withNode({ tenantId: NODE_TENANT.toUpperCase() }))).toBe(false);
     expect(ok(nodeSyncRequestSchema, withNode({ serviceAccountId: '1'.repeat(20) }))).toBe(false);

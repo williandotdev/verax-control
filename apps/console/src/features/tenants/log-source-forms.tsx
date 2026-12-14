@@ -319,12 +319,12 @@ function SpecFields({ provider }: { provider: LogSourceProvider }) {
   }
 }
 
-/** Os provedores do cadastro: AWS e Cloudflare sempre; a GCP só na VM do cliente. */
+/** Os provedores do cadastro: AWS e Cloudflare sempre; a GCP fora do nó gerenciado na GCP (lida com a chave colada). */
 function providerOptions(overview: NodeSyncOverview): Option[] {
   return [
     { value: 'aws', label: PROVIDER_LABELS.aws },
     { value: 'cloudflare', label: PROVIDER_LABELS.cloudflare },
-    ...(overview.hosting === 'customer' ? [{ value: 'gcp', label: PROVIDER_LABELS.gcp }] : []),
+    ...(overview.platform !== 'gcp' ? [{ value: 'gcp', label: PROVIDER_LABELS.gcp }] : []),
   ];
 }
 
