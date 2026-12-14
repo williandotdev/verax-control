@@ -29,8 +29,11 @@ Object.defineProperty(window, 'matchMedia', {
 // O jsdom também não implementa a rolagem até um elemento.
 Element.prototype.scrollIntoView = vi.fn();
 
+// Limpa a aba depois do cleanup, e não antes: ao desmontar, o React ainda roda o efeito pendente da tela (as conversas
+// com a IA se gravam no sessionStorage), e uma limpeza anterior deixaria a conversa para o teste seguinte.
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   window.localStorage.clear();
   delete document.documentElement.dataset['theme'];
   prefersDark = false;
