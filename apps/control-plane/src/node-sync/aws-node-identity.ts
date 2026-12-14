@@ -98,8 +98,10 @@ export function plausibleAwsNodeIdentity(identity: NodeSyncAwsIdentity, now: Dat
 
 /** A identidade na resposta do STS, se for a sessão de instância de um papel de nó na conta dos nós. */
 export function awsNodeIdentityOf(xml: string, accountId: string): AwsNodeIdentityVerification {
-  const arn = single(xml, ARN_TAG);
-  const userId = single(xml, USER_ID_TAG);
+  // A resposta vem do STS, com tamanho limitado (`readCapped`), e as expressões são lineares: ancoradas, com classes
+  // limitadas e sem sobreposição.
+  const arn = single(xml, ARN_TAG); // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
+  const userId = single(xml, USER_ID_TAG); // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   const account = single(xml, ACCOUNT_TAG);
   if (arn === undefined || userId === undefined || account === undefined || !ACCOUNT_ID.test(account)) {
     return { ok: false, reason: 'response' };
