@@ -36,6 +36,15 @@ export const useDetectionAiStatus = (enabled: boolean) =>
     staleTime: 60_000,
   });
 
+/** A recusa do servidor do cliente antes do fluxo (404: o servidor de antes; o resto, como na API). */
+export function requestErrorCode(error: unknown): DetectionAiErrorCode {
+  if (!(error instanceof ApiRequestError)) return 'unavailable';
+  if (error.status === 404) return 'ai_disabled';
+  if (error.status === 400 || error.status === 413) return 'invalid_request';
+  if (error.status === 429) return 'rate_limited';
+  return 'unavailable';
+}
+
 /** Uma proposta na tela, com o id que veio na resposta. */
 export interface ShownProposal {
   id: string;
@@ -77,17 +86,25 @@ export function proposalSummary(proposal: DetectionAiProposal): string {
 const bytesOf = (messages: readonly DetectionAiMessage[]): number =>
   new TextEncoder().encode(JSON.stringify({ messages })).byteLength;
 
+/** Uma fala, como vai ao servidor: o texto e, na da IA, o resumo do que ela propôs. */
+interface SpokenTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 /**
- * A conversa como vai ao servidor: as falas alternadas (a da IA com o resumo das propostas, cortada no teto), as 20
- * últimas, e menos se passar do teto do corpo (saem as trocas mais antigas; a última pergunta fica).
+ * A conversa como vai ao servidor: as falas alternadas (a da IA com o resumo das propostas, `summaries`, cortada no
+ * teto), as 20 últimas, e menos se passar do teto do corpo (saem as trocas mais antigas; a última pergunta fica). Serve às
+ * duas barras (casos de uso e triagem).
  */
-export function messagesForRequest(turns: readonly ChatTurn[]): DetectionAiMessage[] {
+export function messagesFromTurns<T extends SpokenTurn>(
+  turns: readonly T[],
+  summaries: (turn: T) => readonly string[],
+): DetectionAiMessage[] {
   let messages: DetectionAiMessage[] = turns.map((turn) => {
     if (turn.role === 'user')
       return { role: 'user', text: turn.text.slice(0, DETECTION_AI_MAX_MESSAGE_LENGTH) };
-    const text = [turn.text.trim(), ...turn.proposals.map((item) => proposalSummary(item.proposal))]
-      .filter((part) => part.length > 0)
-      .join('\n');
+    const text = [turn.text.trim(), ...summaries(turn)].filter((part) => part.length > 0).join('\n');
     return {
       role: 'assistant',
       text: (text.length > 0 ? text : '(sem resposta)').slice(0, DETECTION_AI_MAX_MESSAGE_LENGTH),
@@ -103,6 +120,10 @@ export function messagesForRequest(turns: readonly ChatTurn[]): DetectionAiMessa
   while (messages.length > 2 && bytesOf(messages) > DETECTION_AI_MAX_BODY_BYTES) messages = messages.slice(2);
   return messages;
 }
+
+/** A conversa dos casos de uso como vai ao servidor (`messagesFromTurns`). */
+export const messagesForRequest = (turns: readonly ChatTurn[]): DetectionAiMessage[] =>
+  messagesFromTurns(turns, (turn) => turn.proposals.map((item) => proposalSummary(item.proposal)));
 
 /** Os valores do formulário dos parâmetros com as mudanças propostas (o servidor já conferiu que existem). */
 export function tunedValues(
@@ -136,31 +157,30 @@ export function eventOf(line: string): DetectionAiEvent | null {
 }
 
 /**
- * Manda a conversa e entrega cada evento da resposta (NDJSON) à medida que chega. Uma linha fora do protocolo ou a
- * resposta que acaba sem o fim viram `error`. O `signal` para a leitura (o botão "Parar").
+ * Manda a conversa a `path` e entrega cada evento da resposta (NDJSON) à medida que chega, conferido por `parse`. Uma
+ * linha fora do protocolo ou a resposta que acaba sem o fim (`done` ou `error`) viram `unavailable`. O `signal` para a
+ * leitura (o botão "Parar"). Serve às duas barras.
  */
-export async function streamDetectionAiChat(
+export async function streamAiEvents<E extends { type: string }>(
+  path: string,
   messages: DetectionAiMessage[],
-  onEvent: (event: DetectionAiEvent) => void,
+  parse: (line: string) => E | null,
+  onEvent: (event: E) => void,
   signal: AbortSignal,
+  unavailable: E,
 ): Promise<void> {
-  const response = await api.postStream(
-    DETECTION_AI_PANEL_CHAT_PATH,
-    { messages },
-    'application/x-ndjson',
-    signal,
-  );
+  const response = await api.postStream(path, { messages }, 'application/x-ndjson', signal);
   const reader = response.body?.getReader();
   if (reader === undefined) {
-    onEvent({ type: 'error', code: 'unavailable' });
+    onEvent(unavailable);
     return;
   }
   const decoder = new TextDecoder();
   let pending = '';
   const handle = (line: string): boolean => {
     if (line.trim().length === 0) return false;
-    const event = eventOf(line);
-    onEvent(event ?? { type: 'error', code: 'unavailable' });
+    const event = parse(line);
+    onEvent(event ?? unavailable);
     return event === null || event.type === 'done' || event.type === 'error';
   };
   try {
@@ -177,11 +197,22 @@ export async function streamDetectionAiChat(
       }
     }
     if (handle(pending + decoder.decode())) return;
-    onEvent({ type: 'error', code: 'unavailable' });
+    onEvent(unavailable);
   } finally {
     await reader.cancel().catch(() => undefined);
   }
 }
+
+/** A conversa dos casos de uso (`streamAiEvents` com o protocolo dela). */
+export const streamDetectionAiChat = (
+  messages: DetectionAiMessage[],
+  onEvent: (event: DetectionAiEvent) => void,
+  signal: AbortSignal,
+): Promise<void> =>
+  streamAiEvents(DETECTION_AI_PANEL_CHAT_PATH, messages, eventOf, onEvent, signal, {
+    type: 'error',
+    code: 'unavailable',
+  });
 
 /** O pedido de um caso de uso novo à Verax (a proposta da IA que precisa de lógica nova no motor). */
 export const useRequestNewCase = () => {

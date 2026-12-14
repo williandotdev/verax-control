@@ -73,6 +73,9 @@ const line = (max: number) =>
     .trim()
     .min(1)
     .refine((value) => !value.includes('\n'), { error: 'uma linha só' });
+/** Os mesmos textos com teto, para o outro contrato da IA (a triagem dos casos, `triage-ai.ts`). */
+export const aiText = text;
+export const aiLine = line;
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/, { error: 'identificador inválido' });
 const scenarioId = z.string().regex(/^SC-\d{4}$/, { error: 'caso de uso inválido' });
 

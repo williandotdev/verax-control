@@ -1,20 +1,15 @@
-import {
-  type DetectionAiErrorCode,
-  type DetectionAiEvent,
-  type DetectionAiProposal,
-  type DetectionAiStatus,
-} from '@verax/shared';
+import { type DetectionAiEvent, type DetectionAiProposal, type DetectionAiStatus } from '@verax/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { TextAreaField } from '@/features/admin/admin-ui';
-import { ApiRequestError } from '@/lib/api-client';
 import {
   type ChatTurn,
   DETECTION_AI_STATUS_KEY,
   messagesForRequest,
+  requestErrorCode,
   type ShownProposal,
   streamDetectionAiChat,
 } from './detection-ai-api';
@@ -26,15 +21,6 @@ import {
   proposalText,
   STORAGE_PREFIX,
 } from './chat-text';
-
-/** A recusa do servidor do cliente antes do fluxo (404: o servidor de antes; o resto, como na API). */
-function errorCodeOf(error: unknown): DetectionAiErrorCode {
-  if (!(error instanceof ApiRequestError)) return 'unavailable';
-  if (error.status === 404) return 'ai_disabled';
-  if (error.status === 400 || error.status === 413) return 'invalid_request';
-  if (error.status === 429) return 'rate_limited';
-  return 'unavailable';
-}
 
 /**
  * A barra de conversa com a IA na tela "Casos de uso" (pedido do responsável de 09/12/2026). A pessoa pergunta; a IA
@@ -135,7 +121,7 @@ export function AiChatBar({
       await streamDetectionAiChat(messagesForRequest(next), onEvent, controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) {
-        onEvent({ type: 'error', code: errorCodeOf(error) });
+        onEvent({ type: 'error', code: requestErrorCode(error) });
       }
     } finally {
       abort.current = null;

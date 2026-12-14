@@ -36,5 +36,7 @@ import {
     { provide: CASE_READ_LIMITS, useValue: DEFAULT_CASE_READ_LIMITS },
     { provide: TRIAGE_LIMITS, useValue: DEFAULT_TRIAGE_LIMITS },
   ],
+  // A triagem com IA lê os casos ativos pela mesma lista (`detection-ai/triage-context.ts`).
+  exports: [CasesService],
 })
 export class CasesModule {}

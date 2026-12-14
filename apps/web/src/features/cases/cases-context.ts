@@ -1,7 +1,25 @@
-import type { Author, CaseMode, CaseStatus, Role, TriageFilter, TriageOperationView } from '@verax/shared';
+import type {
+  Author,
+  CaseMode,
+  CaseStatus,
+  CloseReason,
+  Role,
+  TriageFilter,
+  TriageOperationView,
+} from '@verax/shared';
 import { createContext, useContext } from 'react';
 import type { BulkAction, BulkScope } from './bulk';
 import type { CaseFindingFilters } from './cases-api';
+
+/**
+ * O que o diálogo já traz preenchido (a sugestão da IA, `triage-ai-bar.tsx`): o motivo de fechamento, o incidente do anexo
+ * e o texto do motivo. A pessoa ainda revisa e confirma.
+ */
+export interface BulkPreset {
+  closeReason?: CloseReason;
+  incidentId?: string;
+  reason?: string;
+}
 
 /** O que o diálogo da triagem em massa abre: um alvo já contado, ou um filtro (a prévia da API conta). */
 export type BulkRequest = (
@@ -14,6 +32,7 @@ export type BulkRequest = (
     }
 ) & {
   action?: BulkAction;
+  preset?: BulkPreset;
   /** Depois de a API aceitar o pedido (na hora ou na fila): a seleção que o originou não vale mais. */
   onAccepted?: () => void;
 };

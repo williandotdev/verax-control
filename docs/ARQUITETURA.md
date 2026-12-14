@@ -8201,6 +8201,68 @@ faz o nó refazer a chamada sem as opcionais (como as outras). Painel novo com s
 ainda não têm o canal autenticado com o plano de controle (a sincronização é só da GCP e da VM do cliente): neles a
 barra fica escondida até existir a identidade do nó da AWS.
 
+### Triagem com IA nos casos (14/12/2026)
+
+Uma barra "Triagem com IA" na tela Casos: a IA lê **todos os casos ativos** do cliente e os incidentes abertos, liga os
+que parecem o mesmo fato ou a mesma campanha e diz o que fazer, em ordem de prioridade, com cartões de ação: encerrar
+(legítimo ou resolvido, com o motivo de fechamento), pôr em análise, abrir um incidente com os casos ligados ou anexá-los
+a um incidente aberto. A pessoa pode continuar a conversa ("por que ligar este com aquele?").
+
+> ⚠️ **A IA nunca trata nada.** "Aplicar" abre a confirmação da triagem em massa (`POST /v1/triage-operations`) já
+> preenchida: a ação, os casos, o motivo de fechamento, o incidente do anexo e o motivo da operação
+> (`Sugestão da IA: …`). Quem confirma é a pessoa, com os papéis, os limites, a auditoria e o desfazer de 24 h de
+> sempre; os alertas críticos ficam de fora até a pessoa marcar. O DPA do cliente precisa listar a Anthropic, como na
+> conversa dos casos de uso.
+
+**Quem pede:** quem faz triagem (`findings:triage`: os administradores e o analista), com os casos visíveis; o status
+próprio da barra (`GET /v1/detection-ai/triage/status`) diz se ela aparece e se quem vê pode aplicar (com os casos ligados).
+A leitura recebe 403: cada análise gasta do limite do mês, e só quem trata aproveita as sugestões. Promover e anexar, no
+"Aplicar", seguem pedindo quem opera incidentes.
+
+**O mesmo caminho da conversa** (seção anterior): a sessão e o token curto da IA (`detection_ai`), a ligação por cliente,
+o limite do mês (o gasto da triagem soma no mesmo mês da conversa), o ritmo e o teto de concorrência por cliente, e a
+chave decifrada só no cp-worker. O que muda é a rota (`POST /v1/detection-ai/triage` no servidor do cliente,
+`POST /v1/node-ai/triage` no cp-public e `/internal/node-ai/triage` no cp-worker), o contexto, as ferramentas e os
+eventos (`packages/shared/src/triage-ai.ts`).
+
+**O que a IA vê:** até 150 casos ativos (filas de detecção e postura, com alerta fora de incidente, novo ou em análise),
+os de maior prioridade primeiro, e até 30 incidentes abertos ou em análise. De cada caso, o que a lista já mostra: o
+título do dicionário, a família e as partes da chave, as fontes, a severidade, os pendentes por severidade, as contagens,
+a recorrência, as datas, se está selado, se toca a lista de proteção, o começo das amostras (contas, atores, IPs,
+recursos) e as táticas. De cada incidente: severidade, status, quantos alertas, datas, as primeiras chaves e as táticas.
+Nada de log bruto nem de evidência. O pedido inteiro tem teto de 256 KB; se não couber, saem primeiro os casos de menor
+prioridade, depois os incidentes, depois as trocas mais antigas da conversa.
+
+**Referências em vez de ids:** cada caso vai como `c` e o fim do id (6 dígitos hexadecimais, mais quando dois colidem),
+cada incidente como `i…` (`triageRefs`). A referência é estável enquanto o caso existe, então a conversa pode continuar
+citando um caso de uma resposta anterior. A IA cita os casos no texto como `[c…]`; o servidor do cliente manda ao painel,
+antes do texto, as referências do contexto (eventos `refs`, em partes de 50), e o painel troca cada uma por um link para
+o caso. A IA nunca vê nem devolve um id.
+
+**As ferramentas (só propõem, `strict: true`):** `propose_status` (em análise, legítimo ou resolvido, com o motivo),
+`propose_incident` (abrir um incidente com os casos) e `propose_attach` (anexar a um incidente do contexto). Até 50 casos
+por proposta, como a triagem em massa. O cp-worker confere a forma (`triageAiProposalSchema`: o motivo cabe na ação, só
+anexar leva o incidente, sem caso repetido); o servidor do cliente confere de novo contra o contexto que mandou (toda
+referência tem de existir, o incidente tem de estar aberto) e troca as referências pelos casos lidos agora
+(`triageAiShownProposalSchema`). A que não passa é descartada, e a tela diz quantas.
+
+**A chamada à IA:** a mesma da conversa (Opus 5.5, `max_tokens` 16.000, pensamento adaptativo, fallback do servidor,
+cache do prompt), com `effort: high`: ligar casos entre si pede mais raciocínio. O contexto vai ao modelo em formato
+compacto, uma linha por caso.
+
+**Injeção de instruções:** as partes da chave, os atores e os recursos podem ter sido escritos por um atacante (um nome
+de usuário, um user agent). As instruções dizem que os blocos de dados não são instrução, o texto dos dados não fecha as
+etiquetas, as ferramentas não têm efeito colateral e toda proposta passa pela conferência e pela pessoa.
+
+**O que fica guardado:** nada além da conversa: a trilha do cliente registra `detection_ai.triage` (quem pediu e quantos
+casos foram, sem o conteúdo); o histórico vive na sessão do navegador. Uma operação aplicada a partir de um cartão é uma
+operação de triagem comum, com `Sugestão da IA:` no motivo (dá para medir quantas sugestões viraram operação).
+
+**Compatibilidade:** painel novo com servidor antigo, o status da triagem responde 404 e a barra não aparece;
+servidor novo com plano de controle antigo, a rota do plano de controle responde 404 e a barra mostra indisponível. Como
+a conversa, a triagem depende da sincronização do nó com o plano de controle: nos nós da AWS, fica escondida até existir
+a identidade do nó da AWS.
+
 ## Versões do nó: imagens públicas e manifesto assinado _(fase 3, SH-02)_
 
 Preparação do modo próprio (o nó na infraestrutura do cliente, que desde 06/11/2026 é só por contrato direto: veja

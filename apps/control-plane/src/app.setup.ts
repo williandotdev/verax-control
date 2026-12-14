@@ -6,6 +6,8 @@ import {
   DETECTION_AI_MAX_REQUEST_BYTES,
   NODE_SYNC_PATH,
   NODE_SYNC_REQUEST_MAX_BYTES,
+  TRIAGE_AI_CHAT_PATH,
+  TRIAGE_AI_MAX_REQUEST_BYTES,
 } from '@verax/shared';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
@@ -117,11 +119,15 @@ export function configureApp(
   // toca (como no webhook).
   if (config.ROLE === 'public') routeJson(app, [NODE_SYNC_PATH], NODE_SYNC_REQUEST_MAX_BYTES);
   if (config.ROLE === 'worker') routeJson(app, NODE_SYNC_INTERNAL_PATHS, NODE_SYNC_INTERNAL_BODY_LIMIT_BYTES);
-  // A conversa com a IA (`detection-ai/`): a conversa e o contexto do cliente, com teto próprio (o token do nó a mais no
-  // cp-worker).
-  if (config.ROLE === 'public') routeJson(app, [DETECTION_AI_CHAT_PATH], DETECTION_AI_MAX_REQUEST_BYTES);
+  // A IA (`detection-ai/`): a conversa e o contexto do cliente, com teto próprio (o token do nó a mais no cp-worker); a
+  // triagem dos casos leva os casos ativos, com um teto maior.
+  if (config.ROLE === 'public') {
+    routeJson(app, [DETECTION_AI_CHAT_PATH], DETECTION_AI_MAX_REQUEST_BYTES);
+    routeJson(app, [TRIAGE_AI_CHAT_PATH], TRIAGE_AI_MAX_REQUEST_BYTES);
+  }
   if (config.ROLE === 'worker') {
     routeJson(app, ['/internal/node-ai/chat'], DETECTION_AI_MAX_REQUEST_BYTES + 1024);
+    routeJson(app, ['/internal/node-ai/triage'], TRIAGE_AI_MAX_REQUEST_BYTES + 1024);
   }
   app.useBodyParser('json', { limit: config.ROLE === 'admin' ? ADMIN_JSON_BODY_LIMIT : JSON_BODY_LIMIT });
   app.use(helmet(HELMET_OPTIONS));

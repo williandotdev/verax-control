@@ -21,7 +21,7 @@ export interface DetectionAiModuleOptions {
   detectionAiGateway?: DetectionAiGateway;
 }
 
-/** O cp-public: `POST /v1/node-ai/chat`, repassado ao cp-worker. */
+/** O cp-public: `POST /v1/node-ai/chat` e `POST /v1/node-ai/triage`, repassados ao cp-worker. */
 @Module({})
 export class DetectionAiModule {
   static forRoot(options: DetectionAiModuleOptions = {}): DynamicModule {
@@ -48,7 +48,7 @@ export class DetectionAiModule {
   }
 }
 
-/** O cp-worker: a conversa em si (registrado no `AccessWorkerModule`). */
+/** O cp-worker: a conversa e a triagem em si (registrado no `AccessWorkerModule`). */
 export const DETECTION_AI_WORKER_CONTROLLERS = [InternalDetectionAiController] as const;
 
 export function detectionAiWorkerProviders(clientFactory?: AiClientFactory): Provider[] {

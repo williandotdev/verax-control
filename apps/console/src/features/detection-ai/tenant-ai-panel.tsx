@@ -67,7 +67,7 @@ function LimitForm({ tenantId, view }: { tenantId: string; view: TenantAiView })
 }
 
 /**
- * A IA nos casos de uso deste cliente: desligada por padrão. Ligada, o servidor do cliente recebe na próxima
+ * A IA nos casos de uso e na triagem deste cliente: desligada por padrão. Ligada, o servidor do cliente recebe na próxima
  * sincronização (até uns 5 minutos) o acesso à conversa, e o plano de controle recusa a próxima conversa quando o gasto
  * do mês passa do limite.
  */

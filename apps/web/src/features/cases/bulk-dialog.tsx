@@ -37,7 +37,7 @@ import {
   sumPending,
   typedMatches,
 } from './bulk';
-import type { BulkRequest } from './cases-context';
+import type { BulkPreset, BulkRequest } from './cases-context';
 import { useCasesContext } from './cases-context';
 import { alertCount, caseCount } from './labels';
 import { Modal } from './modal';
@@ -82,6 +82,7 @@ export function BulkDialog({ request, onClose }: { request: BulkRequest; onClose
       scope={scope}
       label={label}
       initialAction={request.action ?? null}
+      preset={request.preset}
       onAccepted={request.onAccepted}
       onScopeChanged={() => {
         if (request.kind === 'filter') void preview.refetch();
@@ -113,6 +114,7 @@ function BulkForm({
   scope,
   label,
   initialAction,
+  preset,
   onAccepted,
   onScopeChanged,
   onClose,
@@ -120,6 +122,7 @@ function BulkForm({
   scope: BulkScope;
   label: string;
   initialAction: BulkAction | null;
+  preset: BulkPreset | undefined;
   onAccepted: (() => void) | undefined;
   onScopeChanged: () => void;
   onClose: () => void;
@@ -128,10 +131,10 @@ function BulkForm({
   const { canPromote, role } = useCasesContext();
   const [action, setAction] = useState<BulkAction | null>(initialAction);
   const [includeCritical, setIncludeCritical] = useState(false);
-  const [reason, setReason] = useState('');
-  const [closeReason, setCloseReason] = useState<CloseReason | null>(null);
+  const [reason, setReason] = useState(preset?.reason ?? '');
+  const [closeReason, setCloseReason] = useState<CloseReason | null>(preset?.closeReason ?? null);
   const [typed, setTyped] = useState('');
-  const [incidentId, setIncidentId] = useState('');
+  const [incidentId, setIncidentId] = useState(preset?.incidentId ?? '');
   /** A contagem nova que a API mandou (409), que a pessoa confirma de novo. */
   const [changed, setChanged] = useState<number | null>(null);
   const [problem, setProblem] = useState<BulkProblem | null>(null);
@@ -140,7 +143,11 @@ function BulkForm({
   const triage = useRequestTriage();
   const incidents = useOpenIncidents(action === 'attach');
   const incidentOptions = incidents.data ?? [];
-  const chosenIncident = incidentId || incidentOptions[0]?.id || '';
+  // O incidente escolhido (ou o sugerido) só vale enquanto está aberto; senão, o primeiro da lista.
+  const chosenIncident =
+    (incidentOptions.some((incident) => incident.id === incidentId) ? incidentId : '') ||
+    incidentOptions[0]?.id ||
+    '';
 
   const estimate = expectedCount(scope, includeCritical, action ?? 'legitimate');
   const count = changed ?? estimate.count;
