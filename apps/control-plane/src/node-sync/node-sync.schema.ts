@@ -57,7 +57,7 @@ const fingerprintSchema = nodeSyncVaultKeySchema.shape.fingerprint;
 const node = nodeSyncNodeSchema.shape;
 
 /** Como o nó se autenticou na última chamada. */
-export const NODE_SYNC_AUTH_KINDS = ['gcp_identity', 'node_key'] as const;
+export const NODE_SYNC_AUTH_KINDS = ['gcp_identity', 'node_key', 'aws_identity'] as const;
 export type NodeSyncAuthKind = (typeof NODE_SYNC_AUTH_KINDS)[number];
 
 /**

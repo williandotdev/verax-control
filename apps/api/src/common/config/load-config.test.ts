@@ -907,10 +907,14 @@ describe('configuração do worker do sync (T5.3)', () => {
       expect(loadWorkerConfig({ ...workerEnv, AWS_PROFILE: 'local' }).NODE_PLATFORM).toBe('gcp');
     });
 
-    it('sem a sincronização com o plano de controle: ele não tem a identidade do nó na AWS', () => {
-      expect(() =>
-        loadWorkerConfig({ ...awsWorker, CONTROL_PLANE_SYNC: 'true', VERAX_NODE_COMMIT: 'a'.repeat(40) }),
-      ).toThrow('CONTROL_PLANE_SYNC: não existe com NODE_PLATFORM=aws');
+    it('a sincronização com o plano de controle pela assinatura do papel da instância, sem variável a mais', () => {
+      const synced = loadWorkerConfig({
+        ...awsWorker,
+        CONTROL_PLANE_SYNC: 'true',
+        VERAX_NODE_COMMIT: 'a'.repeat(40),
+      });
+      expect(synced.controlPlaneSync?.credential).toEqual({ kind: 'aws_identity' });
+      expect(synced.controlPlaneSync?.url).toBe('https://conta.veraxsistemas.com.br/v1/node-sync');
       expect(() =>
         loadWorkerConfig({ ...awsWorker, CONTROL_PLANE_NODE_KEY_FILE: '/run/cp/node-key' }),
       ).toThrow('CONTROL_PLANE_NODE_KEY_FILE: só existe com NODE_PLATFORM=vm');

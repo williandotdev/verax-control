@@ -14,8 +14,9 @@
 # VM própria, sem o atualizador, com o timer das sessões da AWS, a chave do cofre gerada no cofre local) e as recusas
 # (célula, agentes, imagens fora do GHCR, o ExternalId, o papel da instância e a região fora do formato, o bucket de
 # backups inválido); o start.sh up com o cofre local, NODE_PLATFORM=aws, o ExternalId e o papel da instância na API e no
-# worker, sem o estado nos guest attributes, sem o tópico do sink, sem o ID da conta de serviço e sem a sincronização
-# com o plano de controle (mesmo no modo cliente); a guarda da EC2 com a exceção só do worker; o primeiro acesso com as
+# worker, sem o estado nos guest attributes, sem o tópico do sink, sem o ID da conta de serviço e com a sincronização
+# com o plano de controle no modo cliente (só CONTROL_PLANE_SYNC, sem chave do nó: a identidade é o papel da
+# instância); a guarda da EC2 com a exceção só do worker; o primeiro acesso com as
 # duas senhas em arquivos só de root; o wazuh-up; e o backup local e no S3 (o envio que falha deixa o dump e sai com
 # erro).
 set -euo pipefail
@@ -301,9 +302,11 @@ done
 for key_name in NODE_STATUS GCP_SINK_TOPIC_PREFIX NODE_SA_UNIQUE_ID; do
   ! grep -q "^$key_name=" "$root/run/verax/api.env" "$root/run/verax/worker.env" || fail "$key_name no ambiente"
 done
-# Modo cliente, mas sem a sincronização com o plano de controle (ele não tem a identidade do nó na AWS) e sem aviso
-# sobre a chave do nó, que não existe aqui.
-! grep -q CONTROL_PLANE_ "$root/run/verax/worker.env" "$root/run/verax/api.env" || fail "a sincronização ligou na AWS"
+# Modo cliente: a sincronização com o plano de controle liga só no worker, sem a chave do nó (a identidade é o papel da
+# instância, que o worker assina a cada chamada) e sem aviso sobre ela, que não existe aqui.
+[[ $(value_of worker.env CONTROL_PLANE_SYNC) == true ]] || fail "a sincronização não ligou no nó na AWS"
+! grep -q CONTROL_PLANE_NODE_KEY_FILE "$root/run/verax/worker.env" || fail "chave do nó no worker do nó na AWS"
+! grep -q CONTROL_PLANE_ "$root/run/verax/api.env" || fail "a sincronização foi para a API"
 ! grep -q 'chave do nó' "$state/out" || fail "aviso da chave do nó no nó na AWS: $(cat "$state/out")"
 [[ $(value_of worker.env VERAX_NODE_COMMIT) == "$(printf 'a%.0s' {1..40})" ]] || fail "o commit não foi para o worker"
 [[ $(value_of worker.env SYNC_SOURCES) == wazuh,cloudflare,gcp ]] || fail "fontes do worker"

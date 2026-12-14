@@ -36,6 +36,7 @@ export * from './inventory.js';
 export * from './ip-reputation.js';
 export * from './mitre.js';
 export * from './node-sync.js';
+export * from './node-sync-aws.js';
 export * from './ocsf/ocsf-convert.js';
 export * from './ocsf/ocsf-enums.js';
 export * from './ocsf/ocsf-export.js';

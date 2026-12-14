@@ -41,9 +41,15 @@ describe('tarefa control-plane-sync no agendador do worker', () => {
     expect(await controlPlaneSyncTask({ ...base, controlPlaneSync: null }, deps)).toBeNull();
   });
 
-  it('ligada: o nome, o tique de 15 s e o orçamento de 60 s, nas duas plataformas', async () => {
+  it('ligada: o nome, o tique de 15 s e o orçamento de 60 s, nas três plataformas', async () => {
     for (const config of [
       { ...base, controlPlaneSync: { ...sync, credential: { kind: 'gcp_identity' as const } } },
+      {
+        ...base,
+        NODE_PLATFORM: 'aws' as const,
+        NODE_SA_UNIQUE_ID: undefined,
+        controlPlaneSync: { ...sync, credential: { kind: 'aws_identity' as const } },
+      },
       {
         ...base,
         NODE_PLATFORM: 'vm' as const,
@@ -79,6 +85,20 @@ describe('tarefa control-plane-sync no agendador do worker', () => {
     // A VM do cliente (ele controla a chave e o banco) e o nó da própria Verax só recebem a lista.
     expect(contributesSharedIntel({ ...base, NODE_PLATFORM: 'vm' })).toBe(false);
     expect(contributesSharedIntel({ ...base, PLAN: 'interno' })).toBe(false);
+  });
+
+  it('no nó na AWS, a credencial de cada chamada é a assinatura do papel da instância', async () => {
+    const task = await controlPlaneSyncTask(
+      {
+        ...base,
+        NODE_PLATFORM: 'aws',
+        NODE_SA_UNIQUE_ID: undefined,
+        controlPlaneSync: { ...sync, credential: { kind: 'aws_identity' } },
+      },
+      deps,
+    );
+    // Sem a dependência do teste, a tarefa carrega o módulo da assinatura (o SDK do STS) e entra no agendador.
+    expect(task?.name).toBe(CONTROL_PLANE_SYNC_TASK);
   });
 
   it('esperas: 1, 2, 4... minutos, até 30', () => {

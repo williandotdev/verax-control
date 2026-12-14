@@ -41,7 +41,7 @@ export function fakeNodeIdentity(): FakeNodeIdentity {
 export function nodeSyncRequest(options: {
   sequence: number;
   sentAt: Date;
-  platform?: 'gcp' | 'vm';
+  platform?: 'gcp' | 'vm' | 'aws';
   serviceAccountId?: string | null;
   identity?: FakeNodeIdentity | null;
   capabilities?: NodeSyncRequest['capabilities'];

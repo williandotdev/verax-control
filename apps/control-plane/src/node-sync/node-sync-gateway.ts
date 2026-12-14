@@ -1,4 +1,9 @@
-import { type NodeSyncRequest, type NodeSyncResponse, nodeSyncResponseSchema } from '@verax/shared';
+import {
+  type NodeSyncAwsIdentity,
+  type NodeSyncRequest,
+  type NodeSyncResponse,
+  nodeSyncResponseSchema,
+} from '@verax/shared';
 import type { IdTokenSource } from '../status/id-token.js';
 
 /** Os desfechos da sincronização que o nó vê pelo código; qualquer outra falha é `unavailable`. */
@@ -33,6 +38,12 @@ export interface NodeSyncGateway {
   syncManaged(token: string, request: NodeSyncRequest, requestId?: string): Promise<NodeSyncResponse>;
   /** A VM do cliente: a chave do nó (`/internal/node-sync/customer`). */
   syncCustomer(nodeKey: string, request: NodeSyncRequest, requestId?: string): Promise<NodeSyncResponse>;
+  /** O nó na AWS: a assinatura do papel da instância (`/internal/node-sync/aws`). */
+  syncAws(
+    identity: NodeSyncAwsIdentity,
+    request: NodeSyncRequest,
+    requestId?: string,
+  ): Promise<NodeSyncResponse>;
 }
 
 export const NODE_SYNC_GATEWAY = Symbol('NODE_SYNC_GATEWAY');
@@ -63,8 +74,8 @@ function codeOf(text: string): unknown {
 }
 
 /**
- * `POST <WORKER_URL>/internal/node-sync/managed` `{token, request}` ou `/internal/node-sync/customer` `{nodeKey,
- * request}`, com o token de identidade do cp-public. A resposta é conferida com o schema do protocolo antes de voltar ao nó; o texto dela nunca vai a log.
+ * `POST <WORKER_URL>/internal/node-sync/managed` `{token, request}`, `/internal/node-sync/customer` `{nodeKey,
+ * request}` ou `/internal/node-sync/aws` `{identity, request}`, com o token de identidade do cp-public. A resposta é conferida com o schema do protocolo antes de voltar ao nó; o texto dela nunca vai a log.
  */
 export class WorkerNodeSyncGateway implements NodeSyncGateway {
   constructor(
@@ -80,6 +91,14 @@ export class WorkerNodeSyncGateway implements NodeSyncGateway {
 
   syncCustomer(nodeKey: string, request: NodeSyncRequest, requestId?: string): Promise<NodeSyncResponse> {
     return this.post('/internal/node-sync/customer', { nodeKey, request }, requestId);
+  }
+
+  syncAws(
+    identity: NodeSyncAwsIdentity,
+    request: NodeSyncRequest,
+    requestId?: string,
+  ): Promise<NodeSyncResponse> {
+    return this.post('/internal/node-sync/aws', { identity, request }, requestId);
   }
 
   private async post(path: string, payload: unknown, requestId?: string): Promise<NodeSyncResponse> {
@@ -123,6 +142,10 @@ export class UnconfiguredNodeSyncGateway implements NodeSyncGateway {
   }
 
   syncCustomer(): Promise<never> {
+    return Promise.reject(new NodeSyncGatewayError('unavailable'));
+  }
+
+  syncAws(): Promise<never> {
     return Promise.reject(new NodeSyncGatewayError('unavailable'));
   }
 }

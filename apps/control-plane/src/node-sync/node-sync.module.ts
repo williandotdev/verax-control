@@ -3,6 +3,7 @@ import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ID_TOKEN_KEY_SOURCE, type IdTokenKeySource } from '../internal/identity-token.js';
 import { MetadataIdTokenSource } from '../status/id-token.js';
+import { AwsNodeIdentityVerifier } from './aws-node-identity.js';
 import { InternalNodeSyncController } from './internal-node-sync.controller.js';
 import { NodeIdentityVerifier } from './node-identity.js';
 import {
@@ -54,17 +55,31 @@ export class NodeSyncModule {
 
 /**
  * O lado do cp-worker, registrado pelo `AccessWorkerModule` (que já tem a guarda das rotas internas e as chaves do
- * Google, `ID_TOKEN_KEY_SOURCE`): `POST /internal/node-sync/managed` e `/customer`, só para o cp-public.
+ * Google, `ID_TOKEN_KEY_SOURCE`): `POST /internal/node-sync/managed`, `/customer` e `/aws`, só para o cp-public.
  */
 export const NODE_SYNC_WORKER_CONTROLLERS = [InternalNodeSyncController] as const;
 
-export const NODE_SYNC_WORKER_PROVIDERS: readonly Provider[] = [
-  {
-    provide: NodeIdentityVerifier,
-    useFactory: (keys: IdTokenKeySource, clock: Clock, config: AppConfig) =>
-      new NodeIdentityVerifier(keys, clock, config.NODE_SYNC_AUDIENCE),
-    inject: [ID_TOKEN_KEY_SOURCE, CLOCK, APP_CONFIG],
-  },
-  SharedIntelPublisher,
-  NodeSyncService,
-];
+/** Os provedores do cp-worker; `stsFetch` só nos testes (o STS num dublê; em produção, o `fetch` global). */
+export function nodeSyncWorkerProviders(stsFetch?: typeof fetch): Provider[] {
+  return [
+    {
+      provide: NodeIdentityVerifier,
+      useFactory: (keys: IdTokenKeySource, clock: Clock, config: AppConfig) =>
+        new NodeIdentityVerifier(keys, clock, config.NODE_SYNC_AUDIENCE),
+      inject: [ID_TOKEN_KEY_SOURCE, CLOCK, APP_CONFIG],
+    },
+    {
+      provide: AwsNodeIdentityVerifier,
+      useFactory: (clock: Clock, config: AppConfig) =>
+        new AwsNodeIdentityVerifier(
+          clock,
+          config.NODE_SYNC_AUDIENCE,
+          config.NODE_SYNC_AWS_ACCOUNT_ID,
+          stsFetch ?? ((input, init) => fetch(input, init)),
+        ),
+      inject: [CLOCK, APP_CONFIG],
+    },
+    SharedIntelPublisher,
+    NodeSyncService,
+  ];
+}

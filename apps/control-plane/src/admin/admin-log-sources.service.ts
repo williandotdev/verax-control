@@ -146,8 +146,8 @@ const REFUSALS: Readonly<
   gcp_unsupported_managed: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
-      'Projetos da GCP pelo console só no ambiente na VM do cliente, por enquanto: o nó gerenciado ainda não recebe projetos de cliente.',
-    issue: { path: 'spec.provider', message: 'No ambiente na infraestrutura da Verax, só AWS e Cloudflare.' },
+      'Projetos da GCP pelo console só na VM do cliente e no nó na AWS, por enquanto: o nó gerenciado na GCP ainda não recebe projetos de cliente.',
+    issue: { path: 'spec.provider', message: 'No nó gerenciado na GCP, só AWS e Cloudflare.' },
   },
   credential_provider_mismatch: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
@@ -509,7 +509,6 @@ export class AdminLogSourcesService {
   async overview(tenantId: string): Promise<NodeSyncOverview> {
     const tenant = await this.tenant(tenantId);
     const hosting = hostingOf(tenant);
-    const platform = platformOf(hosting);
     // Uma leitura só, numa transação: o cp-worker grava o relato e apaga o envelope juntos, então relatos e envelopes
     // lidos em momentos diferentes poderiam mostrar um pedido concluído como vencido (relato antigo, envelope já apagado).
     const { snapshot, reports, secrets, users } = await this.store.runTransaction(async (tx) => ({
@@ -519,6 +518,7 @@ export class AdminLogSourcesService {
       secrets: await tx.query(COLLECTIONS.logSourceSecrets(tenant.id)),
       users: await readNodeUsers(tx, tenant.id),
     }));
+    const platform = platformOf(hosting, snapshot.state);
     const stored = new Set(secrets.map((doc) => doc.id));
     const now = this.clock.now();
     const sources = [...snapshot.sources].map(([id, source]) =>
@@ -553,9 +553,6 @@ export class AdminLogSourcesService {
       return await this.guarded(tenant, owner, operation, undefined, async () => {
         this.assertWritable(tenant);
         const spec = normalizedSpec(request.spec);
-        if (spec.provider === 'gcp' && hostingOf(tenant) === 'verax') {
-          throw new LogSourceRefusal('gcp_unsupported_managed');
-        }
         const sourceId = randomUUID();
         // A conferência fora da transação, sem cifrar: o limite só gasta com um pedido que pode dar certo.
         this.planCreate(tenant, await this.snapshot(this.store, tenant.id), spec, request, sourceId, false);
@@ -867,6 +864,9 @@ export class AdminLogSourcesService {
     sourceId: string,
     seal: boolean,
   ): Sealed | undefined {
+    if (spec.provider === 'gcp' && platformOf(hostingOf(tenant), snapshot.state) === 'gcp') {
+      throw new LogSourceRefusal('gcp_unsupported_managed');
+    }
     const duplicate = [...snapshot.sources.values()].some(
       (source) =>
         source.state === 'active' &&
@@ -894,7 +894,7 @@ export class AdminLogSourcesService {
     if (CREDENTIAL_KIND_PROVIDERS[input.kind] !== spec.provider) {
       throw new LogSourceRefusal('credential_provider_mismatch', sourceId);
     }
-    const platform = platformOf(hostingOf(tenant));
+    const platform = platformOf(hostingOf(tenant), snapshot.state);
     if (!credentialKindAllowed(input.kind, platform)) {
       throw new LogSourceRefusal('credential_kind_not_allowed', sourceId);
     }
@@ -1077,7 +1077,11 @@ export class AdminLogSourcesService {
       pending,
       status,
       code,
-      awsStack: spec.provider === 'aws' && hosting === 'verax' ? awsStackOf(spec, tenant, state) : null,
+      // A pilha com o token do Google é a do nó na GCP; o nó na AWS lê com o papel da instância (o painel dele dá a pilha).
+      awsStack:
+        spec.provider === 'aws' && platformOf(hosting, state) === 'gcp'
+          ? awsStackOf(spec, tenant, state)
+          : null,
       readKeys: hosting === 'customer' ? readKeysOf(spec, state?.egressIps ?? []) : null,
       cloudflareToken,
       createdAt: source.createdAt,

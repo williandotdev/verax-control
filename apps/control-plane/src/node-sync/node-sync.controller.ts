@@ -7,6 +7,7 @@ import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
 import { ApiError } from '../common/http/api-error.js';
 import { rateLimitKey, type RateLimitRule, TokenBucketLimiter } from '../common/http/rate-limiter.js';
 import { forgetLiveSecret, registerLiveSecret } from '../common/logger/sanitize.js';
+import { plausibleAwsNodeIdentity } from './aws-node-identity.js';
 import { nodeSyncCredentialFromAuthorization, plausibleNodeIdentity } from './node-identity.js';
 import {
   NODE_SYNC_GATEWAY,
@@ -72,11 +73,12 @@ function requestIdOf(req: Request): string | undefined {
  * rota, `app.setup.ts`; as outras rotas seguem com 16 KB), erro sempre genérico e toda resposta com `Cache-Control:
  * private, no-store`.
  *
- * `POST /v1/node-sync` com `Authorization: Bearer <token do Google | nodeKey>` e o corpo do protocolo
- * (`nodeSyncRequestSchema`). Aqui só o que é barato: o limite por IP, o formato da credencial (e, no token, o `aud`, o
- * `sub` e o prazo, sem a assinatura) e o corpo estrito. Quem confere a credencial de verdade e escolhe o cliente é o
- * cp-worker (`/internal/node-sync/managed` ou `/customer`, pela credencial); o cp-public não lê o Firestore aqui. A credencial entra na máscara do logger
- * antes de qualquer `await` e sai quando a resposta termina.
+ * `POST /v1/node-sync` com `Authorization: Bearer <token do Google | vxaws1.… | nodeKey>` e o corpo do protocolo
+ * (`nodeSyncRequestSchema`). Aqui só o que é barato: o limite por IP, o formato da credencial (no token, o `aud`, o
+ * `sub` e o prazo, sem a assinatura; na identidade da AWS, a data, sem chamar o STS) e o corpo estrito. Quem confere a
+ * credencial de verdade e escolhe o cliente é o cp-worker (`/internal/node-sync/managed`, `/customer` ou `/aws`, pela
+ * credencial); o cp-public não lê o banco aqui. A credencial entra na máscara do logger antes de qualquer `await` e sai
+ * quando a resposta termina.
  */
 @Controller('node-sync')
 export class NodeSyncController {
@@ -116,6 +118,12 @@ export class NodeSyncController {
         throw ERRORS.unauthenticated();
       }
       forward = (request) => this.gateway.syncManaged(token, request, requestId);
+    } else if (credential.kind === 'aws_identity') {
+      const identity = credential.identity;
+      mask(identity.sessionToken, res);
+      mask(identity.signature, res);
+      if (!plausibleAwsNodeIdentity(identity, this.clock.now())) throw ERRORS.unauthenticated();
+      forward = (request) => this.gateway.syncAws(identity, request, requestId);
     } else {
       const nodeKey = credential.nodeKey;
       mask(nodeKey, res);

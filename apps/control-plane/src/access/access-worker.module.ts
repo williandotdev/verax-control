@@ -34,7 +34,7 @@ import type { FleetCloud } from '../fleet/fleet-cloud.js';
 import { FLEET_CONTROLLERS, fleetProviders } from '../fleet/fleet.module.js';
 import { FleetTickStep } from '../fleet/rollout-engine.js';
 import { MAIL_SENDER, type MailSender, mailSenderFor } from '../mail/mail-sender.js';
-import { NODE_SYNC_WORKER_CONTROLLERS, NODE_SYNC_WORKER_PROVIDERS } from '../node-sync/node-sync.module.js';
+import { NODE_SYNC_WORKER_CONTROLLERS, nodeSyncWorkerProviders } from '../node-sync/node-sync.module.js';
 import type { AiClientFactory } from '../detection-ai/ai-client.js';
 import {
   DETECTION_AI_WORKER_CONTROLLERS,
@@ -76,6 +76,8 @@ export interface AccessWorkerModuleOptions {
   fleetCloud?: FleetCloud;
   /** Só nos testes: o cliente da IA num dublê (em produção, o SDK da Anthropic; nenhum teste chama a IA de verdade). */
   aiClientFactory?: AiClientFactory;
+  /** Só nos testes: o STS da identidade do nó na AWS num dublê (nenhum teste chama a AWS de verdade). */
+  awsStsFetch?: typeof fetch;
 }
 
 /**
@@ -182,7 +184,7 @@ export class AccessWorkerModule {
           inject: [APP_CONFIG, CLOCK, IdentityTokenVerifier],
         },
         WorkerCallerGuard,
-        ...NODE_SYNC_WORKER_PROVIDERS,
+        ...nodeSyncWorkerProviders(options.awsStsFetch),
         ...detectionAiWorkerProviders(options.aiClientFactory),
       ],
       exports: [RevealEmailService, CellCommandPublisher, EnrollmentService],

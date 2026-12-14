@@ -8,8 +8,9 @@ GCP e não há atualizador automático. Mudam duas coisas:
 - **A AWS dos clientes é lida sem chave.** A credencial do nó é o papel da instância da EC2
   (`/verax/nodes/verax-node-<nome>`), e o worker entra no papel de leitura de cada conta
   (`/verax/verax-control-reader`) com `sts:AssumeRole` e o ExternalId do nó. Ninguém cola chave da AWS no painel.
-- **A instalação lê a configuração do SSM Parameter Store**, num prefixo por nó. O plano de controle não participa: não
-  há registro, código de instalação, sincronização nem entrega da senha pelo console.
+- **A instalação lê a configuração do SSM Parameter Store**, num prefixo por nó. O plano de controle não participa da
+  instalação: não há registro, código de instalação nem entrega da senha pelo console. Depois de instalado, no modo
+  cliente, o nó sincroniza com o plano de controle (desde 14/12/2026) com o papel da instância (seção 9).
 
 |                             | Nó na GCP                         | VM própria do cliente            | Nó na AWS (este guia)                                 |
 | --------------------------- | --------------------------------- | -------------------------------- | ----------------------------------------------------- |
@@ -277,9 +278,18 @@ e restauração de um nó").
 
 ## 9. O que não existe no nó na AWS
 
-A sincronização com o plano de controle (o console não vê o nó, não cadastra fontes nem pede usuários), o atualizador da
-frota, o estado do nó nos guest attributes, a célula, o Cloudflare por OAuth (vale o token colado), a fonte `gcp` com a
-identidade do Google (a GCP é lida com a chave colada) e os agentes do Wazuh nas instâncias do cliente.
+O estado do nó nos guest attributes, a célula, o Cloudflare por OAuth (vale o token colado), a fonte `gcp` com a
+identidade do Google (a GCP é lida com a chave colada), a contribuição para a inteligência compartilhada (o nó só recebe
+a lista) e os agentes do Wazuh nas instâncias do cliente.
+
+A sincronização com o plano de controle existe desde 14/12/2026 (a versão do nó com `aws_identity`): o worker assina
+com o papel da instância um `sts:GetCallerIdentity` que o plano de controle manda à AWS. O plano de controle aceita só
+a conta Servidores (`/verax-cp/worker/NODE_SYNC_AWS_ACCOUNT_ID`) e o papel `verax-node-<slug>` de um cliente com o mesmo
+slug, na infraestrutura da Verax. Sem esse parâmetro no cp-worker, a sincronização do nó na AWS recebe 503 e o nó tenta
+de novo a cada chamada. No log do worker do nó, "sincronização com o plano de controle" mostra cada chamada; no do
+cp-worker, `node_sync_aws_unavailable` (a STS fora do ar ou o parâmetro faltando) e `node_sync_refused` com o motivo
+(`aws_refused_<código>`, `aws_account`, `aws_role`, `unknown_node_role` (nenhum cliente com o slug do papel),
+`hosting_mismatch`, `tenant_not_eligible`, `platform_mismatch`).
 
 ## 10. Onde olhar
 

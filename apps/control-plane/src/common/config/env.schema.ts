@@ -560,6 +560,13 @@ const envShape = {
         'deve ser o endereço https da rota, sem consulta nem fragmento (ex.: https://conta.exemplo.com.br/v1/node-sync)',
     })
     .default(DEFAULT_NODE_SYNC_AUDIENCE),
+  // A conta da AWS dos nós (a conta Servidores, `infra/aws/envs/nodes`), só no cp-worker: o nó na AWS se identifica
+  // com a assinatura do papel da instância (`node-sync/aws-node-identity.ts`), e só passa a sessão de um papel
+  // `verax-node-<slug>` desta conta. Sem ela, a sincronização do nó na AWS responde 503 (os outros nós não mudam).
+  NODE_SYNC_AWS_ACCOUNT_ID: z
+    .string()
+    .regex(/^\d{12}$/, { error: 'deve ser o ID da conta da AWS (12 dígitos)' })
+    .optional(),
   // "Conectar com Cloudflare" por OAuth (`cloudflare-oauth/`), desligado sem CLOUDFLARE_OAUTH_CLIENT_ID. Nada aqui é
   // segredo: o app não tem segredo, e o nó do cliente faz a troca e guarda os tokens. Os três papéis recebem o mesmo: o
   // cp-public repassa o retorno, o cp-worker manda a configuração ao nó e o cp-admin deixa de aceitar token colado.
@@ -629,6 +636,7 @@ export const ROLE_ONLY: Readonly<Record<Role, { secrets: readonly EnvKey[]; sett
       settings: [
         'SHARED_INTEL_ENABLED',
         'SHARED_INTEL_EXCLUDED_CIDRS',
+        'NODE_SYNC_AWS_ACCOUNT_ID',
         'SMTP_HOST',
         'SMTP_USER',
         'MAIL_FROM',

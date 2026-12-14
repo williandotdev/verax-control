@@ -192,7 +192,7 @@ export interface ControlPlaneSyncReport {
 
 export interface ControlPlaneSyncOptions {
   config: ControlPlaneSyncConfig;
-  /** Só as plataformas que sincronizam (`NODE_SYNC_PLATFORMS`): o nó na AWS não tem a tarefa. */
+  /** Só as plataformas que sincronizam (`NODE_SYNC_PLATFORMS`): gcp, vm e aws. */
   platform: NodeSyncPlatform;
   /** As chaves do cofre (null: o nó sem o cofre, que informa `vaultKey: null` e recusa as credenciais). */
   keyring: VaultKeyring | null;
@@ -224,7 +224,10 @@ export interface ControlPlaneSyncOptions {
    */
   announceDetectionAi?: boolean;
   logger: SyncLogger;
-  /** O token do Google para o audience da rota (só no nó da GCP; `aws/web-identity.ts`, `fetchNodeSyncToken`). */
+  /**
+   * A credencial da chamada para o audience da rota: o token do Google (nó da GCP; `aws/web-identity.ts`,
+   * `fetchNodeSyncToken`) ou a assinatura do papel da instância (nó na AWS; `aws/node-sync-identity.ts`).
+   */
   idToken?: (audience: string, signal: AbortSignal) => Promise<string>;
   fetch?: typeof fetch;
   now?: () => Date;
@@ -507,7 +510,7 @@ export class ControlPlaneSync {
     });
   }
 
-  /** O token do Google ou a chave do nó; sem o metadata, null (a próxima chamada tenta de novo). */
+  /** O token do Google, a assinatura da AWS ou a chave do nó; sem o metadata, null (a próxima chamada tenta de novo). */
   private async credential(signal: AbortSignal): Promise<string | null> {
     const { credential, url } = this.options.config;
     if (credential.kind === 'node_key') return credential.key.value();
@@ -518,7 +521,7 @@ export class ControlPlaneSync {
       if (signal.aborted) throw error;
       this.options.logger.warn(
         { error: errorKind(error) },
-        'sincronização com o plano de controle: o metadata não deu o token do nó; tenta na próxima chamada',
+        'sincronização com o plano de controle: o metadata não deu a credencial do nó; tenta na próxima chamada',
       );
       return null;
     }

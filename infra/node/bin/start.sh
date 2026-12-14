@@ -70,7 +70,8 @@ WAZUH_SIGNAL=$run/wazuh-signal
 WAZUH_SIGNAL_MOUNT=/run/wazuh-signal
 # Sincronização com o plano de controle (nó dedicado de cliente, CUSTOMER_MODE=true; nunca na célula): o worker chama
 # POST /v1/node-sync a cada 5 min (CONTROL_PLANE_SYNC=true e VERAX_NODE_COMMIT no worker.env). Nos nós da GCP, com o
-# token do Google da conta de serviço do nó (exige o NODE_SA_UNIQUE_ID). Na VM própria, com a chave do nó que o registro
+# token do Google da conta de serviço do nó (exige o NODE_SA_UNIQUE_ID). No nó na AWS, com a assinatura do papel da
+# instância, que o worker faz a cada chamada (nada a mais no node.conf). Na VM própria, com a chave do nó que o registro
 # deixou no cofre local (vault_dir/node-key): ela vai para uma pasta própria de /run/verax (memória), montada só
 # leitura no worker em CONTROL_PLANE_MOUNT (compose.yaml), nunca pela worker.env (o Docker grava o ambiente no disco) e
 # nunca na pasta do cofre de credenciais (WORKER_VAULT), que o job aws-sessions também monta. A pasta existe sempre
@@ -142,9 +143,9 @@ vm() { [[ ${NODE_PLATFORM:-gcp} == vm ]]; }
 # arquivos, nada da GCP), menos a AWS, que é lida sem chave: o worker, o único contêiner que alcança o metadata da EC2
 # (aws-metadata-guard.sh), entra no papel de leitura de cada conta com o papel da instância e o ExternalId do nó
 # (AWS_READER_EXTERNAL_ID e AWS_NODE_ROLE_ARN no node.conf, que vão para a API e o worker), e o aws-token.sh pede de
-# dentro do worker a sessão de 1 hora de cada conta para o Wazuh. Sem a sincronização com o plano de controle (ele não
-# tem a identidade do nó na AWS); as duas senhas do primeiro acesso ficam em arquivos só de root, porque a EC2 é da
-# Verax e não há plano de controle para recebê-las.
+# dentro do worker a sessão de 1 hora de cada conta para o Wazuh. A sincronização com o plano de controle usa o mesmo
+# papel da instância (o worker assina um sts:GetCallerIdentity que o plano de controle confere na AWS); as duas senhas
+# do primeiro acesso continuam em arquivos só de root (a EC2 é da Verax).
 on_aws() { [[ ${NODE_PLATFORM:-gcp} == aws ]]; }
 # Fora da GCP (vm ou aws): nada fala com o servidor de metadados do Google nem com o Secret Manager.
 outside_gcp() { vm || on_aws; }
@@ -944,13 +945,13 @@ render() {
       cases=(CASES_MODE=off)
       ;;
   esac
-  # Sincronização com o plano de controle: no modo cliente, nos nós da GCP e na VM própria, nunca na célula (que tem o
-  # canal dela) nem no nó na AWS (o plano de controle não tem a identidade dele; o worker recusaria). A origem vem do
-  # node.conf só no formato (a origem https, sem caminho); fora dele ou sem a linha, o worker usa a de produção. Sem a
-  # identidade, o nó sobe sem a sincronização, com o aviso: nos nós da GCP, o NODE_SA_UNIQUE_ID (o plano de controle
-  # confere o `sub` do token); na VM própria, a chave do nó do cofre local. Nenhum valor vai para a tela.
+  # Sincronização com o plano de controle: no modo cliente, nos nós da GCP, na VM própria e no nó na AWS, nunca na
+  # célula (que tem o canal dela). A origem vem do node.conf só no formato (a origem https, sem caminho); fora dele ou
+  # sem a linha, o worker usa a de produção. Sem a identidade, o nó sobe sem a sincronização, com o aviso: nos nós da
+  # GCP, o NODE_SA_UNIQUE_ID (o plano de controle confere o `sub` do token); na VM própria, a chave do nó do cofre
+  # local. No nó na AWS, a identidade é o papel da instância, que o worker já alcança. Nenhum valor vai para a tela.
   local control_plane=()
-  if customer && ! cell && ! on_aws; then
+  if customer && ! cell; then
     # A chave da partida anterior sai antes de tudo: só a do cofre de agora entra.
     control_plane_dir
     rm -f "$CONTROL_PLANE_DIR"/.node-key.* "$CONTROL_PLANE_KEY"
@@ -984,6 +985,8 @@ render() {
           "sincronização com o plano de controle. Rode o instalador de novo (sudo bash verax-install.sh --atualizar)." >&2
         control_plane=()
       fi
+    elif on_aws; then
+      : # O papel da instância (o metadata da EC2, só no worker) é a identidade: nada a ler aqui.
     elif [[ " ${aws_reader[*]} " != *' NODE_SA_UNIQUE_ID='* ]]; then
       echo "AVISO: sem o NODE_SA_UNIQUE_ID no formato em /etc/verax/node.conf, o nó sobe sem a sincronização com o" \
         "plano de controle (o token do nó não teria como ser conferido)." >&2

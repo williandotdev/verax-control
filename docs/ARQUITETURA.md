@@ -1771,9 +1771,12 @@ Roteiro de operação: `docs/runbooks/no-na-aws.md`.
   da versão de cada nó). O node.conf só muda numa reinstalação, e nunca com outro prefixo. As duas senhas do primeiro
   acesso ficam em arquivos só de root (a EC2 é da Verax, e não há plano de controle para recebê-las); a saída diz onde,
   nunca o conteúdo.
-- **Sem a sincronização com o plano de controle:** ele não tem a identidade do nó na AWS. O contrato da sincronização
-  continua só com `gcp` e `vm` (`NODE_SYNC_PLATFORMS`), o worker recusa `CONTROL_PLANE_SYNC` no `aws`, e o `start.sh` não
-  a liga, mesmo no modo cliente.
+- **Sincronização com o plano de controle (desde 14/12/2026):** no modo cliente, como na GCP. A identidade é o papel da
+  instância (`aws_identity`, seção "Sincronização com o plano de controle"): o nó assina com a credencial temporária da
+  EC2 um `sts:GetCallerIdentity` que ele mesmo não manda, e o plano de controle o manda à AWS. O console vê o nó,
+  cadastra fontes (a AWS do cliente pelo papel da instância, sem a pilha do token do Google; a GCP com a chave colada) e
+  pede usuários; a IA nos casos de uso chega por ela. Ficam de fora a contribuição da inteligência compartilhada (o nó
+  só recebe a lista) e o Cloudflare por OAuth (vale o token colado).
 - **Backups:** os locais, como na VM própria, e, com `BACKUP_BUCKET`, cada dump também em
   `s3://<bucket>/<nó>/postgres/` (o `<nó>` é o último segmento do prefixo do SSM, a única pasta em que o papel da
   instância grava), com a cifra padrão do bucket (SSE-KMS; o envio não escolhe outra); o envio que falha deixa o dump
@@ -5388,9 +5391,9 @@ fixada no código e usa a lista como uma lista de IOCs gerenciada pela Verax. O 
   `ControlPlaneSync`, com padrão ou nulas. O painel novo num nó de antes recebe 404 em `/v1/shared-intel` e não mostra o
   quadro; o painel aberto de antes num nó novo recusa a avaliação de um alerta com o motivo `ip_seen_elsewhere` até a
   aba ser recarregada (como os motivos `ip_*` da reputação).
-- **Limites desta fase:** o nó na AWS (`NODE_PLATFORM=aws`) não sincroniza com o plano de controle (o plano de controle
-  não tem a identidade dele): até essa identidade existir, ele não manda nem recebe a lista (a assinatura é o que permite
-  levá-la por outro canal depois). A chave fixada no código está vazia até o responsável gerar o par
+- **Limites desta fase:** o nó na AWS (`NODE_PLATFORM=aws`, `aws_identity`) recebe a lista e não contribui
+  (`contributesSharedIntel` só na GCP, e o plano de controle descarta a contribuição de outra identidade): a decisão de
+  ele contribuir fica para depois. A chave fixada no código está vazia até o responsável gerar o par
   (`docs/runbooks/inteligencia-compartilhada.md`). O filtro de "só este nó confirmou" usa o que o nó mandou na última
   chamada: o indicador que ele deixa de mandar (o alerta reaberto ou fechado como falso positivo) volta a contar este nó
   como outro cliente até a lista seguinte (até 1 h). Confirmado só por este nó, isso só eleva a severidade (com um
@@ -7142,20 +7145,25 @@ do cliente no console, e o nó dedicado os aplica. O contrato está em `packages
 dois lados); os envelopes da credencial e da senha, em `packages/vault-envelope`. Aqui, só o lado do nó
 (`apps/api/src/control-plane-sync/`).
 
-- **Quem liga:** o `start.sh`, no modo cliente (`CUSTOMER_MODE=true`), nas duas plataformas, nunca na célula (que tem o
+- **Quem liga:** o `start.sh`, no modo cliente (`CUSTOMER_MODE=true`), nas três plataformas, nunca na célula (que tem o
   canal dela): `CONTROL_PLANE_SYNC=true` e `VERAX_NODE_COMMIT` no `worker.env`; `CONTROL_PLANE_ORIGIN` do `node.conf`
   quando está no formato (sem a linha, `https://conta.veraxsistemas.com.br`); `CONTROL_PLANE_USERS=false` só quando o
   `node.conf` traz a linha com `false` (o interruptor do cliente para os usuários pedidos no console; outro valor que não
   `true` também desliga, com o aviso; sem a linha, o worker os cria). A configuração do worker recusa a
   sincronização com `NODE_MODE=cell`, sem o `NODE_SA_UNIQUE_ID` num nó da GCP, sem a chave na VM própria e sem o commit;
-  o `start.sh` deixa a sincronização de fora, com o aviso, quando falta a identidade, para o worker subir.
+  o `start.sh` deixa a sincronização de fora, com o aviso, quando falta a identidade, para o worker subir. No nó na AWS
+  não há o que conferir na partida: a identidade é o papel da instância, que só o worker alcança.
 - **Identidade do nó:** num nó da GCP, o token do Google da conta de serviço do nó, pedido ao metadata com o audience da
   própria rota (`<origem>/v1/node-sync`) e `format=full` (o plano de controle confere o `sub`, o projeto e a VM), guardado
   até faltarem 5 min para vencer (`fetchNodeSyncToken`). Na VM própria, a chave do nó que o registro deixou em
   `/etc/verax/vault/node-key`: o `start.sh` a copia para `/run/verax/cp/node-key` (tmpfs, 0440 de root e do grupo do
   worker), montada só leitura só no worker (`compose.yaml`, `/run/cp`), fora de `/run/verax/vault`, que o job
   `aws-sessions` também monta; o worker a lê na partida (`CONTROL_PLANE_NODE_KEY_FILE`) num objeto que não vira JSON
-  nem texto de log. A chave nunca passa pelo ambiente do contêiner.
+  nem texto de log. A chave nunca passa pelo ambiente do contêiner. No nó na AWS, a cada chamada, a assinatura SigV4 do
+  `sts:GetCallerIdentity` com o audience da rota (`signNodeSyncAwsIdentity`), feita com a credencial temporária do papel
+  da instância (a cadeia padrão do SDK, pelo IMDS; o SDK a renova antes de vencer). A chave secreta nunca sai do worker:
+  vão a chave de acesso, o token de sessão e a assinatura, que é um portador como o token do Google (vale até 15 min na
+  AWS, 5 no plano de controle, e só para o audience deste plano de controle).
 - **Ritmo:** a tarefa `control-plane-sync` acorda a cada 15 s e só chama quando a próxima chamada chegou: a cada 5 min
   ±30 s (o `pollAfterSeconds` da resposta manda), guardada em `ControlPlaneSync` (sobrevive à partida do worker). A
   reserva de cada chamada roda sob `pg_advisory_xact_lock('verax:control-plane-sync')` e adia a próxima pelo orçamento
@@ -7787,7 +7795,7 @@ panel.domain_wait → access.ready`. Sem `terraform.*`, `secrets.smtp_password`,
 
 ### Sincronização com o plano de controle (22/11/2026)
 
-O nó dedicado (gerenciado na GCP ou na VM do cliente; nunca a célula) chama o plano de controle a cada 5 min (±30 s), conta
+O nó dedicado (gerenciado na GCP ou na AWS, ou na VM do cliente; nunca a célula) chama o plano de controle a cada 5 min (±30 s), conta
 o que aplicou e recebe o estado desejado: as fontes de log que o responsável cadastrou no console e os usuários que a
 Verax pediu para o cliente. O contrato está em `packages/shared/src/node-sync.ts` (protocolo 1, estrito dos dois
 lados); os envelopes, em `packages/vault-envelope`. O lado do plano de controle fica em
@@ -7797,9 +7805,10 @@ console, `apps/console/src/features/tenants/node-users.tsx`).
 
 - **Caminho:** `POST /v1/node-sync` no `cp-public` (pelo Hosting de `conta.veraxsistemas.com.br`) → no `cp-worker`
   (`@WorkerCallers('public')`, o token do cp-public), como o registro da VM, uma rota por credencial: `POST
-/internal/node-sync/managed` `{token, request}` (o nó gerenciado) ou `POST /internal/node-sync/customer` `{nodeKey,
-request}` (a VM do cliente). O cp-public escolhe a rota pelo formato do `Authorization` que já confere; no worker,
-  nada lê do corpo qual credencial é, e cada rota tem a sua entrada no serviço (`syncManaged`, `syncCustomer`). O
+/internal/node-sync/managed` `{token, request}` (o nó gerenciado na GCP), `POST /internal/node-sync/aws` `{identity,
+request}` (o nó gerenciado na AWS) ou `POST /internal/node-sync/customer` `{nodeKey, request}` (a VM do cliente). O
+  cp-public escolhe a rota pelo formato do `Authorization` que já confere; no worker, nada lê do corpo qual credencial
+  é, e cada rota tem a sua entrada no serviço (`syncManaged`, `syncAws`, `syncCustomer`). O
   cp-public só faz o barato: o limite por IP (120/h), só JSON até 256 KB (o leitor próprio da rota; as outras seguem com
   16 KB; no worker, 256 KB mais a credencial), o formato da credencial, uma olhada sem assinatura no token (`aud`, `sub`,
   prazo) e o corpo estrito. Sem CORS (`NO_CORS_PATHS`), `Cache-Control: private, no-store`, erro genérico: 400
@@ -7815,10 +7824,29 @@ request}` (a VM do cliente). O cp-public escolhe a rota pelo formato do `Authori
     `resources.nodesProject` e `instanceName`. Dois clientes com o mesmo `sub`: recusado e `node_sync_identity_ambiguous`
     no log. Vale em `provisioning`, `waiting_customer_connection`, `active` e `past_due`, com `hosting = verax` e sem
     `placement`.
+  - Nó gerenciado na AWS (`aws_identity`, `packages/shared/src/node-sync-aws.ts`): o `Authorization` é
+    `Bearer vxaws1.<chave de acesso>.<x-amz-date>.<assinatura>.<token de sessão>`. A assinatura é a SigV4 de um
+    `POST` a `https://sts.us-east-1.amazonaws.com/` com o corpo `Action=GetCallerIdentity&Version=2011-06-15`, feita
+    com a credencial temporária do papel da instância (`ASIA…`; o nó a lê pelo IMDS,
+    `apps/api/src/aws/node-sync-identity.ts`) e com o cabeçalho `x-verax-node-sync-audience` (o `NODE_SYNC_AUDIENCE`)
+    entre os assinados. O nó nunca manda o pedido à AWS: só a assinatura. O cp-public confere o formato e a data (±5
+    min) e repassa; o cp-worker (`AwsNodeIdentityVerifier`) monta de novo o pedido com os valores fixos e **o audience
+    dele** (uma assinatura feita para outro destino não confere na AWS), manda à STS (sem seguir redirecionamento, em
+    até 10 s, lendo até 16 KB) e só aceita a resposta 200 com um `Arn`, um `UserId` e um `Account`. A conta tem de ser
+    `NODE_SYNC_AWS_ACCOUNT_ID` (a conta Servidores); o ARN, `assumed-role/verax-node-<slug>/<i-…>` (o papel do
+    Terraform dos nós); o `UserId`, `AROA…:<a mesma instância>`. O `<slug>` acha o cliente (`findBySlug`), que tem de
+    estar na infraestrutura da Verax (`hosting = verax`), sem `placement` e num dos estados do nó gerenciado. A STS
+    recusando (403, assinatura vencida ou de outra chave): 401, com `aws_refused_<código>` no log. A STS fora do ar ou
+    limitando (5xx, rede, `Throttling`), e o worker sem `NODE_SYNC_AWS_ACCOUNT_ID`: 503 (`node_sync_aws_unavailable`),
+    e o nó tenta de novo na chamada seguinte. O token de sessão e a assinatura entram na máscara do logger antes de
+    qualquer outra coisa, nos dois serviços.
   - VM do cliente: `Authorization: Bearer <nodeKey>` (a chave do registro, guardada só como SHA-256), com as regras do
     `report` do registro (`nodeKeyValid`).
-  - A plataforma do corpo tem de ser a da credencial (`gcp` com o token, `vm` com a chave) e, no gerenciado,
-    `node.serviceAccountId` o `sub` do token; senão 401.
+  - A plataforma do corpo tem de ser a da credencial (`gcp` com o token do Google, `aws` com a identidade da AWS, `vm`
+    com a chave) e, na GCP, `node.serviceAccountId` o `sub` do token (na AWS, `null`); senão 401. O console tira a
+    plataforma do nó gerenciado da última sincronização aceita (`authKind`): `aws_identity` é `aws`, e o resto, `gcp`
+    (`platformOf`); no nó na AWS ele não mostra a pilha do papel com o token do Google, aceita projetos da GCP com a
+    chave colada e cifra para o cofre do nó como nas outras plataformas.
 - **Repetição e ritmo:** `sentAt` a até 10 min do relógio do plano de controle; `sequence` maior que a última aceita (o nó
   guarda no banco dele); no máximo uma chamada aceita por cliente a cada 20 s. Uma recusa não grava nada. Numa
   reinstalação (o banco novo: outro `nodeTenantId` ou outra impressão digital, com o guardado e o do pedido presentes)
