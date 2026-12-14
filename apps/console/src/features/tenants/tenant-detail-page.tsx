@@ -313,7 +313,7 @@ export function TenantDetailPage() {
       )}
 
       {data.state !== 'deleted' && (
-        <Panel title="IA nos casos de uso" id="ia-casos-de-uso">
+        <Panel title="IA nos casos de uso e na triagem" id="ia-casos-de-uso">
           <TenantAiPanel tenantId={data.id} />
         </Panel>
       )}

@@ -120,8 +120,9 @@ function modulesFor(config: AppConfig, options: AppModuleOptions): NonNullable<M
  * gatilho do plano B. Nenhum outro papel carrega estes módulos. O registro da VM do cliente segue o mesmo desenho: no
  * `cp-public`, `/v1/node-enrollment/*`, repassado ao cp-worker em `WORKER_URL` (`/internal/node-enrollment/*`), e a
  * sincronização do nó dedicado também: `/v1/node-sync` no cp-public, `/internal/node-sync/{managed,customer}` no cp-worker.
- * O retorno do Cloudflare na conexão por OAuth (`/v1/public/cloudflare/callback`) é só do `cp-public`. A conversa com a
- * IA nos casos de uso também: `/v1/node-ai/chat` no cp-public, `/internal/node-ai/chat` no cp-worker.
+ * O retorno do Cloudflare na conexão por OAuth (`/v1/public/cloudflare/callback`) é só do `cp-public`. A IA também: a
+ * conversa nos casos de uso (`/v1/node-ai/chat` no cp-public, `/internal/node-ai/chat` no cp-worker) e a triagem dos
+ * casos (`/v1/node-ai/triage` no cp-public, `/internal/node-ai/triage` no cp-worker).
  */
 function accessModulesFor(role: Role, options: AppModuleOptions): NonNullable<ModuleMetadata['imports']> {
   if (role === 'public') {

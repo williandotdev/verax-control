@@ -21,6 +21,7 @@ import { caseListQuery, casePage, groupedState, isGrouped } from './case-query';
 import { useCaseGroups, useCases, useRecheckMode } from './cases-api';
 import { useCasesContext } from './cases-context';
 import { caseCount, severityApplies } from './labels';
+import { TriageAiBar } from './triage-ai-bar';
 import { useListSelection } from './use-list-selection';
 import { VulnerabilityGroups } from './vulnerability-groups';
 
@@ -57,6 +58,7 @@ export function CasesView({ view, ...given }: ViewProps & { view: 'cases' | 'vul
   return (
     <div className={cn(FILL_COLUMN, 'space-y-3')}>
       <CasesNotice />
+      {view === 'cases' && <TriageAiBar onOpen={props.onOpen} />}
       {isGrouped(view, props.cases) ? <GroupedView {...props} /> : <ListView view={view} {...props} />}
     </div>
   );

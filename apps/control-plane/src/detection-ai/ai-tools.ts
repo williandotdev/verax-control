@@ -19,10 +19,10 @@ import { z } from 'zod';
  * aceita limites numéricos nem de tamanho: eles ficam na descrição e na conferência do zod, que é a que vale.
  */
 
-type JsonSchema = Record<string, unknown>;
+export type JsonSchema = Record<string, unknown>;
 
-const nullable = (schema: JsonSchema): JsonSchema => ({ anyOf: [schema, { type: 'null' }] });
-const object = (properties: Record<string, JsonSchema>): JsonSchema => ({
+export const nullable = (schema: JsonSchema): JsonSchema => ({ anyOf: [schema, { type: 'null' }] });
+export const object = (properties: Record<string, JsonSchema>): JsonSchema => ({
   type: 'object',
   additionalProperties: false,
   required: Object.keys(properties),
@@ -41,7 +41,8 @@ export interface AiTool {
   input_schema: JsonSchema & { type: 'object' };
 }
 
-function tool(name: string, description: string, properties: Record<string, JsonSchema>): AiTool {
+/** Uma ferramenta que só propõe, no modo estrito e com o streaming antecipado da entrada (também a da triagem). */
+export function tool(name: string, description: string, properties: Record<string, JsonSchema>): AiTool {
   return {
     name,
     description,

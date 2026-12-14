@@ -175,7 +175,11 @@ export function createHandlers(state: MockState) {
     ...createDetectionRulesHandlers(state, detectionStores),
     ...createDetectionCoverageHandlers(state, detectionStores),
     ...createDetectionTuningHandlers(state),
-    ...createDetectionAiHandlers(state),
+    ...createDetectionAiHandlers(state, {
+      worlds,
+      openIncidents: (tenantId) =>
+        incidentSummaries(tenantId, findings, incidents).filter((incident) => incident.status !== 'resolved'),
+    }),
     ...createWafBlocksHandlers(state, findings),
     ...createAccessReviewHandlers(state),
     http.get(url('/v1/me'), () =>

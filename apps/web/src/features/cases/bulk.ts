@@ -22,6 +22,7 @@ import {
   type TriageFilter,
   triageFilterSchema,
   type TriagePreview,
+  type TriageAiShownProposal,
   type TriageTarget,
 } from '@verax/shared';
 import { ApiRequestError } from '@/lib/api-client';
@@ -93,6 +94,19 @@ export function scopeOfCases(rows: readonly CaseSummary[]): BulkScope {
     pending: addPending(rows.map((row) => row.pending)),
     investigating: rows.reduce((sum, row) => sum + row.counts.investigating, 0),
     protectedTitles: rows.filter((row) => row.protected).map((row) => row.title),
+  };
+}
+
+/** Os casos de uma sugestão da triagem com IA, como a seleção da lista monta (`scopeOfCases`). */
+export function scopeOfProposal(proposal: TriageAiShownProposal): BulkScope {
+  const { cases } = proposal;
+  return {
+    target: { caseIds: cases.map((item) => item.id) },
+    label: cases.length === 1 ? (cases[0]?.title ?? '') : caseCount(cases.length),
+    cases: cases.length,
+    pending: addPending(cases.map((item) => item.pending)),
+    investigating: cases.reduce((sum, item) => sum + item.investigating, 0),
+    protectedTitles: cases.filter((item) => item.protected).map((item) => item.title),
   };
 }
 

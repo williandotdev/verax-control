@@ -1,5 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { DetectionAiChatRequest, DetectionAiErrorCode, DetectionAiEvent } from '@verax/shared';
+import type {
+  DetectionAiChatRequest,
+  DetectionAiErrorCode,
+  DetectionAiEvent,
+  DetectionAiProposal,
+  TriageAiProposal,
+  TriageAiRequest,
+} from '@verax/shared';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { CLOCK, type Clock } from '../common/clock.js';
 import { APP_CONFIG, type AppConfig } from '../common/config/config.module.js';
@@ -32,11 +39,15 @@ import {
   usageDocId,
   usageMonth,
 } from './detection-ai.schema.js';
+import { triageSystemBlocks } from './triage-prompt.js';
+import { TRIAGE_TOOLS, triageProposalFromTool } from './triage-tools.js';
 
 /**
- * A conversa com a IA no cp-worker (o único papel que decifra a chave e chama a IA). Confere o token da sessão, o
- * cliente, a ligação, o limite do mês e o ritmo; chama a IA com streaming e devolve eventos do protocolo
- * (`detectionAiEventSchema`); soma o custo de cada resposta no gasto do mês do cliente.
+ * A IA no cp-worker (o único papel que decifra a chave e chama a IA), nas duas telas do painel: a conversa nos casos de
+ * uso (`start`, eventos de `detectionAiEventSchema`) e a triagem dos casos (`startTriage`, eventos de
+ * `triageAiEventSchema`). As duas passam pelas mesmas conferências (o token da sessão, o cliente, a ligação, o limite do
+ * mês, a chave), pelo mesmo ritmo e o mesmo teto de respostas ao mesmo tempo por cliente, e somam o custo no mesmo gasto
+ * do mês; o que muda é o prompt, as ferramentas, o esforço e a conferência das propostas (`AiTask`).
  *
  * Nunca guarda nem registra em log o prompt, a resposta, o contexto ou a chave: o log leva só o cliente, os tokens, o
  * custo, o motivo da parada e, numa falha, a classe do erro.
@@ -45,6 +56,8 @@ import {
 /** O teto de saída de uma resposta (o que limita o custo de cada uma: no máximo ~US$ 0,32 de saída no Opus 5.5). */
 export const AI_MAX_TOKENS = 16_000;
 export const AI_EFFORT = 'medium' as const;
+/** A triagem liga casos entre si e pesa o que encerrar: trabalho que pede mais raciocínio que a conversa. */
+export const TRIAGE_AI_EFFORT = 'high' as const;
 export const AI_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** Respostas por cliente por hora e conversas ao mesmo tempo por cliente (o gasto além do limite fica pequeno). */
 export const AI_PER_TENANT: RateLimitRule = { capacity: 40, windowMs: 60 * 60_000 };
@@ -53,9 +66,23 @@ const TEXT_CHUNK = 4000;
 
 export type ChatRefusal = Exclude<DetectionAiErrorCode, 'refused' | 'invalid_request'>;
 
-export type ChatStart =
-  | { ok: false; code: ChatRefusal }
-  | { ok: true; run: (emit: (event: DetectionAiEvent) => void) => Promise<void> };
+/** Um evento do protocolo da IA com a proposta de cada tela (`DetectionAiEvent` e `TriageAiEvent` têm esta forma). */
+export type AiEvent<P> =
+  Exclude<DetectionAiEvent, { type: 'proposal' }> | { type: 'proposal'; id: string; proposal: P };
+
+export type AiStart<P> =
+  { ok: false; code: ChatRefusal } | { ok: true; run: (emit: (event: AiEvent<P>) => void) => Promise<void> };
+export type ChatStart = AiStart<DetectionAiProposal>;
+export type TriageStart = AiStart<TriageAiProposal>;
+
+/** O que muda entre a conversa e a triagem: o pedido à IA, a conferência de cada chamada de ferramenta e o log. */
+interface AiTask<P> {
+  name: 'chat' | 'triage';
+  params: AiStreamParams;
+  proposalOf: (tool: string, input: unknown) => P | null;
+  /** O `event` do log da resposta. */
+  logEvent: 'detection_ai_response' | 'triage_ai_response';
+}
 
 interface TrackedUsage {
   model: string | null;
@@ -122,11 +149,30 @@ export class DetectionAiChatService {
     this.perTenant = new TokenBucketLimiter(AI_PER_TENANT, clock);
   }
 
-  /** As conferências antes de responder 200: nenhuma chama a IA. */
-  async start(token: string, request: DetectionAiChatRequest, requestId?: string): Promise<ChatStart> {
-    const refuse = (code: ChatRefusal, reason: string, tenantId?: string): ChatStart => {
+  /** A conversa nos casos de uso: as conferências antes de responder 200 (nenhuma chama a IA). */
+  start(token: string, request: DetectionAiChatRequest, requestId?: string): Promise<ChatStart> {
+    return this.open(token, requestId, {
+      name: 'chat',
+      params: this.chatParams(request),
+      proposalOf: proposalFromTool,
+      logEvent: 'detection_ai_response',
+    });
+  }
+
+  /** A triagem dos casos: as mesmas conferências, o mesmo ritmo e o mesmo gasto do mês da conversa. */
+  startTriage(token: string, request: TriageAiRequest, requestId?: string): Promise<TriageStart> {
+    return this.open(token, requestId, {
+      name: 'triage',
+      params: this.triageParams(request),
+      proposalOf: triageProposalFromTool,
+      logEvent: 'triage_ai_response',
+    });
+  }
+
+  private async open<P>(token: string, requestId: string | undefined, task: AiTask<P>): Promise<AiStart<P>> {
+    const refuse = (code: ChatRefusal, reason: string, tenantId?: string): AiStart<P> => {
       this.logger.info(
-        { event: 'detection_ai_refused', reason, tenantId, requestId },
+        { event: 'detection_ai_refused', task: task.name, reason, tenantId, requestId },
         'conversa com a IA recusada',
       );
       return { ok: false, code };
@@ -176,7 +222,7 @@ export class DetectionAiChatService {
       run: async (emit) => {
         registerLiveSecret(apiKey);
         try {
-          await this.converse(apiKey, tenantId, settings, request, emit, requestId);
+          await this.converse(apiKey, tenantId, settings, task, emit, requestId);
         } finally {
           forgetLiveSecret(apiKey);
           const left = (this.running.get(tenantId) ?? 1) - 1;
@@ -187,7 +233,7 @@ export class DetectionAiChatService {
     };
   }
 
-  private params(request: DetectionAiChatRequest): AiStreamParams {
+  private chatParams(request: DetectionAiChatRequest): AiStreamParams {
     return {
       model: AI_MODEL,
       max_tokens: AI_MAX_TOKENS,
@@ -204,19 +250,35 @@ export class DetectionAiChatService {
     };
   }
 
-  private async converse(
+  /** A triagem: o mesmo modelo, teto e fallback da conversa, com mais esforço, o prompt e as ferramentas dela. */
+  private triageParams(request: TriageAiRequest): AiStreamParams {
+    return {
+      model: AI_MODEL,
+      max_tokens: AI_MAX_TOKENS,
+      betas: [AI_FALLBACK_BETA],
+      fallbacks: 'default',
+      thinking: { type: 'adaptive' },
+      output_config: { effort: TRIAGE_AI_EFFORT },
+      system: triageSystemBlocks(request.context),
+      tools: TRIAGE_TOOLS.map((tool) => ({ ...tool })),
+      tool_choice: { type: 'auto' },
+      messages: messageParams(request.messages),
+    };
+  }
+
+  private async converse<P>(
     apiKey: string,
     tenantId: string,
     settings: NodeAiSettings,
-    request: DetectionAiChatRequest,
-    emit: (event: DetectionAiEvent) => void,
+    task: AiTask<P>,
+    emit: (event: AiEvent<P>) => void,
     requestId: string | undefined,
   ): Promise<void> {
     const tracked: TrackedUsage = { model: null, start: null, delta: null };
     let final: AiMessage | undefined;
     let failure: DetectionAiErrorCode | undefined;
     try {
-      const stream = this.clients(apiKey).stream(this.params(request));
+      const stream = this.clients(apiKey).stream(task.params);
       for await (const event of stream) {
         this.track(tracked, event);
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -247,7 +309,7 @@ export class DetectionAiChatService {
         if (block.type !== 'tool_use') return;
         // Cortada pelo teto de saída, a última chamada pode estar incompleta: descartada mesmo que pareça válida.
         const truncated = stopReason === 'max_tokens' && index === blocks.length - 1;
-        const proposal = truncated ? null : proposalFromTool(block.name, block.input);
+        const proposal = truncated ? null : task.proposalOf(block.name, block.input);
         if (proposal === null) {
           rejected += 1;
           emit({ type: 'proposal_rejected' });
@@ -259,7 +321,7 @@ export class DetectionAiChatService {
     }
     this.logger.info(
       {
-        event: 'detection_ai_response',
+        event: task.logEvent,
         tenantId,
         model: final.model,
         stopReason: final.stop_reason,

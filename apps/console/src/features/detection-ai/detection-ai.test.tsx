@@ -38,7 +38,7 @@ describe('IA nos casos de uso', () => {
   it('liga para um cliente com o limite do mês', async () => {
     const user = userEvent.setup();
     renderConsole(`/clientes/${ACTIVE_ID}`, createFakeState());
-    const panel = await screen.findByRole('region', { name: 'IA nos casos de uso' });
+    const panel = await screen.findByRole('region', { name: 'IA nos casos de uso e na triagem' });
     await within(panel).findByText(/Nenhuma chave da API cadastrada/);
     const toggle = within(panel).getByLabelText('Ligada para este cliente');
     expect(toggle).not.toBeChecked();

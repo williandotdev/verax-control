@@ -48,7 +48,7 @@ export function AiKeyPage() {
   return (
     <div className="space-y-4">
       <header className="max-w-3xl space-y-1">
-        <h1 className="text-page">IA nos casos de uso</h1>
+        <h1 className="text-page">IA nos casos de uso e na triagem</h1>
         <p className="text-sm text-muted-foreground">
           A chave da API da Anthropic. Só o plano de controle a usa; o servidor e o painel do cliente nunca a
           recebem.

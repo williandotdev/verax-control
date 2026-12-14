@@ -60,6 +60,7 @@ export * from './sso.js';
 export * from './tenant-baseline.js';
 export * from './tenants.js';
 export * from './tower.js';
+export * from './triage-ai.js';
 export * from './triage-operations.js';
 export * from './unowned-alerts.js';
 export * from './usage-day.js';
