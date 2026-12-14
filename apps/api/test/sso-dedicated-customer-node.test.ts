@@ -240,21 +240,15 @@ describe('nó dedicado de cliente: entrada única como o suporte da Verax', () =
     await prisma.session.deleteMany({ where: { userId: support.id } });
   });
 
-  it('o login no console com mais de 15 minutos: volta ao painel pedindo para entrar de novo no console', async () => {
+  it('o login no console sem idade máxima: aberto há 16 minutos ou há 11 horas, entra direto (decisão de 14/12)', async () => {
     const now = Math.floor(Date.now() / 1000);
-    const response = await login(OWNER, { auth_time: now - 16 * 60 });
-    expect(response.headers['location']).toBe(`${TEST_WEB_ORIGIN}/login?sso=reentrar`);
-    expect(await prisma.session.count({ where: { userId: support.id } })).toBe(0);
-    const audit = await prisma.auditLog.findFirst({
-      where: { action: 'auth.sso_login', outcome: 'denied' },
-      orderBy: { occurredAt: 'desc' },
-      select: { after: true },
-    });
-    expect(audit?.after).toEqual({ reason: 'stale_authentication' });
-    // Recente (dentro dos 15 minutos), entra.
-    expect((await login(OWNER, { auth_time: now - 10 * 60 })).headers['location']).toBe(
-      `${TEST_WEB_ORIGIN}/`,
-    );
+    for (const age of [16 * 60, 11 * 60 * 60]) {
+      const response = await login(OWNER, { auth_time: now - age });
+      expect(response.headers['location']).toBe(`${TEST_WEB_ORIGIN}/`);
+    }
+    expect(await prisma.session.count({ where: { userId: support.id } })).toBe(2);
+    expect(await prisma.auditLog.count({ where: { action: 'auth.sso_login', outcome: 'denied' } })).toBe(0);
+    await prisma.session.deleteMany({ where: { userId: support.id } });
   });
 
   it('o token sem o segundo fator do console (amr) é recusado também aqui', async () => {

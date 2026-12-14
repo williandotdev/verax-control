@@ -432,15 +432,15 @@ quem entra é o `admin_verax` sem cliente do nó: o de mesmo e-mail, se houver, 
 primeiro acesso cria (a única `admin_verax` sem cliente e ativa; com duas, a recusa), nunca uma conta do cliente. Essa
 conta é **só pelo console** (`consoleOnlyAccount`, em `apps/api/src/auth/sso/sso-site.ts`):
 
-- **O segundo fator é o do console, e recente.** O token só passa com `amr` contendo `pwd` e `otp` (`verifyIdToken`); o
+- **O segundo fator é o do console.** O token só passa com `amr` contendo `pwd` e `otp` (`verifyIdToken`); o
   console emite esse `amr` porque a única sessão dele nasce do login com e-mail, senha e o código do aplicativo (ou um
-  código de recuperação) na mesma requisição (`AdminAuthService.login`). No nó de um cliente, o login no console
-  (`auth_time`) também precisa ter no máximo 15 minutos (`SSO_CUSTOMER_NODE_MAX_AUTH_AGE_SECONDS`, com a folga de
-  relógio de 30 s): uma sessão do console aberta há horas (ela vive até 12 h) não abre o nó de um cliente. Passado
-  disso, a volta é `?sso=reentrar`, a única recusa com motivo, e o painel pede para sair do console e entrar de novo. Por
-  isso o callback não exige da conta a senha definitiva nem o MFA do painel, e abre a sessão com a marca
-  `Session.consoleMfa` (coluna nova, `false` por padrão), que só o plugin grava: o campo não aceita entrada do cliente
-  HTTP (`input: false`), e o hook de criação da sessão recusa a marca fora do `/sso/callback` e fora dessa conta.
+  código de recuperação) na mesma requisição (`AdminAuthService.login`). O login no console (`auth_time`) não tem idade
+  máxima no nó: enquanto a sessão do console estiver aberta (até 12 h), o "Entrar como Admin master" entra direto
+  (decisão do responsável de 14/12/2026; até então, o nó de um cliente exigia o login de no máximo 15 minutos e voltava
+  com `?sso=reentrar`, retorno que o painel ainda trata para o nó não atualizado). Por isso o callback não exige da
+  conta a senha definitiva nem o MFA do painel, e abre a sessão com a marca `Session.consoleMfa` (coluna nova, `false`
+  por padrão), que só o plugin grava: o campo não aceita entrada do cliente HTTP (`input: false`), e o hook de criação
+  da sessão recusa a marca fora do `/sso/callback` e fora dessa conta.
 - **A sessão do console.** O `resolveSession` dá o MFA por cumprido e não pede a troca de senha nela (`mfaEnabled`
   verdadeiro, `mustChangePassword` falso, a senha temporária, vencida ou não, ignorada). A marca só vale para o
   `admin_verax` sem cliente num nó "só pelo console" (`consoleOnlyNode`, que o `SessionGuard` e o `AuthController`
