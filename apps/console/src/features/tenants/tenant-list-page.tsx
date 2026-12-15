@@ -6,6 +6,7 @@ import { PagedTable } from '@/components/table-frame';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Explainer } from '@/components/ui/explainer';
 import type { TenantListItem } from '@/lib/api-types';
+import { cn } from '@/lib/cn';
 import { formatDateTime, PLAN_LABELS, plural } from '@/lib/format';
 import { CopyValue } from './copy-value';
 import { stepLabel } from './labels';
@@ -110,7 +111,8 @@ function AdminMasterEntry({ tenant }: { tenant: TenantListItem }) {
   const label = 'Entrar como Admin master';
   const name = `${label} em ${tenant.companyName}`;
   const hintId = `entrada-${tenant.id}`;
-  const className = buttonVariants({ variant: 'secondary', size: 'sm' });
+  // Numa linha só: o botão tem altura fixa, e o texto quebrado estourava a borda na coluna estreita.
+  const className = cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'whitespace-nowrap');
   return (
     <span className="mt-2 flex flex-col items-start gap-0.5 font-normal">
       {tenant.ssoStartUrl === undefined ? (
