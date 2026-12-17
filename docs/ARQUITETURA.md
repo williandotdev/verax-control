@@ -5876,6 +5876,51 @@ prazo e mostra o cumprimento ao cliente e à Verax.
 - **Fora, por ora:** o aviso por e-mail à equipe da Verax (a fila de avisos entrega às pessoas do cliente) e a fila
   consolidada de todos os clientes no console (o nó não manda incidentes ao plano de controle).
 
+## Exportação do incidente (`packages/shared/src/incident-export.ts` e `apps/api/src/incidents/`, 17/12/2026)
+
+Pedido do responsável (17/12/2026): no fim da tela do incidente, exportar tudo o que há sobre ele, com os alertas
+detalhados. É para a pessoa do cliente ler, guardar ou mandar adiante (o PDF) e para quem quer os dados (o JSON); quem
+integra com SIEM continua na exportação em OCSF (seção seguinte).
+
+- **A rota:** `GET /v1/incidents/:id/export` (`IncidentExportService`), com a mesma permissão do detalhe
+  (`incidents:read`, todos os papéis do cliente), sempre pelo `prisma.scoped()`, o cliente da sessão: o incidente de outro
+  cliente é 404, como no detalhe. `Cache-Control: no-store`.
+- **O documento** (contrato estrito `incidentExportSchema`, `version: 1`, `generatedAt`): o detalhe do incidente
+  (`incident`), o histórico com o resumo da conclusão (`history`, o mesmo de `GET :id/history`), a orientação da Verax
+  (`guidance`, null sem prazo), as correções ligadas ao incidente (`remediations`, até 100 pela ordem da lista, com o
+  total; `RemediationService`, a mesma regra de papel da tela Correções) e cada alerta da linha do tempo, na ordem dela
+  (`findings[]`: o detalhe com o evento e os comentários, a evidência, o que mudou e a severidade ajustada, as mesmas
+  respostas das rotas do alerta). O contrato confere que os alertas são os da linha do tempo, sem repetir nem trocar a
+  ordem, e que a orientação é do próprio incidente.
+- **Só lê:** junta o que as rotas do incidente e do alerta já entregam ao mesmo usuário; não grava nada no banco (nem
+  auditoria, nem histórico) e não escreve arquivo no servidor. O PDF e o JSON são montados no navegador. O evento de cada
+  alerta é o que o detalhe já mostra (a redução mascarada de `Finding.alertEvent` ou o alerta relido no indexer
+  enquanto ele o tiver, seções "Evento bruto no detalhe do achado" e "Sem cópia de log bruto"), nunca o log bruto.
+- **Custo:** os alertas são lidos 4 de cada vez (`INCIDENT_EXPORT_CONCURRENCY`, o `concurrencyLimit` do inventário), até
+  os 500 da linha do tempo do detalhe. O alerta que sai do banco no meio (expurgo) fica de fora, em vez de virar 404 do
+  incidente inteiro; o painel diz quantos saíram.
+- **Incidente com mais de 500 alertas:** a exportação detalha os 500 mais recentes, os mesmos da linha do tempo. O campo
+  `omittedFindings` diz quantos ficaram de fora (os mais antigos e os expurgados no meio), e o PDF avisa no topo dos
+  alertas detalhados. Detalhar milhares, com o evento de cada um, faria um arquivo de dezenas de MB e uma espera de
+  minutos.
+- **Injeção:** o `FindingsModule` passou a ser global e a exportar o `FindingsService`. O leitor do evento no indexer é
+  escolhido uma vez, na raiz (`FindingsModule.register`); importar o módulo de novo no `IncidentsModule` criaria uma
+  segunda cópia sem o indexer.
+- **Diferença de versão:** rota nova, sem campo novo nos contratos de antes. O painel novo num nó de antes recebe 404 e
+  avisa que a exportação chega com a atualização do servidor do cliente; o painel de antes não tem o botão.
+- **Painel** (`apps/web/src/features/incidents/incident-export-section.tsx`): a seção "Exportar", a última do detalhe,
+  depois do MITRE. "Exportar JSON" baixa o documento como veio (`incidente-<título>-<começo do id>-<AAAA-MM-DD>.json`).
+  "Exportar PDF" desenha o relatório (`incident-export-document.tsx`) num portal no `body` e abre a impressão do
+  navegador, como o relatório executivo: o `@media print` de `incident-export.css` imprime só ele, em A4, com cores fixas
+  (o tema escuro não vai para o papel), e o título da página vira o nome sugerido do arquivo. Sem biblioteca de PDF: a
+  CSP do painel não deixa `eval`, WebAssembly nem worker em blob, e o texto sai selecionável. O PDF tem as seções da
+  tela e cada alerta com quando, severidade (e a da regra), status e motivo do fechamento, fonte, regra e nível, conta
+  ou agente, região, recurso, ator (usuário, tipo, chave, IP), evento, táticas e técnicas, os motivos da severidade, a
+  reputação do IP, "O que aconteceu", o resumo da evidência e os comentários. O evento do alerta não entra no PDF (pode
+  ser grande): o PDF diz que ele está no JSON.
+- **Fora, por ora:** a contenção (o estado ao vivo das listas do WAF), a trilha da triagem e os casos, o histórico de
+  cada correção e as amostras da evidência no PDF (estão no JSON).
+
 ## Exportação em OCSF (`packages/shared/src/ocsf/` e `apps/api/src/export/`, 04/12/2026)
 
 Decisão do responsável (04/12/2026): o [OCSF](https://schema.ocsf.io) é **vocabulário e formato de saída**, não modelo de

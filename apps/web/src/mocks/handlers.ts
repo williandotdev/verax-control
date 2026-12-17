@@ -23,7 +23,7 @@ import { createReportHandlers, demoMitre } from './reports-handlers';
 import { createInventoryHandlers } from './inventory';
 import { createPlanHandlers } from './plan-handlers';
 import { createPostureHandlers } from './posture';
-import { createRemediationHandlers } from './remediation-handlers';
+import { createRemediationHandlers, demoRemediation } from './remediation-handlers';
 import { createRiskHandlers } from './risks-handlers';
 import type { TriageScenario } from './triage-engine';
 import { createUnownedHandlers, demoUnownedAlerts } from './unowned-handlers';
@@ -112,6 +112,8 @@ export function createHandlers(state: MockState) {
   addCaseFindings(state, findings);
   const admin = demoAdminStore();
   const incidents = initialIncidents();
+  // O plano de correções é um só: a tela Correções e a exportação do incidente veem as mesmas ações.
+  const remediations = demoRemediation();
   const worlds = createCaseWorlds(state, findings, incidents, admin);
   const unowned = demoUnownedAlerts();
   // A Torre conta a fila sem dono dos últimos 7 dias, como a API.
@@ -159,10 +161,10 @@ export function createHandlers(state: MockState) {
     ...createCloudflareOauthHandlers(state, admin),
     ...createFindingHandlers(state, findings),
     ...createCaseHandlers(state, findings, incidents, worlds),
-    ...createIncidentHandlers(state, findings, incidents),
+    ...createIncidentHandlers(state, findings, incidents, remediations),
     ...createExportHandlers(state, findings, incidents),
     ...createPostureHandlers(state),
-    ...createRemediationHandlers(state),
+    ...createRemediationHandlers(state, remediations),
     ...createRiskHandlers(state),
     ...createInventoryHandlers(state),
     ...createReportHandlers(state, findings, incidents, admin, worlds),

@@ -1,19 +1,17 @@
 import {
   INCIDENT_NOTE_MAX,
-  type IncidentChange,
   type IncidentDetail,
   type IncidentEvent,
-  isIncidentStatus,
   RESOLUTION_NOTE_REQUIRED_CODE,
 } from '@verax/shared';
 import { type FormEvent, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Textarea } from '@/components/ui/field';
-import { INCIDENT_STATUS_LABELS } from '@/features/incidents/labels';
 import { ApiRequestError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/errors';
-import { formatTimestamp, plural } from '@/lib/format';
+import { formatTimestamp } from '@/lib/format';
+import { actorText, changeText, eventTitle } from './history-text';
 import { useAddIncidentComment, useIncidentHistory, useUpdateIncident } from './incidents-api';
 
 /**
@@ -25,52 +23,6 @@ import { useAddIncidentComment, useIncidentHistory, useUpdateIncident } from './
 /** O nó ainda não tem o histórico (rota nova): 404 na leitura. */
 function historyMissing(error: unknown): boolean {
   return error instanceof ApiRequestError && error.status === 404;
-}
-
-function statusLabel(value: string | null): string {
-  return isIncidentStatus(value) ? INCIDENT_STATUS_LABELS[value].label : '—';
-}
-
-function changeText(change: IncidentChange): string {
-  return change.field === 'status'
-    ? `Status: ${statusLabel(change.from)} → ${statusLabel(change.to)}`
-    : `Responsável: ${change.from ?? 'Ninguém'} → ${change.to ?? 'Ninguém'}`;
-}
-
-/** O título de cada evento, em português. */
-function eventTitle(event: IncidentEvent): string {
-  const count = event.findingCount ?? 0;
-  switch (event.kind) {
-    case 'created':
-      return event.findingCount === null
-        ? 'Incidente confirmado'
-        : `Incidente confirmado com ${plural(count, 'alerta', 'alertas')}`;
-    case 'status':
-      return 'Status alterado';
-    case 'assigned':
-      return 'Responsável alterado';
-    case 'findings_added':
-      return `${plural(count, 'alerta adicionado', 'alertas adicionados')}${event.bulk ? ' pela triagem em massa' : ''}`;
-    case 'findings_removed':
-      return `${plural(count, 'alerta removido', 'alertas removidos')}${event.bulk ? ' ao desfazer a triagem em massa' : ''}`;
-    case 'comment':
-      return 'Comentário';
-    case 'resolved':
-      if (event.bulk) return 'Incidente concluído ao desfazer a triagem em massa';
-      return event.derived
-        ? 'Incidente concluído (antes do histórico, sem observação)'
-        : 'Incidente concluído';
-    case 'reopened':
-      return 'Incidente reaberto';
-    case 'guidance':
-      return 'Orientação da Verax registrada';
-  }
-}
-
-/** Quem fez: a pessoa, ou o que se sabe dela. */
-function actorText(event: IncidentEvent): string {
-  if (event.actor) return event.actor.name;
-  return event.derived ? 'Quem fez não ficou registrado' : 'Sistema';
 }
 
 function EventItem({ event }: { event: IncidentEvent }) {
