@@ -1,8 +1,13 @@
 # HTTPS automático (Let's Encrypt) para os dois nomes, que apontam para o IP fixo da VM (registros A, DNS only no
 # Cloudflare). O Caddy mantém o Host original e acrescenta X-Forwarded-For/Proto (um salto: TRUST_PROXY_HOPS=1). Os
 # cabeçalhos de segurança de cada resposta são os do próprio plano de controle (helmet); aqui só o HSTS e o Server.
+#
+# O fluxo da IA (/v1/node-ai/*) vai sem compressão. Para decidir se comprime, o encode segura os cabeçalhos até o primeiro
+# byte do corpo, e a IA pensa antes de escrever (20 a 70 s na triagem). O nó desiste se o fluxo não abre em 20 s
+# (DETECTION_AI_CONNECT_MS) e mostra "A IA não respondeu", mesmo com o cp-public já tendo liberado os cabeçalhos.
 (seguranca) {
-	encode zstd gzip
+	@comprimir not path /v1/node-ai/*
+	encode @comprimir zstd gzip
 	header {
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		-Server
