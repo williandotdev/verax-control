@@ -60,6 +60,8 @@ interface Store {
   history: Map<string, RemediationEvent[]>;
   acceptances: RiskAcceptance[];
 }
+/** Os planos de correção dos clientes fictícios, por cliente. */
+export type RemediationStores = Map<string, Store>;
 
 let sequence = 0;
 const nextId = (prefix: string) =>
@@ -240,8 +242,31 @@ function storeOf(stores: Map<string, Store>, tenantId: string): Store {
   return store;
 }
 
+/** A ação com o "atrasada" de hoje, como a API calcula. */
+const overdueView = (action: RemediationAction): RemediationAction => ({
+  ...action,
+  overdue: isRemediationOverdue(action, remediationToday()),
+});
+
+/**
+ * As correções ligadas a um incidente, na ordem da lista (prioridade e prazo) e até `limit`, com o total: o que a
+ * exportação do incidente leva (`GET /v1/incidents/:id/export`).
+ */
+export function demoIncidentRemediations(
+  stores: RemediationStores,
+  tenantId: string,
+  incidentId: string,
+  limit: number,
+): { items: RemediationAction[]; total: number } {
+  const items = storeOf(stores, tenantId)
+    .actions.filter((action) => action.origin.kind === 'incident' && action.origin.id === incidentId)
+    .map(overdueView)
+    .sort(byPriority);
+  return { items: items.slice(0, limit), total: items.length };
+}
+
 /** O plano de correções e o aceite de risco do modo mock, com o contrato da API e as mesmas regras de papel. */
-export function createRemediationHandlers(state: MockState, stores: Map<string, Store> = demoRemediation()) {
+export function createRemediationHandlers(state: MockState, stores: RemediationStores = demoRemediation()) {
   const scoped = () => {
     if (!state.me) return { error: problem(401, 'Sessão expirada') } as const;
     if (!state.me.permissions.includes('posture:read'))
@@ -250,10 +275,7 @@ export function createRemediationHandlers(state: MockState, stores: Map<string, 
     if (!tenantId) return { error: problem(400, 'Escolha um cliente', 'TENANT_REQUIRED') } as const;
     return { tenantId, store: storeOf(stores, tenantId), me: state.me } as const;
   };
-  const view = (action: RemediationAction): RemediationAction => ({
-    ...action,
-    overdue: isRemediationOverdue(action, remediationToday()),
-  });
+  const view = overdueView;
   const acceptanceView = (acceptance: RiskAcceptance): RiskAcceptance => ({
     ...acceptance,
     state: riskAcceptanceState(acceptance),

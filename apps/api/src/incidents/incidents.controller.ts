@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -27,6 +28,7 @@ import {
   incidentCreateSchema,
   type IncidentDetail,
   type IncidentEvent,
+  type IncidentExport,
   type IncidentGuidanceCreate,
   incidentGuidanceCreateSchema,
   type IncidentGuidanceItem,
@@ -44,6 +46,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { RequirePermission } from '../auth/decorators.js';
 import type { RequestAuth } from '../common/auth/request-auth.js';
+import { IncidentExportService } from './incident-export.service.js';
 import { IncidentGuidanceService } from './incident-guidance.service.js';
 import { IncidentHistoryService } from './incident-history.service.js';
 import { IncidentsService } from './incidents.service.js';
@@ -54,7 +57,7 @@ const incidentIdSchema = z.uuid();
  * Incidentes do cliente da sessão (T5.7; decisão de 17/11/2026). Todos leem; quem opera (`incidents:write`) confirma
  * incidentes promovendo alertas, anexa e remove alertas, muda o status e o responsável (concluir pede a observação) e
  * comenta. O histórico (08/12/2026) e, no incidente crítico, o prazo de orientação de 4 horas úteis têm rotas próprias:
- * todos leem; a orientação, só a equipe da Verax registra.
+ * todos leem; a orientação, só a equipe da Verax registra. A exportação (17/12/2026) também: quem lê o incidente exporta.
  */
 @Controller('incidents')
 export class IncidentsController {
@@ -62,6 +65,7 @@ export class IncidentsController {
     private readonly incidents: IncidentsService,
     private readonly guidance: IncidentGuidanceService,
     private readonly history: IncidentHistoryService,
+    private readonly exporter: IncidentExportService,
   ) {}
 
   /** Promove alertas a um incidente novo. */
@@ -125,6 +129,20 @@ export class IncidentsController {
   @RequirePermission('incidents:read')
   historyOf(@Param('id', { schema: incidentIdSchema }) id: string): Promise<IncidentHistory> {
     return this.history.history(id);
+  }
+
+  /**
+   * Tudo o que o nó sabe do incidente num documento (o "Exportar PDF" e o "Exportar JSON" do painel), com cada alerta
+   * detalhado. Sem cache: é dado do cliente.
+   */
+  @Get(':id/export')
+  @RequirePermission('incidents:read')
+  @Header('Cache-Control', 'no-store')
+  exportOf(
+    @Req() request: Request,
+    @Param('id', { schema: incidentIdSchema }) id: string,
+  ): Promise<IncidentExport> {
+    return this.exporter.export(request.auth as RequestAuth, id);
   }
 
   /** Status e responsável. Concluir (status `resolved`) pede a observação (`note`). */

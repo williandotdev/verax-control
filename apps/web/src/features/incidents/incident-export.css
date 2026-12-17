@@ -1,0 +1,345 @@
+/*
+ * O PDF da exportação do incidente (17/12/2026), nas cores e nas fontes do relatório executivo (`executive-document.css`),
+ * mas em A4 de pé e corrido: o incidente tem quantos alertas tiver, e cada um ocupa o que precisar. É a folha de
+ * impressão do navegador ("Salvar como PDF"), sem biblioteca: a CSP do painel não deixa `eval`, WebAssembly nem worker
+ * em blob.
+ *
+ * As cores são fixas e valem só aqui: no tema escuro, as do painel sairiam claras no papel. O documento fica fora de
+ * `#root` (um portal no `body`) e só aparece na impressão; com ele na página, a impressão leva só ele, e não a janela do
+ * detalhe (o portal do Radix) nem a tela atrás dela.
+ */
+
+@page incident {
+  size: A4;
+  margin: 14mm 14mm 16mm;
+
+  @bottom-left {
+    content: 'VERAX CONTROL · Confidencial';
+    color: #637087;
+    font-size: 7.5pt;
+    letter-spacing: 0.12em;
+  }
+
+  @bottom-right {
+    content: counter(page) ' / ' counter(pages);
+    color: #637087;
+    font-size: 7.5pt;
+  }
+}
+
+.incident-doc {
+  display: none;
+}
+
+@media print {
+  /* A janela do detalhe trava a rolagem do `body` (`overflow: hidden !important`): solta, para sair mais de uma página. */
+  html:has(> body > .incident-doc),
+  html:has(> body > .incident-doc) body {
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  html:has(> body > .incident-doc) body > :not(.incident-doc) {
+    display: none !important;
+  }
+
+  html:has(> body > .incident-doc) body > .incident-doc {
+    display: block;
+  }
+}
+
+.incident-doc {
+  --inc-navy: #09152c;
+  --inc-paper: #ffffff;
+  --inc-card: #f5f7fb;
+  --inc-border: #dfe5ee;
+  --inc-ink: #13233c;
+  --inc-ink-muted: #4a5b77;
+  --inc-ink-subtle: #637087;
+  --inc-blue: #3b64f2;
+  --inc-mint: #a0eed8;
+  --inc-light-muted: #bfcbdf;
+  --inc-critical: #b42318;
+  --inc-high: #e8743b;
+  --inc-medium: #c99a06;
+  --inc-low: #2a78d6;
+  --inc-sans: 'Inter Variable', Inter, 'Segoe UI', system-ui, sans-serif;
+  --inc-mono: 'Verax Doc Mono', 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+
+  page: incident;
+  background: var(--inc-paper);
+  color: var(--inc-ink);
+  font-family: var(--inc-sans);
+  font-size: 9.5pt;
+  line-height: 1.45;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.incident-doc *,
+.incident-doc *::before,
+.incident-doc *::after {
+  box-sizing: border-box;
+}
+
+.incident-doc p,
+.incident-doc ul,
+.incident-doc ol,
+.incident-doc dl,
+.incident-doc dd {
+  margin: 0;
+}
+
+.inc-cover {
+  display: flex;
+  flex-direction: column;
+  gap: 6pt;
+  padding: 18pt 20pt;
+  border-radius: 8pt;
+  background: var(--inc-navy);
+  color: #ffffff;
+  break-inside: avoid;
+}
+
+.inc-logo {
+  height: 14pt;
+  margin-bottom: 8pt;
+  color: #ffffff;
+}
+
+.inc-label {
+  color: var(--inc-blue);
+  font-family: var(--inc-mono);
+  font-size: 7.5pt;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.inc-cover .inc-label {
+  color: var(--inc-mint);
+}
+
+.inc-title {
+  margin: 0;
+  font-size: 19pt;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.inc-cover-meta {
+  color: var(--inc-light-muted);
+  font-size: 9pt;
+  overflow-wrap: anywhere;
+}
+
+.inc-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4pt 16pt;
+  margin-top: 6pt;
+  padding: 0;
+  list-style: none;
+  font-size: 9pt;
+}
+
+.inc-strip strong {
+  font-weight: 600;
+}
+
+.inc-section {
+  margin-top: 16pt;
+}
+
+.inc-section > h2 {
+  margin: 0 0 6pt;
+  padding-bottom: 3pt;
+  border-bottom: 1px solid var(--inc-border);
+  color: var(--inc-ink);
+  font-size: 12.5pt;
+  font-weight: 700;
+  break-after: avoid;
+}
+
+.inc-section > h2 .inc-label {
+  display: block;
+  margin-bottom: 1pt;
+}
+
+.inc-alerts {
+  break-before: page;
+}
+
+.inc-box {
+  padding: 8pt 10pt;
+  border: 1px solid var(--inc-border);
+  border-radius: 6pt;
+  background: var(--inc-card);
+  break-inside: avoid;
+}
+
+.inc-box + .inc-box,
+.inc-box + p,
+p + .inc-box,
+.inc-facts + p,
+.inc-facts + .inc-box {
+  margin-top: 6pt;
+}
+
+.inc-note {
+  color: var(--inc-ink-subtle);
+  font-size: 8.5pt;
+}
+
+.inc-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inc-facts {
+  display: grid;
+  grid-template-columns: minmax(28mm, max-content) 1fr;
+  gap: 2pt 10pt;
+}
+
+.inc-facts dt {
+  color: var(--inc-ink-subtle);
+}
+
+.inc-facts dd {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.inc-mono {
+  font-family: var(--inc-mono);
+  font-size: 8.5pt;
+}
+
+.inc-list {
+  padding-left: 14pt;
+}
+
+.inc-list li + li {
+  margin-top: 3pt;
+}
+
+.inc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3pt;
+  padding: 0;
+  list-style: none;
+}
+
+.inc-chips li {
+  padding: 0 5pt;
+  border: 1px solid var(--inc-border);
+  border-radius: 4pt;
+  font-size: 8.5pt;
+  overflow-wrap: anywhere;
+}
+
+.inc-events {
+  padding: 0;
+  list-style: none;
+}
+
+.inc-events li {
+  padding: 5pt 0;
+  border-top: 1px solid var(--inc-border);
+  break-inside: avoid;
+}
+
+.inc-events li:first-child {
+  border-top: 0;
+}
+
+.inc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.5pt;
+}
+
+.inc-table th {
+  color: var(--inc-ink-subtle);
+  font-weight: 500;
+  text-align: left;
+}
+
+.inc-table th,
+.inc-table td {
+  padding: 3pt 5pt 3pt 0;
+  border-bottom: 1px solid var(--inc-border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.inc-table tr {
+  break-inside: avoid;
+}
+
+.inc-sev {
+  display: inline-flex;
+  align-items: center;
+  gap: 3pt;
+  white-space: nowrap;
+}
+
+.inc-icon {
+  width: 9pt;
+  height: 9pt;
+  flex: none;
+}
+
+.inc-sev--critical {
+  color: var(--inc-critical);
+}
+
+.inc-sev--high {
+  color: var(--inc-high);
+}
+
+.inc-sev--medium {
+  color: var(--inc-medium);
+}
+
+.inc-sev--low {
+  color: var(--inc-low);
+}
+
+.inc-alert {
+  margin-top: 14pt;
+  padding-top: 10pt;
+  border-top: 2px solid var(--inc-ink);
+}
+
+.inc-alert:first-of-type {
+  margin-top: 6pt;
+}
+
+.inc-alert > header {
+  margin-bottom: 6pt;
+  break-after: avoid;
+}
+
+.inc-alert h3 {
+  margin: 1pt 0 2pt;
+  font-size: 11pt;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.inc-alert h4 {
+  margin: 8pt 0 3pt;
+  color: var(--inc-ink-muted);
+  font-size: 9pt;
+  font-weight: 700;
+  break-after: avoid;
+}

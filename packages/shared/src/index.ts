@@ -29,6 +29,7 @@ export * from './findings.js';
 export * from './franchise.js';
 export * from './history.js';
 export * from './business-hours.js';
+export * from './incident-export.js';
 export * from './incident-guidance.js';
 export * from './incident-history.js';
 export * from './incidents.js';

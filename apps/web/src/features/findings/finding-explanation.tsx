@@ -1,13 +1,7 @@
-import {
-  explainFinding,
-  type ExplanationChange,
-  extractFindingChange,
-  type FindingChange,
-  type FindingDetail,
-  type FindingExplanation,
-} from '@verax/shared';
+import type { ExplanationChange, FindingDetail, FindingExplanation } from '@verax/shared';
 import { useId } from 'react';
 import { formatMinute } from '@/lib/format';
+import { findingExplanationOf } from './explanation';
 import { useFindingChange } from './findings-api';
 
 /**
@@ -22,29 +16,12 @@ import { useFindingChange } from './findings-api';
 /** Quantos itens de cada lista aparecem; o resto fica contado. */
 const EXPLANATION_LIST_LIMIT = 20;
 
-/** O `data.aws` do alerta do Wazuh guardado no indexer (o evento bruto do detalhe). */
-function rawAws(finding: FindingDetail): unknown {
-  const data = finding.rawEvent?.['data'];
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return undefined;
-  return Object.getOwnPropertyDescriptor(data, 'aws')?.value;
-}
-
-/** A explicação do alerta, com a alteração da API ou, sem ela, a do evento bruto. `null` enquanto carrega. */
+/** A explicação do alerta, com a alteração da API ou, sem ela, a do evento bruto. `undefined` enquanto carrega. */
 function useFindingExplanation(finding: FindingDetail): FindingExplanation | null | undefined {
   const query = useFindingChange(finding.id);
   if (query.isPending) return undefined;
   // Falha da rota não esconde a seção: ela explica com o que o detalhe já tem.
-  const context = query.isError ? null : query.data;
-  const stored = context?.change ?? null;
-  const fromRaw: FindingChange | null = stored === null ? extractFindingChange(rawAws(finding)) : null;
-  const change = stored ?? fromRaw;
-  return explainFinding({
-    finding,
-    change,
-    previous: stored === null ? null : (context?.previous ?? null),
-    repeats: context?.repeats ?? null,
-    basis: stored !== null ? 'stored' : fromRaw !== null ? 'raw_event' : 'fields',
-  });
+  return findingExplanationOf(finding, query.isError ? null : query.data);
 }
 
 function Items({ label, items }: { label: string; items: readonly string[] }) {

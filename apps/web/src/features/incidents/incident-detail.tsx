@@ -12,6 +12,7 @@ import {
   ResolveDialog,
 } from '@/features/incidents/incident-history';
 import { IncidentStatusBadge } from '@/features/incidents/incident-status-badge';
+import { IncidentExportSection } from '@/features/incidents/incident-export-section';
 import { selectionSearch } from '@/features/detections/url-state';
 import {
   useDetachFinding,
@@ -40,7 +41,7 @@ const NO_ASSIGNEE = '';
  * resumo em português com o primeiro passo, o tratamento (status e responsável; concluir pede a observação), o histórico
  * com os comentários (08/12/2026), a linha do tempo dos alertas (cada um abre na mesma janela; para quem opera, "Editar
  * alertas do incidente" dá a cada um "Remover do incidente"), os ativos e o MITRE. Numa coluna só, a mesma no celular, onde
- * a janela ocupa a tela.
+ * a janela ocupa a tela. No fim, "Exportar" (17/12/2026): o incidente inteiro em PDF e em JSON, com cada alerta detalhado.
  */
 export function IncidentDetailView({
   incident,
@@ -209,6 +210,8 @@ export function IncidentDetailView({
           </ul>
         </section>
       )}
+
+      <IncidentExportSection incident={incident} />
     </>
   );
 }

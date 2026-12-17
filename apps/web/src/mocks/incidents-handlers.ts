@@ -32,14 +32,22 @@ import {
   guidanceDueAt,
   incidentGuidanceCreateSchema,
   type IncidentGuidanceItem,
+  type IncidentExport,
+  INCIDENT_EXPORT_MAX_REMEDIATIONS,
+  INCIDENT_EXPORT_VERSION,
+  type IncidentHistory,
   summarizeCriticalGuidance,
 } from '@verax/shared';
 import { http, HttpResponse } from 'msw';
 import { API_URL } from '@/lib/env';
 import { keyOf } from './case-store';
+import { demoAssessment } from './finding-assessment';
+import { demoFindingChange } from './finding-change';
+import { demoFindingEvidence } from './finding-evidence';
 import { DEMO_GUIDANCE_MINUTES_AGO, DEMO_INCIDENTS } from './findings-fixtures';
 import type { MockState } from './handlers';
 import { demoPeriodRefusal, demoRangeRefusal } from './plan-handlers';
+import { demoIncidentRemediations, demoRemediation, type RemediationStores } from './remediation-handlers';
 
 const url = (path: string): string => `${API_URL}${path}`;
 const problem = (status: number, message: string, code?: string) =>
@@ -278,6 +286,8 @@ export function createIncidentHandlers(
   state: MockState,
   findings: Map<string, FindingDetail[]>,
   incidents: Map<string, IncidentState> = initialIncidents(),
+  /** As correções da demonstração, as mesmas da tela Correções: a exportação leva as ligadas ao incidente. */
+  remediations: RemediationStores = demoRemediation(),
 ) {
   const scoped = () => {
     if (!state.me) return { error: problem(401, 'Não autenticado') } as const;
@@ -337,6 +347,26 @@ export function createIncidentHandlers(
     const current = incidents.get(id);
     if (current) current.events = [...(current.events ?? []), event];
     return event;
+  };
+
+  /** O histórico do incidente: os eventos gravados na demonstração e o que vem do próprio incidente. */
+  const historyOf = (summary: IncidentDetail, current: IncidentState): IncidentHistory => {
+    const guidance = current.guidance;
+    return buildIncidentHistory(
+      {
+        id: summary.id,
+        status: current.status,
+        createdAt: current.createdAt ?? summary.lastSeenAt,
+        createdBy: current.createdBy,
+        resolvedAt: current.status === 'resolved' ? (current.resolvedAt ?? summary.lastSeenAt) : null,
+        guidance:
+          guidance?.doneAt && guidance.note
+            ? { at: guidance.doneAt, note: guidance.note, by: guidance.by }
+            : null,
+      },
+      current.events ?? [],
+      false,
+    );
   };
 
   return [
@@ -588,24 +618,44 @@ export function createIncidentHandlers(
       const summary = scope.list.find((candidate) => candidate.id === id);
       const current = incidents.get(id);
       if (!summary || !current) return problem(404, 'Incidente não encontrado');
-      const guidance = current.guidance;
-      return HttpResponse.json(
-        buildIncidentHistory(
-          {
-            id,
-            status: current.status,
-            createdAt: current.createdAt ?? summary.lastSeenAt,
-            createdBy: current.createdBy,
-            resolvedAt: current.status === 'resolved' ? (current.resolvedAt ?? summary.lastSeenAt) : null,
-            guidance:
-              guidance?.doneAt && guidance.note
-                ? { at: guidance.doneAt, note: guidance.note, by: guidance.by }
-                : null,
-          },
-          current.events ?? [],
-          false,
-        ),
-      );
+      return HttpResponse.json(historyOf(summary, current));
+    }),
+
+    // A exportação do incidente (17/12/2026): o detalhe, o histórico, a orientação, as correções ligadas e cada alerta
+    // com a evidência, o que mudou e a severidade ajustada, como a API monta. Só lê: nada muda na demonstração.
+    http.get(url('/v1/incidents/:id/export'), ({ params }) => {
+      const scope = scoped();
+      if ('error' in scope) return scope.error;
+      const id = String(params['id']);
+      const summary = scope.list.find((candidate) => candidate.id === id);
+      const current = incidents.get(id);
+      if (!summary || !current) return problem(404, 'Incidente não encontrado');
+      const tenantId = scope.me.scopeTenantId ?? '';
+      const own = findings.get(tenantId) ?? [];
+      const exported: IncidentExport = {
+        version: INCIDENT_EXPORT_VERSION,
+        generatedAt: new Date().toISOString(),
+        incident: summary,
+        history: historyOf(summary, current),
+        guidance: current.guidance ? { incidentId: id, ...current.guidance } : null,
+        remediations: scope.me.permissions.includes('posture:read')
+          ? demoIncidentRemediations(remediations, tenantId, id, INCIDENT_EXPORT_MAX_REMEDIATIONS)
+          : { items: [], total: 0 },
+        findings: summary.findings.flatMap((row) => {
+          const detail = own.find((finding) => finding.id === row.id);
+          return detail
+            ? [
+                {
+                  detail,
+                  evidence: demoFindingEvidence(detail),
+                  change: demoFindingChange(detail, own),
+                  assessment: demoAssessment(detail),
+                },
+              ]
+            : [];
+        }),
+      };
+      return HttpResponse.json(exported, { headers: { 'Cache-Control': 'no-store' } });
     }),
 
     // Comentar: quem opera, no incidente aberto ou em análise.

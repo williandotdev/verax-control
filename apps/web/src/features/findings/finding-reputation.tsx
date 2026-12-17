@@ -1,9 +1,9 @@
-import type { FindingDetail, IpReputation, IpReputationList } from '@verax/shared';
+import type { FindingDetail, IpReputation } from '@verax/shared';
 import { Users } from 'lucide-react';
 import { useId } from 'react';
 import { formatDate } from '@/lib/format';
 import { useFindingAssessment } from './findings-api';
-import { IP_NETWORK_LABELS } from './ip-network-labels';
+import { IP_LIST_LABELS, IP_NETWORK_LABELS } from './ip-network-labels';
 
 /**
  * A reputação do IP de origem do alerta (03/12/2026): as listas públicas em que ele aparece, o sistema autônomo e a operadora,
@@ -12,14 +12,6 @@ import { IP_NETWORK_LABELS } from './ip-network-labels';
  *
  * O nome da operadora vem do registro do ASN: é mostrado como texto, nunca como HTML nem como link.
  */
-
-const IP_LIST_LABELS: Readonly<Record<IpReputationList, { label: string; detail: string }>> = {
-  spamhaus_drop: {
-    label: 'Spamhaus DROP',
-    detail: 'redes sequestradas ou de operadores criminosos',
-  },
-  tor_exit: { label: 'Saída do Tor', detail: 'quem está atrás do endereço não se identifica' },
-};
 
 function operator(reputation: IpReputation): string | null {
   if (reputation.asn === null) return null;
