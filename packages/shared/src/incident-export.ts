@@ -61,6 +61,8 @@ export const incidentExportSchema = z
     findings: z.array(incidentExportFindingSchema).max(500),
   })
   .superRefine((value, context) => {
+    // Coerência do documento, não decisão de acesso: a orientação tem de ser do próprio incidente exportado.
+    // nosemgrep: ajinabraham.njsscan.generic.logic_bypass.node_logic_bypass
     if (value.guidance !== null && value.guidance.incidentId !== value.incident.id) {
       context.addIssue({ code: 'custom', message: 'orientação de outro incidente', path: ['guidance'] });
     }
