@@ -5899,6 +5899,10 @@ integra com SIEM continua na exportação em OCSF (seção seguinte).
 - **Custo:** os alertas são lidos 4 de cada vez (`INCIDENT_EXPORT_CONCURRENCY`, o `concurrencyLimit` do inventário), até
   os 500 da linha do tempo do detalhe. O alerta que sai do banco no meio (expurgo) fica de fora, em vez de virar 404 do
   incidente inteiro; o painel diz quantos saíram.
+- **Incidente com mais de 500 alertas:** a exportação detalha os 500 mais recentes, os mesmos da linha do tempo. O campo
+  `omittedFindings` diz quantos ficaram de fora (os mais antigos e os expurgados no meio), e o PDF avisa no topo dos
+  alertas detalhados. Detalhar milhares, com o evento de cada um, faria um arquivo de dezenas de MB e uma espera de
+  minutos.
 - **Injeção:** o `FindingsModule` passou a ser global e a exportar o `FindingsService`. O leitor do evento no indexer é
   escolhido uma vez, na raiz (`FindingsModule.register`); importar o módulo de novo no `IncidentsModule` criaria uma
   segunda cópia sem o indexer.

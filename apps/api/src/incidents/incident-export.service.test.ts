@@ -104,7 +104,9 @@ const REMEDIATION: RemediationAction = {
 };
 
 /** O service com dublês das partes: o incidente, o histórico, a orientação, as correções e os alertas. */
-function harness(options: { count?: number; missing?: ReadonlySet<string>; incidentMissing?: boolean } = {}) {
+function harness(
+  options: { count?: number; total?: number; missing?: ReadonlySet<string>; incidentMissing?: boolean } = {},
+) {
   const count = options.count ?? 3;
   const calls: { part: string; id: string }[] = [];
   const remediationQueries: unknown[] = [];
@@ -115,7 +117,7 @@ function harness(options: { count?: number; missing?: ReadonlySet<string>; incid
       calls.push({ part: 'incident', id });
       return options.incidentMissing
         ? Promise.reject(new ApiError(HttpStatus.NOT_FOUND, 'Incidente não encontrado'))
-        : Promise.resolve(incidentWith(count));
+        : Promise.resolve({ ...incidentWith(count), findingCount: options.total ?? count });
     },
   } as unknown as IncidentsService;
   const history = {
@@ -186,6 +188,7 @@ describe('a exportação do incidente', () => {
       history: HISTORY,
       guidance: { incidentId: INCIDENT },
       remediations: { items: [REMEDIATION], total: 3 },
+      omittedFindings: 0,
     });
     expect(document.findings.map((finding) => finding.detail.id)).toEqual([0, 1, 2].map(findingId));
     expect(document.findings[0]).toEqual({
@@ -221,6 +224,15 @@ describe('a exportação do incidente', () => {
     const run = harness({ missing: new Set([findingId(1)]) });
     const document = await run.service.export(auth(), INCIDENT, NOW);
     expect(document.findings.map((finding) => finding.detail.id)).toEqual([findingId(0), findingId(2)]);
+    expect(document.omittedFindings).toBe(1);
+    expect(incidentExportSchema.safeParse(document).success).toBe(true);
+  });
+
+  it('o incidente maior que a linha do tempo diz quantos alertas, os mais antigos, ficaram de fora', async () => {
+    const run = harness({ count: 3, total: 720 });
+    const document = await run.service.export(auth(), INCIDENT, NOW);
+    expect(document.findings).toHaveLength(3);
+    expect(document.omittedFindings).toBe(717);
     expect(incidentExportSchema.safeParse(document).success).toBe(true);
   });
 

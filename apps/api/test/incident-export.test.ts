@@ -137,6 +137,7 @@ describe('exportação do incidente', () => {
     expect(document.version).toBe(1);
     expect(document.incident.id).toBe(incident.id);
     expect(document.findings.map((finding) => finding.detail.id)).toEqual([older.id, newer.id]);
+    expect(document.omittedFindings).toBe(0);
     const [first] = document.findings;
     expect(first?.detail.rawEvent).toMatchObject({ data: { aws: { eventName: 'CreateAccessKey' } } });
     expect(first?.detail.comments.map((comment) => comment.body)).toEqual(['Chave desativada às 12:41.']);

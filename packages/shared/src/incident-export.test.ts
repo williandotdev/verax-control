@@ -129,6 +129,7 @@ const document = (change: Partial<IncidentExport> = {}): IncidentExport => {
     },
     remediations: { items: [remediation], total: 1 },
     findings: [exported(FIRST, '2026-12-15T09:00:00.000Z'), exported(SECOND, '2026-12-15T09:30:00.000Z')],
+    omittedFindings: 0,
     ...change,
   };
 };
@@ -148,8 +149,16 @@ describe('exportação do incidente', () => {
       guidance: null,
       remediations: { items: [], total: 0 },
       findings: [exported(SECOND, '2026-12-15T09:30:00.000Z')],
+      omittedFindings: 1,
     });
     expect(incidentExportSchema.parse(valid)).toEqual(valid);
+  });
+
+  it('o número de alertas fora do documento é inteiro e não negativo', () => {
+    expect(incidentExportSchema.safeParse(document({ omittedFindings: -1 })).success).toBe(false);
+    expect(incidentExportSchema.safeParse(document({ omittedFindings: 1.5 })).success).toBe(false);
+    const { omittedFindings: _omitted, ...withoutCount } = document();
+    expect(incidentExportSchema.safeParse(withoutCount).success).toBe(false);
   });
 
   it('estrito: campo a mais, outra versão ou parte faltando é recusado', () => {

@@ -632,6 +632,19 @@ export function createIncidentHandlers(
       if (!summary || !current) return problem(404, 'Incidente não encontrado');
       const tenantId = scope.me.scopeTenantId ?? '';
       const own = findings.get(tenantId) ?? [];
+      const detailed = summary.findings.flatMap((row) => {
+        const detail = own.find((finding) => finding.id === row.id);
+        return detail
+          ? [
+              {
+                detail,
+                evidence: demoFindingEvidence(detail),
+                change: demoFindingChange(detail, own),
+                assessment: demoAssessment(detail),
+              },
+            ]
+          : [];
+      });
       const exported: IncidentExport = {
         version: INCIDENT_EXPORT_VERSION,
         generatedAt: new Date().toISOString(),
@@ -641,19 +654,8 @@ export function createIncidentHandlers(
         remediations: scope.me.permissions.includes('posture:read')
           ? demoIncidentRemediations(remediations, tenantId, id, INCIDENT_EXPORT_MAX_REMEDIATIONS)
           : { items: [], total: 0 },
-        findings: summary.findings.flatMap((row) => {
-          const detail = own.find((finding) => finding.id === row.id);
-          return detail
-            ? [
-                {
-                  detail,
-                  evidence: demoFindingEvidence(detail),
-                  change: demoFindingChange(detail, own),
-                  assessment: demoAssessment(detail),
-                },
-              ]
-            : [];
-        }),
+        findings: detailed,
+        omittedFindings: Math.max(0, summary.findingCount - detailed.length),
       };
       return HttpResponse.json(exported, { headers: { 'Cache-Control': 'no-store' } });
     }),

@@ -59,6 +59,12 @@ export const incidentExportSchema = z
      * banco entre a leitura do incidente e a dele (o expurgo) fica de fora.
      */
     findings: z.array(incidentExportFindingSchema).max(500),
+    /**
+     * Os alertas do incidente que não vieram detalhados (`findingCount` menos os de `findings`): os mais antigos, quando
+     * o incidente passa dos 500 da linha do tempo, e os que saíram do servidor durante a exportação. Com zero, o
+     * documento tem todos.
+     */
+    omittedFindings: z.number().int().min(0),
   })
   .superRefine((value, context) => {
     // Coerência do documento, não decisão de acesso: a orientação tem de ser do próprio incidente exportado.

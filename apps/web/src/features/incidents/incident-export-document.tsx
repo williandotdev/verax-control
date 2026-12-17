@@ -423,7 +423,7 @@ interface DocumentSection {
 }
 
 function sectionsOf(exported: IncidentExport): DocumentSection[] {
-  const { incident, history, guidance, remediations, findings } = exported;
+  const { incident, history, guidance, remediations, findings, omittedFindings } = exported;
   const keys = parseKeys(incident.keys);
   const resolution = history.resolution;
   const sections: DocumentSection[] = [];
@@ -675,12 +675,23 @@ function sectionsOf(exported: IncidentExport): DocumentSection[] {
   }
 
   const missing = incident.findings.length - findings.length;
+  // Os que ficaram de fora por serem os mais antigos de um incidente com mais alertas que a linha do tempo.
+  const older = omittedFindings - missing;
   sections.push({
     key: 'alertas',
     title: 'Alertas detalhados',
     className: 'inc-alerts',
     body: (
       <>
+        {older > 0 && (
+          <p className="inc-note">
+            <strong>
+              Este documento detalha os {formatCount(findings.length)} alertas mais recentes de{' '}
+              {formatCount(incident.findingCount)}.{' '}
+              {plural(older, 'alerta mais antigo ficou', 'alertas mais antigos ficaram')} de fora.
+            </strong>
+          </p>
+        )}
         <p className="inc-note">
           Cada alerta da linha do tempo, como a tela do alerta o mostra. O evento do alerta (reduzido e
           mascarado) não entra no PDF, porque pode ser grande: ele está no arquivo JSON da exportação

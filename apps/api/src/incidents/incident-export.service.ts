@@ -60,9 +60,9 @@ export class IncidentExportService {
         : null,
     ]);
     const limit = concurrencyLimit(INCIDENT_EXPORT_CONCURRENCY);
-    const findings = await Promise.all(
-      incident.findings.map((finding) => limit(() => this.detailed(finding.id, now))),
-    );
+    const findings = (
+      await Promise.all(incident.findings.map((finding) => limit(() => this.detailed(finding.id, now))))
+    ).filter((finding) => finding !== null);
     return {
       version: INCIDENT_EXPORT_VERSION,
       generatedAt: now.toISOString(),
@@ -70,7 +70,11 @@ export class IncidentExportService {
       history,
       guidance: guidance.items.find((item) => item.incidentId === id) ?? null,
       remediations: { items: remediations?.items ?? [], total: remediations?.total ?? 0 },
-      findings: findings.filter((finding) => finding !== null),
+      findings,
+      // A linha do tempo do detalhe traz os 500 alertas mais recentes: num incidente maior, os mais antigos ficam de
+      // fora, e o documento diz quantos (o PDF avisa). Detalhar milhares de alertas, com o evento de cada um, faria um
+      // arquivo de dezenas de MB e uma espera de minutos.
+      omittedFindings: Math.max(0, incident.findingCount - findings.length),
     };
   }
 
