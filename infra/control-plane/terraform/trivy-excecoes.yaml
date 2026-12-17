@@ -3,4 +3,35 @@
 # num binário, com vencimento: vencida, a CI volta a barrar sozinha. Decisão do responsável de 19/11/2026.
 # A da CVE-2026-97054 (Go 1.26.10 no Terraform 1.17.1) saiu em 11/12/2026: o executor passou para o Terraform 1.17.3,
 # compilado com o Go 1.26.11.
-vulnerabilities: []
+#
+# As de 17/12/2026: a correção de segurança do Go 1.26.12 / 1.27.5 (e o golang.org/x/net 0.64.0) chegou depois do
+# Terraform 1.17.3 (02/12/2026, o último), compilado com o Go 1.26.11 e o x/net 0.62.0. Todas são do lado cliente do
+# HTTP ou da leitura de cabeçalhos. O Terraform do executor só fala com os hosts da nossa própria configuração (as APIs
+# do Google e do Cloudflare e o registro), por HTTPS e sem proxy: o entrypoint recusa qualquer `*_PROXY` no ambiente
+# (tests/entrypoint-test.sh, seção 4). Saem daqui quando a HashiCorp publicar um Terraform compilado com o Go corrigido.
+vulnerabilities:
+  - id: CVE-2026-97044
+    paths:
+      - 'bin/terraform'
+    statement: 'IDNA sem limite de tamanho (Go stdlib e x/net); o executor só resolve os hosts da própria configuração. Trocar pela versão corrigida.'
+    expired_at: 2026-12-31
+  - id: CVE-2026-97047
+    paths:
+      - 'bin/terraform'
+    statement: 'Servidor malicioso com trailers demais (Go stdlib e x/net); o executor só fala com as APIs do Google, do Cloudflare e o registro, por HTTPS. Trocar pela versão corrigida.'
+    expired_at: 2026-12-31
+  - id: CVE-2026-97048
+    paths:
+      - 'bin/terraform'
+    statement: 'Content-Type/Content-Disposition malicioso (Go stdlib); as respostas vêm só das APIs da própria configuração, por HTTPS. Trocar pela versão corrigida.'
+    expired_at: 2026-12-31
+  - id: CVE-2026-97049
+    paths:
+      - 'bin/terraform'
+    statement: 'Content-Disposition com campos pequenos demais (Go stdlib); as respostas vêm só das APIs da própria configuração, por HTTPS. Trocar pela versão corrigida.'
+    expired_at: 2026-12-31
+  - id: CVE-2026-97053
+    paths:
+      - 'bin/terraform'
+    statement: 'Proxy HTTPS observando o conteúdo (Go stdlib); o executor não usa proxy (o entrypoint recusa *_PROXY). Trocar pela versão corrigida.'
+    expired_at: 2026-12-31
