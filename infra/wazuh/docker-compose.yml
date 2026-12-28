@@ -22,7 +22,7 @@ name: verax-wazuh
 
 services:
   certs-init:
-    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+    image: wazuh/wazuh-manager:5.0.0@sha256:ae653083a01e0cd7c442e21e903e1f55184a331ef9269ecbbafee8866ad4c171
     entrypoint: ['/bin/bash', '/verax/init-certs.sh']
     user: root
     network_mode: none
@@ -57,7 +57,7 @@ services:
       - indexer-snapshots:/out/snapshots
 
   manager-config:
-    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+    image: wazuh/wazuh-manager:5.0.0@sha256:ae653083a01e0cd7c442e21e903e1f55184a331ef9269ecbbafee8866ad4c171
     # Python do próprio Wazuh; a lista de contas chega pela entrada padrão (scripts/deploy.sh).
     entrypoint:
       - /var/ossec/framework/python/bin/python3
@@ -119,7 +119,7 @@ services:
       start_period: 60s
 
   wazuh.manager:
-    image: wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2
+    image: wazuh/wazuh-manager:5.0.0@sha256:ae653083a01e0cd7c442e21e903e1f55184a331ef9269ecbbafee8866ad4c171
     hostname: wazuh.manager
     restart: always
     depends_on:
